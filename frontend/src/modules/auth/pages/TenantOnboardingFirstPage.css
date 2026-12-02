@@ -54,7 +54,7 @@
 
 /* Header & Top Navigation Bar */
 .gbs-top-header {
-  position: sticky;
+  position: relative;
   top: 0;
   z-index: 50;
   background: linear-gradient(90deg, rgba(56, 14, 20, 0.96) 0%, rgba(75, 44, 27, 0.95) 50%, rgba(39, 39, 42, 0.96) 100%);

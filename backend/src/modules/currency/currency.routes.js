@@ -62,10 +62,10 @@ router.put(
   }
 );
 
-// Current exchange rates matrix (USD base + GHS cross-rates + rate audit history)
-router.get('/rates', (req, res, next) => {
+// Current exchange rates matrix (USD base + GHS cross-rates + rate audit history; auto-refreshes stale feed)
+router.get('/rates', async (req, res, next) => {
   try {
-    const snapshot = currencyService.getEffectiveRatesSnapshot();
+    const snapshot = await currencyService.ensureFreshRatesIfStale({ waitMs: 2500 });
     res.status(200).json({
       success: true,
       status: 'success',
@@ -78,8 +78,9 @@ router.get('/rates', (req, res, next) => {
 });
 
 // Convert any amount between any two supported currencies (e.g. USD -> GHS Cedis)
-router.post('/convert', (req, res, next) => {
+router.post('/convert', async (req, res, next) => {
   try {
+    await currencyService.ensureFreshRatesIfStale({ waitMs: 2000 });
     const { amount, from, to } = req.body || {};
     const result = currencyService.convertCurrency({ amount, from, to });
     res.status(200).json({

@@ -56,6 +56,21 @@ async function initiateCall(req, res, next) {
   }
 }
 
+async function joinOrCreateRoom(req, res, next) {
+  try {
+    const { session, created } = await liveCallService.joinOrCreateRoom(req);
+    return res.status(created ? 201 : 200).json({
+      success: true,
+      message: created
+        ? `Live ${session.mediaMode.toLowerCase()} room "${session.title}" started!`
+        : `Joined live ${session.mediaMode.toLowerCase()} room "${session.title}" (${(session.participants || []).length} participant(s) connected).`,
+      data: { session, created }
+    });
+  } catch (err) {
+    return next(err);
+  }
+}
+
 async function getIncomingAndActive(req, res, next) {
   try {
     const data = await liveCallService.getIncomingAndActiveCalls(req);
@@ -244,6 +259,7 @@ module.exports = {
   getIceServers,
   getDirectory,
   initiateCall,
+  joinOrCreateRoom,
   getIncomingAndActive,
   getMissedCalls,
   acknowledgeMissedCall,

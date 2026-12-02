@@ -11,7 +11,7 @@
   box-sizing: border-box;
   margin: 0;
   padding: 0;
-  font-family: "Plus Jakarta Sans", "Inter", "Segoe UI", system-ui, -apple-system, BlinkMacSystemFont, Roboto, sans-serif;
+  font-family: "Times New Roman", Times, Georgia, serif;
 }
 
 html {
@@ -21,15 +21,15 @@ html {
   -webkit-text-size-adjust: 100%;
   background-color: #f4f5f8;
   overflow-x: clip;
-  font-family: "Plus Jakarta Sans", "Inter", "Segoe UI", system-ui, -apple-system, BlinkMacSystemFont, Roboto, sans-serif;
+  font-family: "Times New Roman", Times, Georgia, serif;
 }
 
 body {
-  font-family: "Plus Jakarta Sans", "Inter", "Segoe UI", system-ui, -apple-system, BlinkMacSystemFont, Roboto, sans-serif;
+  font-family: "Times New Roman", Times, Georgia, serif;
   background-color: #f4f5f8;
   background-image: var(--gbs-bg-master);
   background-attachment: scroll;
-  color: var(--color-text);
+  color: #000000;
   line-height: 1.6;
   overflow-x: clip;
   overscroll-behavior-x: none;
@@ -68,8 +68,17 @@ h3,
 h4,
 h5,
 h6 {
-  font-family: "Plus Jakarta Sans", "Inter", "Segoe UI", system-ui, -apple-system, BlinkMacSystemFont, Roboto, sans-serif;
+  font-family: "Times New Roman", Times, Georgia, serif;
   max-width: 100%;
+}
+
+h1,
+h2,
+h3,
+h4,
+h5,
+h6 {
+  font-weight: 800;
 }
 
 p,
@@ -580,21 +589,41 @@ h6 {
   text-align: center;
 }
 
-/* Floating/Sticky Action & Feedback Banners so Users Always See Command Feedback */
+/* Action & Feedback Banners (Unified Non-Sticky Flow — Scrolls Smoothly With Page) */
 .feedback-banner,
 .action-notification,
 .toast-notification-banner {
-  position: sticky !important;
-  top: 72px !important;
-  z-index: 9990 !important;
-  background: linear-gradient(135deg, rgba(6, 15, 30, 0.97) 0%, rgba(10, 25, 47, 0.97) 52%, rgba(15, 35, 71, 0.98) 100%) !important;
+  position: relative !important;
+  top: auto !important;
+  z-index: 20 !important;
+  background: linear-gradient(135deg, #4A0404 0%, #3D0404 60%, #290202 100%) !important;
   border: 2px solid #d4af37 !important;
   color: #ffffff !important;
-  border-radius: 14px !important;
-  padding: 14px 20px !important;
-  box-shadow: 0 18px 40px rgba(4, 10, 22, 0.8), 0 0 26px rgba(212, 175, 55, 0.32) !important;
-  font-weight: 700 !important;
-  backdrop-filter: blur(16px);
+  border-radius: 12px !important;
+  padding: 12px 18px !important;
+  margin-bottom: 12px !important;
+  box-shadow: 0 8px 22px rgba(41, 2, 2, 0.25) !important;
+  font-weight: 800 !important;
+}
+
+/* Global Unified Scroll Rule: Nothing Stays Stuck While Content Scrolls Underneath */
+.dashboard-header,
+.role-header,
+.dev-header,
+.dev-module-page-bar,
+.gbs-module-page-bar,
+.detail-page-header,
+.academic-header,
+.comm-header,
+.library-header,
+.reporting-header,
+.tenant-header,
+.timetable-header,
+.transport-header,
+.workflow-header,
+.onboarding-topbar {
+  position: relative !important;
+  top: auto !important;
 }
 
 /* Unified Tables with GBS Crest Royal Navy & Regal Gold Headers */
@@ -1075,6 +1104,8 @@ body.gbs-module-page-view .gbs-system-top-center-banner,
 body.gbs-module-page-view .window-controls-bar,
 body.gbs-module-page-view .role-hero-banner,
 body.gbs-module-page-view .role-hero-showcase,
+body.gbs-module-page-view .gbs-bp-hero,
+body.gbs-module-page-view .gbs-bp-kpi-grid,
 body.gbs-module-page-view .headmaster-subscription-card,
 body.gbs-module-page-view .role-kpi-grid,
 body.gbs-module-page-view .role-kpi-row,

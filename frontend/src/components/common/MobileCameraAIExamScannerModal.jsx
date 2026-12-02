@@ -6,6 +6,12 @@ import {
   evaluateStudentScriptAgainstTeacherKey,
   generateStandardOmrSheetDataUrl
 } from "../../utils/omrScriptExtractor";
+import {
+  acquireCameraStream,
+  attachStreamToVideo,
+  stopMediaStream,
+  describeCameraError
+} from "../../utils/universalCameraEngine";
 
 /**
  * MobileCameraAIExamScannerModal.jsx
@@ -151,56 +157,47 @@ export default function MobileCameraAIExamScannerModal({
   ]);
   const [currentBulkIndex, setCurrentBulkIndex] = useState(0);
 
-  // Start Mobile Camera
+  // Start System / Mobile Camera cleanly with multi-tier fallback
   const startCamera = async (facing = cameraFacing) => {
     setCameraError(null);
-    if (streamRef.current) {
-      streamRef.current.getTracks().forEach((t) => t.stop());
-    }
+    stopMediaStream(streamRef.current, videoRef.current);
+    streamRef.current = null;
 
     try {
-      const constraints = {
-        video: {
-          facingMode: { ideal: facing },
-          width: { ideal: 1920 },
-          height: { ideal: 1080 }
-        },
-        audio: false
-      };
-
-      const stream = await navigator.mediaDevices.getUserMedia(constraints);
+      const { stream } = await acquireCameraStream({
+        facingMode: facing,
+        audio: false,
+        width: 1280,
+        height: 720
+      });
       streamRef.current = stream;
-      if (videoRef.current) {
-        videoRef.current.srcObject = stream;
-        videoRef.current.play().catch(() => { });
-      }
-      setCameraActive(true);
       setCameraFacing(facing);
-    } catch (err) {
-      console.warn("Mobile camera getUserMedia fallback:", err.message);
-      // Fallback without facingMode
-      try {
-        const fallbackStream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
-        streamRef.current = fallbackStream;
-        if (videoRef.current) {
-          videoRef.current.srcObject = fallbackStream;
-          videoRef.current.play().catch(() => { });
-        }
-        setCameraActive(true);
-      } catch (e2) {
-        setCameraError("Camera permission denied or camera device unavailable. You can also upload exam script image files directly below.");
-        setCameraActive(false);
+      setCameraActive(true);
+      if (videoRef.current) {
+        await attachStreamToVideo(videoRef.current, stream, { muted: true });
       }
+      requestAnimationFrame(() => {
+        if (videoRef.current && streamRef.current === stream) {
+          attachStreamToVideo(videoRef.current, stream, { muted: true });
+        }
+      });
+    } catch (err) {
+      setCameraError(describeCameraError(err));
+      setCameraActive(false);
     }
   };
 
   const stopCamera = () => {
-    if (streamRef.current) {
-      streamRef.current.getTracks().forEach((t) => t.stop());
-      streamRef.current = null;
-    }
+    stopMediaStream(streamRef.current, videoRef.current);
+    streamRef.current = null;
     setCameraActive(false);
   };
+
+  useEffect(() => {
+    if (cameraActive && videoRef.current && streamRef.current) {
+      attachStreamToVideo(videoRef.current, streamRef.current, { muted: true });
+    }
+  }, [cameraActive, cameraFacing]);
 
   useEffect(() => {
     startCamera("environment");

@@ -5,6 +5,7 @@ import { getActiveSchoolName } from '../../../utils/schoolBranding';
 import { copyTextSafely } from '../../../utils/safeWindow';
 import { isDemoSandboxMode } from '../../../utils/tokenStorage';
 import StudentCooperativeConferenceModal from '../../../components/common/StudentCooperativeConferenceModal';
+import LiveInSystemCallModal from '../../../components/common/LiveInSystemCallModal';
 import './OnlineLearningDashboard.css';
 
 export default function OnlineLearningDashboard() {
@@ -24,8 +25,16 @@ export default function OnlineLearningDashboard() {
   const [selectedMeetingRoster, setSelectedMeetingRoster] = useState(null);
   const [actionNotice, setActionNotice] = useState(null);
 
-  // Virtual Classroom In-App State (Interactive Working Zoom Enclave)
+  // Virtual Classroom In-App State (Real Multi-Way WebRTC Classroom Mesh)
   const [activeVirtualClassroom, setActiveVirtualClassroom] = useState(null);
+  const [liveClassWebRtcSession, setLiveClassWebRtcSession] = useState(null);
+  const currentClassroomUser = (() => {
+    try {
+      return JSON.parse(localStorage.getItem('gbs_user') || '{}');
+    } catch {
+      return {};
+    }
+  })();
   const [inCallAudioMuted, setInCallAudioMuted] = useState(false);
   const [inCallVideoMuted, setInCallVideoMuted] = useState(false);
   const [isScreenSharing, setIsScreenSharing] = useState(false);
@@ -140,66 +149,36 @@ export default function OnlineLearningDashboard() {
     return { total, live, scheduled, totalAttendances };
   }, [meetings]);
 
-  // Join meeting action (real attendance logging & in-app virtual classroom)
+  // Join meeting action (real attendance logging + REAL multi-way face-to-face WebRTC classroom)
   const handleJoinMeeting = async (meeting) => {
     try {
-      const user = JSON.parse(localStorage.getItem('gbs_user') || '{}');
-      if (meeting.status !== 'LIVE' && user.role === 'STUDENT') {
-        setActionNotice({
-          type: 'warning',
-          text: '⚠️ Live class will start soon - please stay on standby.'
-        });
-      }
-
-      setActionNotice({ type: 'info', text: `Connecting to ${meeting.platform} classroom "${meeting.title}"...` });
+      setActionNotice({ type: 'info', text: `Connecting to live multi-way video classroom "${meeting.title}"...` });
       try {
         await apiClient.post(`/meetings/${meeting.id}/join`);
       } catch { }
 
-      setInCallAudioMuted(false);
-      setInCallVideoMuted(false);
-      setActiveVirtualClassroom(meeting);
-      if (meeting.status !== 'LIVE') {
-        setActionNotice({
-          type: 'warning',
-          text: '⚠️ Live class will start soon - please stay on standby.'
-        });
-      } else {
+      const roomCode = `CLASS-MTG-${String(meeting.id || meeting.meetingId || 'ROOM').replace(/[^A-Za-z0-9_-]/g, '')}`;
+      const res = await apiClient.post('/video/calls/join-or-create-room', {
+        roomCode,
+        callScope: 'CLASS_CONFERENCE',
+        mediaMode: 'VIDEO',
+        title: meeting.title || 'Live Online Classroom',
+        className: meeting.class?.name || meeting.className || 'Assigned Class',
+        subject: meeting.subject?.name || meeting.description || meeting.title
+      });
+      const liveSession = res?.data?.data?.session;
+      if (liveSession && liveSession.id) {
+        setLiveClassWebRtcSession(liveSession);
         setActionNotice({
           type: 'success',
-          text: `✅ Joined! Attendance saved. Live Video Classroom is ready!`
+          text: `✅ Joined Live Multi-Way Video Classroom "${meeting.title}"! Attendance logged and live cameras connected.`
         });
+        fetchData();
+        return;
       }
-
-      // Try camera stream initialization with graceful audio-optional fallback
-      setTimeout(async () => {
-        if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return;
-        let stream = null;
-        try {
-          stream = await navigator.mediaDevices.getUserMedia({
-            video: { width: { ideal: 640 }, height: { ideal: 360 }, frameRate: { ideal: 30 } },
-            audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true }
-          });
-        } catch {
-          try {
-            stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: true });
-          } catch {
-            try {
-              stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
-              setInCallAudioMuted(true);
-            } catch (camErr) {
-              console.warn('Classroom webcam access fallback:', camErr);
-            }
-          }
-        }
-        if (stream) {
-          classroomStreamRef.current = stream;
-          attachClassroomVideo(stream);
-        }
-      }, 200);
-      fetchData();
+      throw new Error('Could not initialize live classroom WebRTC room.');
     } catch (err) {
-      setActionNotice({ type: 'error', text: `❌ ${err.message}` });
+      setActionNotice({ type: 'error', text: `❌ ${err?.response?.data?.message || err.message}` });
     }
   };
 
@@ -1175,6 +1154,21 @@ export default function OnlineLearningDashboard() {
           ? createPortal(classroomModal, document.body)
           : classroomModal;
       })()}
+
+      {liveClassWebRtcSession && (
+        <LiveInSystemCallModal
+          session={liveClassWebRtcSession}
+          currentUser={currentClassroomUser}
+          onClose={() => {
+            setLiveClassWebRtcSession(null);
+            setActionNotice({ type: 'info', text: 'You left the live video classroom session.' });
+          }}
+          onSessionEnded={() => {
+            setLiveClassWebRtcSession(null);
+            fetchData();
+          }}
+        />
+      )}
 
       <StudentCooperativeConferenceModal
         isOpen={showStudentCoopModal}

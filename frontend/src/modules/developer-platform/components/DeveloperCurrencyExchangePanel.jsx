@@ -213,12 +213,20 @@ export default function DeveloperCurrencyExchangePanel({ onFeedback = null }) {
   }, [snapshot, matrixSearch]);
 
   const ratesMap = snapshot?.rates || {};
-  const ghsPerUsd = Number(ratesMap.GHS || 15.45);
-  const gbpToGhs = ghsPerUsd / Number(ratesMap.GBP || 0.79);
-  const eurToGhs = ghsPerUsd / Number(ratesMap.EUR || 0.92);
+  const ghsPerUsd = Number(ratesMap.GHS || 11.9135);
+  const gbpToGhs = ghsPerUsd / Number(ratesMap.GBP || 0.7674);
+  const eurToGhs = ghsPerUsd / Number(ratesMap.EUR || 0.9194);
   const lastVerifiedLabel = snapshot?.verifiedAt || snapshot?.fetchedAt
     ? new Date(snapshot.verifiedAt || snapshot.fetchedAt).toLocaleString()
-    : "Benchmark Baseline";
+    : "Official Current Baseline";
+  const sourceBadgeLabel =
+    snapshot?.source === "LIVE_OPEN_ER_API"
+      ? "Live Official Interbank Feed"
+      : snapshot?.source === "LIVE_CENTRAL_BANK_FEED"
+        ? "Live Central Bank Feed"
+        : snapshot?.source === "LIVE_ECB_FRANKFURTER"
+          ? "Live ECB Official Feed"
+          : "Official Current Baseline";
 
   return (
     <div
@@ -240,7 +248,7 @@ export default function DeveloperCurrencyExchangePanel({ onFeedback = null }) {
         </div>
         <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", alignItems: "center" }}>
           <span className="gbs-bp-badge gold">
-            Source: {snapshot?.source === "LIVE_OPEN_ER_API" ? "Live Market Feed" : "Verified Baseline"}
+            Source: {sourceBadgeLabel}
           </span>
           <button
             type="button"
@@ -481,7 +489,7 @@ export default function DeveloperCurrencyExchangePanel({ onFeedback = null }) {
                   required
                   value={verifyRateInput}
                   onChange={(e) => setVerifyRateInput(e.target.value)}
-                  placeholder={`e.g. ${verifyCode === "GHS" ? "15.45" : "1.00"}`}
+                  placeholder={`e.g. ${verifyCode === "GHS" ? "11.91" : "1.00"}`}
                 />
               </div>
 

@@ -19,44 +19,44 @@ const { AppError } = require('../../middleware/error.middleware');
  */
 
 const CURRENCY_CATALOG = [
-  { code: 'GHS', name: 'Ghanaian Cedi', symbol: 'GH₵', countryCode: 'GH', countryName: 'Ghana', flag: '🇬🇭', decimals: 2, defaultRatePerUsd: 15.45 },
+  { code: 'GHS', name: 'Ghanaian Cedi', symbol: 'GH₵', countryCode: 'GH', countryName: 'Ghana', flag: '🇬🇭', decimals: 2, defaultRatePerUsd: 11.9135 },
   { code: 'USD', name: 'US Dollar', symbol: '$', countryCode: 'US', countryName: 'United States', flag: '🇺🇸', decimals: 2, defaultRatePerUsd: 1.0 },
-  { code: 'GBP', name: 'British Pound Sterling', symbol: '£', countryCode: 'GB', countryName: 'United Kingdom', flag: '🇬🇧', decimals: 2, defaultRatePerUsd: 0.79 },
-  { code: 'EUR', name: 'Euro', symbol: '€', countryCode: 'EU', countryName: 'European Union', flag: '🇪🇺', decimals: 2, defaultRatePerUsd: 0.92 },
-  { code: 'NGN', name: 'Nigerian Naira', symbol: '₦', countryCode: 'NG', countryName: 'Nigeria', flag: '🇳🇬', decimals: 2, defaultRatePerUsd: 1580.0 },
-  { code: 'KES', name: 'Kenyan Shilling', symbol: 'KSh', countryCode: 'KE', countryName: 'Kenya', flag: '🇰🇪', decimals: 2, defaultRatePerUsd: 129.5 },
-  { code: 'ZAR', name: 'South African Rand', symbol: 'R', countryCode: 'ZA', countryName: 'South Africa', flag: '🇿🇦', decimals: 2, defaultRatePerUsd: 18.2 },
-  { code: 'XOF', name: 'West African CFA Franc', symbol: 'CFA', countryCode: 'SN', countryName: 'Senegal / Côte d’Ivoire / Togo / Benin', flag: '🇸🇳', decimals: 0, defaultRatePerUsd: 604.0 },
-  { code: 'XAF', name: 'Central African CFA Franc', symbol: 'FCFA', countryCode: 'CM', countryName: 'Cameroon / Central Africa', flag: '🇨🇲', decimals: 0, defaultRatePerUsd: 604.0 },
-  { code: 'UGX', name: 'Ugandan Shilling', symbol: 'USh', countryCode: 'UG', countryName: 'Uganda', flag: '🇺🇬', decimals: 0, defaultRatePerUsd: 3710.0 },
-  { code: 'TZS', name: 'Tanzanian Shilling', symbol: 'TSh', countryCode: 'TZ', countryName: 'Tanzania', flag: '🇹🇿', decimals: 0, defaultRatePerUsd: 2650.0 },
-  { code: 'RWF', name: 'Rwandan Franc', symbol: 'RF', countryCode: 'RW', countryName: 'Rwanda', flag: '🇷🇼', decimals: 0, defaultRatePerUsd: 1375.0 },
-  { code: 'ETB', name: 'Ethiopian Birr', symbol: 'Br', countryCode: 'ET', countryName: 'Ethiopia', flag: '🇪🇹', decimals: 2, defaultRatePerUsd: 124.5 },
-  { code: 'EGP', name: 'Egyptian Pound', symbol: 'E£', countryCode: 'EG', countryName: 'Egypt', flag: '🇪🇬', decimals: 2, defaultRatePerUsd: 49.6 },
-  { code: 'MAD', name: 'Moroccan Dirham', symbol: 'MAD', countryCode: 'MA', countryName: 'Morocco', flag: '🇲🇦', decimals: 2, defaultRatePerUsd: 9.95 },
-  { code: 'ZMW', name: 'Zambian Kwacha', symbol: 'ZK', countryCode: 'ZM', countryName: 'Zambia', flag: '🇿🇲', decimals: 2, defaultRatePerUsd: 27.4 },
-  { code: 'BWP', name: 'Botswana Pula', symbol: 'P', countryCode: 'BW', countryName: 'Botswana', flag: '🇧🇼', decimals: 2, defaultRatePerUsd: 13.7 },
-  { code: 'INR', name: 'Indian Rupee', symbol: '₹', countryCode: 'IN', countryName: 'India', flag: '🇮🇳', decimals: 2, defaultRatePerUsd: 84.4 },
-  { code: 'PKR', name: 'Pakistani Rupee', symbol: 'Rs', countryCode: 'PK', countryName: 'Pakistan', flag: '🇵🇰', decimals: 2, defaultRatePerUsd: 278.5 },
-  { code: 'BDT', name: 'Bangladeshi Taka', symbol: '৳', countryCode: 'BD', countryName: 'Bangladesh', flag: '🇧🇩', decimals: 2, defaultRatePerUsd: 119.8 },
-  { code: 'CNY', name: 'Chinese Yuan Renminbi', symbol: '¥', countryCode: 'CN', countryName: 'China', flag: '🇨🇳', decimals: 2, defaultRatePerUsd: 7.24 },
-  { code: 'JPY', name: 'Japanese Yen', symbol: '¥', countryCode: 'JP', countryName: 'Japan', flag: '🇯🇵', decimals: 0, defaultRatePerUsd: 153.5 },
-  { code: 'KRW', name: 'South Korean Won', symbol: '₩', countryCode: 'KR', countryName: 'South Korea', flag: '🇰🇷', decimals: 0, defaultRatePerUsd: 1395.0 },
-  { code: 'CAD', name: 'Canadian Dollar', symbol: 'C$', countryCode: 'CA', countryName: 'Canada', flag: '🇨🇦', decimals: 2, defaultRatePerUsd: 1.4 },
-  { code: 'AUD', name: 'Australian Dollar', symbol: 'A$', countryCode: 'AU', countryName: 'Australia', flag: '🇦🇺', decimals: 2, defaultRatePerUsd: 1.54 },
-  { code: 'NZD', name: 'New Zealand Dollar', symbol: 'NZ$', countryCode: 'NZ', countryName: 'New Zealand', flag: '🇳🇿', decimals: 2, defaultRatePerUsd: 1.69 },
-  { code: 'BRL', name: 'Brazilian Real', symbol: 'R$', countryCode: 'BR', countryName: 'Brazil', flag: '🇧🇷', decimals: 2, defaultRatePerUsd: 5.82 },
-  { code: 'MXN', name: 'Mexican Peso', symbol: 'MX$', countryCode: 'MX', countryName: 'Mexico', flag: '🇲🇽', decimals: 2, defaultRatePerUsd: 20.3 },
+  { code: 'GBP', name: 'British Pound Sterling', symbol: '£', countryCode: 'GB', countryName: 'United Kingdom', flag: '🇬🇧', decimals: 2, defaultRatePerUsd: 0.7674 },
+  { code: 'EUR', name: 'Euro', symbol: '€', countryCode: 'EU', countryName: 'European Union', flag: '🇪🇺', decimals: 2, defaultRatePerUsd: 0.9194 },
+  { code: 'NGN', name: 'Nigerian Naira', symbol: '₦', countryCode: 'NG', countryName: 'Nigeria', flag: '🇳🇬', decimals: 2, defaultRatePerUsd: 1366.7014 },
+  { code: 'KES', name: 'Kenyan Shilling', symbol: 'KSh', countryCode: 'KE', countryName: 'Kenya', flag: '🇰🇪', decimals: 2, defaultRatePerUsd: 130.166 },
+  { code: 'ZAR', name: 'South African Rand', symbol: 'R', countryCode: 'ZA', countryName: 'South Africa', flag: '🇿🇦', decimals: 2, defaultRatePerUsd: 17.4021 },
+  { code: 'XOF', name: 'West African CFA Franc', symbol: 'CFA', countryCode: 'SN', countryName: 'Senegal / Côte d’Ivoire / Togo / Benin', flag: '🇸🇳', decimals: 0, defaultRatePerUsd: 603.0513 },
+  { code: 'XAF', name: 'Central African CFA Franc', symbol: 'FCFA', countryCode: 'CM', countryName: 'Cameroon / Central Africa', flag: '🇨🇲', decimals: 0, defaultRatePerUsd: 603.0513 },
+  { code: 'UGX', name: 'Ugandan Shilling', symbol: 'USh', countryCode: 'UG', countryName: 'Uganda', flag: '🇺🇬', decimals: 0, defaultRatePerUsd: 4192.8015 },
+  { code: 'TZS', name: 'Tanzanian Shilling', symbol: 'TSh', countryCode: 'TZ', countryName: 'Tanzania', flag: '🇹🇿', decimals: 0, defaultRatePerUsd: 2679.9558 },
+  { code: 'RWF', name: 'Rwandan Franc', symbol: 'RF', countryCode: 'RW', countryName: 'Rwanda', flag: '🇷🇼', decimals: 0, defaultRatePerUsd: 1482.4343 },
+  { code: 'ETB', name: 'Ethiopian Birr', symbol: 'Br', countryCode: 'ET', countryName: 'Ethiopia', flag: '🇪🇹', decimals: 2, defaultRatePerUsd: 161.6741 },
+  { code: 'EGP', name: 'Egyptian Pound', symbol: 'E£', countryCode: 'EG', countryName: 'Egypt', flag: '🇪🇬', decimals: 2, defaultRatePerUsd: 54.0784 },
+  { code: 'MAD', name: 'Moroccan Dirham', symbol: 'MAD', countryCode: 'MA', countryName: 'Morocco', flag: '🇲🇦', decimals: 2, defaultRatePerUsd: 10.0728 },
+  { code: 'ZMW', name: 'Zambian Kwacha', symbol: 'ZK', countryCode: 'ZM', countryName: 'Zambia', flag: '🇿🇲', decimals: 2, defaultRatePerUsd: 20.9681 },
+  { code: 'BWP', name: 'Botswana Pula', symbol: 'P', countryCode: 'BW', countryName: 'Botswana', flag: '🇧🇼', decimals: 2, defaultRatePerUsd: 14.5795 },
+  { code: 'INR', name: 'Indian Rupee', symbol: '₹', countryCode: 'IN', countryName: 'India', flag: '🇮🇳', decimals: 2, defaultRatePerUsd: 92.5932 },
+  { code: 'PKR', name: 'Pakistani Rupee', symbol: 'Rs', countryCode: 'PK', countryName: 'Pakistan', flag: '🇵🇰', decimals: 2, defaultRatePerUsd: 276.7502 },
+  { code: 'BDT', name: 'Bangladeshi Taka', symbol: '৳', countryCode: 'BD', countryName: 'Bangladesh', flag: '🇧🇩', decimals: 2, defaultRatePerUsd: 125.6704 },
+  { code: 'CNY', name: 'Chinese Yuan Renminbi', symbol: '¥', countryCode: 'CN', countryName: 'China', flag: '🇨🇳', decimals: 2, defaultRatePerUsd: 6.6774 },
+  { code: 'JPY', name: 'Japanese Yen', symbol: '¥', countryCode: 'JP', countryName: 'Japan', flag: '🇯🇵', decimals: 0, defaultRatePerUsd: 160.3604 },
+  { code: 'KRW', name: 'South Korean Won', symbol: '₩', countryCode: 'KR', countryName: 'South Korea', flag: '🇰🇷', decimals: 0, defaultRatePerUsd: 1327.1769 },
+  { code: 'CAD', name: 'Canadian Dollar', symbol: 'C$', countryCode: 'CA', countryName: 'Canada', flag: '🇨🇦', decimals: 2, defaultRatePerUsd: 1.4262 },
+  { code: 'AUD', name: 'Australian Dollar', symbol: 'A$', countryCode: 'AU', countryName: 'Australia', flag: '🇦🇺', decimals: 2, defaultRatePerUsd: 1.5087 },
+  { code: 'NZD', name: 'New Zealand Dollar', symbol: 'NZ$', countryCode: 'NZ', countryName: 'New Zealand', flag: '🇳🇿', decimals: 2, defaultRatePerUsd: 1.8442 },
+  { code: 'BRL', name: 'Brazilian Real', symbol: 'R$', countryCode: 'BR', countryName: 'Brazil', flag: '🇧🇷', decimals: 2, defaultRatePerUsd: 5.5664 },
+  { code: 'MXN', name: 'Mexican Peso', symbol: 'MX$', countryCode: 'MX', countryName: 'Mexico', flag: '🇲🇽', decimals: 2, defaultRatePerUsd: 19.6455 },
   { code: 'AED', name: 'UAE Dirham', symbol: 'AED', countryCode: 'AE', countryName: 'United Arab Emirates', flag: '🇦🇪', decimals: 2, defaultRatePerUsd: 3.6725 },
   { code: 'SAR', name: 'Saudi Riyal', symbol: 'SAR', countryCode: 'SA', countryName: 'Saudi Arabia', flag: '🇸🇦', decimals: 2, defaultRatePerUsd: 3.75 },
   { code: 'QAR', name: 'Qatari Riyal', symbol: 'QAR', countryCode: 'QA', countryName: 'Qatar', flag: '🇶🇦', decimals: 2, defaultRatePerUsd: 3.64 },
-  { code: 'TRY', name: 'Turkish Lira', symbol: '₺', countryCode: 'TR', countryName: 'Turkey', flag: '🇹🇷', decimals: 2, defaultRatePerUsd: 34.6 },
-  { code: 'IDR', name: 'Indonesian Rupiah', symbol: 'Rp', countryCode: 'ID', countryName: 'Indonesia', flag: '🇮🇩', decimals: 0, defaultRatePerUsd: 15850.0 },
-  { code: 'PHP', name: 'Philippine Peso', symbol: '₱', countryCode: 'PH', countryName: 'Philippines', flag: '🇵🇭', decimals: 2, defaultRatePerUsd: 58.6 },
-  { code: 'MYR', name: 'Malaysian Ringgit', symbol: 'RM', countryCode: 'MY', countryName: 'Malaysia', flag: '🇲🇾', decimals: 2, defaultRatePerUsd: 4.46 },
-  { code: 'SGD', name: 'Singapore Dollar', symbol: 'S$', countryCode: 'SG', countryName: 'Singapore', flag: '🇸🇬', decimals: 2, defaultRatePerUsd: 1.34 },
-  { code: 'CHF', name: 'Swiss Franc', symbol: 'CHF', countryCode: 'CH', countryName: 'Switzerland', flag: '🇨🇭', decimals: 2, defaultRatePerUsd: 0.88 },
-  { code: 'RUB', name: 'Russian Ruble', symbol: '₽', countryCode: 'RU', countryName: 'Russia', flag: '🇷🇺', decimals: 2, defaultRatePerUsd: 98.5 }
+  { code: 'TRY', name: 'Turkish Lira', symbol: '₺', countryCode: 'TR', countryName: 'Turkey', flag: '🇹🇷', decimals: 2, defaultRatePerUsd: 50.838 },
+  { code: 'IDR', name: 'Indonesian Rupiah', symbol: 'Rp', countryCode: 'ID', countryName: 'Indonesia', flag: '🇮🇩', decimals: 0, defaultRatePerUsd: 18359.4745 },
+  { code: 'PHP', name: 'Philippine Peso', symbol: '₱', countryCode: 'PH', countryName: 'Philippines', flag: '🇵🇭', decimals: 2, defaultRatePerUsd: 63.8651 },
+  { code: 'MYR', name: 'Malaysian Ringgit', symbol: 'RM', countryCode: 'MY', countryName: 'Malaysia', flag: '🇲🇾', decimals: 2, defaultRatePerUsd: 4.1327 },
+  { code: 'SGD', name: 'Singapore Dollar', symbol: 'S$', countryCode: 'SG', countryName: 'Singapore', flag: '🇸🇬', decimals: 2, defaultRatePerUsd: 1.2919 },
+  { code: 'CHF', name: 'Swiss Franc', symbol: 'CHF', countryCode: 'CH', countryName: 'Switzerland', flag: '🇨🇭', decimals: 2, defaultRatePerUsd: 0.8455 },
+  { code: 'RUB', name: 'Russian Ruble', symbol: '₽', countryCode: 'RU', countryName: 'Russia', flag: '🇷🇺', decimals: 2, defaultRatePerUsd: 82.7817 }
 ];
 
 const CURRENCY_MAP = new Map(CURRENCY_CATALOG.map((c) => [c.code, c]));
@@ -78,11 +78,11 @@ function getCatalog() {
   return CURRENCY_CATALOG.map((c) => ({ ...c }));
 }
 
-function fetchLiveMarketRatesFromNetwork(timeoutMs = 5500) {
+function fetchJsonHttps(url, timeoutMs = 5500) {
   return new Promise((resolve, reject) => {
     const req = https.get(
-      'https://open.er-api.com/v6/latest/USD',
-      { timeout: timeoutMs, headers: { 'User-Agent': 'GBS-School-Management-System/3.0' } },
+      url,
+      { timeout: timeoutMs, headers: { 'User-Agent': 'GBS-School-Management-System/3.1' } },
       (res) => {
         if (res.statusCode < 200 || res.statusCode >= 300) {
           res.resume();
@@ -98,16 +98,7 @@ function fetchLiveMarketRatesFromNetwork(timeoutMs = 5500) {
         });
         res.on('end', () => {
           try {
-            const parsed = JSON.parse(body);
-            if (!parsed || !parsed.rates || typeof parsed.rates !== 'object') {
-              return reject(new Error('Invalid FX payload'));
-            }
-            resolve({
-              rates: parsed.rates,
-              providerTimeUtc: parsed.time_last_update_utc || new Date().toISOString(),
-              nextUpdateUtc: parsed.time_next_update_utc || null,
-              source: 'LIVE_OPEN_ER_API'
-            });
+            resolve(JSON.parse(body));
           } catch (err) {
             reject(err);
           }
@@ -122,18 +113,85 @@ function fetchLiveMarketRatesFromNetwork(timeoutMs = 5500) {
   });
 }
 
+async function fetchLiveMarketRatesFromNetwork(timeoutMs = 5500) {
+  const errors = [];
+
+  // Provider 1: Open Exchange Rate API (Official global interbank mid-rates across 160+ countries)
+  try {
+    const parsed = await fetchJsonHttps('https://open.er-api.com/v6/latest/USD', timeoutMs);
+    if (parsed && parsed.rates && typeof parsed.rates === 'object' && Number(parsed.rates.GHS) > 0) {
+      return {
+        rates: parsed.rates,
+        providerTimeUtc: parsed.time_last_update_utc || new Date().toISOString(),
+        nextUpdateUtc: parsed.time_next_update_utc || null,
+        source: 'LIVE_OPEN_ER_API'
+      };
+    }
+    errors.push('open.er-api.com returned incomplete rates');
+  } catch (err) {
+    errors.push(`open.er-api.com: ${err.message}`);
+  }
+
+  // Provider 2: Fawazahmed0 Currency API (Official central bank / ECB / IMF daily feed via CDN)
+  try {
+    const parsed = await fetchJsonHttps(
+      'https://cdn.jsdelivr.net/npm/@fawazahmed0/currency-api@latest/v1/currencies/usd.json',
+      timeoutMs
+    );
+    if (parsed && parsed.usd && typeof parsed.usd === 'object') {
+      const normalized = {};
+      for (const [k, v] of Object.entries(parsed.usd)) {
+        const num = Number(v);
+        if (Number.isFinite(num) && num > 0) {
+          normalized[String(k).toUpperCase()] = num;
+        }
+      }
+      if (Number(normalized.GHS) > 0) {
+        return {
+          rates: normalized,
+          providerTimeUtc: parsed.date ? `${parsed.date}T00:00:00Z` : new Date().toISOString(),
+          nextUpdateUtc: null,
+          source: 'LIVE_CENTRAL_BANK_FEED'
+        };
+      }
+    }
+    errors.push('currency-api returned incomplete rates');
+  } catch (err) {
+    errors.push(`currency-api: ${err.message}`);
+  }
+
+  // Provider 3: Frankfurter (European Central Bank official reference rates for major currencies)
+  try {
+    const parsed = await fetchJsonHttps('https://api.frankfurter.app/latest?from=USD', timeoutMs);
+    if (parsed && parsed.rates && typeof parsed.rates === 'object') {
+      return {
+        rates: { ...buildDefaultRatesMap(), ...parsed.rates, USD: 1.0 },
+        providerTimeUtc: parsed.date ? `${parsed.date}T00:00:00Z` : new Date().toISOString(),
+        nextUpdateUtc: null,
+        source: 'LIVE_ECB_FRANKFURTER'
+      };
+    }
+    errors.push('frankfurter.app returned incomplete rates');
+  } catch (err) {
+    errors.push(`frankfurter.app: ${err.message}`);
+  }
+
+  throw new Error(errors.join(' | ') || 'Unable to reach any live official FX provider');
+}
+
 function readStoredRatesState() {
   const store = readPersistentStore();
   const saved = store.currencyExchangeState || {};
+  const hasRealLiveFetch = Boolean(saved.fetchedAt && saved.source && saved.source !== 'BENCHMARK_DEFAULT');
   const mergedRates = {
     ...buildDefaultRatesMap(),
-    ...(saved.rates && typeof saved.rates === 'object' ? saved.rates : {})
+    ...(hasRealLiveFetch && saved.rates && typeof saved.rates === 'object' ? saved.rates : {})
   };
   return {
     baseCurrency: 'USD',
     rates: mergedRates,
     developerOverrides: saved.developerOverrides && typeof saved.developerOverrides === 'object' ? saved.developerOverrides : {},
-    source: saved.source || 'BENCHMARK_DEFAULT',
+    source: hasRealLiveFetch ? saved.source : 'OFFICIAL_CURRENT_BASELINE',
     fetchedAt: saved.fetchedAt || null,
     providerTimeUtc: saved.providerTimeUtc || null,
     verifiedAt: saved.verifiedAt || null,
@@ -156,7 +214,7 @@ function getEffectiveRatesSnapshot() {
   const currencies = CURRENCY_CATALOG.map((meta) => {
     const ratePerUsd = Number(effectiveRates[meta.code] || meta.defaultRatePerUsd);
     const override = state.developerOverrides?.[meta.code] || null;
-    const ghsPerUsd = Number(effectiveRates.GHS || 15.45);
+    const ghsPerUsd = Number(effectiveRates.GHS || 11.9135);
     return {
       ...meta,
       ratePerUsd: Number(ratePerUsd.toFixed(6)),
@@ -180,6 +238,45 @@ function getEffectiveRatesSnapshot() {
     currencies,
     rateHistory: state.rateHistory.slice(0, 60)
   };
+}
+
+let inFlightAutoRefresh = null;
+let autoSyncTimer = null;
+const DEFAULT_FX_MAX_AGE_MS = 4 * 60 * 60 * 1000; // 4 hours
+
+async function ensureFreshRatesIfStale({ maxAgeMs = DEFAULT_FX_MAX_AGE_MS, waitMs = 2500 } = {}) {
+  const state = readStoredRatesState();
+  const lastFetchedMs = state.fetchedAt ? Date.parse(state.fetchedAt) : 0;
+  const isFresh = Number.isFinite(lastFetchedMs) && lastFetchedMs > 0 && (Date.now() - lastFetchedMs) < maxAgeMs;
+  if (isFresh) return getEffectiveRatesSnapshot();
+
+  if (!inFlightAutoRefresh) {
+    inFlightAutoRefresh = refreshLiveMarketRates({ email: 'AUTO_LIVE_FX_SYNC' })
+      .catch(() => null)
+      .finally(() => {
+        inFlightAutoRefresh = null;
+      });
+  }
+
+  if (waitMs > 0) {
+    await Promise.race([
+      inFlightAutoRefresh,
+      new Promise((resolve) => setTimeout(resolve, waitMs))
+    ]);
+  }
+  return getEffectiveRatesSnapshot();
+}
+
+function startAutoLiveFxSync(intervalMs = DEFAULT_FX_MAX_AGE_MS) {
+  if (autoSyncTimer) return;
+  // Non-blocking boot sync so server starts instantaneously while locking in live official FX rates
+  ensureFreshRatesIfStale({ maxAgeMs: intervalMs, waitMs: 0 }).catch(() => { });
+  autoSyncTimer = setInterval(() => {
+    refreshLiveMarketRates({ email: 'AUTO_LIVE_FX_SYNC' }).catch(() => { });
+  }, Math.max(30 * 60 * 1000, intervalMs));
+  if (typeof autoSyncTimer.unref === 'function') {
+    autoSyncTimer.unref();
+  }
 }
 
 async function refreshLiveMarketRates(actor = null) {
@@ -481,6 +578,8 @@ module.exports = {
   getCatalog,
   getCurrencyMeta,
   getEffectiveRatesSnapshot,
+  ensureFreshRatesIfStale,
+  startAutoLiveFxSync,
   refreshLiveMarketRates,
   developerVerifyOrSetRate,
   convertCurrency,

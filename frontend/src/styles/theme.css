@@ -36,9 +36,9 @@
   --gbs-brown: #4a0404;
   --gbs-brown-light: #5e0a0a;
   --gbs-brown-deep: #290202;
-  --gbs-grey-900: #161925;
-  --gbs-grey-800: #334155;
-  --gbs-grey-700: #475569;
+  --gbs-grey-900: #000000;
+  --gbs-grey-800: #0a0a0a;
+  --gbs-grey-700: #111111;
   --gbs-grey-400: #cbd5e1;
   --gbs-grey-200: #f4f5f8;
   --gbs-sky: #d4af37;
@@ -54,15 +54,16 @@
   --gbs-royal-accent: #d4af37;
   --gbs-royal-glow: rgba(74, 4, 4, 0.88);
 
-  /* Unified System Surface & Brand Variables */
+  /* Unified System Surface & Brand Variables (Pure Black Ink on White Default) */
   --color-primary: #4a0404;
   --color-primary-hover: #5e0a0a;
   --color-secondary: #d4af37;
   --color-background: #f4f5f8;
   --color-surface: #ffffff;
-  --color-text: #161925;
-  --color-text-muted: #5b6577;
-  --color-border: #e3e6ee;
+  --color-text: #000000;
+  --color-text-muted: #111111;
+  --color-border: #cbd5e1;
+  --gbs-font-primary: "Times New Roman", Times, Georgia, serif;
   --color-success: #15803d;
   --color-warning: #b45309;
   --color-danger: #b91c1c;

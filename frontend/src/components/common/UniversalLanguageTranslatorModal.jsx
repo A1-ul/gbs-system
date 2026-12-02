@@ -2,6 +2,12 @@ import React, { useState, useEffect, useRef } from "react";
 import { createPortal } from "react-dom";
 import PhonicsAndAlphabetsLearningStudio from "./PhonicsAndAlphabetsLearningStudio";
 import {
+  acquireCameraStream,
+  attachStreamToVideo,
+  stopMediaStream,
+  describeCameraError
+} from "../../utils/universalCameraEngine";
+import {
   SUPPORTED_TRANSLATION_LANGUAGES,
   RECEIVER_ROLES,
   parseTranslationCommand,
@@ -82,51 +88,42 @@ export default function UniversalLanguageTranslatorModal({
   const [cameraManualText, setCameraManualText] = useState("");
 
   const stopCameraStream = () => {
-    if (cameraStreamRef.current) {
-      try {
-        cameraStreamRef.current.getTracks().forEach((t) => t.stop());
-      } catch { }
-      cameraStreamRef.current = null;
-    }
-    if (cameraVideoRef.current) {
-      try {
-        cameraVideoRef.current.srcObject = null;
-      } catch { }
-    }
+    stopMediaStream(cameraStreamRef.current, cameraVideoRef.current);
+    cameraStreamRef.current = null;
     setCameraActive(false);
   };
+
+  useEffect(() => {
+    if (cameraActive && cameraVideoRef.current && cameraStreamRef.current) {
+      attachStreamToVideo(cameraVideoRef.current, cameraStreamRef.current, { muted: true });
+    }
+  }, [cameraActive, cameraFacing]);
 
   const startLanguageCamera = async (facingOverride = cameraFacing) => {
     stopCameraStream();
     setCameraError("");
     setCapturedPhotoUrl("");
-    if (typeof navigator === "undefined" || !navigator.mediaDevices?.getUserMedia) {
-      setCameraError("Camera access is not available in this browser. You can still upload any photo or screenshot below.");
-      return;
-    }
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({
-        video: {
-          facingMode: { ideal: facingOverride },
-          width: { ideal: 1280 },
-          height: { ideal: 720 }
-        },
-        audio: false
+      const { stream } = await acquireCameraStream({
+        facingMode: facingOverride,
+        audio: false,
+        width: 1280,
+        height: 720
       });
       cameraStreamRef.current = stream;
+      setCameraFacing(facingOverride);
       setCameraActive(true);
-      setTimeout(() => {
-        if (cameraVideoRef.current) {
-          cameraVideoRef.current.srcObject = stream;
-          cameraVideoRef.current.play?.().catch(() => { });
+      if (cameraVideoRef.current) {
+        await attachStreamToVideo(cameraVideoRef.current, stream, { muted: true });
+      }
+      requestAnimationFrame(() => {
+        if (cameraVideoRef.current && cameraStreamRef.current === stream) {
+          attachStreamToVideo(cameraVideoRef.current, stream, { muted: true });
         }
-      }, 60);
+      });
     } catch (err) {
-      setCameraError(
-        err?.name === "NotAllowedError"
-          ? "Camera permission was denied. Please allow camera access or upload a photo below."
-          : "Unable to open camera on this device. You can upload any photo or screenshot below."
-      );
+      setCameraActive(false);
+      setCameraError(describeCameraError(err));
     }
   };
 

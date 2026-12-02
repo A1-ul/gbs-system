@@ -1,5 +1,6 @@
 import apiClient from "../api/client/apiClient";
 import { hasActiveAuthSession } from "./tokenStorage";
+import { setLiveExchangeRatesToGhs } from "./i18nCountryEngine";
 
 /**
  * GBS System-Wide Institutional Currency & Exchange Rate Engine (Frontend)
@@ -219,7 +220,11 @@ export function subscribeTenantCurrency(callback) {
 
 export async function fetchExchangeRates() {
   const res = await apiClient.get("/currency/rates");
-  return res?.data?.data || null;
+  const data = res?.data?.data || null;
+  if (data?.rates) {
+    setLiveExchangeRatesToGhs(data.rates);
+  }
+  return data;
 }
 
 export async function convertCurrencyAmount({ amount, from, to }) {
@@ -229,7 +234,11 @@ export async function convertCurrencyAmount({ amount, from, to }) {
 
 export async function refreshDeveloperMarketRates() {
   const res = await apiClient.post("/currency/developer/refresh", {});
-  return res?.data?.data || null;
+  const data = res?.data?.data || null;
+  if (data?.snapshot?.rates) {
+    setLiveExchangeRatesToGhs(data.snapshot.rates);
+  }
+  return data;
 }
 
 export async function saveDeveloperVerifiedRate({ currencyCode, ratePerUsd, note = "", clearOverride = false }) {
@@ -239,5 +248,9 @@ export async function saveDeveloperVerifiedRate({ currencyCode, ratePerUsd, note
     note,
     clearOverride
   });
-  return res?.data?.data || null;
+  const data = res?.data?.data || null;
+  if (data?.rates) {
+    setLiveExchangeRatesToGhs(data.rates);
+  }
+  return data;
 }

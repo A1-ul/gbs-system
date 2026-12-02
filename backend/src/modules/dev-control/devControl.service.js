@@ -2953,18 +2953,230 @@ const getDeveloperIntrusionEvents = () => {
   const sec = store.developerSecurity && typeof store.developerSecurity === 'object' ? store.developerSecurity : {};
   const fromSec = Array.isArray(sec.intrusionEvents) ? sec.intrusionEvents : [];
   const fromViolations = Array.isArray(store.intrusionViolations) ? store.intrusionViolations : [];
+  const forwardedAlerts = Array.isArray(store.headmasterIntrusionAlerts) ? store.headmasterIntrusionAlerts : [];
+  const alertsByEventId = new Map();
+  for (const al of forwardedAlerts) {
+    if (!al || !al.eventId) continue;
+    if (!alertsByEventId.has(al.eventId)) alertsByEventId.set(al.eventId, al);
+  }
   const merged = [];
   const seen = new Set();
   for (const item of [...fromSec, ...fromViolations]) {
     if (!item || !item.id || seen.has(item.id) || isPermanentlyDeleted(item.id)) continue;
     seen.add(item.id);
-    merged.push(item);
+    const linkedAlert = alertsByEventId.get(item.id) || null;
+    merged.push({
+      ...item,
+      reportedToHeadmaster: Boolean(item.reportedToHeadmaster || linkedAlert),
+      forwardedAlertId: linkedAlert?.id || item.forwardedAlertId || null,
+      forwardedToTenantId: linkedAlert?.tenantId || item.forwardedToTenantId || null,
+      forwardedToInstitution: linkedAlert?.institutionName || item.forwardedToInstitution || null,
+      forwardedAt: linkedAlert?.sentAt || item.forwardedAt || null,
+      headmasterAlertStatus: linkedAlert?.status || null,
+      identifiedPersonName: linkedAlert?.identifiedPersonName || null,
+      headmasterRemarks: linkedAlert?.headmasterRemarks || null,
+      acknowledgedAt: linkedAlert?.acknowledgedAt || null
+    });
   }
   return {
     loginLocked: Boolean(sec.loginLocked),
     lockedAt: sec.lockedAt || null,
     events: merged
   };
+};
+
+/**
+ * Forward a captured Developer Intrusion Sentinel photo & forensic dossier directly to an Institution Headmaster
+ * so the Headmaster can visually identify the exact person who tried to access the Developer Dashboard.
+ */
+const sendIntrusionPhotoToHeadmaster = async (eventId, payload = {}, actor = {}) => {
+  const cleanEventId = String(eventId || '').trim();
+  if (!cleanEventId) {
+    throw new AppError('Intrusion eventId is required.', 400);
+  }
+
+  const store = readPersistentStore();
+  const sec = store.developerSecurity && typeof store.developerSecurity === 'object' ? store.developerSecurity : {};
+  const allEvents = [
+    ...(Array.isArray(sec.intrusionEvents) ? sec.intrusionEvents : []),
+    ...(Array.isArray(store.intrusionViolations) ? store.intrusionViolations : [])
+  ];
+  const matchedEvent = allEvents.find((ev) => ev && String(ev.id) === cleanEventId) || null;
+
+  const fallbackPhoto = payload.capturedPhoto || payload.intruderPhoto || null;
+  if (!matchedEvent && !fallbackPhoto) {
+    throw new AppError(`Intrusion Sentinel event "${cleanEventId}" was not found.`, 404);
+  }
+
+  const resolvedPhoto = matchedEvent?.capturedPhoto || matchedEvent?.intruderPhoto || fallbackPhoto;
+  if (!resolvedPhoto) {
+    throw new AppError('No captured Intrusion Sentinel photograph is attached to this event.', 400);
+  }
+
+  const rawTenantId = parseInt(payload.tenantId, 10);
+  const targetTenantId = Number.isInteger(rawTenantId) && rawTenantId > 0 ? rawTenantId : 1;
+  const instList = Array.isArray(store.institutions) ? store.institutions : [];
+  const matchedInst = instList.find(
+    (inst) =>
+      Number(inst.tenantId || inst.assignedTenantId || inst.id) === targetTenantId ||
+      (payload.tenantCode && String(inst.tenantCode || inst.code || '').toUpperCase() === String(payload.tenantCode).toUpperCase())
+  );
+
+  const targetInstitutionName = String(
+    payload.institutionName ||
+    matchedInst?.institutionName ||
+    matchedInst?.name ||
+    (targetTenantId === 1 ? 'GBS Primary Registered Institution' : `Institution Tenant #${targetTenantId}`)
+  ).trim();
+  const targetTenantCode = String(
+    payload.tenantCode ||
+    matchedInst?.tenantCode ||
+    matchedInst?.code ||
+    (targetTenantId === 1 ? 'GBS-MAIN' : `GBS-${targetTenantId}`)
+  ).trim();
+
+  const nowIso = new Date().toISOString();
+  const alertId = `HM-INTRUSION-${Date.now()}-${Math.floor(100 + Math.random() * 900)}`;
+  const alertRecord = {
+    id: alertId,
+    eventId: matchedEvent?.id || cleanEventId,
+    tenantId: targetTenantId,
+    tenantCode: targetTenantCode,
+    institutionName: targetInstitutionName,
+    attemptedEmail: matchedEvent?.attemptedEmail || String(payload.attemptedEmail || 'unknown@external').trim().toLowerCase(),
+    staffName: matchedEvent?.staffName || payload.staffName || null,
+    staffRole: matchedEvent?.staffRole || payload.staffRole || null,
+    capturedPhoto: resolvedPhoto,
+    sourceIp: matchedEvent?.sourceIp || String(payload.sourceIp || 'External Client').trim(),
+    locationSummary: matchedEvent?.locationSummary || String(payload.locationSummary || 'Network Origin Logged').trim(),
+    location: matchedEvent?.location || payload.location || null,
+    userAgent: matchedEvent?.userAgent || String(payload.userAgent || '').trim().slice(0, 260),
+    intrusionTimestamp: matchedEvent?.timestamp || payload.timestamp || nowIso,
+    sentAt: nowIso,
+    sentByDeveloper: actor?.email || 'gabosei48@gmail.com',
+    sentByDeveloperName: `${actor?.firstName || 'Gabriel'} ${actor?.lastName || 'Osei-Appiah'}`.trim() + ' (System Developer)',
+    headmasterNote: String(
+      payload.headmasterNote ||
+      payload.note ||
+      'URGENT SECURITY IDENTIFICATION REQUEST: Please inspect this captured Intrusion Sentinel photograph and identify the exact individual who attempted unauthorized access to the Developer Control Center.'
+    ).trim().slice(0, 1200),
+    status: 'UNACKNOWLEDGED',
+    identifiedPersonName: null,
+    headmasterRemarks: null,
+    acknowledgedAt: null,
+    acknowledgedBy: null
+  };
+
+  writePersistentStore((curr) => {
+    const prevAlerts = Array.isArray(curr.headmasterIntrusionAlerts) ? curr.headmasterIntrusionAlerts : [];
+    const prevSec = curr.developerSecurity && typeof curr.developerSecurity === 'object' ? curr.developerSecurity : {};
+    const markForwarded = (arr) =>
+      (Array.isArray(arr) ? arr : []).map((ev) => {
+        if (!ev || String(ev.id) !== String(alertRecord.eventId)) return ev;
+        return {
+          ...ev,
+          reportedToHeadmaster: true,
+          status: 'PHOTO_FORWARDED_TO_HEADMASTER',
+          forwardedAlertId: alertId,
+          forwardedToTenantId: targetTenantId,
+          forwardedToInstitution: targetInstitutionName,
+          forwardedAt: nowIso
+        };
+      });
+
+    return {
+      ...curr,
+      headmasterIntrusionAlerts: [alertRecord, ...prevAlerts].slice(0, 150),
+      intrusionViolations: markForwarded(curr.intrusionViolations),
+      developerSecurity: {
+        ...prevSec,
+        intrusionEvents: markForwarded(prevSec.intrusionEvents)
+      }
+    };
+  });
+
+  try {
+    socketServer.emitToTenant(targetTenantId, 'developer_intrusion_alert_to_headmaster', alertRecord);
+  } catch { }
+
+  return alertRecord;
+};
+
+const getHeadmasterIntrusionAlerts = (req = {}) => {
+  const store = readPersistentStore();
+  const all = Array.isArray(store.headmasterIntrusionAlerts) ? store.headmasterIntrusionAlerts : [];
+  const roleUpper = String(req.user?.role || '').trim().toUpperCase();
+  const isDev = roleUpper === 'DEVELOPER';
+
+  if (isDev) {
+    const qTid = parseInt(req.query?.tenantId, 10);
+    const filtered = Number.isInteger(qTid) && qTid > 0 ? all.filter((a) => Number(a.tenantId) === qTid) : all;
+    return {
+      alerts: filtered,
+      unacknowledgedCount: filtered.filter((a) => a.status === 'UNACKNOWLEDGED').length
+    };
+  }
+
+  const userTid = parseInt(req.tenantId || req.user?.tenantId || 1, 10) || 1;
+  const scoped = all.filter((a) => Number(a.tenantId) === userTid);
+  return {
+    alerts: scoped,
+    unacknowledgedCount: scoped.filter((a) => a.status === 'UNACKNOWLEDGED').length
+  };
+};
+
+const acknowledgeHeadmasterIntrusionAlert = (alertId, payload = {}, req = {}) => {
+  const cleanId = String(alertId || '').trim();
+  if (!cleanId) throw new AppError('alertId is required.', 400);
+
+  const roleUpper = String(req.user?.role || '').trim().toUpperCase();
+  const isDev = roleUpper === 'DEVELOPER';
+  const userTid = parseInt(req.tenantId || req.user?.tenantId || 1, 10) || 1;
+  const actorName = `${req.user?.firstName || ''} ${req.user?.lastName || ''}`.trim() || req.user?.email || 'Headmaster';
+  const identifiedPersonName = String(payload.identifiedPersonName || payload.identifiedPerson || '').trim().slice(0, 180) || null;
+  const headmasterRemarks = String(payload.headmasterRemarks || payload.remarks || payload.note || '').trim().slice(0, 1000) || null;
+  const nowIso = new Date().toISOString();
+
+  let updatedAlert = null;
+  let forbiddenTenant = false;
+
+  writePersistentStore((curr) => {
+    const prev = Array.isArray(curr.headmasterIntrusionAlerts) ? curr.headmasterIntrusionAlerts : [];
+    const next = prev.map((al) => {
+      if (!al || String(al.id) !== cleanId) return al;
+      if (!isDev && Number(al.tenantId) !== userTid) {
+        forbiddenTenant = true;
+        return al;
+      }
+      updatedAlert = {
+        ...al,
+        status: identifiedPersonName ? 'IDENTIFIED' : 'ACKNOWLEDGED',
+        identifiedPersonName: identifiedPersonName || al.identifiedPersonName || null,
+        headmasterRemarks: headmasterRemarks || al.headmasterRemarks || null,
+        acknowledgedAt: nowIso,
+        acknowledgedBy: actorName,
+        acknowledgedByEmail: req.user?.email || null
+      };
+      return updatedAlert;
+    });
+    return {
+      ...curr,
+      headmasterIntrusionAlerts: next
+    };
+  });
+
+  if (forbiddenTenant) {
+    throw new AppError('Access Denied: Cannot acknowledge an intrusion alert belonging to another institution.', 403);
+  }
+  if (!updatedAlert) {
+    throw new AppError(`Intrusion alert "${cleanId}" was not found.`, 404);
+  }
+
+  try {
+    socketServer.emit('headmaster_intrusion_alert_acknowledged', updatedAlert);
+  } catch { }
+
+  return updatedAlert;
 };
 
 const reEnableDeveloperAccess = async ({ email, password }) => {
@@ -4142,6 +4354,9 @@ module.exports = {
   getDeveloperLoginSecurityStatus,
   recordDeveloperIntrusionAndLock,
   getDeveloperIntrusionEvents,
+  sendIntrusionPhotoToHeadmaster,
+  getHeadmasterIntrusionAlerts,
+  acknowledgeHeadmasterIntrusionAlert,
   reEnableDeveloperAccess,
   getDeveloperCountrySubscriptionsSummary,
   initiateTenantOnboard,

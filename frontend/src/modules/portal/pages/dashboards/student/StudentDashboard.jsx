@@ -9,6 +9,7 @@ import { offlineSyncEngine } from "../../../../../utils/offlineSync";
 import UniversalRoleGuideModal from "../../../../../components/common/UniversalRoleGuideModal";
 import ClassTopicVideoPlatform from "../../../../../components/common/ClassTopicVideoPlatform";
 import LiveCallLauncherAndReceiver from "../../../../../components/common/LiveCallLauncherAndReceiver";
+import LiveInSystemCallModal from "../../../../../components/common/LiveInSystemCallModal";
 import { navigateToDetail } from "../../../../../utils/universalNavigation";
 import OfficialPaymentGatewayModal from "../../../../../components/common/OfficialPaymentGatewayModal";
 import OfficialInstitutionalSeal from "../../../../../components/common/OfficialInstitutionalSeal";
@@ -25,6 +26,7 @@ import { performSmartBack } from "../../../../../utils/globalNavigationScrollMan
 import GBSDashboardBlueprintShell from "../../../../../components/common/GBSDashboardBlueprintShell";
 import UniversalDigitalIDCardModal from "../../../../../components/common/UniversalDigitalIDCardModal";
 import { getActiveCurrency, syncTenantCurrencyFromServer } from "../../../../../utils/currencyEngine";
+import { acquireCameraStream, attachStreamToVideo, stopMediaStream } from "../../../../../utils/universalCameraEngine";
 import "./StudentDashboard.css";
 
 export function StudentDashboard({ initialTab } = {}) {
@@ -201,24 +203,16 @@ export function StudentDashboard({ initialTab } = {}) {
   const proctorPeersRef = useRef(new Map()); // viewerId -> RTCPeerConnection
 
   const requestFastExamCameraStream = async () => {
-    if (!navigator.mediaDevices || typeof navigator.mediaDevices.getUserMedia !== "function") {
-      return null;
-    }
     try {
-      return await navigator.mediaDevices.getUserMedia({
-        video: { facingMode: "user", width: { ideal: 640 }, height: { ideal: 360 }, frameRate: { ideal: 30, min: 15 } },
-        audio: false
+      const { stream } = await acquireCameraStream({
+        facingMode: "user",
+        audio: false,
+        width: 640,
+        height: 480
       });
+      return stream;
     } catch {
-      try {
-        return await navigator.mediaDevices.getUserMedia({
-          video: { width: { ideal: 480 }, height: { ideal: 270 }, frameRate: { ideal: 24 } },
-          audio: false
-        });
-      } catch {
-        // Immediate universal fallback for USB/older webcams that reject facingMode or resolution hints
-        return await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
-      }
+      return null;
     }
   };
 
@@ -1297,42 +1291,73 @@ export function StudentDashboard({ initialTab } = {}) {
 
   const startLocalPeerCamera = async () => {
     try {
-      if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
-        let stream = null;
-        try {
-          stream = await navigator.mediaDevices.getUserMedia({
-            video: { width: { ideal: 640 }, height: { ideal: 360 }, frameRate: { ideal: 30 } },
-            audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true }
-          });
-        } catch {
-          try {
-            stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: true });
-          } catch {
-            stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
-            setIsPeerMicMuted(true);
-          }
-        }
-        localPeerStreamRef.current = stream;
-        if (localPeerVideoRef.current) {
-          localPeerVideoRef.current.srcObject = stream;
-          localPeerVideoRef.current.muted = true;
-          localPeerVideoRef.current.playsInline = true;
-          localPeerVideoRef.current.play().catch(() => { });
-        }
+      const { stream } = await acquireCameraStream({
+        facingMode: "user",
+        audio: true,
+        width: 640,
+        height: 480
+      });
+      if (stream.getAudioTracks().length === 0) {
+        setIsPeerMicMuted(true);
       }
+      localPeerStreamRef.current = stream;
+      if (localPeerVideoRef.current) {
+        await attachStreamToVideo(localPeerVideoRef.current, stream, { muted: true });
+      }
+      requestAnimationFrame(() => {
+        if (localPeerVideoRef.current && localPeerStreamRef.current === stream) {
+          attachStreamToVideo(localPeerVideoRef.current, stream, { muted: true });
+        }
+      });
     } catch (err) {
       console.warn("Peer video camera access notice:", err.message);
     }
   };
 
   const stopLocalPeerCamera = () => {
-    if (localPeerStreamRef.current) {
-      localPeerStreamRef.current.getTracks().forEach((t) => t.stop());
-      localPeerStreamRef.current = null;
-    }
+    stopMediaStream(localPeerStreamRef.current, localPeerVideoRef.current);
+    localPeerStreamRef.current = null;
   };
 
-  const handleStartPeerVideoCall = (peer) => {
+  const [liveStudentWebRtcSession, setLiveStudentWebRtcSession] = useState(null);
+
+  const handleStartPeerVideoCall = async (peer) => {
+    if (!peer) return;
+    try {
+      const peerName = `${peer.firstName || ""} ${peer.lastName || ""}`.trim() || peer.name || "Classmate";
+      const peerEmail = String(peer.email || "").trim().toLowerCase();
+      const myEmail = String(currentUser?.email || studentProfile?.email || "").trim().toLowerCase();
+
+      // Initiate a REAL 2-way WebRTC video call so both students see each other's live faces!
+      if (peerEmail || peer.userId || peer.id) {
+        const pairIds = [myEmail || String(currentUser?.id || "me"), peerEmail || String(peer.userId || peer.id)]
+          .sort()
+          .join("-")
+          .replace(/[^a-zA-Z0-9_-]/g, "")
+          .slice(0, 42);
+        const res = await apiClient.post("/video/calls/join-or-create-room", {
+          roomCode: `PEER-${pairIds}`,
+          callScope: "STUDENT_CONFERENCE",
+          mediaMode: "VIDEO",
+          title: `Live 2-Way Student Video Call — ${peerName}`,
+          targetUserId: peer.userId || peer.id || null,
+          targetEmail: peerEmail || null,
+          targetName: peerName,
+          targetRole: "STUDENT"
+        });
+        const session = res?.data?.data?.session;
+        if (session && session.id) {
+          setLiveStudentWebRtcSession(session);
+          setFeedback({
+            type: "success",
+            message: `🎥 Live 2-way video call started with ${peerName} (Room: ${session.roomCode})! Ask them to tap Join Live or answer to see each other face-to-face.`
+          });
+          return;
+        }
+      }
+    } catch (err) {
+      console.warn("Live peer WebRTC fallback:", err?.message);
+    }
     setActivePeerVideoCall(peer);
     setPeerCallDuration(0);
     setIsPeerCameraOff(false);
@@ -1385,7 +1410,33 @@ export function StudentDashboard({ initialTab } = {}) {
     return "15px";
   };
 
-  const handleJoinLiveMeeting = (meeting) => {
+  const handleJoinLiveMeeting = async (meeting) => {
+    if (!meeting) return;
+    try {
+      const slug = String(meeting.id || meeting.meetingId || meeting.title || "CLASS")
+        .replace(/[^A-Za-z0-9_-]/g, "")
+        .slice(0, 36);
+      const roomCode = `CLASS-MTG-${slug}`;
+      const res = await apiClient.post("/video/calls/join-or-create-room", {
+        roomCode,
+        callScope: "CLASS_CONFERENCE",
+        mediaMode: "VIDEO",
+        title: meeting.title || "Live Online Classroom",
+        className: meeting.className || studentProfile?.className || "Live Class",
+        subject: meeting.subject || meeting.title
+      });
+      const session = res?.data?.data?.session;
+      if (session && session.id) {
+        setLiveStudentWebRtcSession(session);
+        setFeedback({
+          type: "success",
+          message: `🚀 Joined live multi-way video classroom "${meeting.title}" — Live cameras connected!`
+        });
+        return;
+      }
+    } catch (err) {
+      console.warn("Classroom live WebRTC notice:", err?.message);
+    }
     setActiveJoinedMeeting(meeting);
     setClassroomHandRaised(false);
     setFeedback({
@@ -8859,6 +8910,15 @@ export function StudentDashboard({ initialTab } = {}) {
         onClose={() => setShowMyIdCardModal(false)}
         currentUser={currentUser}
       />
+
+      {liveStudentWebRtcSession && (
+        <LiveInSystemCallModal
+          session={liveStudentWebRtcSession}
+          currentUser={currentUser}
+          onClose={() => setLiveStudentWebRtcSession(null)}
+          onSessionEnded={() => setLiveStudentWebRtcSession(null)}
+        />
+      )}
 
       <StudentCooperativeConferenceModal
         isOpen={showCoopModal}

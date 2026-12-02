@@ -906,6 +906,12 @@ if (process.env.GBS_NO_LISTEN !== '1') {
           staffAttendanceService.startAutoStaffClockOutScheduler(60000);
         }
       } catch { }
+      try {
+        const currencyService = require('../modules/currency/currency.service');
+        if (typeof currencyService.startAutoLiveFxSync === 'function') {
+          currencyService.startAutoLiveFxSync();
+        }
+      } catch { }
       if (process.env.DATABASE_URL) {
         const prismaClient = require('./database/prisma.client');
         const { exec } = require('child_process');

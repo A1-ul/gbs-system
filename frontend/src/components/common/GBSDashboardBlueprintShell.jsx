@@ -1,7 +1,66 @@
 import React, { useState, useEffect, useRef, useMemo } from "react";
+import { useNavigate, useLocation, useInRouterContext } from "react-router-dom";
 import { getActiveSchoolName, getActiveSchoolLogo } from "../../utils/schoolBranding";
 import { getUserProfilePhoto, getRoleHeroBanner, getLocalFallbackAvatar } from "../../utils/userAvatars";
+import { performSmartBack } from "../../utils/globalNavigationScrollManager";
+import { setDashboardTheme } from "../../utils/dashboardTheme";
 import GlobalLocaleSelector from "./GlobalLocaleSelector";
+
+const BP_THEME_STORAGE_KEY = "gbs_bp_theme_mode";
+
+function readInitialBpTheme() {
+  try {
+    const saved = localStorage.getItem(BP_THEME_STORAGE_KEY);
+    if (saved === "dark" || saved === "light") return saved;
+  } catch { }
+  return "light";
+}
+
+function RouterAwareBackButton({ isDeveloper, onBack }) {
+  const inRouter = useInRouterContext();
+  if (!inRouter) {
+    return (
+      <button
+        type="button"
+        className="gbs-bp-util-btn"
+        onClick={() => {
+          if (typeof onBack === "function") onBack();
+          else if (typeof window !== "undefined") window.history.back();
+        }}
+        aria-label="Go Back to Previous Page"
+      >
+        <span aria-hidden="true">←</span>
+        <span>Back</span>
+      </button>
+    );
+  }
+  return <RouterBackInner isDeveloper={isDeveloper} onBack={onBack} />;
+}
+
+function RouterBackInner({ isDeveloper, onBack }) {
+  const navigate = useNavigate();
+  const location = useLocation();
+  return (
+    <button
+      type="button"
+      className="gbs-bp-util-btn"
+      data-testid="gbs-bp-back-btn"
+      onClick={() => {
+        if (typeof onBack === "function") {
+          onBack();
+        } else if (isDeveloper) {
+          navigate(-1);
+        } else {
+          performSmartBack(navigate, location);
+        }
+      }}
+      aria-label="Return to previous page and restore scroll position"
+    >
+      <span aria-hidden="true">←</span>
+      <span>Back</span>
+    </button>
+  );
+}
 
 /**
  * GBSDashboardBlueprintShell — Unified 3-Color Left-Sidebar Blueprint Shell (v3.0)
@@ -26,9 +85,9 @@ export default function GBSDashboardBlueprintShell({
   currentUser = null,
   schoolNameOverride = null,
   schoolLogoOverride = null,
-  brandSubtitle = "Smart • Secure • Reliable",
+  brandSubtitle = "INTELLIGENCE TALKS TO WISDOM",
   heroSubtitle = null,
-  heroMotto = "Together for a Brighter Future",
+  heroMotto = "INTELLIGENCE TALKS TO WISDOM",
   heroPhotoOverride = null,
   heroRightSlot = null,
   showHero = true,
@@ -36,6 +95,7 @@ export default function GBSDashboardBlueprintShell({
   menuItems = [],
   activeTab = "",
   onSelectTab = null,
+  onBack = null,
   searchPlaceholder = "Search menus, students, staff, reports...",
   searchValue = "",
   onSearchChange = null,
@@ -57,9 +117,12 @@ export default function GBSDashboardBlueprintShell({
 }) {
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
+  const [switchMenuOpen, setSwitchMenuOpen] = useState(false);
+  const [bpTheme, setBpTheme] = useState(() => readInitialBpTheme());
   const [menuFilter, setMenuFilter] = useState("");
   const [localSearch, setLocalSearch] = useState(searchValue || "");
   const [nowDate, setNowDate] = useState(() => new Date());
+  const switchMenuRef = useRef(null);
   const [liveSchoolName, setLiveSchoolName] = useState(() =>
     isDeveloper
       ? "GBS SCHOOL MANAGEMENT SYSTEM"
@@ -71,14 +134,45 @@ export default function GBSDashboardBlueprintShell({
   const [avatarSrc, setAvatarSrc] = useState(() => getUserProfilePhoto(currentUser, role));
   const searchInputRef = useRef(null);
 
-  // Activate Blueprint Anti-Shake & 3-Color Canvas on body while mounted
+  // Activate Blueprint Anti-Shake, Times New Roman & Light/Dark Theme on body while mounted
   useEffect(() => {
     if (typeof document === "undefined") return undefined;
     document.body.classList.add("gbs-blueprint-active");
+    document.body.classList.toggle("gbs-bp-dark-mode", bpTheme === "dark");
+    document.documentElement.setAttribute("data-gbs-theme", bpTheme);
     return () => {
       document.body.classList.remove("gbs-blueprint-active");
+      document.body.classList.remove("gbs-bp-dark-mode");
     };
-  }, []);
+  }, [bpTheme]);
+
+  // Close Switch Module dropdown cleanly on outside click or Escape
+  useEffect(() => {
+    if (!switchMenuOpen) return undefined;
+    const handleOutside = (e) => {
+      if (switchMenuRef.current && !switchMenuRef.current.contains(e.target)) {
+        setSwitchMenuOpen(false);
+      }
+    };
+    const handleEsc = (e) => {
+      if (e.key === "Escape") setSwitchMenuOpen(false);
+    };
+    document.addEventListener("pointerdown", handleOutside, true);
+    document.addEventListener("keydown", handleEsc);
+    return () => {
+      document.removeEventListener("pointerdown", handleOutside, true);
+      document.removeEventListener("keydown", handleEsc);
+    };
+  }, [switchMenuOpen]);
+
+  const handleToggleBpTheme = () => {
+    const next = bpTheme === "dark" ? "light" : "dark";
+    setBpTheme(next);
+    try {
+      localStorage.setItem(BP_THEME_STORAGE_KEY, next);
+      setDashboardTheme(next === "dark" ? "navy" : "light");
+    } catch { }
+  };
 
   // Keep live date/time pill accurate every 30s (zero-jitter, no per-second layout churn)
   useEffect(() => {
@@ -235,6 +329,7 @@ export default function GBSDashboardBlueprintShell({
       onSelectTab(tabId);
     }
     setMobileDrawerOpen(false);
+    setSwitchMenuOpen(false);
   };
 
   const handleSearchInput = (e) => {
@@ -256,6 +351,7 @@ export default function GBSDashboardBlueprintShell({
   return (
     <div
       className="gbs-bp-shell"
+      data-gbs-theme={bpTheme}
       data-testid={testId}
       data-gbs-developer-portal={isDeveloper ? "true" : undefined}
       data-gbs-no-translate={isDeveloper ? "true" : undefined}
@@ -361,6 +457,64 @@ export default function GBSDashboardBlueprintShell({
               ☰
             </button>
 
+            <RouterAwareBackButton isDeveloper={isDeveloper} onBack={onBack} />
+
+            {Array.isArray(menuItems) && menuItems.length > 0 && (
+              <div className="gbs-bp-switch-wrap" ref={switchMenuRef}>
+                <button
+                  type="button"
+                  className="gbs-bp-util-btn"
+                  data-testid="gbs-switch-module-btn"
+                  aria-haspopup="menu"
+                  aria-expanded={switchMenuOpen}
+                  onMouseDown={(e) => e.stopPropagation()}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setSwitchMenuOpen((o) => !o);
+                  }}
+                >
+                  <span aria-hidden="true">🔀</span>
+                  <span>Switch Module {switchMenuOpen ? "▴" : "▾"}</span>
+                </button>
+                {switchMenuOpen && (
+                  <div
+                    className="gbs-bp-switch-menu"
+                    role="menu"
+                    data-testid="gbs-switch-module-menu"
+                    onMouseDown={(e) => e.stopPropagation()}
+                    onPointerDown={(e) => e.stopPropagation()}
+                  >
+                    {groupedMenu.map((group) => (
+                      <React.Fragment key={group.name || "_switch_grp"}>
+                        {group.name && <div className="gbs-bp-switch-group">{group.name}</div>}
+                        {group.items.map((item) => {
+                          const isCur = item.id === activeTab;
+                          return (
+                            <button
+                              key={item.id}
+                              type="button"
+                              role="menuitem"
+                              className={`gbs-bp-switch-item ${isCur ? "active" : ""}`}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                handleTabSelect(item.id);
+                              }}
+                            >
+                              <span>
+                                {item.icon ? `${item.icon} ` : ""}
+                                {item.label}
+                              </span>
+                              {isCur && <span style={{ fontSize: "0.72rem", color: "#f8d26e" }}>● ACTIVE</span>}
+                            </button>
+                          );
+                        })}
+                      </React.Fragment>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+
             <div className="gbs-bp-search-wrap">
               <span className="gbs-bp-search-icon" aria-hidden="true">🔍</span>
               <input
@@ -378,6 +532,17 @@ export default function GBSDashboardBlueprintShell({
           </div>
 
           <div className="gbs-bp-topbar-right">
+            <button
+              type="button"
+              className="gbs-bp-util-btn"
+              data-testid="gbs-theme-toggle-btn"
+              onClick={handleToggleBpTheme}
+              aria-label={bpTheme === "dark" ? "Switch to White Light Theme" : "Switch to Dark Theme"}
+            >
+              <span aria-hidden="true">{bpTheme === "dark" ? "☀️" : "🌙"}</span>
+              <span>{bpTheme === "dark" ? "White Theme" : "Dark Theme"}</span>
+            </button>
+
             {extraTopActions}
 
             {!isDeveloper && typeof onOpenIdCard === "function" && (
@@ -571,7 +736,7 @@ export default function GBSDashboardBlueprintShell({
           )}
 
           {/* ACTIVE TAB WORKSPACE CONTENT */}
-          <div className="gbs-bp-workspace gbs-bp-light-surface">
+          <div className={`gbs-bp-workspace ${bpTheme === "dark" ? "gbs-bp-dark-surface" : "gbs-bp-light-surface"}`}>
             {children}
           </div>
         </main>
@@ -582,7 +747,7 @@ export default function GBSDashboardBlueprintShell({
             <strong>{isDeveloper ? "GBS School Management System" : liveSchoolName}</strong>
             {" | "}v3.0.0
           </div>
-          <div className="gbs-bp-footer-motto">Educate • Empower • Transform</div>
+          <div className="gbs-bp-footer-motto">INTELLIGENCE TALKS TO WISDOM</div>
           <div className="gbs-bp-footer-links">
             <span>Privacy</span>
             <span>•</span>

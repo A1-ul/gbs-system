@@ -1,5 +1,10 @@
 import React, { useState, useRef, useEffect } from "react";
 import "./BiometricFaceScannerModal.css";
+import {
+  acquireCameraStream,
+  attachStreamToVideo,
+  stopMediaStream
+} from "../../../utils/universalCameraEngine";
 
 export default function BiometricFaceScannerModal({ isOpen, onClose, onScanComplete }) {
   const videoRef = useRef(null);
@@ -162,35 +167,25 @@ export default function BiometricFaceScannerModal({ isOpen, onClose, onScanCompl
     setLivenessStatus("Initializing biometric optical camera feed...");
 
     try {
-      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-        throw new Error("Physical webcam API unavailable in this browser; engaging live Optical Sentinel feed.");
-      }
-
-      let mediaStream = null;
-      try {
-        mediaStream = await navigator.mediaDevices.getUserMedia({
-          video: {
-            facingMode: "user",
-            width: { ideal: 640 },
-            height: { ideal: 480 }
-          },
-          audio: false
-        });
-      } catch {
-        mediaStream = await navigator.mediaDevices.getUserMedia({
-          video: true,
-          audio: false
-        });
-      }
+      const { stream: mediaStream } = await acquireCameraStream({
+        facingMode: "user",
+        audio: false,
+        width: 640,
+        height: 480
+      });
 
       if (mediaStream) {
         streamRef.current = mediaStream;
         setStream(mediaStream);
         setIsHardwareActive(true);
         if (videoRef.current) {
-          videoRef.current.srcObject = mediaStream;
-          videoRef.current.play?.().catch(() => { });
+          await attachStreamToVideo(videoRef.current, mediaStream, { muted: true });
         }
+        requestAnimationFrame(() => {
+          if (videoRef.current && streamRef.current === mediaStream) {
+            attachStreamToVideo(videoRef.current, mediaStream, { muted: true });
+          }
+        });
         setLivenessStatus("Live webcam active. Position face in the biometric oval and click 'Capture & Scan Face Now'.");
         return;
       }

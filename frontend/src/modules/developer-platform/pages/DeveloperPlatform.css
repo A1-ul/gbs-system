@@ -745,20 +745,19 @@
 }
 
 .dev-module-page-bar {
-  position: sticky;
-  top: 0;
-  z-index: 10050;
+  position: relative;
+  top: auto;
+  z-index: 30;
   overflow: visible;
-  background: linear-gradient(135deg, rgba(8, 24, 51, 0.98) 0%, rgba(15, 23, 42, 0.98) 100%);
-  border-bottom: 2px solid rgba(56, 189, 248, 0.65);
+  background: linear-gradient(135deg, #4A0404 0%, #3D0404 60%, #290202 100%);
+  border-bottom: 2.5px solid #d4af37;
   padding: 10px clamp(12px, 2vw, 24px);
   display: flex;
   justify-content: space-between;
   align-items: center;
   flex-wrap: wrap;
   gap: 10px;
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
-  backdrop-filter: blur(14px);
+  box-shadow: 0 4px 16px rgba(41, 2, 2, 0.25);
 }
 
 .dev-module-switcher-wrap {

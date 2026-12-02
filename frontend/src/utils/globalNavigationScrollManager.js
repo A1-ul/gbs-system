@@ -231,7 +231,7 @@ export function resolveModuleTitle(moduleId = "") {
   // Prefer active primary tab button text in DOM for exact context-aware labels (e.g. Stationery Price List vs Headmaster Desk)
   try {
     if (typeof document !== "undefined") {
-      const activeBtn = document.querySelector("nav.role-tab-nav .role-tab-btn.active");
+      const activeBtn = document.querySelector("nav.gbs-bp-nav .gbs-bp-nav-item.active, nav.role-tab-nav .role-tab-btn.active");
       const text = activeBtn?.textContent?.replace(/\s+/g, " ").trim();
       if (text) return text.slice(0, 76);
     }
@@ -391,7 +391,7 @@ function captureContainerScrolls() {
   // 2. Known scrollable dashboard containers & tables
   try {
     const candidates = document.querySelectorAll(
-      "[data-gbs-scroll-id], [data-scroll-container], .role-table-responsive, .table-responsive, .gbs-table-scroll, .role-tab-nav, .sidebar-content, .gbs-scrollable"
+      "[data-gbs-scroll-id], [data-scroll-container], .gbs-bp-table-wrap, .role-table-responsive, .table-responsive, .gbs-table-scroll, .role-tab-nav, .sidebar-content, .gbs-scrollable"
     );
     candidates.forEach(inspect);
   } catch { }

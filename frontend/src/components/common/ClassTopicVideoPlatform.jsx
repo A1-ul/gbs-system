@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef } from "react";
 import apiClient from "../../api/client/apiClient";
+import { acquireCameraStream, attachStreamToVideo } from "../../utils/universalCameraEngine";
 
 const DEFAULT_TOPIC_VIDEOS = [
   {
@@ -270,20 +271,15 @@ export default function ClassTopicVideoPlatform({
     setStatusMessage(null);
     let stream = null;
     try {
-      if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
-        stream = await navigator.mediaDevices.getUserMedia({
-          video: { width: { ideal: 640 }, height: { ideal: 360 }, frameRate: { ideal: 30, min: 24 } },
-          audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true }
-        });
-      }
+      const acquired = await acquireCameraStream({
+        facingMode: "user",
+        audio: true,
+        width: 1280,
+        height: 720
+      });
+      stream = acquired.stream;
     } catch {
-      try {
-        if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
-          stream = await navigator.mediaDevices.getUserMedia({ video: { frameRate: { ideal: 30, min: 20 } } });
-        }
-      } catch {
-        stream = null;
-      }
+      stream = null;
     }
 
     if (!stream) {
@@ -291,8 +287,7 @@ export default function ClassTopicVideoPlatform({
     }
 
     if (liveCamVideoRef.current) {
-      liveCamVideoRef.current.srcObject = stream;
-      liveCamVideoRef.current.play().catch(() => { });
+      await attachStreamToVideo(liveCamVideoRef.current, stream, { muted: true });
     }
 
     recordedChunksRef.current = [];

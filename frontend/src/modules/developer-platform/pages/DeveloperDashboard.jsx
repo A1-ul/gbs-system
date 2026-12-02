@@ -27,6 +27,7 @@ import GBSLiveMapMobileTracker from "../../../components/common/GBSLiveMapMobile
 import { stopAndRestoreEnglishForDeveloper } from "../../../utils/domTranslator";
 import GBSDashboardBlueprintShell from "../../../components/common/GBSDashboardBlueprintShell";
 import DeveloperCurrencyExchangePanel from "../components/DeveloperCurrencyExchangePanel";
+import { acquireCameraStream, attachStreamToVideo, stopMediaStream, describeCameraError } from "../../../utils/universalCameraEngine";
 import "./DeveloperPlatform.css";
 
 const BASE_URL = `${getApiBaseUrl()}/dev-control`;
@@ -1063,21 +1064,89 @@ export default function DeveloperDashboard() {
     }
   };
 
-  const handleNotifyHeadmaster = (id) => {
-    const updated = securityViolations.map((v) => {
-      if (v.id === id) {
-        return {
-          ...v,
-          status: "DISCIPLINARY_DOSSIER_DISPATCHED_TO_HEADMASTER",
-          reportedToHeadmaster: true,
-          notifiedAt: new Date().toISOString()
-        };
+  const [forwardIntrusionModal, setForwardIntrusionModal] = useState(null);
+  const [forwardTargetTenantId, setForwardTargetTenantId] = useState("1");
+  const [forwardHeadmasterNote, setForwardHeadmasterNote] = useState("");
+  const [forwardingIntrusion, setForwardingIntrusion] = useState(false);
+
+  const openForwardIntrusionToHeadmaster = (vio) => {
+    if (!vio) return;
+    const matchedTenant = (tenants || []).find(
+      (t) =>
+        (vio.tenantCode && String(t.code || t.tenantCode || "").toUpperCase() === String(vio.tenantCode).toUpperCase()) ||
+        (vio.institutionName && String(t.name || t.institutionName || "").toLowerCase() === String(vio.institutionName).toLowerCase())
+    );
+    setForwardTargetTenantId(String(matchedTenant?.id || matchedTenant?.tenantId || 1));
+    setForwardHeadmasterNote(
+      `URGENT SECURITY IDENTIFICATION REQUEST: Someone attempted unauthorized access to the Developer Dashboard using "${vio.attemptedEmail || "unknown account"}". Please inspect this captured Intrusion Sentinel photograph and identify the exact individual immediately.`
+    );
+    setForwardIntrusionModal(vio);
+  };
+
+  const handleConfirmForwardIntrusionPhoto = async (e) => {
+    if (e && e.preventDefault) e.preventDefault();
+    if (!forwardIntrusionModal) return;
+    const vio = forwardIntrusionModal;
+    const targetTid = parseInt(forwardTargetTenantId, 10) || 1;
+    const selectedTenant = (tenants || []).find((t) => Number(t.id || t.tenantId) === targetTid);
+
+    setForwardingIntrusion(true);
+    try {
+      const token = getDeveloperAccessToken();
+      const res = await fetch(`${BASE_URL}/security/intrusions/${encodeURIComponent(vio.id)}/send-to-headmaster`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          ...(token ? { Authorization: `Bearer ${token}` } : {})
+        },
+        body: JSON.stringify({
+          tenantId: targetTid,
+          tenantCode: selectedTenant?.code || selectedTenant?.tenantCode || vio.tenantCode || "GBS-MAIN",
+          institutionName: selectedTenant?.name || selectedTenant?.institutionName || vio.institutionName || "Registered School",
+          headmasterNote: forwardHeadmasterNote.trim(),
+          capturedPhoto: vio.capturedPhoto || vio.intruderPhoto || null,
+          attemptedEmail: vio.attemptedEmail,
+          sourceIp: vio.sourceIp,
+          locationSummary: vio.locationSummary,
+          location: vio.location,
+          userAgent: vio.userAgent,
+          timestamp: vio.timestamp
+        })
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(json?.message || `Server returned HTTP ${res.status}`);
       }
-      return v;
-    });
-    setSecurityViolations(updated);
-    localStorage.setItem("gbs_dev_security_violations", JSON.stringify(updated));
-    showNotification(`📨 Disciplinary dossier for intrusion ${id} successfully transmitted to the institution Headmaster!`);
+      const alertData = json?.data?.alert;
+      const updated = securityViolations.map((v) =>
+        v.id === vio.id
+          ? {
+            ...v,
+            status: "PHOTO_FORWARDED_TO_HEADMASTER",
+            reportedToHeadmaster: true,
+            forwardedAlertId: alertData?.id || v.forwardedAlertId,
+            forwardedToTenantId: targetTid,
+            forwardedToInstitution: alertData?.institutionName || selectedTenant?.name || "Headmaster Office",
+            forwardedAt: alertData?.sentAt || new Date().toISOString()
+          }
+          : v
+      );
+      setSecurityViolations(updated);
+      localStorage.setItem("gbs_dev_security_violations", JSON.stringify(updated));
+      setForwardIntrusionModal(null);
+      showNotification(`📤 Intrusion Sentinel photo sent directly to Headmaster (${alertData?.institutionName || "Selected Institution"}) for positive identification!`);
+    } catch (err) {
+      showNotification(`⛔ Failed to forward intruder photo to Headmaster: ${err.message}`);
+    } finally {
+      setForwardingIntrusion(false);
+    }
+  };
+
+  const handleNotifyHeadmaster = (id) => {
+    const targetVio = securityViolations.find((v) => v.id === id);
+    if (targetVio) {
+      openForwardIntrusionToHeadmaster(targetVio);
+    }
   };
 
   const handleResolveViolation = async (id) => {
@@ -2233,30 +2302,29 @@ export default function DeveloperDashboard() {
   const startBiometricCamera = async () => {
     stopBiometricCamera();
     try {
-      let stream = null;
-      if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
-        try {
-          stream = await navigator.mediaDevices.getUserMedia({
-            video: { facingMode: "user", width: { ideal: 640 }, height: { ideal: 480 } },
-            audio: false
-          });
-        } catch {
-          stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
-        }
-      }
+      const { stream } = await acquireCameraStream({
+        facingMode: "user",
+        audio: false,
+        width: 640,
+        height: 480
+      });
       if (stream) {
         biometricStreamRef.current = stream;
         setBiometricCameraActive(true);
         if (biometricVideoRef.current) {
-          biometricVideoRef.current.srcObject = stream;
-          biometricVideoRef.current.play?.().catch(() => { });
+          await attachStreamToVideo(biometricVideoRef.current, stream, { muted: true });
         }
+        requestAnimationFrame(() => {
+          if (biometricVideoRef.current && biometricStreamRef.current === stream) {
+            attachStreamToVideo(biometricVideoRef.current, stream, { muted: true });
+          }
+        });
         showNotification("📷 Live biometric optical camera stream initialized.");
         return;
       }
     } catch (err) {
       console.warn("Hardware webcam unavailable:", err);
-      showNotification(`⚠ No physical camera detected or camera permission denied (${err?.message || "Camera unavailable"}). Connect a webcam or upload an official photo.`);
+      showNotification(`⚠ ${describeCameraError(err)}`);
     }
   };
 
@@ -2300,24 +2368,23 @@ export default function DeveloperDashboard() {
   const startOnboardHeadmasterCamera = async () => {
     stopOnboardHeadmasterCamera();
     try {
-      let stream = null;
-      if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
-        try {
-          stream = await navigator.mediaDevices.getUserMedia({
-            video: { facingMode: "user", width: { ideal: 640 }, height: { ideal: 480 } },
-            audio: false
-          });
-        } catch {
-          stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
-        }
-      }
+      const { stream } = await acquireCameraStream({
+        facingMode: "user",
+        audio: false,
+        width: 640,
+        height: 480
+      });
       if (stream) {
         onboardHeadmasterStreamRef.current = stream;
         setOnboardCameraActive(true);
         if (onboardHeadmasterVideoRef.current) {
-          onboardHeadmasterVideoRef.current.srcObject = stream;
-          onboardHeadmasterVideoRef.current.play?.().catch(() => { });
+          await attachStreamToVideo(onboardHeadmasterVideoRef.current, stream, { muted: true });
         }
+        requestAnimationFrame(() => {
+          if (onboardHeadmasterVideoRef.current && onboardHeadmasterStreamRef.current === stream) {
+            attachStreamToVideo(onboardHeadmasterVideoRef.current, stream, { muted: true });
+          }
+        });
         showNotification("📸 Headmaster live camera activated. Position face and click 'Snap & Use Live Photo'.");
         return;
       }
@@ -5630,6 +5697,7 @@ export default function DeveloperDashboard() {
         menuItems={devMenuItems}
         activeTab={activeTab}
         onSelectTab={(id) => setActiveTab(id)}
+        onBack={handleDevBack}
         searchPlaceholder="Search schools, currency FX, gateways, licenses, alerts, backups, audit logs..."
         notificationCount={pendingAppsCount + unresolvedAlertsCount}
         onNotificationsClick={() => setActiveTab(pendingAppsCount > 0 ? "onboarding" : "alerts")}
@@ -8187,11 +8255,16 @@ export default function DeveloperDashboard() {
                               {vio.reportedToHeadmaster ? (
                                 <div>
                                   <span style={{ background: "rgba(16, 185, 129, 0.2)", color: "#34d399", border: "1px solid rgba(16, 185, 129, 0.4)", padding: "2px 8px", borderRadius: "6px", fontWeight: "800", fontSize: "0.72rem" }}>
-                                    ✓ HEADMASTER NOTIFIED
+                                    ✓ PHOTO SENT TO HEADMASTER
                                   </span>
                                   <div style={{ fontSize: "0.7rem", color: "#94a3b8", marginTop: "4px" }}>
-                                    Target: {vio.headmasterEmail || "Headmaster Office"}
+                                    Target: {vio.forwardedToInstitution || vio.headmasterEmail || "Headmaster Office"}
                                   </div>
+                                  {vio.identifiedPersonName && (
+                                    <div style={{ fontSize: "0.72rem", color: "#f8d26e", fontWeight: 800, marginTop: "3px" }}>
+                                      👤 Identified: {vio.identifiedPersonName}
+                                    </div>
+                                  )}
                                 </div>
                               ) : (
                                 <span style={{ background: "rgba(239, 68, 68, 0.2)", color: "#f87171", padding: "2px 8px", borderRadius: "6px", fontWeight: "800", fontSize: "0.72rem" }}>
@@ -8201,6 +8274,24 @@ export default function DeveloperDashboard() {
                             </td>
                             <td style={{ padding: "12px" }}>
                               <div style={{ display: "flex", gap: "6px", flexWrap: "wrap" }}>
+                                <button
+                                  type="button"
+                                  data-testid={`send-intruder-photo-hm-btn-${vio.id}`}
+                                  onClick={() => openForwardIntrusionToHeadmaster(vio)}
+                                  style={{
+                                    background: "linear-gradient(135deg, #d4af37, #b88416)",
+                                    border: "1px solid #f8d26e",
+                                    color: "#000000",
+                                    borderRadius: "6px",
+                                    padding: "5px 9px",
+                                    fontSize: "0.72rem",
+                                    fontWeight: "900",
+                                    cursor: "pointer"
+                                  }}
+                                  aria-label="Send captured intruder photo directly to Headmaster for identification"
+                                >
+                                  📤 Send Photo to Headmaster
+                                </button>
                                 <button
                                   type="button"
                                   onClick={() => handleOpenCeaseAndDesistMessage(vio)}
@@ -8217,23 +8308,6 @@ export default function DeveloperDashboard() {
                                   aria-label="Write direct warning message to Headmaster to put a stop to unauthorized logins"
                                 >
                                   ✍️ Directive Warning
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => handleNotifyHeadmaster(vio.id)}
-                                  style={{
-                                    background: "rgba(56, 189, 248, 0.2)",
-                                    border: "1px solid #38bdf8",
-                                    color: "#7dd3fc",
-                                    borderRadius: "6px",
-                                    padding: "4px 8px",
-                                    fontSize: "0.72rem",
-                                    fontWeight: "700",
-                                    cursor: "pointer"
-                                  }}
-                                  aria-label="Transmit official dossier to Headmaster"
-                                >
-                                  📨 Notify HM
                                 </button>
                                 <button
                                   type="button"
@@ -8595,11 +8669,41 @@ export default function DeveloperDashboard() {
                           </div>
                         </div>
 
+                        {/* Headmaster Identification Feedback if already forwarded */}
+                        {intruder.reportedToHeadmaster && (
+                          <div style={{ background: "rgba(16, 185, 129, 0.16)", border: "1px solid #10b981", borderRadius: "8px", padding: "7px 10px", fontSize: "0.74rem", color: "#d1fae5" }}>
+                            <strong style={{ color: "#6ee7b7" }}>✓ Sent to Headmaster ({intruder.forwardedToInstitution || "School Office"})</strong>
+                            {intruder.identifiedPersonName && (
+                              <div style={{ marginTop: "3px", color: "#fde68a", fontWeight: 800 }}>
+                                👤 Headmaster Identified: {intruder.identifiedPersonName}
+                              </div>
+                            )}
+                          </div>
+                        )}
+
                         {/* Actions */}
-                        <div style={{ display: "flex", gap: "8px", marginTop: "auto" }}>
+                        <div style={{ display: "flex", gap: "8px", marginTop: "auto", flexWrap: "wrap" }}>
                           <button
                             type="button"
-                            onClick={() => showNotification(`🚫 IP Address ${intruder.sourceIp || "102.176.64.88"} permanently blacklisted across all GBS firewall perimeters.`)}
+                            data-testid={`gallery-send-intruder-hm-${intruder.id}`}
+                            onClick={() => openForwardIntrusionToHeadmaster(intruder)}
+                            style={{
+                              flex: "1 1 100%",
+                              padding: "8px 10px",
+                              background: "linear-gradient(135deg, #f8d26e, #d4af37)",
+                              border: "1.5px solid #fef3c7",
+                              borderRadius: "8px",
+                              color: "#000000",
+                              fontWeight: "900",
+                              fontSize: "0.78rem",
+                              cursor: "pointer"
+                            }}
+                          >
+                            📤 Send Intruder Photo to Headmaster for Identification
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => showNotification(`🚫 IP Address ${intruder.sourceIp || "External Client"} logged for perimeter firewall block.`)}
                             style={{
                               flex: 1,
                               padding: "6px 10px",
@@ -13328,6 +13432,117 @@ export default function DeveloperDashboard() {
 
       </main>
       </GBSDashboardBlueprintShell>
+
+      {forwardIntrusionModal && (
+        <div
+          data-testid="forward-intrusion-photo-modal"
+          style={{
+            position: "fixed",
+            inset: 0,
+            zIndex: 100050,
+            background: "rgba(15, 23, 42, 0.86)",
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            padding: "16px"
+          }}
+        >
+          <form
+            onSubmit={handleConfirmForwardIntrusionPhoto}
+            style={{
+              width: "min(560px, 96vw)",
+              maxHeight: "92vh",
+              overflowY: "auto",
+              background: "#ffffff",
+              color: "#000000",
+              border: "2.5px solid #4A0404",
+              borderRadius: "16px",
+              padding: "20px",
+              boxShadow: "0 24px 60px rgba(0, 0, 0, 0.55)",
+              display: "flex",
+              flexDirection: "column",
+              gap: "12px"
+            }}
+          >
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", borderBottom: "2px solid #d4af37", paddingBottom: "10px" }}>
+              <h3 style={{ margin: 0, color: "#4A0404", fontWeight: 900, fontSize: "1.08rem" }}>
+                📤 Send Intrusion Sentinel Photo to Headmaster
+              </h3>
+              <button
+                type="button"
+                onClick={() => setForwardIntrusionModal(null)}
+                style={{ background: "#fee2e2", color: "#991b1b", border: "1px solid #dc2626", borderRadius: "8px", padding: "4px 10px", fontWeight: 900, cursor: "pointer" }}
+              >
+                ✕
+              </button>
+            </div>
+
+            {(forwardIntrusionModal.capturedPhoto || forwardIntrusionModal.intruderPhoto) && (
+              <div style={{ textAlign: "center", background: "#020617", borderRadius: "10px", padding: "8px", border: "2px solid #dc2626" }}>
+                <img
+                  src={forwardIntrusionModal.capturedPhoto || forwardIntrusionModal.intruderPhoto}
+                  alt="Captured Intruder Evidence"
+                  style={{ maxWidth: "100%", maxHeight: "230px", objectFit: "contain", borderRadius: "8px" }}
+                />
+                <div style={{ color: "#f8d26e", fontSize: "0.78rem", fontWeight: 800, marginTop: "6px" }}>
+                  Attempted Login: {forwardIntrusionModal.attemptedEmail} • IP: {forwardIntrusionModal.sourceIp || "Logged"}
+                </div>
+              </div>
+            )}
+
+            <div style={{ display: "flex", flexDirection: "column", gap: "5px" }}>
+              <label style={{ fontWeight: 800, color: "#000000", fontSize: "0.86rem" }}>
+                Select Target School Headmaster *
+              </label>
+              <select
+                value={forwardTargetTenantId}
+                onChange={(e) => setForwardTargetTenantId(e.target.value)}
+                required
+                style={{ padding: "9px 12px", borderRadius: "8px", border: "1.5px solid #4A0404", color: "#000000", background: "#ffffff", fontWeight: 700 }}
+              >
+                <option value="1">GBS Primary Registered Institution (Tenant #1)</option>
+                {(tenants || [])
+                  .filter((t) => Number(t.id || t.tenantId) !== 1)
+                  .map((t) => (
+                    <option key={t.id || t.tenantId} value={t.id || t.tenantId}>
+                      {t.name || t.institutionName} ({t.code || t.tenantCode || `Tenant #${t.id}`})
+                    </option>
+                  ))}
+              </select>
+            </div>
+
+            <div style={{ display: "flex", flexDirection: "column", gap: "5px" }}>
+              <label style={{ fontWeight: 800, color: "#000000", fontSize: "0.86rem" }}>
+                Urgent Note to Headmaster
+              </label>
+              <textarea
+                rows={4}
+                value={forwardHeadmasterNote}
+                onChange={(e) => setForwardHeadmasterNote(e.target.value)}
+                style={{ padding: "9px 12px", borderRadius: "8px", border: "1.5px solid #4A0404", color: "#000000", background: "#ffffff", fontWeight: 600 }}
+              />
+            </div>
+
+            <div style={{ display: "flex", gap: "10px", justifyContent: "flex-end", marginTop: "4px" }}>
+              <button
+                type="button"
+                onClick={() => setForwardIntrusionModal(null)}
+                style={{ padding: "9px 16px", borderRadius: "8px", border: "1.5px solid #64748b", background: "#f8fafc", color: "#000000", fontWeight: 800, cursor: "pointer" }}
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={forwardingIntrusion}
+                data-testid="confirm-send-intruder-hm-btn"
+                style={{ padding: "9px 18px", borderRadius: "8px", border: "1.5px solid #d4af37", background: "#4A0404", color: "#ffffff", fontWeight: 900, cursor: forwardingIntrusion ? "wait" : "pointer" }}
+              >
+                {forwardingIntrusion ? "Transmitting Photo..." : "📤 Send Intruder Photo to Headmaster Now"}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
 
       <UniversalRoleGuideModal
         role="DEVELOPER"

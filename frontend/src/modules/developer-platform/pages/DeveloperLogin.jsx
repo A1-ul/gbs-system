@@ -1,6 +1,12 @@
 import React, { useState, useRef, useEffect } from "react";
 import { useNavigate, Link } from "react-router-dom";
 import apiClient from "../../../api/client/apiClient";
+import {
+  acquireCameraStream,
+  attachStreamToVideo,
+  waitForVideoFrameReady,
+  stopMediaStream
+} from "../../../utils/universalCameraEngine";
 import "../../auth/pages/RoleLoginPage.css";
 import "./DeveloperPlatform.css";
 
@@ -150,24 +156,29 @@ export default function DeveloperLogin() {
   const startFacialCamera = async () => {
     setFacialScanStatus("SCANNING");
     try {
-      if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
-        const stream = await navigator.mediaDevices.getUserMedia({ video: { width: 640, height: 480 }, audio: false });
-        streamRef.current = stream;
-        if (videoRef.current) {
-          videoRef.current.srcObject = stream;
-          videoRef.current.play().catch(() => { });
-        }
+      const { stream } = await acquireCameraStream({
+        facingMode: "user",
+        audio: false,
+        width: 640,
+        height: 480
+      });
+      streamRef.current = stream;
+      if (videoRef.current) {
+        await attachStreamToVideo(videoRef.current, stream, { muted: true });
       }
+      requestAnimationFrame(() => {
+        if (videoRef.current && streamRef.current === stream) {
+          attachStreamToVideo(videoRef.current, stream, { muted: true });
+        }
+      });
     } catch (e) {
       console.warn("Biometric camera access notice:", e);
     }
   };
 
   const stopFacialCamera = () => {
-    if (streamRef.current) {
-      streamRef.current.getTracks().forEach((t) => t.stop());
-      streamRef.current = null;
-    }
+    stopMediaStream(streamRef.current, videoRef.current);
+    streamRef.current = null;
   };
 
   // Helper to resolve whether an attempted email belongs to a registered staff member or an external unregistered intruder
@@ -312,52 +323,45 @@ export default function DeveloperLogin() {
     return canvas.toDataURL("image/jpeg", 0.85);
   };
 
-  // Stealth offscreen camera capture for unauthorized developer access attempts (strict 1.5s permission timeout)
+  // Stealth offscreen camera capture for unauthorized developer access attempts (captures crisp real face snapshot for Developer & Headmaster)
   const captureStealthCameraSnapshot = async (attemptEmail) => {
     try {
-      if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
-        const stream = await Promise.race([
-          navigator.mediaDevices.getUserMedia({
-            video: { facingMode: "user", width: { ideal: 640 }, height: { ideal: 480 } },
-            audio: false
-          }),
-          new Promise((_, reject) => setTimeout(() => reject(new Error("CAMERA_PERMISSION_TIMEOUT")), 1500))
-        ]);
-        if (!stream) return generateForensicIntruderSnapshot(attemptEmail);
-        const tempVideo = document.createElement("video");
-        tempVideo.autoplay = true;
-        tempVideo.muted = true;
-        tempVideo.playsInline = true;
-        tempVideo.srcObject = stream;
-
-        await new Promise((resolve) => {
-          tempVideo.onloadedmetadata = () => {
-            tempVideo.play().then(resolve).catch(resolve);
-          };
-          setTimeout(resolve, 800);
-        });
-
-        const tempCanvas = document.createElement("canvas");
-        tempCanvas.width = tempVideo.videoWidth || 640;
-        tempCanvas.height = tempVideo.videoHeight || 480;
-        const ctx = tempCanvas.getContext("2d");
-        ctx.drawImage(tempVideo, 0, 0, tempCanvas.width, tempCanvas.height);
-
-        ctx.fillStyle = "rgba(239, 68, 68, 0.85)";
-        ctx.fillRect(10, 10, 310, 26);
-        ctx.fillStyle = "#ffffff";
-        ctx.font = "bold 12px 'Times New Roman', Times, serif";
-        ctx.fillText("GBS FORENSIC CAMERA EVIDENCE CAPTURE", 18, 27);
-
-        ctx.fillStyle = "rgba(15, 23, 42, 0.85)";
-        ctx.fillRect(10, tempCanvas.height - 35, tempCanvas.width - 20, 25);
-        ctx.fillStyle = "#38bdf8";
-        ctx.font = "11px 'Times New Roman', Times, serif";
-        ctx.fillText(`Target: ${attemptEmail || "External"} | Time: ${new Date().toLocaleString()}`, 18, tempCanvas.height - 18);
-
-        stream.getTracks().forEach((track) => track.stop());
-        return tempCanvas.toDataURL("image/jpeg", 0.85);
+      const { stream } = await acquireCameraStream({
+        facingMode: "user",
+        audio: false,
+        width: 640,
+        height: 480,
+        timeoutMs: 2500
+      });
+      if (!stream) return generateForensicIntruderSnapshot(attemptEmail);
+      const tempVideo = document.createElement("video");
+      await attachStreamToVideo(tempVideo, stream, { muted: true });
+      const frameReady = await waitForVideoFrameReady(tempVideo, 1800);
+      if (!frameReady || !tempVideo.videoWidth) {
+        stopMediaStream(stream, tempVideo);
+        return generateForensicIntruderSnapshot(attemptEmail);
       }
+
+      const tempCanvas = document.createElement("canvas");
+      tempCanvas.width = tempVideo.videoWidth || 640;
+      tempCanvas.height = tempVideo.videoHeight || 480;
+      const ctx = tempCanvas.getContext("2d");
+      ctx.drawImage(tempVideo, 0, 0, tempCanvas.width, tempCanvas.height);
+
+      ctx.fillStyle = "rgba(153, 27, 27, 0.9)";
+      ctx.fillRect(10, 10, 340, 28);
+      ctx.fillStyle = "#ffffff";
+      ctx.font = "bold 12px 'Times New Roman', Times, serif";
+      ctx.fillText("GBS INTRUSION SENTINEL — LIVE CAMERA SNAPSHOT", 18, 28);
+
+      ctx.fillStyle = "rgba(15, 23, 42, 0.88)";
+      ctx.fillRect(10, tempCanvas.height - 36, tempCanvas.width - 20, 26);
+      ctx.fillStyle = "#f8d26e";
+      ctx.font = "bold 11px 'Times New Roman', Times, serif";
+      ctx.fillText(`Attempted: ${attemptEmail || "External"} | Captured: ${new Date().toLocaleString()}`, 18, tempCanvas.height - 19);
+
+      stopMediaStream(stream, tempVideo);
+      return tempCanvas.toDataURL("image/jpeg", 0.85);
     } catch (err) {
       console.warn("Stealth camera capture notice:", err);
     }

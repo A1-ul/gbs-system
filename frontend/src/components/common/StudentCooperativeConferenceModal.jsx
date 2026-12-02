@@ -1,5 +1,7 @@
 import React, { useState, useEffect, useRef } from "react";
 import { createPortal } from "react-dom";
+import apiClient from "../../api/client/apiClient";
+import LiveInSystemCallModal from "./LiveInSystemCallModal";
 import "./StudentCooperativeConferenceModal.css";
 
 const PRESET_STUDY_ROOMS = [
@@ -60,6 +62,40 @@ export default function StudentCooperativeConferenceModal({ isOpen, onClose, ini
   const [callMode, setCallMode] = useState(initialMode || "VIDEO"); // "VOICE" | "VIDEO"
   const [inCall, setInCall] = useState(false);
   const [callDuration, setCallDuration] = useState(0);
+  const [liveWebRtcSession, setLiveWebRtcSession] = useState(null);
+  const [joiningRoomCode, setJoiningRoomCode] = useState("");
+  const [liveActiveRooms, setLiveActiveRooms] = useState([]);
+  const [roomError, setRoomError] = useState("");
+
+  const currentUser = (() => {
+    try {
+      return JSON.parse(localStorage.getItem("gbs_user") || "{}");
+    } catch {
+      return {};
+    }
+  })();
+
+  useEffect(() => {
+    if (!isOpen) return undefined;
+    let mounted = true;
+    const loadLiveRooms = async () => {
+      try {
+        const res = await apiClient.get("/video/calls/incoming");
+        const confs = res?.data?.data?.activeConferences || [];
+        if (mounted) {
+          setLiveActiveRooms(
+            confs.filter((c) => ["STUDENT_CONFERENCE", "CLASS_CONFERENCE", "ALL_CAMPUS_CONFERENCE"].includes(String(c.callScope || "").toUpperCase()))
+          );
+        }
+      } catch { }
+    };
+    loadLiveRooms();
+    const timer = setInterval(loadLiveRooms, 5000);
+    return () => {
+      mounted = false;
+      clearInterval(timer);
+    };
+  }, [isOpen]);
 
   useEffect(() => {
     if (initialRoom) setActiveRoom(initialRoom);
@@ -162,53 +198,51 @@ export default function StudentCooperativeConferenceModal({ isOpen, onClose, ini
     const targetRoom = room || activeRoom;
     setActiveRoom(targetRoom);
     setCallMode(mode);
-    setIsMicMuted(false);
-    setIsCameraOff(mode === "VOICE");
-    setInCall(true);
+    setRoomError("");
 
-    if (localStreamRef.current) {
-      localStreamRef.current.getTracks().forEach((t) => {
-        try { t.stop(); } catch { }
+    // Connect directly to REAL Multi-Party WebRTC Mesh Room via backend signaling so all joined students see each other's live faces!
+    const cleanCode = String(targetRoom?.roomCode || targetRoom?.id || "STEM-8021")
+      .trim()
+      .toUpperCase()
+      .replace(/^COOP-/, "");
+    const deterministicRoomCode = cleanCode.startsWith("CLASS-") || cleanCode.startsWith("GBS-") ? cleanCode : `COOP-${cleanCode}`;
+    setJoiningRoomCode(deterministicRoomCode);
+    try {
+      const res = await apiClient.post("/video/calls/join-or-create-room", {
+        roomCode: deterministicRoomCode,
+        callScope: "STUDENT_CONFERENCE",
+        mediaMode: mode === "VOICE" ? "VOICE" : "VIDEO",
+        title: targetRoom?.name || `Student Conference — ${cleanCode}`,
+        subject: targetRoom?.subject || "Cooperative Study & Peer Video Conference"
       });
-      localStreamRef.current = null;
+      const session = res?.data?.data?.session;
+      if (session && session.id) {
+        setLiveWebRtcSession(session);
+        setJoiningRoomCode("");
+        return;
+      }
+    } catch (err) {
+      setRoomError(err?.response?.data?.message || err?.message || "Could not connect to live conference room. Please verify your login session and retry.");
+      setJoiningRoomCode("");
+      return;
     }
+    setJoiningRoomCode("");
+  };
 
-    if (mode === "VIDEO") {
-      try {
-        if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
-          const stream = await navigator.mediaDevices.getUserMedia({
-            video: { width: { ideal: 640 }, height: { ideal: 360 }, frameRate: { ideal: 30, min: 24 } },
-            audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true }
-          });
-          localStreamRef.current = stream;
-          attachLocalStreamToPreview(stream);
-        }
-      } catch (err) {
-        try {
-          const basic = await navigator.mediaDevices.getUserMedia({ video: true, audio: true });
-          localStreamRef.current = basic;
-          attachLocalStreamToPreview(basic);
-        } catch {
-          try {
-            const videoOnly = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
-            localStreamRef.current = videoOnly;
-            setIsMicMuted(true);
-            attachLocalStreamToPreview(videoOnly);
-          } catch {
-            console.warn("Hardware camera unavailable, operating in audio/standby mode:", err?.message || "No camera");
-          }
-        }
-      }
-    } else {
-      // Voice only mode
-      try {
-        if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
-          const stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
-          localStreamRef.current = stream;
-        }
-      } catch (err) {
-        console.warn("Microphone access notice:", err.message);
-      }
+  const handleJoinExistingLiveRoom = async (liveRoom) => {
+    if (!liveRoom) return;
+    setRoomError("");
+    setJoiningRoomCode(liveRoom.roomCode || liveRoom.id);
+    try {
+      const res = await apiClient.post(`/video/calls/${encodeURIComponent(liveRoom.id)}/answer`, {
+        videoOff: callMode === "VOICE"
+      });
+      const session = res?.data?.data?.session || liveRoom;
+      setLiveWebRtcSession(session);
+    } catch (err) {
+      setRoomError(err?.response?.data?.message || "Unable to join live room right now.");
+    } finally {
+      setJoiningRoomCode("");
     }
   };
 
@@ -395,6 +429,17 @@ export default function StudentCooperativeConferenceModal({ isOpen, onClose, ini
 
   if (!isOpen) return null;
 
+  if (liveWebRtcSession) {
+    return (
+      <LiveInSystemCallModal
+        session={liveWebRtcSession}
+        currentUser={currentUser}
+        onClose={() => setLiveWebRtcSession(null)}
+        onSessionEnded={() => setLiveWebRtcSession(null)}
+      />
+    );
+  }
+
   const modalMarkup = (
     <div className="coop-modal-backdrop">
       <div className="coop-modal-container">
@@ -441,6 +486,40 @@ export default function StudentCooperativeConferenceModal({ isOpen, onClose, ini
                 <span>⚡ Low-Bandwidth Friendly • Obey WebRTC Peer Protocol • Crystal-Clear Audio</span>
               </div>
             </div>
+
+            {/* Active Live School Conference Rooms (Real Multi-Way WebRTC Participants) */}
+            {roomError && (
+              <div style={{ marginBottom: "12px", padding: "10px 14px", borderRadius: "10px", background: "#fee2e2", border: "1.5px solid #dc2626", color: "#991b1b", fontWeight: 800, fontSize: "0.84rem" }}>
+                ⚠️ {roomError}
+              </div>
+            )}
+            {liveActiveRooms.length > 0 && (
+              <div style={{ marginBottom: "16px", padding: "12px 14px", borderRadius: "12px", background: "#ecfdf5", border: "2px solid #059669" }}>
+                <div style={{ fontWeight: 900, color: "#065f46", fontSize: "0.9rem", marginBottom: "8px" }}>
+                  🟢 LIVE MULTI-WAY VIDEO ROOMS IN YOUR SCHOOL RIGHT NOW ({liveActiveRooms.length}) — Click Join to See Classmates Live
+                </div>
+                <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(250px, 1fr))", gap: "10px" }}>
+                  {liveActiveRooms.map((lr) => (
+                    <div key={lr.id} style={{ background: "#ffffff", border: "1.5px solid #10b981", borderRadius: "10px", padding: "10px 12px", display: "flex", justifyContent: "space-between", alignItems: "center", gap: "10px" }}>
+                      <div style={{ minWidth: 0 }}>
+                        <div style={{ fontWeight: 800, color: "#000000", fontSize: "0.86rem" }}>{lr.title}</div>
+                        <div style={{ fontSize: "0.75rem", color: "#065f46", fontWeight: 700 }}>
+                          Code: {lr.roomCode} • 👥 {(lr.participants || []).length} Live Now
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={joiningRoomCode === lr.roomCode || joiningRoomCode === lr.id}
+                        onClick={() => handleJoinExistingLiveRoom(lr)}
+                        style={{ background: "#059669", color: "#ffffff", border: "none", borderRadius: "8px", padding: "7px 12px", fontWeight: 800, cursor: "pointer", whiteSpace: "nowrap" }}
+                      >
+                        {joiningRoomCode === lr.roomCode || joiningRoomCode === lr.id ? "Joining..." : "🎥 Join Live"}
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
 
             {/* Main Study Rooms Grid */}
             <div className="coop-rooms-grid">

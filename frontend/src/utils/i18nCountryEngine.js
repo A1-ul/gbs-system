@@ -602,46 +602,63 @@ export function hydrateLocaleFromLoginUser(user) {
   }
 }
 
+// Official current FX baseline (GHS per 1 unit of foreign currency, dynamically updated from live backend FX feed)
 export const CURRENCY_RATE_TO_GHS = Object.freeze({
   GHS: 1.0,
-  NGN: 0.0098,
-  KES: 0.122,
-  ZAR: 0.87,
-  GBP: 20.1,
-  USD: 15.45,
-  CAD: 11.04,
-  EUR: 16.8,
-  BRL: 2.65,
-  MXN: 0.76,
-  AED: 4.21,
-  SAR: 4.12,
-  QAR: 4.24,
-  INR: 0.183,
-  PKR: 0.055,
-  BDT: 0.129,
-  CNY: 2.13,
-  JPY: 0.101,
-  UGX: 0.0042,
-  RWF: 0.0112,
-  TZS: 0.0058,
-  XOF: 0.0256,
-  XAF: 0.0256,
-  ETB: 0.124,
-  EGP: 0.311,
-  MAD: 1.55,
-  BWP: 1.13,
-  CHF: 17.56,
-  AUD: 10.03,
-  NZD: 9.14,
-  KRW: 0.0111,
-  TRY: 0.447,
-  IDR: 0.00097,
-  PHP: 0.264,
-  MYR: 3.46,
-  SGD: 11.53,
-  RUB: 0.157,
-  ZMW: 0.564
+  NGN: 0.00872,
+  KES: 0.09153,
+  ZAR: 0.6846,
+  GBP: 15.5245,
+  USD: 11.9135,
+  CAD: 8.3533,
+  EUR: 12.9579,
+  BRL: 2.1403,
+  MXN: 0.6064,
+  AED: 3.244,
+  SAR: 3.1769,
+  QAR: 3.2729,
+  INR: 0.1287,
+  PKR: 0.04305,
+  BDT: 0.0948,
+  CNY: 1.7842,
+  JPY: 0.07429,
+  UGX: 0.00284,
+  RWF: 0.00804,
+  TZS: 0.00445,
+  XOF: 0.01976,
+  XAF: 0.01976,
+  ETB: 0.07369,
+  EGP: 0.2203,
+  MAD: 1.1827,
+  BWP: 0.8171,
+  CHF: 14.0905,
+  AUD: 7.8965,
+  NZD: 6.46,
+  KRW: 0.00898,
+  TRY: 0.2343,
+  IDR: 0.000649,
+  PHP: 0.1865,
+  MYR: 2.8827,
+  SGD: 9.2217,
+  RUB: 0.1439,
+  ZMW: 0.5682
 });
+
+let liveRatesToGhsOverride = null;
+
+export function setLiveExchangeRatesToGhs(ratesPerUsdMap) {
+  if (!ratesPerUsdMap || typeof ratesPerUsdMap !== "object") return;
+  const ghsPerUsd = Number(ratesPerUsdMap.GHS);
+  if (!Number.isFinite(ghsPerUsd) || ghsPerUsd <= 0) return;
+  const computed = { GHS: 1.0 };
+  for (const [code, perUsd] of Object.entries(ratesPerUsdMap)) {
+    const val = Number(perUsd);
+    if (Number.isFinite(val) && val > 0) {
+      computed[String(code).toUpperCase()] = Number((ghsPerUsd / val).toFixed(6));
+    }
+  }
+  liveRatesToGhsOverride = computed;
+}
 
 export const EXTENDED_FX_COUNTRIES = GLOBAL_COUNTRIES;
 
@@ -661,9 +678,11 @@ export function resolveCountryCurrencyProfile(countryOrQuery = "GH") {
 
 export function getCurrencyRateToGhs(currencyOrCountry = "GHS") {
   const upper = String(currencyOrCountry || "GHS").trim().toUpperCase();
-  if (CURRENCY_RATE_TO_GHS[upper]) return CURRENCY_RATE_TO_GHS[upper];
-  const prof = resolveCountryCurrencyProfile(currencyOrCountry);
-  return CURRENCY_RATE_TO_GHS[prof.currencyCode] || 1.0;
+  const code = CURRENCY_RATE_TO_GHS[upper] ? upper : resolveCountryCurrencyProfile(currencyOrCountry).currencyCode;
+  if (liveRatesToGhsOverride && liveRatesToGhsOverride[code]) {
+    return liveRatesToGhsOverride[code];
+  }
+  return CURRENCY_RATE_TO_GHS[code] || 1.0;
 }
 
 export function convertGhsToCountryCurrency(amountInGhs = 0, countryOrCurrency = "GH") {

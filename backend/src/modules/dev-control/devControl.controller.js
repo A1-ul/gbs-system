@@ -992,6 +992,54 @@ const getIntrusionEvents = async (req, res, next) => {
   }
 };
 
+const sendIntrusionToHeadmaster = async (req, res, next) => {
+  try {
+    const { eventId } = req.params;
+    const alert = await devControlService.sendIntrusionPhotoToHeadmaster(eventId, req.body || {}, req.user || {});
+    res.status(200).json({
+      success: true,
+      status: 'success',
+      code: 'INTRUSION_PHOTO_FORWARDED_TO_HEADMASTER',
+      message: `Intrusion Sentinel photo transmitted directly to the Headmaster of ${alert.institutionName}.`,
+      data: { alert }
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+const getHeadmasterIntrusionAlerts = async (req, res, next) => {
+  try {
+    const data = devControlService.getHeadmasterIntrusionAlerts(req);
+    res.status(200).json({
+      success: true,
+      status: 'success',
+      code: 'HEADMASTER_INTRUSION_ALERTS_FETCHED',
+      data
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+const acknowledgeHeadmasterIntrusionAlert = async (req, res, next) => {
+  try {
+    const { alertId } = req.params;
+    const alert = devControlService.acknowledgeHeadmasterIntrusionAlert(alertId, req.body || {}, req);
+    res.status(200).json({
+      success: true,
+      status: 'success',
+      code: 'HEADMASTER_INTRUSION_ALERT_ACKNOWLEDGED',
+      message: alert.identifiedPersonName
+        ? `Intruder identified as "${alert.identifiedPersonName}" and reported back to System Developer.`
+        : 'Intrusion alert acknowledged and logged.',
+      data: { alert }
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
 const reEnableDeveloperLogin = async (req, res, next) => {
   try {
     const { email, username, password } = req.body || {};
@@ -1103,6 +1151,9 @@ module.exports = {
   getSecurityLoginStatus,
   reportIntrusionAndLock,
   getIntrusionEvents,
+  sendIntrusionToHeadmaster,
+  getHeadmasterIntrusionAlerts,
+  acknowledgeHeadmasterIntrusionAlert,
   reEnableDeveloperLogin,
   getCountrySubscriptions,
   initiateTenantOnboard,

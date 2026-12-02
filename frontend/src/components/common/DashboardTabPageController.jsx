@@ -22,19 +22,21 @@ import {
 
 /**
  * Find primary top-level dashboard navigation containers (strictly excluding nested sub-tab bars
- * inside workspace cards or modals).
+ * inside workspace cards or modals). Supports both Master Blueprint sidebars (nav.gbs-bp-nav)
+ * and legacy institutional tab bars (nav.role-tab-nav).
  */
 function getPrimaryDashboardTabNavs() {
   if (typeof document === "undefined") return [];
-  return Array.from(document.querySelectorAll("nav.role-tab-nav")).filter(
+  return Array.from(document.querySelectorAll("nav.gbs-bp-nav, nav.role-tab-nav")).filter(
     (nav) => !nav.closest(".role-workspace-card, .modal-box, [role='dialog']")
   );
 }
 
 /**
- * Tag overview-only sibling blocks AND primary overview tab wall inside institutional dashboards
+ * Tag overview-only sibling blocks AND legacy primary overview tab wall inside institutional dashboards
  * ONLY when displaying a dedicated module page route (/portal/:role/dashboard/:moduleId),
  * so the requested module renders immediately at top as a true dedicated application page.
+ * Strictly preserves the Master Blueprint left sidebar (aside.gbs-bp-sidebar / nav.gbs-bp-nav).
  */
 function syncOverviewBlockVisibility(isModulePageView) {
   if (typeof document === "undefined") return;
@@ -49,8 +51,11 @@ function syncOverviewBlockVisibility(isModulePageView) {
 
   if (!isModulePageView) return;
 
-  const navs = getPrimaryDashboardTabNavs();
-  navs.forEach((nav) => {
+  // Only hide legacy top tab walls; never hide Blueprint left navigation sidebar
+  const legacyNavs = Array.from(document.querySelectorAll("nav.role-tab-nav")).filter(
+    (nav) => !nav.closest(".role-workspace-card, .modal-box, [role='dialog'], aside.gbs-bp-sidebar")
+  );
+  legacyNavs.forEach((nav) => {
     nav.setAttribute("data-gbs-primary-tab-nav", "true");
     const parent = nav.parentElement;
     if (!parent) return;
@@ -64,6 +69,8 @@ function syncOverviewBlockVisibility(isModulePageView) {
         roleAttr === "dialog" ||
         cls.includes("modal") ||
         cls.includes("overlay") ||
+        cls.includes("gbs-bp-sidebar") ||
+        cls.includes("gbs-bp-topbar") ||
         sibling.hasAttribute("data-gbs-keep-in-module");
 
       // Preserve live inline feedback banners (small alerts right above tabs) & headers & modals
@@ -89,7 +96,7 @@ function collectDashboardModuleMenuItems() {
   const navs = getPrimaryDashboardTabNavs();
   const primary = navs[0];
   if (!primary) return [];
-  const buttons = Array.from(primary.querySelectorAll("button.role-tab-btn"));
+  const buttons = Array.from(primary.querySelectorAll("button.gbs-bp-nav-item, button.role-tab-btn"));
   return buttons
     .map((btn, idx) => ({
       index: idx,
@@ -246,7 +253,7 @@ export default function DashboardTabPageController() {
     const currentRouteKey = `${location.pathname}${location.search}`;
     const prev = prevLocationRef.current;
 
-    applyDashboardThemeToDocument(location.pathname);
+    applyDashboardThemeToDocument(null, location.pathname);
 
     if (isDev) {
       // Strictly exclude Developer Dashboard from module-page body classes and global scroll manager
@@ -378,7 +385,7 @@ export default function DashboardTabPageController() {
     const navs = getPrimaryDashboardTabNavs();
     const primary = navs[0];
     if (!primary) return;
-    const buttons = primary.querySelectorAll("button.role-tab-btn");
+    const buttons = primary.querySelectorAll("button.gbs-bp-nav-item, button.role-tab-btn");
     const targetBtn = buttons[idx];
     if (targetBtn) {
       saveActiveScrollSnapshot();
@@ -412,19 +419,19 @@ export default function DashboardTabPageController() {
       data-testid="gbs-module-page-bar"
       className="gbs-module-page-bar"
       style={{
-        position: "sticky",
-        top: 0,
+        position: "relative",
         zIndex: 9995,
-        background: "linear-gradient(135deg, rgba(6, 15, 30, 0.98) 0%, rgba(12, 30, 62, 0.98) 100%)",
-        borderBottom: "2px solid #d4af37",
+        background: "linear-gradient(135deg, #4A0404 0%, #3D0404 60%, #290202 100%)",
+        borderBottom: "2.5px solid #d4af37",
         padding: "8px clamp(10px, 2vw, 22px)",
         display: "flex",
         justifyContent: "space-between",
         alignItems: "center",
         flexWrap: "wrap",
         gap: "10px",
-        boxShadow: "0 8px 24px rgba(2, 6, 23, 0.55)",
-        color: "#f8fafc"
+        boxShadow: "0 4px 16px rgba(41, 2, 2, 0.28)",
+        color: "#ffffff",
+        fontFamily: '"Times New Roman", Times, Georgia, serif'
       }}
     >
       <div style={{ display: "flex", alignItems: "center", gap: "10px", flexWrap: "wrap", minWidth: 0 }}>
@@ -434,13 +441,13 @@ export default function DashboardTabPageController() {
           data-testid="module-page-back-btn"
           aria-label="Return to previous page"
           style={{
-            background: "linear-gradient(135deg, #2563eb, #1d4ed8)",
-            color: "#ffffff",
-            border: "1px solid rgba(147, 197, 253, 0.55)",
+            background: "linear-gradient(135deg, #f8d26e, #d4af37)",
+            color: "#000000",
+            border: "1.5px solid #f8d26e",
             borderRadius: "8px",
             padding: "7px 14px",
             minHeight: "38px",
-            fontSize: "0.82rem",
+            fontSize: "0.84rem",
             fontWeight: 800,
             cursor: "pointer",
             display: "inline-flex",
@@ -461,7 +468,7 @@ export default function DashboardTabPageController() {
               height: "30px",
               borderRadius: "7px",
               objectFit: "contain",
-              background: "rgba(15, 23, 42, 0.9)",
+              background: "#290202",
               border: "1.5px solid #d4af37",
               padding: "2px",
               flexShrink: 0
@@ -473,9 +480,9 @@ export default function DashboardTabPageController() {
         <div style={{ display: "flex", flexDirection: "column", minWidth: 0 }}>
           <span
             style={{
-              fontSize: "0.66rem",
-              fontWeight: 900,
-              color: "#f6dd84",
+              fontSize: "0.7rem",
+              fontWeight: 800,
+              color: "#f8d26e",
               letterSpacing: "0.5px",
               textTransform: "uppercase",
               whiteSpace: "nowrap",
@@ -483,12 +490,13 @@ export default function DashboardTabPageController() {
               textOverflow: "ellipsis"
             }}
           >
-            {String(schoolName || "OFFICIAL INSTITUTION").toUpperCase()} • {portalLabel}
+            {String(schoolName || "OFFICIAL INSTITUTION").toUpperCase()} • {portalLabel} • INTELLIGENCE TALKS TO WISDOM
           </span>
           <strong
             data-testid="module-page-title"
             style={{
-              fontSize: "0.95rem",
+              fontSize: "0.98rem",
+              fontWeight: 800,
               color: "#ffffff",
               lineHeight: 1.2,
               whiteSpace: "nowrap",
@@ -509,13 +517,13 @@ export default function DashboardTabPageController() {
           aria-expanded={moduleMenuOpen}
           aria-label="Switch dashboard module"
           style={{
-            background: moduleMenuOpen ? "rgba(56, 189, 248, 0.28)" : "rgba(15, 23, 42, 0.82)",
-            border: "1px solid rgba(56, 189, 248, 0.6)",
-            color: "#bae6fd",
+            background: moduleMenuOpen ? "#d4af37" : "rgba(255, 255, 255, 0.14)",
+            border: "1.5px solid #d4af37",
+            color: moduleMenuOpen ? "#000000" : "#ffffff",
             borderRadius: "8px",
             padding: "7px 12px",
             minHeight: "38px",
-            fontSize: "0.78rem",
+            fontSize: "0.82rem",
             fontWeight: 800,
             cursor: "pointer",
             display: "inline-flex",
@@ -537,18 +545,19 @@ export default function DashboardTabPageController() {
               width: "min(340px, 92vw)",
               maxHeight: "min(70dvh, 480px)",
               overflowY: "auto",
-              background: "linear-gradient(160deg, #061224 0%, #0d1f3d 100%)",
-              border: "1.5px solid #d4af37",
+              background: "#ffffff",
+              border: "2px solid #4A0404",
               borderRadius: "12px",
               padding: "8px",
-              boxShadow: "0 18px 42px rgba(2, 6, 23, 0.85)",
+              boxShadow: "0 18px 42px rgba(0, 0, 0, 0.35)",
               zIndex: 10005,
               display: "flex",
               flexDirection: "column",
-              gap: "4px"
+              gap: "4px",
+              color: "#000000"
             }}
           >
-            <div style={{ fontSize: "0.68rem", fontWeight: 900, color: "#f6dd84", textTransform: "uppercase", padding: "4px 8px 6px", borderBottom: "1px solid rgba(212, 175, 55, 0.25)" }}>
+            <div style={{ fontSize: "0.74rem", fontWeight: 900, color: "#4A0404", textTransform: "uppercase", padding: "6px 8px 6px", borderBottom: "1.5px solid #d4af37" }}>
               {portalLabel} — Portal Modules ({moduleMenuItems.length})
             </div>
             {moduleMenuItems.map((item) => (
@@ -560,11 +569,11 @@ export default function DashboardTabPageController() {
                   textAlign: "left",
                   padding: "9px 11px",
                   borderRadius: "8px",
-                  border: item.isActive ? "1px solid #d4af37" : "1px solid transparent",
-                  background: item.isActive ? "rgba(212, 175, 55, 0.22)" : "rgba(15, 23, 42, 0.55)",
-                  color: item.isActive ? "#fef08a" : "#e2e8f0",
-                  fontSize: "0.82rem",
-                  fontWeight: item.isActive ? 800 : 600,
+                  border: item.isActive ? "1.5px solid #d4af37" : "1px solid transparent",
+                  background: item.isActive ? "#4A0404" : "#f8fafc",
+                  color: item.isActive ? "#ffffff" : "#000000",
+                  fontSize: "0.86rem",
+                  fontWeight: 800,
                   cursor: "pointer"
                 }}
               >
@@ -580,13 +589,13 @@ export default function DashboardTabPageController() {
           data-testid="module-page-overview-btn"
           aria-label="Return to Dashboard Overview"
           style={{
-            background: "rgba(212, 175, 55, 0.16)",
-            border: "1px solid #d4af37",
-            color: "#f6dd84",
+            background: "rgba(212, 175, 55, 0.22)",
+            border: "1.5px solid #d4af37",
+            color: "#ffffff",
             borderRadius: "8px",
             padding: "7px 13px",
             minHeight: "38px",
-            fontSize: "0.78rem",
+            fontSize: "0.82rem",
             fontWeight: 800,
             cursor: "pointer"
           }}

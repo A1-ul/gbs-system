@@ -3,6 +3,14 @@ import { createPortal } from "react-dom";
 import { io } from "socket.io-client";
 import apiClient from "../../api/client/apiClient";
 import { getServerBaseUrl } from "../../api/client/apiConfig";
+import {
+  acquireCameraStream,
+  attachStreamToVideo,
+  waitForVideoFrameReady,
+  stopMediaStream,
+  listVideoInputDevices,
+  describeCameraError
+} from "../../utils/universalCameraEngine";
 
 const CLINICAL_ROLES = [
   { value: "CLINIC_DOCTOR", label: "🩺 School Clinic Doctor", department: "School Clinic (Medical)", designation: "Resident School Clinic Doctor" },
@@ -66,7 +74,11 @@ export default function StaffAttendanceClockWidget({
 
   // Live Camera Workplace Photo Proof State
   const [cameraOpen, setCameraOpen] = useState(false);
+  const [cameraStarting, setCameraStarting] = useState(false);
   const [cameraFacing, setCameraFacing] = useState("user"); // "user" | "environment"
+  const [availableCameras, setAvailableCameras] = useState([]);
+  const [selectedDeviceId, setSelectedDeviceId] = useState("");
+  const [activeCameraLabel, setActiveCameraLabel] = useState("");
   const [cameraError, setCameraError] = useState("");
   const [capturedPhotoDataUrl, setCapturedPhotoDataUrl] = useState("");
   const [photoCapturedAt, setPhotoCapturedAt] = useState(null);
@@ -75,6 +87,14 @@ export default function StaffAttendanceClockWidget({
   const videoRef = useRef(null);
   const cameraStreamRef = useRef(null);
   const fileFallbackInputRef = useRef(null);
+  const frontDeviceInputRef = useRef(null);
+
+  const bindVideoElement = useCallback((el) => {
+    videoRef.current = el;
+    if (el && cameraStreamRef.current) {
+      attachStreamToVideo(el, cameraStreamRef.current, { muted: true });
+    }
+  }, []);
 
   useEffect(() => {
     const id = setInterval(() => setLiveNow(new Date()), 1000);
@@ -91,17 +111,18 @@ export default function StaffAttendanceClockWidget({
   };
 
   const stopCameraStream = useCallback(() => {
-    if (cameraStreamRef.current) {
-      cameraStreamRef.current.getTracks().forEach((t) => {
-        try { t.stop(); } catch { }
-      });
-      cameraStreamRef.current = null;
-    }
-    if (videoRef.current) {
-      videoRef.current.srcObject = null;
-    }
+    stopMediaStream(cameraStreamRef.current, videoRef.current);
+    cameraStreamRef.current = null;
     setCameraOpen(false);
+    setCameraStarting(false);
+    setActiveCameraLabel("");
   }, []);
+
+  useEffect(() => {
+    if (cameraOpen && videoRef.current && cameraStreamRef.current) {
+      attachStreamToVideo(videoRef.current, cameraStreamRef.current, { muted: true });
+    }
+  }, [cameraOpen, showDeskProofCapture, activeCameraLabel]);
 
   useEffect(() => {
     return () => stopCameraStream();
@@ -204,37 +225,44 @@ export default function StaffAttendanceClockWidget({
     );
   }, [statusData?.settings?.workplaceLocationName]);
 
-  const startLiveProofCamera = useCallback(async (facing = cameraFacing) => {
+  const startLiveProofCamera = useCallback(async (facing = cameraFacing, explicitDeviceId = null) => {
     setCameraError("");
-    stopCameraStream();
-    if (!navigator.mediaDevices || typeof navigator.mediaDevices.getUserMedia !== "function") {
-      setCameraError("Browser camera API unavailable here. Use 'Upload / Take Device Photo' below.");
-      return;
-    }
+    setCameraStarting(true);
+    stopMediaStream(cameraStreamRef.current, videoRef.current);
+    cameraStreamRef.current = null;
+
     try {
-      let stream = null;
-      try {
-        stream = await navigator.mediaDevices.getUserMedia({
-          video: { facingMode: { ideal: facing }, width: { ideal: 640 }, height: { ideal: 480 } },
-          audio: false
-        });
-      } catch {
-        stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
-      }
+      const { stream, deviceId, label } = await acquireCameraStream({
+        facingMode: facing,
+        deviceId: explicitDeviceId || null,
+        audio: false,
+        width: 1280,
+        height: 720
+      });
       cameraStreamRef.current = stream;
+      setSelectedDeviceId(deviceId || "");
+      setActiveCameraLabel(label || (facing === "environment" ? "Rear Camera" : "Front / System Camera"));
       setCameraOpen(true);
+      setCameraStarting(false);
+
+      // Attach immediately and after render tick so video plays reliably inside modals and desk views
+      if (videoRef.current) {
+        await attachStreamToVideo(videoRef.current, stream, { muted: true });
+      }
       requestAnimationFrame(() => {
-        if (videoRef.current && cameraStreamRef.current) {
-          videoRef.current.srcObject = cameraStreamRef.current;
-          videoRef.current.muted = true;
-          videoRef.current.playsInline = true;
-          videoRef.current.play().catch(() => { });
+        if (videoRef.current && cameraStreamRef.current === stream) {
+          attachStreamToVideo(videoRef.current, stream, { muted: true });
         }
       });
+
+      const devices = await listVideoInputDevices();
+      if (devices.length > 0) setAvailableCameras(devices);
     } catch (err) {
-      setCameraError("Camera permission denied or camera busy. Allow camera access or use 'Take / Upload Device Photo'.");
+      setCameraOpen(false);
+      setCameraStarting(false);
+      setCameraError(describeCameraError(err));
     }
-  }, [cameraFacing, stopCameraStream]);
+  }, [cameraFacing]);
 
   const stampAndSavePhoto = useCallback((sourceImgOrVideo, srcWidth, srcHeight) => {
     const canvas = document.createElement("canvas");
@@ -271,10 +299,15 @@ export default function StaffAttendanceClockWidget({
     stopCameraStream();
   }, [workplaceLocation, statusData?.settings?.workplaceLocationName, gpsCoords, defaultName, defaultRole, stopCameraStream]);
 
-  const handleCaptureCameraFrame = () => {
+  const handleCaptureCameraFrame = async () => {
     const v = videoRef.current;
-    if (!v || v.videoWidth === 0) {
-      setCameraError("Waiting for camera video frame — click again in a moment.");
+    if (!v) {
+      setCameraError("Camera preview not ready yet. Click 'Open System Camera' and retry.");
+      return;
+    }
+    const ready = await waitForVideoFrameReady(v, 2200);
+    if (!ready || v.videoWidth === 0) {
+      setCameraError("Waiting for live camera frame — wait 1 second and click Capture again, or use 'Device Camera / Photo'.");
       return;
     }
     stampAndSavePhoto(v, v.videoWidth, v.videoHeight);
@@ -548,6 +581,7 @@ export default function StaffAttendanceClockWidget({
               <button
                 type="button"
                 data-testid="clockin-open-camera-btn"
+                disabled={cameraStarting}
                 onClick={() => startLiveProofCamera(cameraFacing)}
                 style={{
                   background: "linear-gradient(135deg, #0284c7, #2563eb)",
@@ -557,12 +591,28 @@ export default function StaffAttendanceClockWidget({
                   padding: "5px 11px",
                   fontSize: "0.73rem",
                   fontWeight: 800,
-                  cursor: "pointer"
+                  cursor: cameraStarting ? "wait" : "pointer"
                 }}
               >
-                📷 {capturedPhotoDataUrl ? "Retake Live Photo" : "Open System Camera"}
+                {cameraStarting ? "⏳ Opening Camera..." : `📷 ${capturedPhotoDataUrl ? "Retake Live Photo" : "Open System / Device Camera"}`}
               </button>
             )}
+            <button
+              type="button"
+              onClick={() => frontDeviceInputRef.current?.click()}
+              style={{
+                background: "rgba(16, 185, 129, 0.2)",
+                color: "#a7f3d0",
+                border: "1px solid #10b981",
+                borderRadius: "7px",
+                padding: "5px 10px",
+                fontSize: "0.72rem",
+                fontWeight: 800,
+                cursor: "pointer"
+              }}
+            >
+              🤳 Device Selfie Camera
+            </button>
             <button
               type="button"
               onClick={() => fileFallbackInputRef.current?.click()}
@@ -577,8 +627,16 @@ export default function StaffAttendanceClockWidget({
                 cursor: "pointer"
               }}
             >
-              📱 Device Camera / Photo
+              📱 Device Rear Camera / Photo
             </button>
+            <input
+              ref={frontDeviceInputRef}
+              type="file"
+              accept="image/*"
+              capture="user"
+              onChange={handleFallbackPhotoFile}
+              style={{ display: "none" }}
+            />
             <input
               ref={fileFallbackInputRef}
               type="file"
@@ -598,13 +656,44 @@ export default function StaffAttendanceClockWidget({
 
         {cameraOpen && (
           <div style={{ background: "#000", borderRadius: "10px", padding: "8px", border: "1.5px solid #38bdf8", marginBottom: "8px" }}>
+            {activeCameraLabel && (
+              <div style={{ fontSize: "0.72rem", color: "#7dd3fc", fontWeight: 800, marginBottom: "5px", display: "flex", justifyContent: "space-between", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+                <span>🟢 LIVE CAMERA ACTIVE: {activeCameraLabel}</span>
+                {availableCameras.length > 1 && (
+                  <select
+                    aria-label="Choose camera device"
+                    value={selectedDeviceId}
+                    onChange={(e) => {
+                      const nextId = e.target.value;
+                      setSelectedDeviceId(nextId);
+                      startLiveProofCamera(cameraFacing, nextId);
+                    }}
+                    style={{
+                      background: "#0f172a",
+                      color: "#ffffff",
+                      border: "1px solid #38bdf8",
+                      borderRadius: "6px",
+                      padding: "2px 8px",
+                      fontSize: "0.72rem",
+                      fontWeight: 700
+                    }}
+                  >
+                    {availableCameras.map((cam) => (
+                      <option key={cam.deviceId} value={cam.deviceId}>
+                        {cam.label}
+                      </option>
+                    ))}
+                  </select>
+                )}
+              </div>
+            )}
             <video
-              ref={videoRef}
+              ref={bindVideoElement}
               data-testid="clockin-camera-video"
               autoPlay
               muted
               playsInline
-              style={{ width: "100%", maxHeight: "220px", objectFit: "cover", borderRadius: "8px", display: "block" }}
+              style={{ width: "100%", maxHeight: "240px", objectFit: "cover", borderRadius: "8px", display: "block", background: "#020617" }}
             />
             <div style={{ display: "flex", gap: "8px", marginTop: "8px", flexWrap: "wrap" }}>
               <button
@@ -630,11 +719,11 @@ export default function StaffAttendanceClockWidget({
                 onClick={() => {
                   const next = cameraFacing === "user" ? "environment" : "user";
                   setCameraFacing(next);
-                  startLiveProofCamera(next);
+                  startLiveProofCamera(next, null);
                 }}
                 style={{
                   background: "#1e293b",
-                  color: "#e2e8f0",
+                  color: "#ffffff",
                   border: "1px solid #475569",
                   borderRadius: "8px",
                   padding: "8px 12px",
@@ -643,7 +732,7 @@ export default function StaffAttendanceClockWidget({
                   cursor: "pointer"
                 }}
               >
-                🔄 Flip Camera
+                🔄 Flip Camera ({cameraFacing === "user" ? "Front → Back" : "Back → Front"})
               </button>
               <button
                 type="button"

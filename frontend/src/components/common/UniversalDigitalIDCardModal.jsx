@@ -1,8 +1,15 @@
-import React, { useState, useEffect, useRef, useMemo } from "react";
+import React, { useState, useEffect, useRef, useMemo, useCallback } from "react";
 import { createPortal } from "react-dom";
 import apiClient from "../../api/client/apiClient";
 import { getActiveSchoolName, getActiveSchoolLogo } from "../../utils/schoolBranding";
 import { getUserProfilePhoto, saveUserCustomPhoto, getLocalFallbackAvatar } from "../../utils/userAvatars";
+import {
+  acquireCameraStream,
+  attachStreamToVideo,
+  waitForVideoFrameReady,
+  stopMediaStream,
+  describeCameraError
+} from "../../utils/universalCameraEngine";
 
 /**
  * Deterministic visual QR-style SVG verification matrix generated purely from the member's
@@ -217,30 +224,57 @@ export default function UniversalDigitalIDCardModal({
     e.target.value = "";
   };
 
-  const handleStartPassportCamera = async () => {
-    setFeedback(null);
-    if (!navigator.mediaDevices?.getUserMedia) {
-      setFeedback({ type: "error", text: "Camera is unavailable on this browser. Use Upload Passport Photo instead." });
-      return;
+  const [cameraFacing, setCameraFacing] = useState("user");
+
+  const bindPassportVideo = useCallback((el) => {
+    videoRef.current = el;
+    if (el && streamRef.current) {
+      attachStreamToVideo(el, streamRef.current, { muted: true });
     }
+  }, []);
+
+  useEffect(() => {
+    if (cameraOpen && videoRef.current && streamRef.current) {
+      attachStreamToVideo(videoRef.current, streamRef.current, { muted: true });
+    }
+  }, [cameraOpen, cameraFacing]);
+
+  const handleStartPassportCamera = async (facingOverride = cameraFacing) => {
+    setFeedback(null);
+    stopMediaStream(streamRef.current, videoRef.current);
+    streamRef.current = null;
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "user", width: { ideal: 640 }, height: { ideal: 640 } }, audio: false });
+      const { stream } = await acquireCameraStream({
+        facingMode: facingOverride,
+        audio: false,
+        width: 960,
+        height: 720
+      });
       streamRef.current = stream;
+      setCameraFacing(facingOverride);
       setCameraOpen(true);
-      setTimeout(() => {
-        if (videoRef.current) {
-          videoRef.current.srcObject = stream;
-          videoRef.current.play?.().catch(() => { });
+      if (videoRef.current) {
+        await attachStreamToVideo(videoRef.current, stream, { muted: true });
+      }
+      requestAnimationFrame(() => {
+        if (videoRef.current && streamRef.current === stream) {
+          attachStreamToVideo(videoRef.current, stream, { muted: true });
         }
-      }, 60);
-    } catch {
-      setFeedback({ type: "error", text: "Camera permission denied. Please allow access or upload a photo file." });
+      });
+    } catch (err) {
+      setCameraOpen(false);
+      setFeedback({ type: "error", text: describeCameraError(err) });
     }
   };
 
-  const handleSnapPassportPhoto = () => {
+  const handleSnapPassportPhoto = async () => {
     const v = videoRef.current;
-    if (!v || !v.videoWidth) return;
+    if (!v) return;
+    const ready = await waitForVideoFrameReady(v, 2200);
+    if (!ready || !v.videoWidth) {
+      setFeedback({ type: "error", text: "Camera is still warming up — please tap Capture Passport Photo again in a moment." });
+      return;
+    }
     const canvas = document.createElement("canvas");
     const size = 400;
     canvas.width = size;
@@ -559,7 +593,7 @@ export default function UniversalDigitalIDCardModal({
               {cameraOpen && (
                 <div style={{ display: "flex", flexDirection: "column", gap: "10px", background: "#f8f9fb", padding: "12px", borderRadius: "12px", border: "1.5px solid #d4af37" }}>
                   <video
-                    ref={videoRef}
+                    ref={bindPassportVideo}
                     autoPlay
                     playsInline
                     muted
@@ -568,6 +602,13 @@ export default function UniversalDigitalIDCardModal({
                   <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
                     <button type="button" className="gbs-bp-btn-gold" onClick={handleSnapPassportPhoto}>
                       📸 Capture Passport Photo
+                    </button>
+                    <button
+                      type="button"
+                      className="gbs-bp-btn-outline"
+                      onClick={() => handleStartPassportCamera(cameraFacing === "user" ? "environment" : "user")}
+                    >
+                      🔄 Flip Camera
                     </button>
                     <button type="button" className="gbs-bp-btn-outline" onClick={stopCamera}>
                       Cancel Camera
@@ -596,12 +637,19 @@ export default function UniversalDigitalIDCardModal({
                         <span>{savingPhoto ? "Saving..." : "📁 Upload Real Photo"}</span>
                         <input type="file" accept="image/*" onChange={handleUploadPhoto} style={{ display: "none" }} />
                       </label>
+                      <label
+                        className="gbs-bp-btn-outline"
+                        style={{ cursor: "pointer", margin: 0 }}
+                      >
+                        <span>📱 Device Camera</span>
+                        <input type="file" accept="image/*" capture="user" onChange={handleUploadPhoto} style={{ display: "none" }} />
+                      </label>
                       <button
                         type="button"
                         className="gbs-bp-btn-outline"
-                        onClick={handleStartPassportCamera}
+                        onClick={() => handleStartPassportCamera(cameraFacing)}
                       >
-                        📷 Snap Photo
+                        📷 Snap Live Photo
                       </button>
                     </>
                   )}

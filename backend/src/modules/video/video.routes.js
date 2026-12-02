@@ -29,6 +29,7 @@ router.get('/calls/missed', controller.getMissedCalls);
 router.patch('/calls/missed/:callId/acknowledge', controller.acknowledgeMissedCall);
 router.post('/calls/presence', controller.updatePresence);
 router.post('/calls/initiate', controller.initiateCall);
+router.post('/calls/join-or-create-room', controller.joinOrCreateRoom);
 router.get('/calls/:callId/stream', controller.streamCallEvents);
 router.get('/calls/:callId', controller.getCallState);
 router.post('/calls/:callId/answer', controller.answerCall);

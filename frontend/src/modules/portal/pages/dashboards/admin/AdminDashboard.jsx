@@ -1,6 +1,8 @@
 import React, { useState, useEffect, useRef } from "react";
 import { Link, useNavigate } from "react-router-dom";
+import { io } from "socket.io-client";
 import apiClient from "../../../../../api/client/apiClient";
+import { getServerBaseUrl } from "../../../../../api/client/apiConfig";
 import RoleCountGrid from "../../../../user/components/RoleCountGrid";
 import WindowControlsBar from "../../../../../components/common/WindowControlsBar";
 import TopCenterSystemBanner from "../../../../../components/common/TopCenterSystemBanner";
@@ -33,6 +35,7 @@ import { checkDemoEntryLimit, trackDemoEntryCreated } from "../../../../../utils
 import { useDashboardTabSync } from "../../../../../hooks/useDashboardTabSync";
 import GBSDashboardBlueprintShell from "../../../../../components/common/GBSDashboardBlueprintShell";
 import UniversalDigitalIDCardModal from "../../../../../components/common/UniversalDigitalIDCardModal";
+import { acquireCameraStream, attachStreamToVideo, stopMediaStream } from "../../../../../utils/universalCameraEngine";
 import { getActiveCurrency, syncTenantCurrencyFromServer } from "../../../../../utils/currencyEngine";
 import "./AdminDashboard.css";
 
@@ -1527,6 +1530,81 @@ export function AdminDashboard({ initialTab } = {}) {
     });
   };
 
+  // Developer Intrusion Sentinel Photo Alerts Forwarded Directly to Headmaster
+  const [headmasterIntrusionAlerts, setHeadmasterIntrusionAlerts] = useState([]);
+  const [intrusionIdentifyInputs, setIntrusionIdentifyInputs] = useState({});
+  const [acknowledgingAlertId, setAcknowledgingAlertId] = useState(null);
+
+  const fetchHeadmasterIntrusionAlerts = async () => {
+    try {
+      const res = await apiClient.get("/dev-control/headmaster/intrusion-alerts");
+      const alerts = res?.data?.data?.alerts;
+      if (Array.isArray(alerts)) {
+        setHeadmasterIntrusionAlerts(alerts);
+      }
+    } catch { }
+  };
+
+  useEffect(() => {
+    fetchHeadmasterIntrusionAlerts();
+    const poll = setInterval(fetchHeadmasterIntrusionAlerts, 25000);
+    let sock = null;
+    try {
+      const serverUrl = getServerBaseUrl();
+      if (serverUrl) {
+        const tid = parseInt(currentUser?.tenantId || localStorage.getItem("gbs_tenant_id") || "1", 10) || 1;
+        sock = io(serverUrl, { transports: ["websocket", "polling"], withCredentials: true, reconnectionAttempts: 4 });
+        sock.on("connect", () => {
+          sock.emit("join_tenant", { tenantId: tid, userId: currentUser?.id || currentUser?.email });
+        });
+        sock.on("developer_intrusion_alert_to_headmaster", (newAlert) => {
+          if (!newAlert || !newAlert.id) return;
+          setHeadmasterIntrusionAlerts((prev) => [newAlert, ...prev.filter((a) => a.id !== newAlert.id)]);
+          setFeedback({
+            type: "error",
+            message: `🚨 URGENT DEVELOPER INTRUSION PHOTO ALERT RECEIVED: Inspect the captured intruder face photo immediately!`
+          });
+        });
+      }
+    } catch { }
+    return () => {
+      clearInterval(poll);
+      if (sock) {
+        try { sock.disconnect(); } catch { }
+      }
+    };
+  }, []);
+
+  const handleAcknowledgeIntrusionAlert = async (alertId) => {
+    const entry = intrusionIdentifyInputs[alertId] || {};
+    setAcknowledgingAlertId(alertId);
+    try {
+      const res = await apiClient.patch(`/dev-control/headmaster/intrusion-alerts/${encodeURIComponent(alertId)}/acknowledge`, {
+        identifiedPersonName: (entry.name || "").trim(),
+        headmasterRemarks: (entry.remarks || "").trim()
+      });
+      const updated = res?.data?.data?.alert;
+      if (updated) {
+        setHeadmasterIntrusionAlerts((prev) => prev.map((a) => (a.id === alertId ? updated : a)));
+      } else {
+        await fetchHeadmasterIntrusionAlerts();
+      }
+      setFeedback({
+        type: "success",
+        message: res?.data?.message || "✅ Intrusion photo alert acknowledged and reported back to System Developer."
+      });
+    } catch (err) {
+      setFeedback({
+        type: "error",
+        message: err?.response?.data?.message || "Could not submit intruder identification right now."
+      });
+    } finally {
+      setAcknowledgingAlertId(null);
+    }
+  };
+
+  const unacknowledgedIntrusionAlerts = headmasterIntrusionAlerts.filter((a) => a.status === "UNACKNOWLEDGED");
+
   // Student Bus Boarding & Route Fare Assignment State
   const [showBusAssignmentModal, setShowBusAssignmentModal] = useState(false);
   const [busAssignments, setBusAssignments] = useState(() => {
@@ -1944,26 +2022,29 @@ export function AdminDashboard({ initialTab } = {}) {
 
   const startLiveWebcam = async () => {
     try {
-      if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
-        const stream = await navigator.mediaDevices.getUserMedia({
-          video: { width: { ideal: 480 }, height: { ideal: 360 }, frameRate: { ideal: 30, min: 24 } }
-        });
-        facialStreamRef.current = stream;
-        if (facialVideoRef.current) {
-          facialVideoRef.current.srcObject = stream;
-          facialVideoRef.current.play().catch(() => { });
-        }
+      const { stream } = await acquireCameraStream({
+        facingMode: "user",
+        audio: false,
+        width: 640,
+        height: 480
+      });
+      facialStreamRef.current = stream;
+      if (facialVideoRef.current) {
+        await attachStreamToVideo(facialVideoRef.current, stream, { muted: true });
       }
+      requestAnimationFrame(() => {
+        if (facialVideoRef.current && facialStreamRef.current === stream) {
+          attachStreamToVideo(facialVideoRef.current, stream, { muted: true });
+        }
+      });
     } catch (camErr) {
       console.warn("Live webcam access:", camErr);
     }
   };
 
   const stopLiveWebcam = () => {
-    if (facialStreamRef.current) {
-      facialStreamRef.current.getTracks().forEach((track) => track.stop());
-      facialStreamRef.current = null;
-    }
+    stopMediaStream(facialStreamRef.current, facialVideoRef.current);
+    facialStreamRef.current = null;
   };
 
   const handleStartFacialScan = () => {
@@ -3993,24 +4074,23 @@ export function AdminDashboard({ initialTab } = {}) {
       return;
     }
     try {
-      if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
-        const stream = await navigator.mediaDevices.getUserMedia({
-          video: { width: { ideal: 640 }, height: { ideal: 360 }, frameRate: { ideal: 30, min: 24 } },
-          audio: false
-        });
-        cctvLiveStreamRef.current = stream;
-        setCctvWebcamActive(true);
-        setTimeout(() => {
-          if (cctvLiveVideoRef.current) {
-            cctvLiveVideoRef.current.srcObject = stream;
-            cctvLiveVideoRef.current.play().catch(() => { });
-          }
-        }, 120);
-        setFeedback({
-          type: "success",
-          message: "📹 Live Optical Hardware Camera connected to Headmaster Inbuilt CCTV Matrix!"
-        });
-      }
+      const { stream } = await acquireCameraStream({
+        facingMode: "environment",
+        audio: false,
+        width: 1280,
+        height: 720
+      });
+      cctvLiveStreamRef.current = stream;
+      setCctvWebcamActive(true);
+      setTimeout(() => {
+        if (cctvLiveVideoRef.current && cctvLiveStreamRef.current === stream) {
+          attachStreamToVideo(cctvLiveVideoRef.current, stream, { muted: true });
+        }
+      }, 100);
+      setFeedback({
+        type: "success",
+        message: "📹 Live Optical Hardware Camera connected to Headmaster Inbuilt CCTV Matrix!"
+      });
     } catch {
       setFeedback({
         type: "info",
@@ -5883,6 +5963,99 @@ export function AdminDashboard({ initialTab } = {}) {
                   <span style={{ fontSize: "0.82rem", color: "#fecaca" }}>Reason: {tenantLockReason || "Developer Console Administrative Security Lock"}.</span>
                 </div>
                 <span style={{ background: "rgba(0,0,0,0.35)", padding: "5px 12px", borderRadius: "8px", fontSize: "0.78rem", fontWeight: 800 }}>TENANT STATUS: LOCKED</span>
+              </div>
+            )}
+            {unacknowledgedIntrusionAlerts.length > 0 && (
+              <div
+                data-testid="headmaster-intrusion-sentinel-alert-banner"
+                style={{
+                  background: "#ffffff",
+                  border: "2.5px solid #dc2626",
+                  borderRadius: "14px",
+                  padding: "14px 18px",
+                  color: "#000000",
+                  boxShadow: "0 10px 26px rgba(185, 28, 28, 0.2)"
+                }}
+              >
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "10px", borderBottom: "2px solid #dc2626", paddingBottom: "8px", marginBottom: "10px" }}>
+                  <strong style={{ fontSize: "1rem", color: "#991b1b", fontWeight: 900 }}>
+                    🚨 URGENT DEVELOPER INTRUSION SENTINEL ALERT ({unacknowledgedIntrusionAlerts.length}) — IDENTIFY INTRUDER PHOTO
+                  </strong>
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab("devDirectives")}
+                    style={{ background: "#4A0404", color: "#ffffff", border: "1.5px solid #d4af37", borderRadius: "8px", padding: "6px 12px", fontWeight: 800, cursor: "pointer", fontSize: "0.8rem" }}
+                  >
+                    🛡️ Open Full Security Desk
+                  </button>
+                </div>
+                {unacknowledgedIntrusionAlerts.slice(0, 2).map((alert) => {
+                  const inp = intrusionIdentifyInputs[alert.id] || { name: "", remarks: "" };
+                  return (
+                    <div
+                      key={alert.id}
+                      style={{
+                        display: "flex",
+                        gap: "16px",
+                        flexWrap: "wrap",
+                        alignItems: "flex-start",
+                        padding: "10px",
+                        borderRadius: "10px",
+                        background: "#fef2f2",
+                        border: "1.5px solid #fca5a5",
+                        marginBottom: "8px"
+                      }}
+                    >
+                      {alert.capturedPhoto && (
+                        <img
+                          src={alert.capturedPhoto}
+                          alt={`Captured intruder photo for ${alert.attemptedEmail}`}
+                          data-evidence-preview="true"
+                          style={{ width: "180px", height: "135px", objectFit: "cover", borderRadius: "10px", border: "2.5px solid #dc2626", flexShrink: 0, background: "#000000" }}
+                        />
+                      )}
+                      <div style={{ flex: "1 1 280px", display: "flex", flexDirection: "column", gap: "6px", color: "#000000" }}>
+                        <div style={{ fontWeight: 900, fontSize: "0.9rem", color: "#991b1b" }}>
+                          Attempted Developer Access Account: {alert.attemptedEmail}
+                        </div>
+                        <div style={{ fontSize: "0.82rem", fontWeight: 700, color: "#000000" }}>
+                          Sent by: {alert.sentByDeveloperName} • Time: {new Date(alert.intrusionTimestamp || alert.sentAt).toLocaleString()} • IP: {alert.sourceIp}
+                        </div>
+                        <div style={{ fontSize: "0.82rem", color: "#000000" }}>
+                          📍 Location: <strong>{alert.locationSummary}</strong>
+                        </div>
+                        <div style={{ fontSize: "0.84rem", background: "#ffffff", border: "1px solid #fecaca", borderRadius: "8px", padding: "8px 10px", color: "#000000" }}>
+                          <strong>Developer Note:</strong> {alert.headmasterNote}
+                        </div>
+                        <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", marginTop: "4px" }}>
+                          <input
+                            type="text"
+                            placeholder="Exact Name & Role of Person in Photo (e.g. Mr. Kwesi — IT Lab)"
+                            value={inp.name}
+                            onChange={(e) => setIntrusionIdentifyInputs((prev) => ({ ...prev, [alert.id]: { ...inp, name: e.target.value } }))}
+                            style={{ flex: "1 1 210px", padding: "7px 10px", borderRadius: "8px", border: "1.5px solid #4A0404", color: "#000000", background: "#ffffff", fontWeight: 700 }}
+                          />
+                          <input
+                            type="text"
+                            placeholder="Action / Remarks for Developer"
+                            value={inp.remarks}
+                            onChange={(e) => setIntrusionIdentifyInputs((prev) => ({ ...prev, [alert.id]: { ...inp, remarks: e.target.value } }))}
+                            style={{ flex: "1 1 180px", padding: "7px 10px", borderRadius: "8px", border: "1.5px solid #4A0404", color: "#000000", background: "#ffffff" }}
+                          />
+                          <button
+                            type="button"
+                            disabled={acknowledgingAlertId === alert.id}
+                            data-testid={`hm-ack-intrusion-${alert.id}`}
+                            onClick={() => handleAcknowledgeIntrusionAlert(alert.id)}
+                            style={{ background: "#15803d", color: "#ffffff", border: "none", borderRadius: "8px", padding: "8px 14px", fontWeight: 900, cursor: "pointer", whiteSpace: "nowrap" }}
+                          >
+                            {acknowledgingAlertId === alert.id ? "Submitting..." : "✅ Identify & Acknowledge"}
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
               </div>
             )}
             {(!schoolBrandingNotice?.confirmed || schoolBrandingNotice?.needsLogo || schoolBrandingNotice?.needsNameConfirmation) && (
@@ -11033,7 +11206,7 @@ export function AdminDashboard({ initialTab } = {}) {
                 <button
                   type="button"
                   className="btn-secondary"
-                  style={{ borderColor: "#8b5cf6", color: "#c4b5fd", fontWeight: "700" }}
+                  style={{ borderColor: "#4A0404", color: "#000000", fontWeight: "800" }}
                   onClick={() => {
                     if (developerMessages.length > 0) {
                       setSelectedDevMessage(developerMessages[0]);
@@ -11045,6 +11218,94 @@ export function AdminDashboard({ initialTab } = {}) {
                 >
                   📨 View Active Directives ({developerMessages.length})
                 </button>
+              </div>
+
+              {/* FORWARDED DEVELOPER INTRUSION SENTINEL PHOTO EVIDENCE GALLERY */}
+              <div style={{ marginBottom: "20px", padding: "16px", borderRadius: "12px", background: "#fef2f2", border: "2px solid #dc2626" }}>
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "8px", marginBottom: "10px" }}>
+                  <h3 style={{ margin: 0, color: "#991b1b", fontWeight: 900, fontSize: "1.02rem" }}>
+                    📸 DEVELOPER INTRUSION SENTINEL PHOTOGRAPHS ({headmasterIntrusionAlerts.length})
+                  </h3>
+                  <button
+                    type="button"
+                    onClick={fetchHeadmasterIntrusionAlerts}
+                    style={{ background: "#4A0404", color: "#ffffff", border: "1px solid #d4af37", borderRadius: "8px", padding: "5px 12px", fontWeight: 800, cursor: "pointer", fontSize: "0.78rem" }}
+                  >
+                    🔄 Refresh Intrusion Photos
+                  </button>
+                </div>
+                {headmasterIntrusionAlerts.length === 0 ? (
+                  <p style={{ margin: 0, color: "#000000", fontWeight: 700, fontSize: "0.86rem" }}>
+                    No Intrusion Sentinel photographs have been forwarded by the System Developer yet.
+                  </p>
+                ) : (
+                  <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(300px, 1fr))", gap: "14px" }}>
+                    {headmasterIntrusionAlerts.map((alert) => {
+                      const inp = intrusionIdentifyInputs[alert.id] || {
+                        name: alert.identifiedPersonName || "",
+                        remarks: alert.headmasterRemarks || ""
+                      };
+                      return (
+                        <div key={alert.id} style={{ background: "#ffffff", border: "1.5px solid #dc2626", borderRadius: "12px", padding: "12px", display: "flex", flexDirection: "column", gap: "8px", color: "#000000" }}>
+                          {alert.capturedPhoto && (
+                            <img
+                              src={alert.capturedPhoto}
+                              alt={`Intruder evidence ${alert.attemptedEmail}`}
+                              data-evidence-preview="true"
+                              style={{ width: "100%", height: "200px", objectFit: "cover", borderRadius: "8px", border: "2px solid #dc2626", background: "#000000" }}
+                            />
+                          )}
+                          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "6px" }}>
+                            <strong style={{ color: "#991b1b", fontSize: "0.88rem" }}>{alert.attemptedEmail}</strong>
+                            <span style={{ padding: "2px 8px", borderRadius: "999px", fontSize: "0.72rem", fontWeight: 900, background: alert.status === "UNACKNOWLEDGED" ? "#fee2e2" : "#dcfce7", color: alert.status === "UNACKNOWLEDGED" ? "#991b1b" : "#15803d" }}>
+                              {alert.status}
+                            </span>
+                          </div>
+                          <div style={{ fontSize: "0.78rem", color: "#000000" }}>
+                            🕒 {new Date(alert.intrusionTimestamp || alert.sentAt).toLocaleString()} • 🌐 IP: {alert.sourceIp}
+                          </div>
+                          <div style={{ fontSize: "0.78rem", color: "#000000" }}>
+                            📍 {alert.locationSummary}
+                          </div>
+                          <div style={{ fontSize: "0.8rem", background: "#fffbeb", border: "1px solid #d4af37", borderRadius: "8px", padding: "7px 9px", color: "#000000" }}>
+                            <strong>Developer Note:</strong> {alert.headmasterNote}
+                          </div>
+                          {alert.status !== "UNACKNOWLEDGED" ? (
+                            <div style={{ fontSize: "0.8rem", background: "#dcfce7", border: "1px solid #15803d", borderRadius: "8px", padding: "7px 9px", color: "#000000" }}>
+                              <strong>✅ Identified / Acknowledged:</strong> {alert.identifiedPersonName || "Reviewed by Headmaster"}
+                              {alert.headmasterRemarks ? ` — ${alert.headmasterRemarks}` : ""}
+                            </div>
+                          ) : (
+                            <div style={{ display: "flex", flexDirection: "column", gap: "6px" }}>
+                              <input
+                                type="text"
+                                placeholder="Exact Name & Role of Person in Photo"
+                                value={inp.name}
+                                onChange={(e) => setIntrusionIdentifyInputs((prev) => ({ ...prev, [alert.id]: { ...inp, name: e.target.value } }))}
+                                style={{ padding: "7px 9px", borderRadius: "7px", border: "1.5px solid #4A0404", color: "#000000", background: "#ffffff", fontWeight: 700 }}
+                              />
+                              <input
+                                type="text"
+                                placeholder="Headmaster Action / Remarks"
+                                value={inp.remarks}
+                                onChange={(e) => setIntrusionIdentifyInputs((prev) => ({ ...prev, [alert.id]: { ...inp, remarks: e.target.value } }))}
+                                style={{ padding: "7px 9px", borderRadius: "7px", border: "1.5px solid #4A0404", color: "#000000", background: "#ffffff" }}
+                              />
+                              <button
+                                type="button"
+                                disabled={acknowledgingAlertId === alert.id}
+                                onClick={() => handleAcknowledgeIntrusionAlert(alert.id)}
+                                style={{ background: "#15803d", color: "#ffffff", border: "none", borderRadius: "8px", padding: "8px 12px", fontWeight: 900, cursor: "pointer" }}
+                              >
+                                {acknowledgingAlertId === alert.id ? "Submitting..." : "✅ Identify & Report to Developer"}
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
 
               {developerMessages.length === 0 ? (

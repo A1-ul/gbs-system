@@ -590,6 +590,65 @@ async function initiateCall(req) {
   return session;
 }
 
+/**
+ * Atomically joins an active multi-party conference/classroom room matching `roomCode`
+ * inside the caller's tenant, OR creates it if nobody has started it yet.
+ * Guarantees that 2, 3, 4+ students and teachers entering the same classroom or study room
+ * join the EXACT SAME live WebRTC mesh and see each other's faces in real time.
+ */
+async function joinOrCreateRoom(req) {
+  const tid = parseTid(req);
+  touchPresence(req.user, tid);
+  const body = req.body || {};
+
+  const rawCode = String(body.roomCode || body.meetingId || '').trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '-');
+  if (!rawCode) {
+    throw new AppError('roomCode is required to join or create a live conference room.', 400);
+  }
+
+  const allowedScopes = new Set([
+    'CLASS_CONFERENCE',
+    'STUDENT_CONFERENCE',
+    'FACULTY_CONFERENCE',
+    'STAFF_CONFERENCE',
+    'PARENT_CONFERENCE',
+    'ALUMNI_CONFERENCE',
+    'ALL_CAMPUS_CONFERENCE'
+  ]);
+  const requestedScope = String(body.callScope || 'STUDENT_CONFERENCE').trim().toUpperCase();
+  const callScope = allowedScopes.has(requestedScope) ? requestedScope : 'STUDENT_CONFERENCE';
+  const mediaMode = String(body.mediaMode || 'VIDEO').trim().toUpperCase() === 'VOICE' ? 'VOICE' : 'VIDEO';
+  const cutoffMs = Date.now() - 12 * 3600 * 1000;
+
+  const existingList = getTenantCallStore(tid);
+  const existingRoom = existingList.find((c) => {
+    if (!['ACTIVE', 'RINGING'].includes(String(c.status || '').toUpperCase())) return false;
+    if (String(c.roomCode || '').trim().toUpperCase() !== rawCode) return false;
+    const t = new Date(c.startedAt || 0).getTime();
+    return Number.isFinite(t) && t >= cutoffMs;
+  });
+
+  if (existingRoom) {
+    const joined = await answerOrJoinCall({
+      ...req,
+      params: { ...(req.params || {}), callId: existingRoom.id }
+    });
+    return { session: joined, created: false };
+  }
+
+  const createdSession = await initiateCall({
+    ...req,
+    body: {
+      ...body,
+      roomCode: rawCode,
+      callScope,
+      mediaMode,
+      title: String(body.title || '').trim() || `${callScope === 'CLASS_CONFERENCE' ? 'Live Classroom' : 'Student Video Conference'} — ${rawCode}`
+    }
+  });
+  return { session: createdSession, created: true };
+}
+
 function doesCallTargetUser(call, user = {}) {
   const uid = String(user.id || '');
   const uemail = String(user.email || '').trim().toLowerCase();
@@ -1306,6 +1365,7 @@ module.exports = {
   getIceServers,
   getCallDirectory,
   initiateCall,
+  joinOrCreateRoom,
   getIncomingAndActiveCalls,
   getMissedCalls,
   acknowledgeMissedCall,

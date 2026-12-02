@@ -10,6 +10,7 @@ import {
   stopAllCallRingtones,
   formatRolePositionLabel
 } from "../../utils/callRingtoneEngine";
+import { acquireCameraStream, attachStreamToVideo } from "../../utils/universalCameraEngine";
 
 const DEFAULT_ICE_CONFIG = {
   iceServers: [
@@ -172,6 +173,8 @@ function RemoteParticipantVideoTile({
       }
       vEl.playsInline = true;
       vEl.autoplay = true;
+      vEl.setAttribute("playsinline", "true");
+      vEl.setAttribute("webkit-playsinline", "true");
       vEl.playbackRate = 1.0;
       vEl.muted = Boolean(aEl); // Dedicated <audio> prevents echo while letting <video> autoplay instantly at 0ms
       const vp = vEl.play();
@@ -208,7 +211,8 @@ function RemoteParticipantVideoTile({
   const hasVideoTrack = Boolean(
     stream && stream.getVideoTracks().some((t) => t.readyState === "live" && t.enabled !== false)
   );
-  const showVideo = Boolean(hasVideoTrack || hasPlayingVideo) && !participant?.videoOff;
+  // Always show live remote face whenever an active video track or playing frame exists
+  const showVideo = Boolean(hasVideoTrack || hasPlayingVideo) && !(participant?.videoOff && !hasVideoTrack);
   const roleLabel = participant?.position || formatRolePositionLabel(participant?.role || "");
 
   return (
@@ -820,7 +824,8 @@ export default function LiveInSystemCallModal({
       tuneVideoSenderPerformance(pc, Math.max(2, participantList.length));
 
       const shouldInitiateOffer = myPeerKey.localeCompare(rKey) < 0;
-      if (shouldInitiateOffer && (!alreadyHadPc || pc.iceConnectionState === "new")) {
+      const needsInitialHandshake = !alreadyHadPc || pc.iceConnectionState === "new" || (!pc.remoteDescription && pc.signalingState === "stable");
+      if (shouldInitiateOffer && needsInitialHandshake) {
         if (pc.signalingState === "stable") {
           sendOfferToPeer(rKey, pc);
         }
@@ -850,25 +855,18 @@ export default function LiveInSystemCallModal({
     updatePeerState
   };
 
-  const acquireFreshCameraTrack = useCallback(async (preferredDeviceId = "") => {
-    if (!navigator.mediaDevices || typeof navigator.mediaDevices.getUserMedia !== "function") {
-      return null;
-    }
-    const devId = preferredDeviceId || selectedCameraIdRef.current || "";
-    const hdVideoConstraint = devId
-      ? { deviceId: { exact: devId }, width: { ideal: 640 }, height: { ideal: 360 }, frameRate: { ideal: 30 } }
-      : { width: { ideal: 640 }, height: { ideal: 360 }, frameRate: { ideal: 30 } };
+  const acquireFreshCameraTrack = useCallback(async (preferredDeviceId = "", facingOverride = "user") => {
     try {
-      const hdStream = await navigator.mediaDevices.getUserMedia({ video: hdVideoConstraint, audio: false });
-      const track = hdStream.getVideoTracks()[0] || null;
-      if (track) { refreshCameraDevices(); return track; }
-    } catch { }
-    try {
-      const basicStream = await navigator.mediaDevices.getUserMedia({
-        video: devId ? { deviceId: { ideal: devId } } : true,
-        audio: false
+      const devId = preferredDeviceId || selectedCameraIdRef.current || "";
+      const { stream } = await acquireCameraStream({
+        facingMode: facingOverride,
+        deviceId: devId || null,
+        audio: false,
+        width: 960,
+        height: 540,
+        timeoutMs: 10000
       });
-      const track = basicStream.getVideoTracks()[0] || null;
+      const track = stream.getVideoTracks()[0] || null;
       if (track) refreshCameraDevices();
       return track;
     } catch {
@@ -1014,38 +1012,31 @@ export default function LiveInSystemCallModal({
       const initialMode = initialMediaModeRef.current;
       if (initialMode === "VIDEO") {
         try {
-          const stream = await getUserMediaFast({
-            audio: audioCfg,
-            video: { width: { ideal: 640 }, height: { ideal: 360 }, frameRate: { ideal: 30 } }
-          }, 20000);
+          const { stream } = await acquireCameraStream({
+            facingMode: "user",
+            audio: true,
+            width: 960,
+            height: 540,
+            timeoutMs: 14000
+          });
           setCameraOff(false);
-          setMediaStatus("⚡ HD Live Camera & Microphone Connected");
+          if (stream.getAudioTracks().length === 0) {
+            setMicMuted(true);
+            setMediaStatus("⚡ Live Camera Active (microphone unavailable — click Unmute Mic)");
+          } else {
+            setMediaStatus("⚡ HD Live Camera & Microphone Connected");
+          }
           return stream;
         } catch {
           try {
-            const fallbackBoth = await getUserMediaFast({ audio: true, video: true }, 12000);
-            setCameraOff(false);
-            setMediaStatus("⚡ Live Camera & Microphone Connected");
-            return fallbackBoth;
+            const audioOnly = await getUserMediaFast({ audio: true, video: false }, 10000);
+            setCameraOff(true);
+            setMediaStatus("Audio-Only Connected (click Switch to Video Call once camera is free)");
+            return audioOnly;
           } catch {
-            try {
-              const videoOnly = await getUserMediaFast({ video: true, audio: false }, 10000);
-              setCameraOff(false);
-              setMicMuted(true);
-              setMediaStatus("Live Camera Active (microphone unavailable — click Unmute Mic)");
-              return videoOnly;
-            } catch {
-              try {
-                const audioOnly = await getUserMediaFast({ audio: true, video: false }, 10000);
-                setCameraOff(true);
-                setMediaStatus("Audio-Only Connected (click Switch to Video Call once camera is free)");
-                return audioOnly;
-              } catch {
-                setCameraOff(true);
-                setMediaStatus("Signaling Room Active (allow camera & mic access in browser)");
-                return null;
-              }
-            }
+            setCameraOff(true);
+            setMediaStatus("Signaling Room Active (allow camera & mic access in browser)");
+            return null;
           }
         }
       } else {
@@ -1111,6 +1102,26 @@ export default function LiveInSystemCallModal({
         sock.on("webrtc_signal", (sig) => {
           if (sig && (String(sig.callId || "") === String(callId) || String(sig.roomCode || "") === String(roomCode))) {
             processIncomingSignal(sig);
+          }
+        });
+        sock.on("call_status_changed", (d) => {
+          if (!d || (String(d.callId || "") !== String(callId) && String(d.roomCode || "") !== String(roomCode))) return;
+          if (Array.isArray(d.participants)) {
+            liveParticipantsRef.current = d.participants;
+            setLiveSession((prev) => (prev ? { ...prev, status: d.status || prev.status, participants: d.participants } : prev));
+            if (localMediaReadyRef.current) {
+              meshHandlersRef.current.syncMeshWithParticipants(d.participants);
+            }
+          }
+        });
+        sock.on("call_participant_joined", () => {
+          // Immediately trigger fresh state sync + PEER_READY broadcast so late-joining students see everyone's faces right away
+          if (localMediaReadyRef.current) {
+            meshHandlersRef.current.sendSignal("PEER_READY", {
+              peerKey: myPeerKey,
+              mediaMode: activeMediaModeRef.current,
+              hasVideo: Boolean(localStreamRef.current?.getVideoTracks?.().length)
+            }).catch(() => { });
           }
         });
       }

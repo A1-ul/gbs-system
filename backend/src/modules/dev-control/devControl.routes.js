@@ -33,8 +33,13 @@ router.get('/security/login-status', devControlController.getSecurityLoginStatus
 router.post('/security/intrusion', devAuthLimiter, devControlController.reportIntrusionAndLock);
 router.post('/security/re-enable', devAuthLimiter, devControlController.reEnableDeveloperLogin);
 
-// Strictly Developer-Only Intrusion Log Read
+// Strictly Developer-Only Intrusion Log Read & Headmaster Photo Forwarding
 router.get('/security/intrusions', ...requireDev, devControlController.getIntrusionEvents);
+router.post('/security/intrusions/:eventId/send-to-headmaster', ...requireDev, devControlController.sendIntrusionToHeadmaster);
+
+// Headmaster Intrusion Sentinel Alerts (Strictly Headmaster/Admin of owning tenant or Developer)
+router.get('/headmaster/intrusion-alerts', ...requireDevOrHeadmaster, devControlController.getHeadmasterIntrusionAlerts);
+router.patch('/headmaster/intrusion-alerts/:alertId/acknowledge', ...requireDevOrHeadmaster, devControlController.acknowledgeHeadmasterIntrusionAlert);
 
 // 2. Real-Time Telemetry & Monitoring (Developer Only)
 router.get('/metrics', ...requireDev, devControlController.getMetrics);
