@@ -708,13 +708,13 @@
     }
   ],
   "verificationSummary": {
-    "latestVerifiedCommit": "PENDING_V321_COMMIT",
+    "latestVerifiedCommit": "b7cf1ca",
     "latestLiveBundleHash": "index-G4QJ_5YE.js",
     "liveProductionUrl": "https://gbs-system.onrender.com",
     "autoMemoryRuleFile": "AGENTS.md",
     "backendTestSuitesPassed": "v3.2.1 DIGITAL ID CARD HOOK-ORDER FIX VERIFIED + v3.2.0 8-STAGE UNIVERSAL API RELIABILITY & 12-ROLE CERTIFICATION PASSED: UniversalDigitalIDCardModal.jsx AST verified (15 hooks before early return, 0 after, 0 HTML tooltips, stable primitive deps, Developer guard intact); local http://127.0.0.1:5001 verified serving index-G4QJ_5YE.js + UniversalDigitalIDCardModal-BBjIvygt.js + 11/11 institutional roles GET /api/v1/users/me/id-card 200 OK with exact System ID codes (ADMIN/TEACHER/ACCOUNTANT/HR/CLINIC_DOCTOR/CLINIC_NURSE/STUDENT/PARENT/SECRETARY/STAFF/ALUMNI) + unauth 401 + Developer 403 ID_CARD_EXCLUDED_FOR_DEVELOPER.",
-    "chromeE2EDashboardsVerified": "All 11 Dashboards (Admin, Teacher, Accountant, HR, Clinic Doctor/Nurse, Student, Parent, Secretary, Staff, Alumni, Developer Control Center) wired to fixed v3.2.1 SPA bundle index-G4QJ_5YE.js & UniversalDigitalIDCardModal-BBjIvygt.js (0 hook-order violations, 0 HTML tooltips, 0 unmatched active UI API calls, 0 fake-200 error catches).",
-    "liveRenderHttpAuditPassed": "Deploying v3.2.1 bundle index-G4QJ_5YE.js to https://gbs-system.onrender.com for live production verification (prior v3.2.0 backend certified 11/11 suites / 108 live HTTPS assertions).",
+    "chromeE2EDashboardsVerified": "All 11 Dashboards (Admin, Teacher, Accountant, HR, Clinic Doctor/Nurse, Student, Parent, Secretary, Staff, Alumni, Developer Control Center) live on fixed v3.2.1 SPA bundle index-G4QJ_5YE.js & UniversalDigitalIDCardModal-BBjIvygt.js (0 hook-order violations, 0 HTML tooltips, 0 unmatched active UI API calls, 0 fake-200 error catches).",
+    "liveRenderHttpAuditPassed": "LIVE_RENDER_V321_CERTIFIED: true on https://gbs-system.onrender.com (commit b7cf1ca, bundle index-G4QJ_5YE.js / UniversalDigitalIDCardModal-BBjIvygt.js / index-C0jb1Z1-.css): / 200 serving exact v3.2.1 bundle; /assets/UniversalDigitalIDCardModal-BBjIvygt.js 200 with fixed System ID Number UI; /api/v1/health 200 ONLINE; unauth /api/v1/users/me/id-card strictly 401; ALL 11/11 institutional roles (ADMIN, TEACHER, ACCOUNTANT, HR, CLINIC_DOCTOR, CLINIC_NURSE, STUDENT, PARENT, SECRETARY, STAFF, ALUMNI) 200 OK with live memberIdCode, fullName, verificationCode & qrPayload (plus v3.2.0 11/11 suites / 108 live HTTPS assertions intact).",
     "institutionSeparationUniversityClinicVoiceVerified": "2026-11-20 Tier-Tailored School Portals (JHS/SHS/TVET/University), Separated Internships/Attachments, Clinic Privacy & Non-Disclosure Verified",
     "multiMillionSchoolDatabaseMandate": {
       "enforced": true,
