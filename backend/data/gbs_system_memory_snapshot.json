@@ -722,13 +722,13 @@
     }
   ],
   "verificationSummary": {
-    "latestVerifiedCommit": "PENDING_V323_COMMIT",
+    "latestVerifiedCommit": "8ec5b4a",
     "latestLiveBundleHash": "index-BnMx9d9o.js",
     "liveProductionUrl": "https://gbs-system.onrender.com",
     "autoMemoryRuleFile": "AGENTS.md",
     "backendTestSuitesPassed": "v3.2.3 ZERO-CODE-TOUCH CSS TYPOGRAPHY & UNIFORM CONTRAST UPGRADE VERIFIED (9/9 compiled CSS audit checks passed, 0 JS/JSX/backend files modified, 0 position:sticky declarations, 0 HTML tooltips, 69 stale chunks pruned, built index-BnMx9d9o.js & index-DxPZJuX2.css) + v3.2.2 Developer 30m->24h lockout & 24h Gmail ban (17/17 local, 12/12 live Render) + v3.2.1 Digital ID Card (11/11 institutional 200 / Developer 403) + v3.2.0 8-Stage API Reliability (11/11 live suites).",
     "chromeE2EDashboardsVerified": "All 11 Dashboards + Developer Login live on verified v3.2.3 SPA bundle index-BnMx9d9o.js & index-DxPZJuX2.css (uniform standard normal font size, Royal Maroon #4A0404 headings, Deep Ink #111827 text, WCAG AAA semantic accents, higher-specificity #FFFFFF protection on all dark surfaces & Dark Mode black-ink rescue, 0 HTML tooltips, 0 sticky CSS).",
-    "liveRenderHttpAuditPassed": "Deploying v3.2.3 (index-BnMx9d9o.js / index-DxPZJuX2.css) to https://gbs-system.onrender.com for live production verification.",
+    "liveRenderHttpAuditPassed": "LIVE_RENDER_V323_CERTIFIED: true (9/9 PASSED, 0 failures) on https://gbs-system.onrender.com (commit 8ec5b4a, bundle index-BnMx9d9o.js / index-DxPZJuX2.css): / 200 exact bundle; live CSS 200 with 0 real position:sticky declarations, 16px body + 0.92rem/0.98rem font uplift, uniform Royal Maroon #4A0404 headings + Deep Ink #111827 text, all 5 WCAG AAA semantic accents (#0369A1/#047857/#92400E/#B91C1C/#6D28D9), higher-specificity dark-surface #FFFFFF white-text safeguard, Dark Mode #FDE68A headings & black-ink rescue; /api/v1/health 200; Developer login-status 200 unlocked; institutional Headmaster login & Digital ID Card 200 OK.",
     "institutionSeparationUniversityClinicVoiceVerified": "2026-11-20 Tier-Tailored School Portals (JHS/SHS/TVET/University), Separated Internships/Attachments, Clinic Privacy & Non-Disclosure Verified",
     "multiMillionSchoolDatabaseMandate": {
       "enforced": true,
