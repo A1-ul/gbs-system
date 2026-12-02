@@ -2837,27 +2837,229 @@ const deleteIntrusionViolation = async (id) => {
   return { id: raw, deleted: true, permanent: true };
 };
 
-const getDeveloperLoginSecurityStatus = () => {
+const DEV_MAX_ATTEMPTS_BEFORE_LOCK = 2;
+const DEV_STAGE1_LOCK_MS = 30 * 60 * 1000;      // 30 minutes
+const DEV_STAGE2_LOCK_MS = 24 * 60 * 60 * 1000; // 24 hours
+const DEV_GMAIL_BAN_MS = 24 * 60 * 60 * 1000;   // 24 hours automatic Gmail ban
+
+const getAuthorizedDeveloperCredentials = () => ({
+  email: String(process.env.DEVELOPER_EMAIL || 'gabosei48@gmail.com').trim().toLowerCase(),
+  password: String(process.env.DEVELOPER_PASSWORD || '0543294615Gab').trim()
+});
+
+const isValidEmailLike = (val) => {
+  const s = String(val || '').trim().toLowerCase();
+  return Boolean(s && s !== 'anonymous@unknown' && s !== 'unauthorized_user@unknown' && s.includes('@') && s.includes('.'));
+};
+
+const evaluateDeveloperSecurityState = (rawSec = {}, nowMs = Date.now()) => {
+  const sec = rawSec && typeof rawSec === 'object' ? { ...rawSec } : {};
+  let mutated = false;
+
+  // 1. Prune expired 24-hour Gmail bans automatically
+  const rawBans = sec.bannedGmails && typeof sec.bannedGmails === 'object' ? sec.bannedGmails : {};
+  const activeBans = {};
+  for (const [k, entry] of Object.entries(rawBans)) {
+    if (!entry || !entry.bannedUntil) {
+      mutated = true;
+      continue;
+    }
+    const untilMs = new Date(entry.bannedUntil).getTime();
+    if (Number.isFinite(untilMs) && untilMs > nowMs) {
+      activeBans[String(k).trim().toLowerCase()] = entry;
+    } else {
+      mutated = true;
+    }
+  }
+  sec.bannedGmails = activeBans;
+
+  // 2. Determine current stage & auto-transition when 30-minute or 24-hour timers end
+  let loginLocked = Boolean(sec.loginLocked);
+  let lockStage = sec.lockStage || (loginLocked ? 'LOCKED_30_MINUTES' : 'NONE');
+  let failedAttempts = Math.max(0, parseInt(sec.failedAttempts || 0, 10) || 0);
+  let escalateTo24HoursOnNextFailure = Boolean(sec.escalateTo24HoursOnNextFailure);
+  let thirtyMinLockExpiredCount = Math.max(0, parseInt(sec.thirtyMinLockExpiredCount || 0, 10) || 0);
+  let lockedAt = sec.lockedAt || null;
+  let lockUntil = sec.lockUntil || null;
+  let lockDurationMinutes = Math.max(0, parseInt(sec.lockDurationMinutes || 0, 10) || 0);
+  let lockedReason = sec.lockedReason || null;
+
+  if (loginLocked && lockUntil) {
+    const lockUntilMs = new Date(lockUntil).getTime();
+    if (Number.isFinite(lockUntilMs) && nowMs >= lockUntilMs) {
+      mutated = true;
+      if (lockStage === 'LOCKED_30_MINUTES') {
+        // 30-minute disable ended -> re-enable Developer login page for verification,
+        // and escalate immediately to 24-hour disable + 24-hour Gmail ban on the next wrong attempt
+        loginLocked = false;
+        lockStage = 'POST_30_MIN_FINAL_CHANCE';
+        failedAttempts = 0;
+        escalateTo24HoursOnNextFailure = true;
+        thirtyMinLockExpiredCount += 1;
+        lockedAt = null;
+        lockUntil = null;
+        lockDurationMinutes = 0;
+        lockedReason = '30-minute disable period ended. Final verification window active: another wrong attempt will disable Developer Login for 24 hours and automatically ban the Gmail for 24 hours.';
+        sec.lastThirtyMinExpiredAt = new Date(nowMs).toISOString();
+      } else {
+        // 24-hour disable fully elapsed -> return to clean normal state
+        loginLocked = false;
+        lockStage = 'NONE';
+        failedAttempts = 0;
+        escalateTo24HoursOnNextFailure = false;
+        lockedAt = null;
+        lockUntil = null;
+        lockDurationMinutes = 0;
+        lockedReason = null;
+        sec.lastTwentyFourHourExpiredAt = new Date(nowMs).toISOString();
+      }
+    }
+  } else if (loginLocked && !lockUntil) {
+    // Legacy lock record without lockUntil: assign a clean 30-minute window from lockedAt (or now) so it never hangs forever
+    const baseMs = lockedAt ? new Date(lockedAt).getTime() : nowMs;
+    const computedUntil = Number.isFinite(baseMs) ? baseMs + DEV_STAGE1_LOCK_MS : nowMs + DEV_STAGE1_LOCK_MS;
+    if (nowMs >= computedUntil) {
+      loginLocked = false;
+      lockStage = 'POST_30_MIN_FINAL_CHANCE';
+      failedAttempts = 0;
+      escalateTo24HoursOnNextFailure = true;
+      thirtyMinLockExpiredCount += 1;
+      lockedAt = null;
+      lockUntil = null;
+      lockDurationMinutes = 0;
+      lockedReason = '30-minute disable period ended. Another wrong attempt will disable Developer Login for 24 hours and ban the Gmail for 24 hours.';
+    } else {
+      lockStage = 'LOCKED_30_MINUTES';
+      lockUntil = new Date(computedUntil).toISOString();
+      lockDurationMinutes = 30;
+      escalateTo24HoursOnNextFailure = true;
+    }
+    mutated = true;
+  }
+
+  const remainingSeconds =
+    loginLocked && lockUntil
+      ? Math.max(0, Math.ceil((new Date(lockUntil).getTime() - nowMs) / 1000))
+      : 0;
+
+  const remainingAttempts = loginLocked
+    ? 0
+    : escalateTo24HoursOnNextFailure
+      ? 1
+      : Math.max(0, DEV_MAX_ATTEMPTS_BEFORE_LOCK - failedAttempts);
+
+  const normalized = {
+    ...sec,
+    loginLocked,
+    lockStage,
+    failedAttempts,
+    maxAttemptsBeforeLock: DEV_MAX_ATTEMPTS_BEFORE_LOCK,
+    remainingAttempts,
+    escalateTo24HoursOnNextFailure,
+    thirtyMinLockExpiredCount,
+    lockedAt,
+    lockUntil,
+    lockDurationMinutes,
+    remainingSeconds,
+    lockedReason
+  };
+
+  return { normalized, mutated };
+};
+
+const getDeveloperLoginSecurityStatus = (emailToCheck = null, nowMs = Date.now()) => {
   const store = readPersistentStore();
-  const sec = store.developerSecurity && typeof store.developerSecurity === 'object'
+  const rawSec = store.developerSecurity && typeof store.developerSecurity === 'object'
     ? store.developerSecurity
     : {};
-  const events = Array.isArray(sec.intrusionEvents) ? sec.intrusionEvents : [];
+  const { normalized, mutated } = evaluateDeveloperSecurityState(rawSec, nowMs);
+
+  if (mutated) {
+    writePersistentStore((curr) => ({
+      ...curr,
+      developerSecurity: {
+        ...(curr.developerSecurity && typeof curr.developerSecurity === 'object' ? curr.developerSecurity : {}),
+        ...normalized
+      }
+    }));
+  }
+
+  const events = Array.isArray(normalized.intrusionEvents) ? normalized.intrusionEvents : [];
+  const cleanCheckEmail = String(emailToCheck || '').trim().toLowerCase();
+  const matchedBan = cleanCheckEmail && normalized.bannedGmails ? normalized.bannedGmails[cleanCheckEmail] || null : null;
+  const bannedEmailStatus = matchedBan
+    ? {
+        banned: true,
+        email: matchedBan.email,
+        bannedAt: matchedBan.bannedAt,
+        bannedUntil: matchedBan.bannedUntil,
+        remainingSeconds: Math.max(0, Math.ceil((new Date(matchedBan.bannedUntil).getTime() - nowMs) / 1000)),
+        reason: matchedBan.reason,
+        isAuthorizedDeveloperEmail: Boolean(matchedBan.isAuthorizedDeveloperEmail)
+      }
+    : null;
+
   return {
-    loginLocked: Boolean(sec.loginLocked),
-    lockedAt: sec.lockedAt || null,
-    lockedReason: sec.lockedReason || null,
-    lockEventId: sec.lockEventId || null,
+    loginLocked: normalized.loginLocked,
+    lockStage: normalized.lockStage,
+    failedAttempts: normalized.failedAttempts,
+    maxAttemptsBeforeLock: DEV_MAX_ATTEMPTS_BEFORE_LOCK,
+    remainingAttempts: normalized.remainingAttempts,
+    escalateTo24HoursOnNextFailure: normalized.escalateTo24HoursOnNextFailure,
+    thirtyMinLockExpiredCount: normalized.thirtyMinLockExpiredCount,
+    lockedAt: normalized.lockedAt || null,
+    lockUntil: normalized.lockUntil || null,
+    lockDurationMinutes: normalized.lockDurationMinutes || 0,
+    remainingSeconds: normalized.remainingSeconds || 0,
+    lockedReason: normalized.lockedReason || null,
+    lockEventId: normalized.lockEventId || null,
+    lastAttemptedEmail: normalized.lastAttemptedEmail || null,
+    canUnlockWithAuthorizedCredentials: true,
+    activeBannedGmailCount: Object.keys(normalized.bannedGmails || {}).length,
+    bannedEmailStatus,
     totalIntrusions: events.length,
-    lastAttemptTimestamp: sec.lockedAt || events[0]?.timestamp || null
+    lastAttemptTimestamp: normalized.lockedAt || events[0]?.timestamp || null,
+    serverTime: new Date(nowMs).toISOString()
   };
 };
 
-const recordDeveloperIntrusionAndLock = async (payload = {}) => {
+const isEmailBannedFromDeveloperPortal = (email, nowMs = Date.now()) => {
+  const cleanEmail = String(email || '').trim().toLowerCase();
+  if (!cleanEmail) return { banned: false };
+  const store = readPersistentStore();
+  const rawSec = store.developerSecurity && typeof store.developerSecurity === 'object' ? store.developerSecurity : {};
+  const { normalized, mutated } = evaluateDeveloperSecurityState(rawSec, nowMs);
+  if (mutated) {
+    writePersistentStore((curr) => ({
+      ...curr,
+      developerSecurity: {
+        ...(curr.developerSecurity && typeof curr.developerSecurity === 'object' ? curr.developerSecurity : {}),
+        ...normalized
+      }
+    }));
+  }
+  const entry = normalized.bannedGmails ? normalized.bannedGmails[cleanEmail] : null;
+  if (!entry) return { banned: false };
+  const remainingSeconds = Math.max(0, Math.ceil((new Date(entry.bannedUntil).getTime() - nowMs) / 1000));
+  if (remainingSeconds <= 0) return { banned: false };
+  return {
+    banned: true,
+    email: entry.email,
+    bannedAt: entry.bannedAt,
+    bannedUntil: entry.bannedUntil,
+    remainingSeconds,
+    reason: entry.reason,
+    attempts: entry.attempts || 1,
+    sourceIp: entry.sourceIp || null,
+    isAuthorizedDeveloperEmail: Boolean(entry.isAuthorizedDeveloperEmail)
+  };
+};
+
+const buildForensicIntrusionRecord = (payload = {}, nowMs = Date.now(), overrides = {}) => {
   const attemptedEmail = String(payload.attemptedEmail || payload.email || 'anonymous@unknown').trim().toLowerCase();
   const capturedPhoto = payload.capturedPhoto || payload.intruderPhoto || null;
-  const nowIso = new Date().toISOString();
-  const eventId = payload.id || `INTRUSION-${Date.now()}-${Math.floor(100 + Math.random() * 900)}`;
+  const nowIso = new Date(nowMs).toISOString();
+  const eventId = payload.id || payload.lockEventId || `INTRUSION-${nowMs}-${Math.floor(100 + Math.random() * 900)}`;
 
   const rawLocation = payload.location && typeof payload.location === 'object' ? payload.location : {};
   const parsedLat = Number(rawLocation.latitude ?? payload.latitude);
@@ -2879,7 +3081,7 @@ const recordDeveloperIntrusionAndLock = async (payload = {}) => {
     ? `${locationInfo.address ? `${locationInfo.address} ` : ''}(${locationInfo.latitude}, ${locationInfo.longitude}${locationInfo.accuracyMeters ? ` ±${locationInfo.accuracyMeters}m` : ''})`
     : (locationInfo.address || (locationInfo.timezone ? `Timezone: ${locationInfo.timezone} | IP: ${String(payload.sourceIp || 'External Client').trim()}` : `IP: ${String(payload.sourceIp || 'External Client').trim()}`));
 
-  const eventRecord = {
+  return {
     id: eventId,
     category: payload.category || (payload.isRegisteredStaff ? 'REGISTERED_STAFF_BREACH' : 'UNREGISTERED_INTRUDER_EXTERNAL'),
     isRegisteredStaff: Boolean(payload.isRegisteredStaff),
@@ -2889,7 +3091,7 @@ const recordDeveloperIntrusionAndLock = async (payload = {}) => {
     institutionName: payload.institutionName || (payload.isRegisteredStaff ? 'Registered School' : 'UNREGISTERED EXTERNAL ENTITY'),
     exactRegisteredSchool: payload.exactRegisteredSchool || payload.institutionName || 'NONE (Unregistered External Origin)',
     tenantCode: payload.tenantCode || 'EXTERNAL-BREACH',
-    trialCount: Math.max(1, parseInt(payload.trialCount || 1, 10) || 1),
+    trialCount: Math.max(1, parseInt(overrides.trialCount || payload.trialCount || 1, 10) || 1),
     capturedPhoto,
     intruderPhoto: capturedPhoto,
     location: locationInfo,
@@ -2897,35 +3099,250 @@ const recordDeveloperIntrusionAndLock = async (payload = {}) => {
     sourceIp: String(payload.sourceIp || 'External Client').trim(),
     userAgent: String(payload.userAgent || '').trim().slice(0, 260),
     timestamp: nowIso,
-    formattedTime: new Date().toLocaleTimeString(),
-    status: 'LOGIN_LOCKED_EVIDENCE_SENT',
-    penaltyNotice: payload.penaltyNotice || `SECURITY LOCKDOWN: False entry attempt (${attemptedEmail}) to Developer Portal intercepted. Camera snapshot & location (${locationSummary}) captured and transmitted to Developer Dashboard.`
+    formattedTime: new Date(nowMs).toLocaleTimeString(),
+    status: overrides.status || payload.status || 'LOGIN_LOCKED_EVIDENCE_SENT',
+    lockStage: overrides.lockStage || null,
+    gmailBanned24h: Boolean(overrides.gmailBanned24h),
+    penaltyNotice: overrides.penaltyNotice || payload.penaltyNotice || `SECURITY LOCKDOWN: False entry attempt (${attemptedEmail}) to Developer Portal intercepted. Camera snapshot & location (${locationSummary}) captured and transmitted to Developer Dashboard.`
   };
+};
+
+/**
+ * Authoritative 2-Stage Developer Login Security Engine:
+ * - Attempt #1 (normal): 401 WARNING_1_OF_2 (1 attempt remaining; login page remains enabled, forensic evidence logged)
+ * - Attempt #2 (normal): 423 LOCKED_30_MINUTES (Developer Login disabled for 30 minutes; unless right credentials entered)
+ * - After 30 minutes end -> login page automatically re-enables (POST_30_MIN_FINAL_CHANCE)
+ * - Next failed attempt after 30 minutes end -> 423 LOCKED_24_HOURS (Developer Login disabled for 24 hours unless right credentials entered)
+ *   AND attempted Gmail is AUTOMATICALLY BANNED for 24 hours from Developer Portal access.
+ */
+const recordDeveloperFailedLoginAttempt = async (payload = {}, options = {}) => {
+  const nowMs = Number.isFinite(Number(options.nowMs)) ? Number(options.nowMs) : Date.now();
+  const nowIso = new Date(nowMs).toISOString();
+  const fromReEnable = Boolean(options.fromReEnable);
+  const { email: authorizedEmail } = getAuthorizedDeveloperCredentials();
+  const attemptedEmail = String(payload.attemptedEmail || payload.email || 'anonymous@unknown').trim().toLowerCase();
+
+  let outcome = null;
 
   writePersistentStore((curr) => {
-    const prevSec = curr.developerSecurity && typeof curr.developerSecurity === 'object' ? curr.developerSecurity : {};
-    const prevEvents = Array.isArray(prevSec.intrusionEvents) ? prevSec.intrusionEvents : [];
+    const rawSec = curr.developerSecurity && typeof curr.developerSecurity === 'object' ? curr.developerSecurity : {};
+    const { normalized } = evaluateDeveloperSecurityState(rawSec, nowMs);
+    const prevEvents = Array.isArray(normalized.intrusionEvents) ? normalized.intrusionEvents : [];
     const prevViolations = Array.isArray(curr.intrusionViolations) ? curr.intrusionViolations : [];
     const prevAlerts = Array.isArray(curr.systemAlerts) ? curr.systemAlerts : [];
+    const nextBans = { ...(normalized.bannedGmails || {}) };
+
+    let nextLoginLocked = normalized.loginLocked;
+    let nextLockStage = normalized.lockStage;
+    let nextFailedAttempts = normalized.failedAttempts;
+    let nextLockedAt = normalized.lockedAt;
+    let nextLockUntil = normalized.lockUntil;
+    let nextLockDurationMinutes = normalized.lockDurationMinutes;
+    let nextEscalateTo24Hours = normalized.escalateTo24HoursOnNextFailure;
+    let nextLockedReason = normalized.lockedReason;
+    let httpStatus = 401;
+    let code = 'DEV_INVALID_CREDENTIALS_WARNING';
+    let alertSeverity = 'WARNING';
+    let alertTitle = 'Developer Login Failed Attempt (1 of 2)';
+    let eventStatus = 'WARNING_ATTEMPT_1_OF_2';
+    let gmailBanned = false;
+    let bannedRecord = null;
+    let message = '';
+
+    const apply24HourGmailBan = (reasonText) => {
+      if (!isValidEmailLike(attemptedEmail)) return null;
+      const isAuthEmail = attemptedEmail === authorizedEmail;
+      const prevBan = nextBans[attemptedEmail];
+      const banEntry = {
+        email: attemptedEmail,
+        isGmail: attemptedEmail.endsWith('@gmail.com'),
+        isAuthorizedDeveloperEmail: isAuthEmail,
+        bannedAt: nowIso,
+        bannedUntil: new Date(nowMs + DEV_GMAIL_BAN_MS).toISOString(),
+        durationHours: 24,
+        reason: reasonText,
+        attempts: (prevBan?.attempts || 0) + 1,
+        sourceIp: String(payload.sourceIp || 'External Client').trim()
+      };
+      nextBans[attemptedEmail] = banEntry;
+      gmailBanned = true;
+      bannedRecord = banEntry;
+      return banEntry;
+    };
+
+    if (fromReEnable) {
+      // Failed override attempt while Developer Login is already disabled:
+      // Keep active lock intact (or escalate to 24h if already in post-30m/24h) and automatically ban the attempted Gmail for 24h
+      if (!nextLoginLocked) {
+        nextLoginLocked = true;
+        nextLockStage = nextEscalateTo24Hours ? 'LOCKED_24_HOURS' : 'LOCKED_30_MINUTES';
+        nextLockedAt = nowIso;
+        const durMs = nextLockStage === 'LOCKED_24_HOURS' ? DEV_STAGE2_LOCK_MS : DEV_STAGE1_LOCK_MS;
+        nextLockUntil = new Date(nowMs + durMs).toISOString();
+        nextLockDurationMinutes = nextLockStage === 'LOCKED_24_HOURS' ? 1440 : 30;
+        nextEscalateTo24Hours = true;
+      }
+      nextFailedAttempts += 1;
+      apply24HourGmailBan(
+        `Automatically banned for 24 hours after submitting wrong credentials ("${attemptedEmail}") while Developer Login was disabled.`
+      );
+      httpStatus = 403;
+      code = 'DEV_REENABLE_INVALID_CREDENTIALS_GMAIL_BANNED';
+      alertSeverity = 'CRITICAL';
+      alertTitle = 'Developer Re-Enable Rejected & Gmail Banned (24h)';
+      eventStatus = 'REENABLE_REJECTED_GMAIL_BANNED_24H';
+      message = gmailBanned && !bannedRecord?.isAuthorizedDeveloperEmail
+        ? `Invalid Developer Gmail or Password. The Gmail "${attemptedEmail}" has been automatically banned from Developer access for 24 hours. Access remains disabled until the exact authorized Developer credentials are entered.`
+        : 'Invalid Developer Gmail or Password. Developer Login remains disabled until the exact authorized Developer credentials are entered.';
+    } else if (normalized.loginLocked) {
+      // Already disabled (30-min or 24-hour) — reject with 423 Locked and ban non-authorized Gmail if in 24h stage
+      nextFailedAttempts += 1;
+      if (normalized.lockStage === 'LOCKED_24_HOURS') {
+        apply24HourGmailBan(
+          `Automatically banned for 24 hours for attempting Developer Login during 24-hour security lockdown.`
+        );
+      }
+      httpStatus = 423;
+      code = normalized.lockStage === 'LOCKED_24_HOURS'
+        ? 'DEV_LOGIN_DISABLED_24_HOURS_GMAIL_BANNED'
+        : 'DEV_LOGIN_DISABLED_30_MINUTES';
+      alertSeverity = 'CRITICAL';
+      alertTitle = normalized.lockStage === 'LOCKED_24_HOURS'
+        ? 'Developer Login Blocked (24-Hour Lockdown)'
+        : 'Developer Login Blocked (30-Minute Lockdown)';
+      eventStatus = normalized.lockStage === 'LOCKED_24_HOURS'
+        ? 'BLOCKED_DURING_24H_LOCKDOWN'
+        : 'BLOCKED_DURING_30M_LOCKDOWN';
+      const remSec = nextLockUntil ? Math.max(0, Math.ceil((new Date(nextLockUntil).getTime() - nowMs) / 1000)) : 0;
+      const remMins = Math.max(1, Math.ceil(remSec / 60));
+      message = normalized.lockStage === 'LOCKED_24_HOURS'
+        ? `Developer Login is disabled for 24 hours (${Math.ceil(remSec / 3600)}h remaining) and unauthorized Gmail access is automatically banned for 24 hours unless the right authorized Developer credentials are entered.`
+        : `Developer Login page is currently disabled for 30 minutes (${remMins} minute${remMins === 1 ? '' : 's'} remaining) after 2 wrong credential attempts. Wait for the countdown to end or enter the exact authorized Developer credentials to unlock.`;
+    } else if (normalized.escalateTo24HoursOnNextFailure || normalized.lockStage === 'POST_30_MIN_FINAL_CHANCE') {
+      // STAGE 2 ESCALATION: 30 minutes ended, user tried another wrong login -> DISABLE FOR 24 HOURS + AUTO-BAN GMAIL FOR 24 HOURS
+      nextFailedAttempts = Math.max(3, normalized.failedAttempts + 1);
+      nextLoginLocked = true;
+      nextLockStage = 'LOCKED_24_HOURS';
+      nextLockedAt = nowIso;
+      nextLockUntil = new Date(nowMs + DEV_STAGE2_LOCK_MS).toISOString();
+      nextLockDurationMinutes = 1440;
+      nextEscalateTo24Hours = true;
+      apply24HourGmailBan(
+        `Automatically banned for 24 hours after repeated failed Developer Dashboard login attempts following the 30-minute lockout.`
+      );
+      nextLockedReason = gmailBanned
+        ? `Developer Login disabled for 24 hours after repeated wrong credentials following the 30-minute disable. Gmail "${attemptedEmail}" has been automatically banned from Developer access for 24 hours unless the right Developer credentials are entered.`
+        : 'Developer Login disabled for 24 hours after repeated wrong credentials following the 30-minute disable unless the right Developer credentials are entered.';
+      httpStatus = 423;
+      code = 'DEV_LOGIN_DISABLED_24_HOURS_GMAIL_BANNED';
+      alertSeverity = 'CRITICAL';
+      alertTitle = 'Developer Login Disabled 24 Hours & Gmail Banned';
+      eventStatus = 'LOGIN_DISABLED_24H_GMAIL_BANNED';
+      message = nextLockedReason;
+    } else {
+      // STAGE 1 FLOW: Count attempts toward 2-strike 30-minute disable
+      nextFailedAttempts = normalized.failedAttempts + 1;
+      if (nextFailedAttempts < DEV_MAX_ATTEMPTS_BEFORE_LOCK) {
+        // Attempt #1 of 2 — warn user clearly, do NOT disable page yet
+        nextLoginLocked = false;
+        nextLockStage = 'WARNING_1_OF_2';
+        nextLockedAt = null;
+        nextLockUntil = null;
+        nextLockDurationMinutes = 0;
+        nextLockedReason = null;
+        httpStatus = 401;
+        code = 'DEV_INVALID_CREDENTIALS_WARNING';
+        alertSeverity = 'WARNING';
+        alertTitle = 'Developer Login Warning — Attempt 1 of 2';
+        eventStatus = 'WARNING_ATTEMPT_1_OF_2';
+        message = `Invalid Developer Gmail or Password (Attempt ${nextFailedAttempts} of ${DEV_MAX_ATTEMPTS_BEFORE_LOCK}). One more wrong attempt will automatically disable the Developer Login page for 30 minutes.`;
+      } else {
+        // Attempt #2 of 2 — WRONG CREDENTIALS TWICE -> DISABLE DEVELOPER LOGIN PAGE FOR 30 MINUTES
+        nextLoginLocked = true;
+        nextLockStage = 'LOCKED_30_MINUTES';
+        nextLockedAt = nowIso;
+        nextLockUntil = new Date(nowMs + DEV_STAGE1_LOCK_MS).toISOString();
+        nextLockDurationMinutes = 30;
+        nextEscalateTo24Hours = true;
+        nextLockedReason = 'Developer Login page has been automatically disabled for 30 minutes after 2 consecutive wrong credential attempts. Wait 30 minutes or enter the exact authorized Developer credentials to unlock.';
+        httpStatus = 423;
+        code = 'DEV_LOGIN_DISABLED_30_MINUTES';
+        alertSeverity = 'CRITICAL';
+        alertTitle = 'Developer Login Disabled for 30 Minutes (2 Failed Attempts)';
+        eventStatus = 'LOGIN_DISABLED_30_MINUTES';
+        message = nextLockedReason;
+      }
+    }
+
+    const eventRecord = buildForensicIntrusionRecord(payload, nowMs, {
+      trialCount: nextFailedAttempts,
+      status: eventStatus,
+      lockStage: nextLockStage,
+      gmailBanned24h: gmailBanned,
+      penaltyNotice: payload.penaltyNotice || `${alertTitle}: ${message}`
+    });
+    if (bannedRecord) {
+      bannedRecord.lockEventId = eventRecord.id;
+    }
+
+    const remainingSeconds =
+      nextLoginLocked && nextLockUntil
+        ? Math.max(0, Math.ceil((new Date(nextLockUntil).getTime() - nowMs) / 1000))
+        : 0;
+    const remainingAttempts = nextLoginLocked
+      ? 0
+      : nextEscalateTo24Hours
+        ? 1
+        : Math.max(0, DEV_MAX_ATTEMPTS_BEFORE_LOCK - nextFailedAttempts);
+
+    outcome = {
+      httpStatus,
+      code,
+      message,
+      loginLocked: nextLoginLocked,
+      lockStage: nextLockStage,
+      failedAttempts: nextFailedAttempts,
+      maxAttemptsBeforeLock: DEV_MAX_ATTEMPTS_BEFORE_LOCK,
+      remainingAttempts,
+      escalateTo24HoursOnNextFailure: nextEscalateTo24Hours,
+      lockedAt: nextLockedAt,
+      lockUntil: nextLockUntil,
+      lockDurationMinutes: nextLockDurationMinutes,
+      remainingSeconds,
+      gmailBanned,
+      bannedEmail: bannedRecord ? bannedRecord.email : null,
+      bannedUntil: bannedRecord ? bannedRecord.bannedUntil : null,
+      canUnlockWithAuthorizedCredentials: true,
+      lockEventId: eventRecord.id,
+      event: eventRecord
+    };
 
     return {
       ...curr,
-      intrusionViolations: [eventRecord, ...prevViolations.filter((v) => v.id !== eventId)].slice(0, 100),
+      intrusionViolations: [eventRecord, ...prevViolations.filter((v) => v.id !== eventRecord.id)].slice(0, 100),
       developerSecurity: {
-        ...prevSec,
-        loginLocked: true,
-        lockedAt: nowIso,
-        lockedReason: 'There has been a false entry attempt to the Developer Login page to access the Developer Portal. Access is disabled until authorized Developer credentials are entered.',
-        lockEventId: eventId,
+        ...normalized,
+        loginLocked: nextLoginLocked,
+        lockStage: nextLockStage,
+        failedAttempts: nextFailedAttempts,
+        maxAttemptsBeforeLock: DEV_MAX_ATTEMPTS_BEFORE_LOCK,
+        remainingAttempts,
+        escalateTo24HoursOnNextFailure: nextEscalateTo24Hours,
+        lockedAt: nextLockedAt,
+        lockUntil: nextLockUntil,
+        lockDurationMinutes: nextLockDurationMinutes,
+        lockedReason: nextLockedReason,
+        lockEventId: eventRecord.id,
         lastAttemptedEmail: attemptedEmail,
-        intrusionEvents: [eventRecord, ...prevEvents.filter((ev) => ev.id !== eventId)].slice(0, 100)
+        bannedGmails: nextBans,
+        intrusionEvents: [eventRecord, ...prevEvents.filter((ev) => ev.id !== eventRecord.id)].slice(0, 100)
       },
       systemAlerts: [
         {
-          id: `ALT-SEC-${Date.now()}`,
-          severity: 'CRITICAL',
-          title: 'Developer Portal Intrusion & Auto-Lockdown',
-          message: `False entry by "${attemptedEmail}" intercepted. Camera snapshot saved (${eventId}) and Developer login disabled.`,
+          id: `ALT-SEC-${nowMs}`,
+          severity: alertSeverity,
+          title: alertTitle,
+          message: `${message} (Attempted: "${attemptedEmail}", Event: ${eventRecord.id})`,
           isResolved: false,
           createdAt: nowIso
         },
@@ -2935,22 +3352,211 @@ const recordDeveloperIntrusionAndLock = async (payload = {}) => {
   });
 
   try {
-    if (typeof socketServer.getIO === 'function') {
+    if (outcome?.event && typeof socketServer.getIO === 'function') {
       const io = socketServer.getIO();
-      if (io) io.emit('gbs_dev_intrusion_alert', eventRecord);
+      if (io) io.emit('gbs_dev_intrusion_alert', outcome.event);
     }
   } catch { }
 
+  return outcome;
+};
+
+const recordDeveloperIntrusionAndLock = async (payload = {}) => {
+  const nowMs = Date.now();
+  const evidenceOnly = Boolean(payload.evidenceOnly);
+  const existingEventId = String(payload.id || payload.lockEventId || '').trim();
+
+  // If the client is uploading stealth camera photo / GPS evidence for an already-logged attempt
+  // (e.g. Attempt #1 warning or enriching Attempt #2/Stage 2 lock event), attach evidence WITHOUT
+  // prematurely locking the login page or resetting/overwriting the active lockout timer.
+  if (evidenceOnly || existingEventId) {
+    let updatedEvent = null;
+    let currentLockState = null;
+
+    writePersistentStore((curr) => {
+      const rawSec = curr.developerSecurity && typeof curr.developerSecurity === 'object' ? curr.developerSecurity : {};
+      const { normalized } = evaluateDeveloperSecurityState(rawSec, nowMs);
+      const prevEvents = Array.isArray(normalized.intrusionEvents) ? normalized.intrusionEvents : [];
+      const prevViolations = Array.isArray(curr.intrusionViolations) ? curr.intrusionViolations : [];
+
+      const existing = existingEventId
+        ? prevEvents.find((ev) => ev && String(ev.id) === existingEventId) || prevViolations.find((ev) => ev && String(ev.id) === existingEventId)
+        : null;
+
+      if (existing || evidenceOnly) {
+        const built = buildForensicIntrusionRecord(
+          {
+            ...(existing || {}),
+            ...payload,
+            id: existing ? existing.id : (existingEventId || undefined)
+          },
+          nowMs,
+          {
+            trialCount: existing?.trialCount || payload.trialCount || normalized.failedAttempts || 1,
+            status: existing?.status || (evidenceOnly ? 'WARNING_ATTEMPT_1_OF_2' : 'LOGIN_LOCKED_EVIDENCE_SENT'),
+            lockStage: existing?.lockStage || normalized.lockStage,
+            gmailBanned24h: Boolean(existing?.gmailBanned24h)
+          }
+        );
+        updatedEvent = built;
+        currentLockState = normalized;
+
+        return {
+          ...curr,
+          intrusionViolations: [built, ...prevViolations.filter((v) => v.id !== built.id)].slice(0, 100),
+          developerSecurity: {
+            ...normalized,
+            intrusionEvents: [built, ...prevEvents.filter((ev) => ev.id !== built.id)].slice(0, 100)
+          }
+        };
+      }
+      return curr;
+    });
+
+    if (updatedEvent) {
+      try {
+        if (typeof socketServer.getIO === 'function') {
+          const io = socketServer.getIO();
+          if (io) io.emit('gbs_dev_intrusion_alert', updatedEvent);
+        }
+      } catch { }
+      return {
+        loginLocked: Boolean(currentLockState?.loginLocked),
+        lockStage: currentLockState?.lockStage || 'NONE',
+        lockedAt: currentLockState?.lockedAt || null,
+        lockUntil: currentLockState?.lockUntil || null,
+        remainingSeconds: currentLockState?.remainingSeconds || 0,
+        event: updatedEvent
+      };
+    }
+  }
+
+  // Fallback for direct biometric/intrusion calls without an existing attempt ID: run through the exact 2-attempt -> 30m -> 24h engine
+  return recordDeveloperFailedLoginAttempt(payload);
+};
+
+const clearDeveloperLoginLockOnSuccess = (authorizedEmail, nowMs = Date.now()) => {
+  const cleanAuthEmail = String(authorizedEmail || getAuthorizedDeveloperCredentials().email).trim().toLowerCase();
+  const nowIso = new Date(nowMs).toISOString();
+
+  writePersistentStore((curr) => {
+    const rawSec = curr.developerSecurity && typeof curr.developerSecurity === 'object' ? curr.developerSecurity : {};
+    const { normalized } = evaluateDeveloperSecurityState(rawSec, nowMs);
+    const prevEvents = Array.isArray(normalized.intrusionEvents) ? normalized.intrusionEvents : [];
+    const nextBans = { ...(normalized.bannedGmails || {}) };
+    // Never keep the authorized Developer's own Gmail locked after verified right credentials are entered;
+    // keep ALL unauthorized intruders' 24-hour Gmail bans strictly enforced!
+    if (nextBans[cleanAuthEmail]) {
+      delete nextBans[cleanAuthEmail];
+    }
+    return {
+      ...curr,
+      developerSecurity: {
+        ...normalized,
+        loginLocked: false,
+        lockStage: 'NONE',
+        failedAttempts: 0,
+        remainingAttempts: DEV_MAX_ATTEMPTS_BEFORE_LOCK,
+        escalateTo24HoursOnNextFailure: false,
+        lockedAt: null,
+        lockUntil: null,
+        lockDurationMinutes: 0,
+        remainingSeconds: 0,
+        lockedReason: null,
+        unlockedAt: nowIso,
+        unlockedBy: cleanAuthEmail,
+        bannedGmails: nextBans,
+        intrusionEvents: prevEvents
+      }
+    };
+  });
+
   return {
-    loginLocked: true,
-    lockedAt: nowIso,
-    event: eventRecord
+    reEnabled: true,
+    loginLocked: false,
+    lockStage: 'NONE',
+    failedAttempts: 0,
+    unlockedAt: nowIso,
+    developerEmail: cleanAuthEmail
+  };
+};
+
+const getBannedDeveloperGmails = (nowMs = Date.now()) => {
+  const store = readPersistentStore();
+  const rawSec = store.developerSecurity && typeof store.developerSecurity === 'object' ? store.developerSecurity : {};
+  const { normalized, mutated } = evaluateDeveloperSecurityState(rawSec, nowMs);
+  if (mutated) {
+    writePersistentStore((curr) => ({
+      ...curr,
+      developerSecurity: {
+        ...(curr.developerSecurity && typeof curr.developerSecurity === 'object' ? curr.developerSecurity : {}),
+        ...normalized
+      }
+    }));
+  }
+  const bans = Object.values(normalized.bannedGmails || {}).map((entry) => ({
+    ...entry,
+    remainingSeconds: Math.max(0, Math.ceil((new Date(entry.bannedUntil).getTime() - nowMs) / 1000))
+  })).sort((a, b) => new Date(b.bannedAt).getTime() - new Date(a.bannedAt).getTime());
+
+  return {
+    totalBanned: bans.length,
+    loginLocked: normalized.loginLocked,
+    lockStage: normalized.lockStage,
+    lockUntil: normalized.lockUntil || null,
+    remainingSeconds: normalized.remainingSeconds || 0,
+    bannedGmails: bans
+  };
+};
+
+const unbanDeveloperGmail = async (rawEmail, actor = {}) => {
+  const cleanEmail = String(rawEmail || '').trim().toLowerCase();
+  if (!cleanEmail) {
+    throw new AppError('A valid email address is required to lift a 24-hour Developer access ban.', 400);
+  }
+  let removedEntry = null;
+  writePersistentStore((curr) => {
+    const prevSec = curr.developerSecurity && typeof curr.developerSecurity === 'object' ? curr.developerSecurity : {};
+    const prevBans = prevSec.bannedGmails && typeof prevSec.bannedGmails === 'object' ? { ...prevSec.bannedGmails } : {};
+    if (prevBans[cleanEmail]) {
+      removedEntry = prevBans[cleanEmail];
+      delete prevBans[cleanEmail];
+    }
+    return {
+      ...curr,
+      developerSecurity: {
+        ...prevSec,
+        bannedGmails: prevBans
+      }
+    };
+  });
+
+  if (!removedEntry) {
+    throw new AppError(`Email "${cleanEmail}" is not currently banned from the Developer Portal.`, 404);
+  }
+
+  await prisma.auditLog.create({
+    data: {
+      tenantId: 1,
+      userId: null,
+      module: 'DEV_CONTROL',
+      action: 'DEVELOPER_GMAIL_BAN_LIFTED',
+      details: `Chief Developer (${actor?.email || 'gabosei48@gmail.com'}) lifted 24-hour Developer access ban for ${cleanEmail}`
+    }
+  }).catch(() => { });
+
+  return {
+    unbanned: true,
+    email: cleanEmail,
+    liftedAt: new Date().toISOString()
   };
 };
 
 const getDeveloperIntrusionEvents = () => {
+  const nowMs = Date.now();
   const store = readPersistentStore();
-  const sec = store.developerSecurity && typeof store.developerSecurity === 'object' ? store.developerSecurity : {};
+  const rawSec = store.developerSecurity && typeof store.developerSecurity === 'object' ? store.developerSecurity : {};
+  const { normalized: sec } = evaluateDeveloperSecurityState(rawSec, nowMs);
   const fromSec = Array.isArray(sec.intrusionEvents) ? sec.intrusionEvents : [];
   const fromViolations = Array.isArray(store.intrusionViolations) ? store.intrusionViolations : [];
   const forwardedAlerts = Array.isArray(store.headmasterIntrusionAlerts) ? store.headmasterIntrusionAlerts : [];
@@ -2978,9 +3584,19 @@ const getDeveloperIntrusionEvents = () => {
       acknowledgedAt: linkedAlert?.acknowledgedAt || null
     });
   }
+  const bannedGmails = Object.values(sec.bannedGmails || {}).map((entry) => ({
+    ...entry,
+    remainingSeconds: Math.max(0, Math.ceil((new Date(entry.bannedUntil).getTime() - nowMs) / 1000))
+  })).sort((a, b) => new Date(b.bannedAt).getTime() - new Date(a.bannedAt).getTime());
+
   return {
     loginLocked: Boolean(sec.loginLocked),
+    lockStage: sec.lockStage || 'NONE',
     lockedAt: sec.lockedAt || null,
+    lockUntil: sec.lockUntil || null,
+    remainingSeconds: sec.remainingSeconds || 0,
+    failedAttempts: sec.failedAttempts || 0,
+    bannedGmails,
     events: merged
   };
 };
@@ -3179,39 +3795,48 @@ const acknowledgeHeadmasterIntrusionAlert = (alertId, payload = {}, req = {}) =>
   return updatedAlert;
 };
 
-const reEnableDeveloperAccess = async ({ email, password }) => {
+const reEnableDeveloperAccess = async ({ email, password, sourceIp = null, userAgent = '', capturedPhoto = null, location = null }) => {
   const cleanEmail = String(email || '').trim().toLowerCase();
   const cleanPass = String(password || '').trim();
-  const authorizedEmail = String(process.env.DEVELOPER_EMAIL || 'gabosei48@gmail.com').trim().toLowerCase();
-  const authorizedPass = String(process.env.DEVELOPER_PASSWORD || '0543294615Gab').trim();
+  const { email: authorizedEmail, password: authorizedPass } = getAuthorizedDeveloperCredentials();
 
-  if (!cleanEmail || !cleanPass || cleanEmail !== authorizedEmail || cleanPass !== authorizedPass) {
-    throw new AppError('Invalid Developer Gmail or Password. Developer Login remains disabled until authentic Developer credentials are entered.', 403);
+  if (!cleanEmail || !cleanPass) {
+    throw new AppError('Please enter both your authorized Developer Gmail and Password to re-enable access.', 400);
   }
 
-  const nowIso = new Date().toISOString();
-  writePersistentStore((curr) => {
-    const prevSec = curr.developerSecurity && typeof curr.developerSecurity === 'object' ? curr.developerSecurity : {};
-    const prevEvents = Array.isArray(prevSec.intrusionEvents) ? prevSec.intrusionEvents : [];
-    return {
-      ...curr,
-      developerSecurity: {
-        ...prevSec,
-        loginLocked: false,
-        unlockedAt: nowIso,
-        unlockedBy: cleanEmail,
-        // Keep intrusionEvents intact so Developer can review all intruder photos on the Dashboard
-        intrusionEvents: prevEvents
-      }
-    };
-  });
+  if (cleanEmail !== authorizedEmail || cleanPass !== authorizedPass) {
+    // Reject wrong re-enable credentials, preserve active lock, and automatically ban the non-authorized Gmail for 24 hours
+    const failureOutcome = await recordDeveloperFailedLoginAttempt(
+      {
+        attemptedEmail: cleanEmail,
+        capturedPhoto,
+        location,
+        sourceIp: sourceIp || 'External Client',
+        userAgent
+      },
+      { fromReEnable: true }
+    );
+    const err = new AppError(failureOutcome.message, 403);
+    err.code = failureOutcome.code;
+    err.securityPayload = failureOutcome;
+    throw err;
+  }
 
-  return {
-    reEnabled: true,
-    loginLocked: false,
-    unlockedAt: nowIso,
-    developerEmail: authorizedEmail
-  };
+  return clearDeveloperLoginLockOnSuccess(authorizedEmail);
+};
+
+const resetDeveloperLoginLockout = async (actor = {}) => {
+  const unlocked = clearDeveloperLoginLockOnSuccess(actor?.email || getAuthorizedDeveloperCredentials().email);
+  await prisma.auditLog.create({
+    data: {
+      tenantId: 1,
+      userId: null,
+      module: 'DEV_CONTROL',
+      action: 'DEVELOPER_LOGIN_LOCKOUT_RESET',
+      details: `Chief Developer (${actor?.email || 'gabosei48@gmail.com'}) reset Developer login lockout state`
+    }
+  }).catch(() => { });
+  return unlocked;
 };
 
 const getDeveloperCountrySubscriptionsSummary = async () => {
@@ -4351,8 +4976,15 @@ module.exports = {
   deleteHeadmasterMessageThread,
   deleteHeadmasterMessageReply,
   deleteIntrusionViolation,
+  evaluateDeveloperSecurityState,
   getDeveloperLoginSecurityStatus,
+  isEmailBannedFromDeveloperPortal,
+  recordDeveloperFailedLoginAttempt,
   recordDeveloperIntrusionAndLock,
+  clearDeveloperLoginLockOnSuccess,
+  getBannedDeveloperGmails,
+  unbanDeveloperGmail,
+  resetDeveloperLoginLockout,
   getDeveloperIntrusionEvents,
   sendIntrusionPhotoToHeadmaster,
   getHeadmasterIntrusionAlerts,

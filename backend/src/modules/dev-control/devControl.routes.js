@@ -33,8 +33,11 @@ router.get('/security/login-status', devControlController.getSecurityLoginStatus
 router.post('/security/intrusion', devAuthLimiter, devControlController.reportIntrusionAndLock);
 router.post('/security/re-enable', devAuthLimiter, devControlController.reEnableDeveloperLogin);
 
-// Strictly Developer-Only Intrusion Log Read & Headmaster Photo Forwarding
+// Strictly Developer-Only Intrusion Log Read, 24-Hour Banned Gmail Management & Headmaster Photo Forwarding
 router.get('/security/intrusions', ...requireDev, devControlController.getIntrusionEvents);
+router.get('/security/banned-gmails', ...requireDev, devControlController.getBannedDeveloperGmails);
+router.delete('/security/banned-gmails/:email', ...requireDev, devControlController.unbanDeveloperGmail);
+router.post('/security/reset-lockout', ...requireDev, devControlController.resetDeveloperLockout);
 router.post('/security/intrusions/:eventId/send-to-headmaster', ...requireDev, devControlController.sendIntrusionToHeadmaster);
 
 // Headmaster Intrusion Sentinel Alerts (Strictly Headmaster/Admin of owning tenant or Developer)

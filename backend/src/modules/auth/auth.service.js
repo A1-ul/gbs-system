@@ -299,6 +299,20 @@ const login = async ({ email, username, identifier, password, portalRole }) => {
     );
   }
 
+  // 0b. Enforce automatic 24-hour Gmail ban on Developer Dashboard login attempts
+  if (String(portalRole || '').toUpperCase() === 'DEVELOPER') {
+    const devBans = latestStore.developerSecurity && latestStore.developerSecurity.bannedGmails;
+    const banEntry = devBans && typeof devBans === 'object' ? devBans[cleanId] : null;
+    if (banEntry && !banEntry.isAuthorizedDeveloperEmail && new Date(banEntry.bannedUntil).getTime() > Date.now()) {
+      const err = new AppError(
+        `Access Denied: The Gmail address "${cleanId}" has been automatically banned from the Developer Dashboard for 24 hours due to repeated unauthorized login attempts.`,
+        403
+      );
+      err.code = 'DEVELOPER_GMAIL_BANNED_24H';
+      throw err;
+    }
+  }
+
   let user = null;
   let isBuiltinAccount = false;
 

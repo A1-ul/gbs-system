@@ -2649,6 +2649,8 @@ export default function DeveloperDashboard() {
   const [gateLoginLocked, setGateLoginLocked] = useState(
     () => localStorage.getItem("gbs_dev_login_locked") === "true"
   );
+  const [bannedDeveloperGmails, setBannedDeveloperGmails] = useState([]);
+  const [unbanningGmail, setUnbanningGmail] = useState(null);
   const [countrySubsSummary, setCountrySubsSummary] = useState(null);
   const [fxCalcCountry, setFxCalcCountry] = useState("NG");
   const [fxCalcStudents, setFxCalcStudents] = useState(150);
@@ -2958,6 +2960,9 @@ export default function DeveloperDashboard() {
           if (secPayload) {
             const lockedFlag = Boolean(secPayload.loginLocked);
             setGateLoginLocked(lockedFlag);
+            if (Array.isArray(secPayload.bannedGmails)) {
+              setBannedDeveloperGmails(secPayload.bannedGmails);
+            }
             try {
               if (lockedFlag) localStorage.setItem("gbs_dev_login_locked", "true");
               else localStorage.removeItem("gbs_dev_login_locked");
@@ -3236,6 +3241,9 @@ export default function DeveloperDashboard() {
       let isVerified = false;
       let token = null;
 
+      let lastErrorPayload = null;
+      let lastErrorStatus = 0;
+
       try {
         const endpoint = gateLoginLocked ? `${BASE_URL}/security/re-enable` : `${BASE_URL}/auth/login`;
         const response = await fetch(endpoint, {
@@ -3254,19 +3262,26 @@ export default function DeveloperDashboard() {
             localStorage.setItem("gbs_refresh_token", data.refreshToken);
           }
           isVerified = true;
-        } else if (response.status === 423) {
-          const reEnableRes = await fetch(`${BASE_URL}/security/re-enable`, {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ email: cleanEmail, password: cleanPass })
-          });
-          if (reEnableRes.ok) {
-            const reData = await reEnableRes.json();
-            token = reData.token || reData.data?.token;
-            if (reData.refreshToken) {
-              localStorage.setItem("gbs_refresh_token", reData.refreshToken);
+        } else {
+          lastErrorStatus = response.status;
+          lastErrorPayload = await response.json().catch(() => ({}));
+          if (response.status === 423) {
+            const reEnableRes = await fetch(`${BASE_URL}/security/re-enable`, {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ email: cleanEmail, password: cleanPass })
+            });
+            if (reEnableRes.ok) {
+              const reData = await reEnableRes.json();
+              token = reData.token || reData.data?.token;
+              if (reData.refreshToken) {
+                localStorage.setItem("gbs_refresh_token", reData.refreshToken);
+              }
+              isVerified = true;
+            } else {
+              lastErrorStatus = reEnableRes.status;
+              lastErrorPayload = await reEnableRes.json().catch(() => lastErrorPayload);
             }
-            isVerified = true;
           }
         }
       } catch (err) {
@@ -3292,25 +3307,38 @@ export default function DeveloperDashboard() {
         fetchData();
       } else {
         const snapshot = await captureGateForensicSnapshot(cleanEmail);
+        const isLockedNow = Boolean(lastErrorPayload?.loginLocked) || lastErrorStatus === 423;
         try {
           await fetch(`${BASE_URL}/security/intrusion`, {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({
+              id: lastErrorPayload?.lockEventId || undefined,
+              lockEventId: lastErrorPayload?.lockEventId || undefined,
+              evidenceOnly: true,
               attemptedEmail: cleanEmail,
               email: cleanEmail,
               capturedPhoto: snapshot,
               intruderPhoto: snapshot,
               userAgent: navigator.userAgent,
-              penaltyNotice: `SECURITY LOCKDOWN: False gate entry (${cleanEmail}) intercepted. Camera snapshot transmitted to Developer Dashboard.`
+              penaltyNotice: lastErrorPayload?.message || `SECURITY SENTINEL: Unauthorized Developer gate entry (${cleanEmail}) intercepted.`
             })
           });
         } catch { }
-        setGateLoginLocked(true);
-        localStorage.setItem("gbs_dev_login_locked", "true");
-        setGateEmailInput("");
+        setGateLoginLocked(isLockedNow);
+        if (isLockedNow) {
+          localStorage.setItem("gbs_dev_login_locked", "true");
+          setGateEmailInput("");
+        } else {
+          localStorage.removeItem("gbs_dev_login_locked");
+        }
         setGatePasswordInput("");
-        setGateError("there has been a false entry to the developer login page to access the developer portal");
+        setGateError(
+          lastErrorPayload?.message ||
+          (isLockedNow
+            ? "Developer Login has been automatically disabled after repeated wrong credentials."
+            : "Invalid Developer Gmail or Password (Attempt 1 of 2). One more failed attempt will disable the Developer Login page for 30 minutes.")
+        );
       }
     } catch (err) {
       setGateError("Verification error. Please retry.");
@@ -8142,6 +8170,85 @@ export default function DeveloperDashboard() {
                   </div>
                 </div>
               </div>
+            </div>
+
+            {/* 24-Hour Automatically Banned Gmails Panel */}
+            <div style={{
+              background: "rgba(127, 29, 29, 0.22)",
+              border: "1.5px solid rgba(239, 68, 68, 0.5)",
+              borderRadius: "14px",
+              padding: "1.25rem 1.5rem",
+              marginBottom: "1.25rem"
+            }}>
+              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: "10px", marginBottom: "0.75rem" }}>
+                <div>
+                  <h3 style={{ margin: 0, color: "#fca5a5", fontSize: "1.02rem", fontWeight: 900 }}>
+                    🚫 Automatically Banned Gmails — 24-Hour Developer Access Ban ({bannedDeveloperGmails.length})
+                  </h3>
+                  <div style={{ fontSize: "0.78rem", color: "#cbd5e1", marginTop: "3px" }}>
+                    Policy: 2 wrong Developer attempts → 30-minute disable • Repeat failure after 30 minutes → 24-hour system disable &amp; automatic 24-hour Gmail ban (unless right credentials are entered).
+                  </div>
+                </div>
+              </div>
+              {bannedDeveloperGmails.length === 0 ? (
+                <div style={{ fontSize: "0.82rem", color: "#94a3b8", padding: "8px 0" }}>
+                  No Gmails are currently serving an active 24-hour Developer access ban.
+                </div>
+              ) : (
+                <div style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
+                  {bannedDeveloperGmails.map((ban) => (
+                    <div
+                      key={ban.email}
+                      style={{
+                        display: "flex",
+                        alignItems: "center",
+                        justifyContent: "space-between",
+                        flexWrap: "wrap",
+                        gap: "10px",
+                        background: "rgba(15, 23, 42, 0.85)",
+                        border: "1px solid rgba(248, 113, 113, 0.45)",
+                        borderRadius: "10px",
+                        padding: "10px 14px"
+                      }}
+                    >
+                      <div style={{ fontSize: "0.82rem", color: "#f8fafc" }}>
+                        <strong style={{ color: "#fde047" }}>{ban.email}</strong>
+                        <span style={{ color: "#94a3b8", marginLeft: "10px" }}>
+                          Expires: {ban.bannedUntil ? new Date(ban.bannedUntil).toLocaleString() : "24h"} • IP: {ban.sourceIp || "Logged"}
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={unbanningGmail === ban.email}
+                        onClick={async () => {
+                          setUnbanningGmail(ban.email);
+                          try {
+                            const res = await devFetch(`${BASE_URL}/security/banned-gmails/${encodeURIComponent(ban.email)}`, { method: "DELETE" });
+                            if (res.ok) {
+                              setBannedDeveloperGmails((prev) => prev.filter((item) => item.email !== ban.email));
+                              showNotification(`✓ Lifted 24-hour Developer access ban for ${ban.email}.`);
+                            }
+                          } catch { } finally {
+                            setUnbanningGmail(null);
+                          }
+                        }}
+                        style={{
+                          background: "rgba(16, 185, 129, 0.18)",
+                          border: "1px solid #34d399",
+                          color: "#6ee7b7",
+                          borderRadius: "7px",
+                          padding: "5px 12px",
+                          fontSize: "0.76rem",
+                          fontWeight: 800,
+                          cursor: "pointer"
+                        }}
+                      >
+                        {unbanningGmail === ban.email ? "Lifting..." : "Lift 24h Ban"}
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
 
             {/* Intrusion Log Table */}

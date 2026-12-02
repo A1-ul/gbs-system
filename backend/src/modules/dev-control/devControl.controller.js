@@ -6,26 +6,28 @@ const devControlService = require('./devControl.service');
 const prisma = require('../../core/database/prisma.client');
 
 // 1. Master Developer Login & Session Initialization
+// Enforces 2-Stage Developer Security Policy:
+//  - Attempt #1 wrong -> 401 WARNING_1_OF_2 (1 attempt remaining; login remains enabled)
+//  - Attempt #2 wrong -> 423 LOCKED_30_MINUTES (Developer Login disabled for 30 minutes)
+//  - When 30 minutes end -> automatically re-enables; next wrong attempt -> 423 LOCKED_24_HOURS + 24-hour automatic Gmail ban
+//  - Entering the exact authorized Developer Gmail & Password ALWAYS unlocks & authenticates (200 OK)
 const devLogin = async (req, res, next) => {
   try {
     const { username, email, password, pinCode, capturedPhoto } = req.body || {};
+    const cleanEmail = String(username || email || '').trim().toLowerCase();
+    const cleanPassword = String(password || '').trim();
+    const clientIp = String(req.headers['x-forwarded-for'] || req.ip || '127.0.0.1').split(',')[0].trim();
 
-    // Check if Developer Login Page has already been disabled due to a prior false entry
-    const lockState = devControlService.getDeveloperLoginSecurityStatus();
-    if (lockState.loginLocked) {
-      return res.status(423).json({
-        status: 'locked',
-        loginLocked: true,
-        lockedAt: lockState.lockedAt,
-        lockEventId: lockState.lockEventId,
-        message: 'there has been a false entry to the developer login page to access the developer portal. Please enter the authorized Developer Gmail and Password to re-enable access.',
-        data: lockState
+    if ((!cleanEmail || !cleanPassword) && !pinCode) {
+      return res.status(400).json({
+        success: false,
+        status: 'fail',
+        code: 'DEV_CREDENTIALS_REQUIRED',
+        message: 'Please enter both your Developer Gmail and Security Password.'
       });
     }
 
     // Verify Developer Master Credentials strictly (must match authorized Gmail & Password, or valid biometric PIN)
-    const cleanEmail = String(username || email || '').trim().toLowerCase();
-    const cleanPassword = String(password || '').trim();
     const authorizedEmail = String(process.env.DEVELOPER_EMAIL || 'gabosei48@gmail.com').trim().toLowerCase();
     const authorizedPassword = String(process.env.DEVELOPER_PASSWORD || '0543294615Gab').trim();
     const isMasterCredential = Boolean(
@@ -36,42 +38,124 @@ const devLogin = async (req, res, next) => {
     );
 
     let securityLevel = 'LEVEL_5_DEVELOPER_ROOT';
-    if (!isMasterCredential) {
-      let pinValid = false;
-      if (pinCode && (!cleanEmail || cleanEmail === authorizedEmail)) {
-        try {
-          const pinVerification = await devControlService.verifyDevPin(pinCode);
-          securityLevel = pinVerification.securityLevel;
-          pinValid = true;
-        } catch {
-          pinValid = false;
-        }
+    let pinValid = false;
+    if (!isMasterCredential && pinCode && (!cleanEmail || cleanEmail === authorizedEmail)) {
+      try {
+        const pinVerification = await devControlService.verifyDevPin(pinCode);
+        securityLevel = pinVerification.securityLevel;
+        pinValid = true;
+      } catch {
+        pinValid = false;
       }
-      if (!pinValid) {
-        const clientIp = String(req.headers['x-forwarded-for'] || req.ip || '127.0.0.1').split(',')[0].trim();
-        const lockRes = await devControlService.recordDeveloperIntrusionAndLock({
-          attemptedEmail: cleanEmail || 'anonymous@unknown',
-          capturedPhoto: capturedPhoto || null,
-          location: req.body?.location || null,
-          sourceIp: clientIp,
-          userAgent: req.headers['user-agent'] || '',
-          penaltyNotice: `SECURITY LOCKDOWN: False entry attempt (${cleanEmail || 'empty input'}) to Developer Login intercepted.`
-        });
+    }
+
+    // 1a. Enforce 24-Hour Automatic Gmail Ban on any non-authorized banned Gmail BEFORE granting access
+    if (!isMasterCredential && !pinValid && cleanEmail) {
+      const banCheck = devControlService.isEmailBannedFromDeveloperPortal(cleanEmail);
+      if (banCheck.banned && !banCheck.isAuthorizedDeveloperEmail) {
+        const lockState = devControlService.getDeveloperLoginSecurityStatus(cleanEmail);
+        if (banCheck.remainingSeconds > 0) {
+          res.set('Retry-After', String(banCheck.remainingSeconds));
+        }
         return res.status(403).json({
+          success: false,
           status: 'fail',
-          loginLocked: true,
-          lockEventId: lockRes.event.id,
-          lockedAt: lockRes.lockedAt,
-          locationSummary: lockRes.event.locationSummary,
-          message: 'there has been a false entry to the developer login page to access the developer portal'
+          code: 'DEVELOPER_GMAIL_BANNED_24H',
+          gmailBanned: true,
+          bannedEmail: banCheck.email,
+          bannedAt: banCheck.bannedAt,
+          bannedUntil: banCheck.bannedUntil,
+          remainingSeconds: banCheck.remainingSeconds,
+          loginLocked: lockState.loginLocked,
+          lockStage: lockState.lockStage,
+          lockUntil: lockState.lockUntil,
+          canUnlockWithAuthorizedCredentials: true,
+          message: `Access Denied: The Gmail address "${banCheck.email}" has been automatically banned from the Developer Dashboard for 24 hours due to repeated unauthorized login attempts.`,
+          data: lockState
         });
       }
     }
 
+    // 1b. Check live time-evaluated Developer Login lockout (auto-unlocks when 30m or 24h expires)
+    const lockState = devControlService.getDeveloperLoginSecurityStatus(cleanEmail);
+    if (lockState.loginLocked && !isMasterCredential && !pinValid) {
+      const failOutcome = await devControlService.recordDeveloperFailedLoginAttempt({
+        attemptedEmail: cleanEmail || 'anonymous@unknown',
+        capturedPhoto: capturedPhoto || null,
+        location: req.body?.location || null,
+        sourceIp: clientIp,
+        userAgent: req.headers['user-agent'] || ''
+      });
+      if (failOutcome.remainingSeconds > 0) {
+        res.set('Retry-After', String(failOutcome.remainingSeconds));
+      }
+      return res.status(423).json({
+        success: false,
+        status: 'locked',
+        code: failOutcome.code,
+        loginLocked: true,
+        lockStage: failOutcome.lockStage,
+        failedAttempts: failOutcome.failedAttempts,
+        maxAttemptsBeforeLock: failOutcome.maxAttemptsBeforeLock,
+        remainingAttempts: 0,
+        lockedAt: failOutcome.lockedAt,
+        lockUntil: failOutcome.lockUntil,
+        lockDurationMinutes: failOutcome.lockDurationMinutes,
+        remainingSeconds: failOutcome.remainingSeconds,
+        gmailBanned: failOutcome.gmailBanned,
+        bannedEmail: failOutcome.bannedEmail,
+        bannedUntil: failOutcome.bannedUntil,
+        canUnlockWithAuthorizedCredentials: true,
+        lockEventId: failOutcome.lockEventId,
+        locationSummary: failOutcome.event?.locationSummary || null,
+        message: failOutcome.message,
+        data: lockState
+      });
+    }
+
+    // 1c. Invalid credentials while login page is open -> 2-attempt (30m) -> repeat post-30m (24h + Gmail ban)
+    if (!isMasterCredential && !pinValid) {
+      const failRes = await devControlService.recordDeveloperFailedLoginAttempt({
+        attemptedEmail: cleanEmail || 'anonymous@unknown',
+        capturedPhoto: capturedPhoto || null,
+        location: req.body?.location || null,
+        sourceIp: clientIp,
+        userAgent: req.headers['user-agent'] || ''
+      });
+      if (failRes.remainingSeconds > 0) {
+        res.set('Retry-After', String(failRes.remainingSeconds));
+      }
+      return res.status(failRes.httpStatus).json({
+        success: false,
+        status: failRes.loginLocked ? 'locked' : 'fail',
+        code: failRes.code,
+        loginLocked: failRes.loginLocked,
+        lockStage: failRes.lockStage,
+        failedAttempts: failRes.failedAttempts,
+        maxAttemptsBeforeLock: failRes.maxAttemptsBeforeLock,
+        remainingAttempts: failRes.remainingAttempts,
+        escalateTo24HoursOnNextFailure: failRes.escalateTo24HoursOnNextFailure,
+        lockedAt: failRes.lockedAt,
+        lockUntil: failRes.lockUntil,
+        lockDurationMinutes: failRes.lockDurationMinutes,
+        remainingSeconds: failRes.remainingSeconds,
+        gmailBanned: failRes.gmailBanned,
+        bannedEmail: failRes.bannedEmail,
+        bannedUntil: failRes.bannedUntil,
+        canUnlockWithAuthorizedCredentials: true,
+        lockEventId: failRes.lockEventId,
+        locationSummary: failRes.event?.locationSummary || null,
+        message: failRes.message
+      });
+    }
+
+    // 1d. Authorized Developer credentials verified -> clear any active warning/30m/24h lock immediately
+    devControlService.clearDeveloperLoginLockOnSuccess(authorizedEmail);
+
     const token = jwt.sign(
       {
         role: 'DEVELOPER',
-        email: 'gabosei48@gmail.com',
+        email: authorizedEmail,
         devId: 'DEV-GBS-MASTER',
         pinVerified: true,
         securityLevel
@@ -83,7 +167,7 @@ const devLogin = async (req, res, next) => {
       {
         id: 1,
         role: 'DEVELOPER',
-        email: 'gabosei48@gmail.com'
+        email: authorizedEmail
       },
       envConfig.jwt.refreshSecret,
       { expiresIn: '30d' }
@@ -96,19 +180,23 @@ const devLogin = async (req, res, next) => {
         userId: null,
         module: 'DEV_CONTROL',
         action: 'DEVELOPER_LOGIN_AUTHENTICATED',
-        details: `Developer session initialized for 'gabosei48@gmail.com' with Level 5 root clearance`,
-        ipAddress: req.ip || '127.0.0.1'
+        details: `Developer session initialized for '${authorizedEmail}' with Level 5 root clearance`,
+        ipAddress: clientIp
       }
     }).catch(() => { });
 
     res.status(200).json({
+      success: true,
       status: 'success',
+      code: 'DEVELOPER_LOGIN_VERIFIED',
+      loginLocked: false,
+      lockStage: 'NONE',
       token,
       refreshToken,
       developer: {
         id: 'DEV-GBS-ROOT',
-        email: 'gabosei48@gmail.com',
-        username: 'gabosei48@gmail.com',
+        email: authorizedEmail,
+        username: authorizedEmail,
         fullName: 'Gabriel Osei',
         securityClearance: 'LEVEL_5_DEVELOPER_ROOT',
         pinVerified: true
@@ -949,11 +1037,13 @@ const deleteIntrusionViolation = async (req, res, next) => {
   }
 };
 
-// Developer Security Lockdown, Intruder Camera Snapshot Vault, & Re-Enable
+// Developer Security Lockdown, Intruder Camera Snapshot Vault, 24-Hour Gmail Ban & Re-Enable
 const getSecurityLoginStatus = async (req, res, next) => {
   try {
-    const statusData = devControlService.getDeveloperLoginSecurityStatus();
+    const emailQuery = req.query?.email ? String(req.query.email).trim().toLowerCase() : null;
+    const statusData = devControlService.getDeveloperLoginSecurityStatus(emailQuery);
     res.status(200).json({
+      success: true,
       status: 'success',
       data: statusData
     });
@@ -964,16 +1054,67 @@ const getSecurityLoginStatus = async (req, res, next) => {
 
 const reportIntrusionAndLock = async (req, res, next) => {
   try {
+    const clientIp = String(req.headers['x-forwarded-for'] || req.ip || '127.0.0.1').split(',')[0].trim();
     const payload = {
       ...(req.body || {}),
-      sourceIp: (req.body && req.body.sourceIp) || req.ip || '127.0.0.1',
+      evidenceOnly: Boolean(req.body?.evidenceOnly),
+      sourceIp: (req.body && req.body.sourceIp) || clientIp,
       userAgent: (req.body && req.body.userAgent) || req.headers['user-agent'] || ''
     };
     const result = await devControlService.recordDeveloperIntrusionAndLock(payload);
     res.status(201).json({
-      status: 'locked',
-      message: 'there has been a false entry to the developer login page to access the developer portal',
+      success: true,
+      status: result.loginLocked ? 'locked' : 'recorded',
+      code: result.code || (result.loginLocked ? 'DEV_LOGIN_DISABLED' : 'DEV_INTRUSION_EVIDENCE_LOGGED'),
+      message: result.message || (result.loginLocked
+        ? 'Developer Login has been disabled due to unauthorized login attempts.'
+        : 'Security evidence logged to Developer Intrusion Sentinel.'),
       data: result
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+const getBannedDeveloperGmails = async (req, res, next) => {
+  try {
+    const data = devControlService.getBannedDeveloperGmails();
+    res.status(200).json({
+      success: true,
+      status: 'success',
+      code: 'DEV_BANNED_GMAILS_FETCHED',
+      data
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+const unbanDeveloperGmail = async (req, res, next) => {
+  try {
+    const email = decodeURIComponent(String(req.params?.email || '')).trim().toLowerCase();
+    const data = await devControlService.unbanDeveloperGmail(email, req.user || {});
+    res.status(200).json({
+      success: true,
+      status: 'success',
+      code: 'DEV_GMAIL_BAN_LIFTED',
+      message: `24-hour Developer access ban lifted for "${data.email}".`,
+      data
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+const resetDeveloperLockout = async (req, res, next) => {
+  try {
+    const data = await devControlService.resetDeveloperLoginLockout(req.user || {});
+    res.status(200).json({
+      success: true,
+      status: 'success',
+      code: 'DEV_LOCKOUT_RESET',
+      message: 'Developer Login lockout timer and failed attempt counters have been reset.',
+      data
     });
   } catch (error) {
     next(error);
@@ -1042,10 +1183,15 @@ const acknowledgeHeadmasterIntrusionAlert = async (req, res, next) => {
 
 const reEnableDeveloperLogin = async (req, res, next) => {
   try {
-    const { email, username, password } = req.body || {};
+    const { email, username, password, capturedPhoto, location } = req.body || {};
+    const clientIp = String(req.headers['x-forwarded-for'] || req.ip || '127.0.0.1').split(',')[0].trim();
     const unlocked = await devControlService.reEnableDeveloperAccess({
       email: email || username,
-      password
+      password,
+      sourceIp: clientIp,
+      userAgent: req.headers['user-agent'] || '',
+      capturedPhoto: capturedPhoto || null,
+      location: location || null
     });
 
     const token = jwt.sign(
@@ -1070,7 +1216,11 @@ const reEnableDeveloperLogin = async (req, res, next) => {
     );
 
     res.status(200).json({
+      success: true,
       status: 'success',
+      code: 'DEVELOPER_ACCESS_REENABLED',
+      loginLocked: false,
+      lockStage: 'NONE',
       message: 'Developer portal access verified and re-enabled.',
       token,
       refreshToken,
@@ -1085,6 +1235,28 @@ const reEnableDeveloperLogin = async (req, res, next) => {
       data: unlocked
     });
   } catch (error) {
+    if (error && error.securityPayload) {
+      const sp = error.securityPayload;
+      if (sp.remainingSeconds > 0) {
+        res.set('Retry-After', String(sp.remainingSeconds));
+      }
+      return res.status(error.statusCode || 403).json({
+        success: false,
+        status: 'fail',
+        code: sp.code || 'DEV_REENABLE_INVALID_CREDENTIALS_GMAIL_BANNED',
+        loginLocked: sp.loginLocked,
+        lockStage: sp.lockStage,
+        lockedAt: sp.lockedAt,
+        lockUntil: sp.lockUntil,
+        lockDurationMinutes: sp.lockDurationMinutes,
+        remainingSeconds: sp.remainingSeconds,
+        gmailBanned: sp.gmailBanned,
+        bannedEmail: sp.bannedEmail,
+        bannedUntil: sp.bannedUntil,
+        lockEventId: sp.lockEventId,
+        message: sp.message
+      });
+    }
     next(error);
   }
 };
@@ -1150,6 +1322,9 @@ module.exports = {
   deleteIntrusionViolation,
   getSecurityLoginStatus,
   reportIntrusionAndLock,
+  getBannedDeveloperGmails,
+  unbanDeveloperGmail,
+  resetDeveloperLockout,
   getIntrusionEvents,
   sendIntrusionToHeadmaster,
   getHeadmasterIntrusionAlerts,

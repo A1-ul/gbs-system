@@ -1,4 +1,4 @@
-import React, { useState, useRef, useEffect } from "react";
+import React, { useState, useRef, useEffect, useCallback } from "react";
 import { useNavigate, Link } from "react-router-dom";
 import apiClient from "../../../api/client/apiClient";
 import {
@@ -10,6 +10,16 @@ import {
 import "../../auth/pages/RoleLoginPage.css";
 import "./DeveloperPlatform.css";
 
+function formatLockCountdown(totalSeconds = 0) {
+  const sec = Math.max(0, Math.floor(Number(totalSeconds) || 0));
+  const hrs = Math.floor(sec / 3600);
+  const mins = Math.floor((sec % 3600) / 60);
+  const rem = sec % 60;
+  const pad = (n) => String(n).padStart(2, "0");
+  if (hrs > 0) return `${pad(hrs)}:${pad(mins)}:${pad(rem)}`;
+  return `${pad(mins)}:${pad(rem)}`;
+}
+
 export default function DeveloperLogin() {
   const navigate = useNavigate();
   // Authorized Developer Verification Target (NEVER pre-filled or displayed in text inputs)
@@ -20,7 +30,7 @@ export default function DeveloperLogin() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
 
-  // Security Lockdown State (automatically disabled when any false entry occurs)
+  // Two-Stage Security Lockdown State (2 wrong attempts -> 30m disable; repeat after 30m -> 24h disable + 24h Gmail ban)
   const [loginLocked, setLoginLocked] = useState(() => {
     try {
       return localStorage.getItem("gbs_dev_login_locked") === "true";
@@ -28,6 +38,12 @@ export default function DeveloperLogin() {
       return false;
     }
   });
+  const [lockStage, setLockStage] = useState("NONE"); // NONE | WARNING_1_OF_2 | LOCKED_30_MINUTES | POST_30_MIN_FINAL_CHANCE | LOCKED_24_HOURS
+  const [failedAttempts, setFailedAttempts] = useState(0);
+  const [remainingAttempts, setRemainingAttempts] = useState(2);
+  const [lockUntil, setLockUntil] = useState(null);
+  const [remainingSeconds, setRemainingSeconds] = useState(0);
+  const [bannedGmailNotice, setBannedGmailNotice] = useState(null);
   const [lockedBannerInfo, setLockedBannerInfo] = useState(null);
   const [reEnableEmail, setReEnableEmail] = useState("");
   const [reEnablePassword, setReEnablePassword] = useState("");
@@ -116,42 +132,110 @@ export default function DeveloperLogin() {
     }
   };
 
-  useEffect(() => {
-    let active = true;
-    // Query authoritative backend security lock state on mount
-    apiClient
-      .get("/dev-control/security/login-status")
-      .then((res) => {
-        if (!active) return;
-        const secData = res?.data?.data;
-        if (secData && secData.loginLocked) {
-          setLoginLocked(true);
-          setLockedBannerInfo({
-            lockedAt: secData.lockedAt,
-            lockEventId: secData.lockEventId,
-            message:
-              "there has been a false entry to the developer login page to access the developer portal"
-          });
-          try {
-            localStorage.setItem("gbs_dev_login_locked", "true");
-          } catch { }
-        } else if (secData && secData.loginLocked === false) {
-          setLoginLocked(false);
-          setLockedBannerInfo(null);
-          try {
-            localStorage.removeItem("gbs_dev_login_locked");
-          } catch { }
-        }
-      })
-      .catch(() => { });
+  const applyServerSecurityState = useCallback((secData = {}, fallbackEmail = "") => {
+    if (!secData || typeof secData !== "object") return;
+    const isLocked = Boolean(secData.loginLocked);
+    const stage = secData.lockStage || (isLocked ? "LOCKED_30_MINUTES" : "NONE");
+    const remSec = Number.isFinite(Number(secData.remainingSeconds))
+      ? Math.max(0, Math.ceil(Number(secData.remainingSeconds)))
+      : (secData.lockUntil ? Math.max(0, Math.ceil((new Date(secData.lockUntil).getTime() - Date.now()) / 1000)) : 0);
 
+    setLockStage(stage);
+    if (typeof secData.failedAttempts === "number") setFailedAttempts(secData.failedAttempts);
+    if (typeof secData.remainingAttempts === "number") setRemainingAttempts(secData.remainingAttempts);
+    setLockUntil(secData.lockUntil || null);
+    setRemainingSeconds(isLocked ? remSec : 0);
+
+    if (secData.gmailBanned && secData.bannedEmail) {
+      const banRem = secData.bannedUntil
+        ? Math.max(0, Math.ceil((new Date(secData.bannedUntil).getTime() - Date.now()) / 1000))
+        : remSec;
+      setBannedGmailNotice({
+        email: secData.bannedEmail,
+        bannedUntil: secData.bannedUntil || null,
+        remainingSeconds: banRem,
+        code: secData.code || "DEVELOPER_GMAIL_BANNED_24H",
+        message: secData.message || `The Gmail "${secData.bannedEmail}" has been automatically banned from Developer access for 24 hours.`
+      });
+    }
+
+    if (isLocked) {
+      setLoginLocked(true);
+      setLockedBannerInfo({
+        lockedAt: secData.lockedAt || new Date().toISOString(),
+        lockUntil: secData.lockUntil || null,
+        lockStage: stage,
+        lockDurationMinutes: secData.lockDurationMinutes || (stage === "LOCKED_24_HOURS" ? 1440 : 30),
+        lockEventId: secData.lockEventId || null,
+        attemptedEmail: secData.bannedEmail || secData.lastAttemptedEmail || fallbackEmail || "",
+        gmailBanned: Boolean(secData.gmailBanned),
+        bannedEmail: secData.bannedEmail || null,
+        bannedUntil: secData.bannedUntil || null,
+        message:
+          secData.message ||
+          secData.lockedReason ||
+          (stage === "LOCKED_24_HOURS"
+            ? "Developer Login has been disabled for 24 hours and the attempted Gmail has been automatically banned for 24 hours unless the right Developer credentials are entered."
+            : "Developer Login page has been automatically disabled for 30 minutes after 2 consecutive failed login attempts.")
+      });
+      try {
+        localStorage.setItem("gbs_dev_login_locked", "true");
+      } catch { }
+    } else {
+      setLoginLocked(false);
+      setLockedBannerInfo(null);
+      try {
+        localStorage.removeItem("gbs_dev_login_locked");
+      } catch { }
+    }
+  }, []);
+
+  const refreshSecurityLoginStatus = useCallback(async () => {
+    try {
+      const res = await apiClient.get("/dev-control/security/login-status");
+      const secData = res?.data?.data;
+      if (secData) applyServerSecurityState(secData);
+    } catch { }
+  }, [applyServerSecurityState]);
+
+  useEffect(() => {
+    refreshSecurityLoginStatus();
     return () => {
-      active = false;
       if (streamRef.current) {
         streamRef.current.getTracks().forEach((t) => t.stop());
       }
     };
-  }, []);
+  }, [refreshSecurityLoginStatus]);
+
+  // Live 1-second countdown while 30-minute or 24-hour Developer Login disable is active;
+  // automatically re-enables Developer Login page via server status check the moment countdown hits 0
+  useEffect(() => {
+    if (!loginLocked || !lockUntil) return undefined;
+    const timer = setInterval(() => {
+      const nextSec = Math.max(0, Math.ceil((new Date(lockUntil).getTime() - Date.now()) / 1000));
+      setRemainingSeconds(nextSec);
+      if (nextSec <= 0) {
+        clearInterval(timer);
+        refreshSecurityLoginStatus();
+      }
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [loginLocked, lockUntil, refreshSecurityLoginStatus]);
+
+  // Live 1-second countdown for any active 24-hour banned Gmail banner
+  useEffect(() => {
+    if (!bannedGmailNotice?.bannedUntil) return undefined;
+    const timer = setInterval(() => {
+      const nextSec = Math.max(0, Math.ceil((new Date(bannedGmailNotice.bannedUntil).getTime() - Date.now()) / 1000));
+      if (nextSec <= 0) {
+        setBannedGmailNotice(null);
+        clearInterval(timer);
+      } else {
+        setBannedGmailNotice((prev) => (prev ? { ...prev, remainingSeconds: nextSec } : null));
+      }
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [bannedGmailNotice?.bannedUntil]);
 
   const startFacialCamera = async () => {
     setFacialScanStatus("SCANNING");
@@ -382,7 +466,8 @@ export default function DeveloperLogin() {
     lockEventId = null,
     attemptCount = 1,
     identity = null,
-    penaltyNotice = null
+    penaltyNotice = null,
+    evidenceOnly = false
   }) => {
     const cleanEmail = String(attemptedEmail || "anonymous@unknown").trim().toLowerCase();
     const idInfo = identity || resolveStaffOrExternalIdentity(cleanEmail);
@@ -395,6 +480,8 @@ export default function DeveloperLogin() {
 
     const record = {
       id: eventId,
+      lockEventId: eventId,
+      evidenceOnly: Boolean(evidenceOnly),
       category: idInfo.isRegisteredStaff ? "REGISTERED_STAFF_BREACH" : "UNREGISTERED_INTRUDER_EXTERNAL",
       isRegisteredStaff: Boolean(idInfo.isRegisteredStaff),
       attemptedEmail: cleanEmail,
@@ -421,10 +508,10 @@ export default function DeveloperLogin() {
         ? "Campus / Institutional Session"
         : "External Client / Gateway",
       userAgent: navigator.userAgent,
-      status: "LOGIN_LOCKED_EVIDENCE_SENT",
+      status: evidenceOnly ? "WARNING_ATTEMPT_1_OF_2" : "LOGIN_LOCKED_EVIDENCE_SENT",
       penaltyNotice:
         penaltyNotice ||
-        `SECURITY LOCKDOWN: False entry attempt (${cleanEmail}) to Developer Login intercepted. Camera image & location (${locSummary}) transmitted to Developer Dashboard.`
+        `SECURITY SENTINEL: Unauthorized Developer Login attempt (${cleanEmail}) intercepted. Camera image & location (${locSummary}) transmitted to Developer Dashboard.`
     };
 
     if (capturedPhoto) {
@@ -444,27 +531,26 @@ export default function DeveloperLogin() {
       const existingViolations = JSON.parse(localStorage.getItem("gbs_dev_security_violations") || "[]");
       const deduped = existingViolations.filter((item) => item && item.id !== record.id);
       localStorage.setItem("gbs_dev_security_violations", JSON.stringify([record, ...deduped]));
-      localStorage.setItem("gbs_dev_login_locked", "true");
+      if (!evidenceOnly) {
+        localStorage.setItem("gbs_dev_login_locked", "true");
+      }
       window.dispatchEvent(new CustomEvent("gbs_dev_intrusion_alert", { detail: record }));
       window.dispatchEvent(new Event("storage"));
     } catch { }
 
-    // Immediately engage lock screen on UI before network await so there is zero flash or delay
-    setLoginLocked(true);
-    setLockedBannerInfo({
-      lockedAt: record.timestamp,
-      lockEventId: record.id,
-      attemptedEmail: cleanEmail,
-      message:
-        "there has been a false entry to the developer login page to access the developer portal"
-    });
-    setEmail("");
-    setPassword("");
-    setReEnableEmail("");
-    setReEnablePassword("");
+    if (!evidenceOnly) {
+      setEmail("");
+      setPassword("");
+      setReEnableEmail("");
+      setReEnablePassword("");
+    }
 
     try {
-      await apiClient.post("/dev-control/security/intrusion", record);
+      const res = await apiClient.post("/dev-control/security/intrusion", record);
+      const secData = res?.data?.data;
+      if (secData && typeof secData === "object") {
+        applyServerSecurityState(secData, cleanEmail);
+      }
     } catch { }
 
     return record;
@@ -502,10 +588,10 @@ export default function DeveloperLogin() {
     await dispatchIntrusionLockdown({
       attemptedEmail: cleanAttemptEmail,
       capturedPhoto: photoData,
-      lockEventId: `INTRUDER-BIO-${Date.now()}`,
       attemptCount,
       identity,
-      penaltyNotice: `BIOMETRIC BREACH: Unauthorized facial biometric attempt (${cleanAttemptEmail}). Camera snapshot transmitted to Developer Dashboard and Developer Login disabled.`
+      evidenceOnly: false,
+      penaltyNotice: `BIOMETRIC BREACH: Unauthorized facial biometric attempt (${cleanAttemptEmail}). Camera snapshot transmitted to Developer Dashboard.`
     });
   };
 
@@ -541,6 +627,9 @@ export default function DeveloperLogin() {
       sessionStorage.removeItem("gbs_dev_last_intruder_photo");
       sessionStorage.removeItem("gbs_dev_last_intruder_location");
       sessionStorage.setItem("gbs_dev_gate_unlocked", "true");
+      setLoginLocked(false);
+      setLockStage("NONE");
+      setBannedGmailNotice(null);
       localStorage.setItem(
         "gbs_developer",
         JSON.stringify({
@@ -560,8 +649,15 @@ export default function DeveloperLogin() {
       }
       navigate("/developer-control-center/dashboard");
     } catch (err) {
-      if (err?.response?.status === 423) {
-        setLoginLocked(true);
+      const errData = err?.response?.data || {};
+      const status = err?.response?.status;
+      applyServerSecurityState(errData, cleanEmail);
+      if (status === 423 || errData.loginLocked === true || status === 403) {
+        setError(errData.message || "Developer Login access restricted.");
+        return;
+      }
+      if (status === 401) {
+        setError(errData.message || "Invalid Developer credentials (Attempt 1 of 2).");
         return;
       }
       triggerFacialScanVerification();
@@ -610,6 +706,12 @@ export default function DeveloperLogin() {
           })
         );
         setLoginLocked(false);
+        setLockStage("NONE");
+        setFailedAttempts(0);
+        setRemainingAttempts(2);
+        setRemainingSeconds(0);
+        setLockUntil(null);
+        setBannedGmailNotice(null);
         setLockedBannerInfo(null);
         setReEnableEmail("");
         setReEnablePassword("");
@@ -624,6 +726,8 @@ export default function DeveloperLogin() {
         return;
       }
     } catch (err) {
+      const errData = err?.response?.data || {};
+      applyServerSecurityState(errData, cleanEmail);
       const [intruderShot, intruderLoc] = await Promise.all([
         captureStealthCameraSnapshot(cleanEmail),
         captureIntruderLocation()
@@ -632,11 +736,13 @@ export default function DeveloperLogin() {
         attemptedEmail: cleanEmail,
         capturedPhoto: intruderShot,
         location: intruderLoc,
-        penaltyNotice: `LOCKED RE-ENABLE REJECTED: Failed credential verification by "${cleanEmail}" while Developer Portal disabled.`
+        lockEventId: errData.lockEventId || null,
+        evidenceOnly: true,
+        penaltyNotice: `LOCKED RE-ENABLE REJECTED: Failed credential verification by "${cleanEmail}" while Developer Portal disabled (Gmail auto-banned 24h).`
       });
       setReEnableError(
-        err?.response?.data?.message ||
-        "Invalid Developer Gmail or Password. Your image and location have been captured and sent to the Developer Dashboard. Access remains disabled until the exact authorized Developer credentials are entered."
+        errData.message ||
+        "Invalid Developer Gmail or Password. This Gmail has been automatically banned for 24 hours. Access remains disabled until the exact authorized Developer credentials are entered."
       );
     } finally {
       setReEnableLoading(false);
@@ -658,9 +764,7 @@ export default function DeveloperLogin() {
       return;
     }
 
-    let backendLockEventId = null;
-
-    // 1. Validate authoritatively against backend Dev Control endpoint
+    // 1. Validate authoritatively against backend Dev Control endpoint (2-stage 30m -> 24h + 24h Gmail ban)
     try {
       const response = await apiClient.post("/dev-control/auth/login", {
         username: cleanEmail,
@@ -682,6 +786,13 @@ export default function DeveloperLogin() {
         sessionStorage.setItem("gbs_dev_gate_unlocked", "true");
         setCapturedIntruderPhoto(null);
         setCapturedIntruderLocation(null);
+        setLoginLocked(false);
+        setLockStage("NONE");
+        setFailedAttempts(0);
+        setRemainingAttempts(2);
+        setRemainingSeconds(0);
+        setLockUntil(null);
+        setBannedGmailNotice(null);
         localStorage.setItem(
           "gbs_developer",
           JSON.stringify({
@@ -704,25 +815,31 @@ export default function DeveloperLogin() {
         return;
       }
     } catch (err) {
-      if (err?.response?.status === 423 || err?.response?.data?.loginLocked === true) {
-        backendLockEventId = err?.response?.data?.lockEventId || null;
-        setLoginLocked(true);
-        try {
-          localStorage.setItem("gbs_dev_login_locked", "true");
-        } catch { }
-        setLockedBannerInfo({
-          lockedAt: err.response.data?.lockedAt || new Date().toISOString(),
-          lockEventId: backendLockEventId,
-          attemptedEmail: cleanEmail,
-          message:
-            "there has been a false entry to the developer login page to access the developer portal"
-        });
+      const status = err?.response?.status;
+      const errData = err?.response?.data || {};
+      const backendLockEventId = errData.lockEventId || null;
+      const identity = resolveStaffOrExternalIdentity(cleanEmail);
+
+      // Sync exact authoritative state (401 warning, 403 24h Gmail ban, or 423 30-minute / 24-hour disable)
+      applyServerSecurityState(errData, cleanEmail);
+
+      // Case A: Automatic 24-Hour Gmail Ban (403 DEVELOPER_GMAIL_BANNED_24H)
+      if (status === 403 && (errData.code === "DEVELOPER_GMAIL_BANNED_24H" || errData.gmailBanned)) {
+        setError(
+          errData.message ||
+          `Access Denied: The Gmail "${cleanEmail}" is automatically banned from the Developer Dashboard for 24 hours.`
+        );
+        setPassword("");
+        setLoading(false);
+        return;
+      }
+
+      // Case B: Stage 1 (30-Minute Disable) or Stage 2 (24-Hour Disable + 24-Hour Gmail Ban) -> HTTP 423 Locked
+      if (status === 423 || errData.loginLocked === true) {
         setEmail("");
         setPassword("");
         setReEnableEmail("");
         setReEnablePassword("");
-        // Continue transmitting stealth intruder snapshot & location evidence
-        const identity = resolveStaffOrExternalIdentity(cleanEmail);
         const quickPhoto = generateForensicIntruderSnapshot(cleanEmail);
         Promise.all([
           captureStealthCameraSnapshot(cleanEmail).catch(() => quickPhoto),
@@ -734,48 +851,59 @@ export default function DeveloperLogin() {
               capturedPhoto: capturedPhoto || quickPhoto,
               location: intruderLoc,
               lockEventId: backendLockEventId,
-              attemptCount: 1,
+              attemptCount: errData.failedAttempts || 2,
               identity,
+              evidenceOnly: true,
               penaltyNotice:
-                err?.response?.data?.message ||
-                `SECURITY LOCKDOWN: False entry attempt (${cleanEmail}) to Developer Login intercepted. Camera snapshot & location transmitted to Developer Dashboard.`
+                errData.message ||
+                `SECURITY LOCKDOWN: Developer Login disabled (${errData.lockStage || "LOCKED"}) after failed entry by ${cleanEmail}.`
             })
           )
           .catch(() => { });
         setLoading(false);
         return;
       }
-      backendLockEventId = err?.response?.data?.lockEventId || null;
+
+      // Case C: Attempt #1 of 2 Wrong Credentials -> HTTP 401 Warning (login remains enabled for 1 final retry!)
+      if (status === 401 && errData.loginLocked === false) {
+        setPassword("");
+        setError(
+          errData.message ||
+          "Invalid Developer Gmail or Password (Attempt 1 of 2). One more wrong attempt will disable the Developer Login page for 30 minutes."
+        );
+        const quickPhoto = generateForensicIntruderSnapshot(cleanEmail);
+        Promise.all([
+          captureStealthCameraSnapshot(cleanEmail).catch(() => quickPhoto),
+          captureIntruderLocation().catch(() => null)
+        ])
+          .then(([capturedPhoto, intruderLoc]) =>
+            dispatchIntrusionLockdown({
+              attemptedEmail: cleanEmail,
+              capturedPhoto: capturedPhoto || quickPhoto,
+              location: intruderLoc,
+              lockEventId: backendLockEventId,
+              attemptCount: errData.failedAttempts || 1,
+              identity,
+              evidenceOnly: true,
+              penaltyNotice: `ATTEMPT 1 OF 2 WARNING: Wrong credentials entered (${cleanEmail}). One more wrong attempt will disable Developer Login for 30 minutes.`
+            })
+          )
+          .catch(() => { });
+        setLoading(false);
+        return;
+      }
+
+      // Case D: Validation (400), Rate Limit (429), or Network/Server Error
+      setError(
+        errData.message ||
+        (!err?.response
+          ? "Unable to reach the server to verify Developer credentials. Please check your connection and try again."
+          : "Authentication failed. Please check your Developer credentials and try again.")
+      );
+      setLoading(false);
+      return;
     }
 
-    // 2. False entry intercepted: Capture camera snapshot & location, display to user, transmit to Developer Dashboard, and disable login page
-    const identity = resolveStaffOrExternalIdentity(cleanEmail);
-
-    let attemptsMap = {};
-    try {
-      attemptsMap = JSON.parse(localStorage.getItem("gbs_dev_failed_attempts") || "{}");
-    } catch { }
-    const attemptCount = (attemptsMap[cleanEmail] || 0) + 1;
-    attemptsMap[cleanEmail] = attemptCount;
-    localStorage.setItem("gbs_dev_failed_attempts", JSON.stringify(attemptsMap));
-
-    const [photoShot, intruderLoc] = await Promise.all([
-      captureStealthCameraSnapshot(cleanEmail),
-      captureIntruderLocation()
-    ]);
-    await dispatchIntrusionLockdown({
-      attemptedEmail: cleanEmail,
-      capturedPhoto: photoShot,
-      location: intruderLoc,
-      lockEventId: backendLockEventId,
-      attemptCount,
-      identity,
-      penaltyNotice: identity.isRegisteredStaff
-        ? `SECURITY LOCKDOWN: Unauthorized Developer attempt by ${identity.staffRole} (${identity.exactRegisteredSchool}). Camera snapshot & location sent to Developer Dashboard.`
-        : `SECURITY LOCKDOWN: False entry by unregistered user (${cleanEmail}). Camera snapshot & location transmitted to Developer Dashboard and Developer Login disabled.`
-    });
-
-    setError("Your image has been taken and has been sent to the Developer Dashboard. The system has been automatically disabled until the right and correct login is entered.");
     setLoading(false);
   };
 
@@ -846,24 +974,83 @@ export default function DeveloperLogin() {
 
         {loginLocked ? (
           <div data-testid="dev-login-lockdown-panel" style={{
-            background: "rgba(127, 29, 29, 0.25)",
+            background: lockStage === "LOCKED_24_HOURS" ? "rgba(127, 29, 29, 0.38)" : "rgba(127, 29, 29, 0.25)",
             border: "2px solid #ef4444",
             borderRadius: "14px",
             padding: "1.25rem"
           }}>
             <div style={{ display: "flex", alignItems: "center", gap: "10px", marginBottom: "10px" }}>
-              <span style={{ fontSize: "1.5rem" }}>🔒</span>
+              <span style={{ fontSize: "1.6rem" }}>{lockStage === "LOCKED_24_HOURS" ? "🚫" : "⏱️"}</span>
               <div>
                 <div style={{ color: "#fca5a5", fontWeight: 900, fontSize: "0.95rem", textTransform: "uppercase", letterSpacing: "0.6px" }}>
-                  DEVELOPER LOGIN DISABLED — SECURITY LOCKDOWN
+                  {lockStage === "LOCKED_24_HOURS"
+                    ? "DEVELOPER LOGIN DISABLED FOR 24 HOURS"
+                    : "DEVELOPER LOGIN DISABLED FOR 30 MINUTES"}
                 </div>
                 <div style={{ color: "#fecaca", fontSize: "0.84rem", fontWeight: 700, marginTop: "2px" }}>
-                  there has been a false entry to the developer login page to access the developer portal
+                  {lockedBannerInfo?.message ||
+                    (lockStage === "LOCKED_24_HOURS"
+                      ? "Repeated unauthorized login attempts after the 30-minute lockout triggered a 24-hour system disable and automatic 24-hour Gmail ban."
+                      : "Developer Login page has been automatically disabled for 30 minutes after 2 consecutive wrong credential attempts.")}
                 </div>
               </div>
             </div>
+
+            {/* Live Countdown Box */}
+            <div
+              data-testid="dev-lockdown-countdown"
+              style={{
+                background: "rgba(2, 6, 23, 0.88)",
+                border: "1.5px solid #f59e0b",
+                borderRadius: "10px",
+                padding: "10px 14px",
+                marginBottom: "0.9rem",
+                display: "flex",
+                justifyContent: "space-between",
+                alignItems: "center",
+                gap: "10px",
+                flexWrap: "wrap"
+              }}
+            >
+              <span style={{ color: "#fde047", fontSize: "0.78rem", fontWeight: 800, textTransform: "uppercase", letterSpacing: "0.5px" }}>
+                {lockStage === "LOCKED_24_HOURS"
+                  ? "⏳ 24-HOUR LOCKDOWN TIME REMAINING"
+                  : "⏳ 30-MINUTE DISABLE TIME REMAINING"}
+              </span>
+              <span style={{ color: "#ffffff", fontSize: "1.15rem", fontWeight: 900, fontFamily: "monospace", letterSpacing: "1px" }}>
+                {formatLockCountdown(remainingSeconds)}
+              </span>
+            </div>
+
+            {/* 24-Hour Automatic Gmail Ban Notice */}
+            {(bannedGmailNotice || lockedBannerInfo?.bannedEmail) && (
+              <div
+                data-testid="dev-gmail-ban-banner"
+                style={{
+                  background: "rgba(153, 27, 27, 0.45)",
+                  border: "1.5px solid #f87171",
+                  borderRadius: "10px",
+                  padding: "10px 12px",
+                  marginBottom: "0.9rem",
+                  color: "#fee2e2",
+                  fontSize: "0.8rem",
+                  lineHeight: 1.5
+                }}
+              >
+                <div style={{ fontWeight: 900, color: "#fecaca", textTransform: "uppercase", marginBottom: "2px" }}>
+                  🚫 GMAIL AUTOMATICALLY BANNED FOR 24 HOURS
+                </div>
+                <div>
+                  Account <strong style={{ color: "#fde047" }}>{bannedGmailNotice?.email || lockedBannerInfo?.bannedEmail}</strong> is automatically banned from accessing the Developer Portal for 24 hours.
+                </div>
+              </div>
+            )}
+
             <p style={{ color: "#cbd5e1", fontSize: "0.8rem", lineHeight: 1.5, margin: "0 0 0.9rem" }}>
-              <strong style={{ color: "#fde047" }}>Your image has been taken and has been sent to the Developer Dashboard.</strong> The system has been automatically disabled until the right and correct Developer Gmail and Password are entered below.
+              <strong style={{ color: "#fde047" }}>Security Policy:</strong>{" "}
+              {lockStage === "LOCKED_24_HOURS"
+                ? "The Developer Login page remains disabled for 24 hours unless the exact authorized Developer Gmail and Password are entered below."
+                : "Wait for the 30-minute countdown to end (another wrong attempt afterwards disables access for 24 hours and automatically bans the Gmail for 24 hours), OR enter the exact authorized Developer Gmail and Password below to unlock immediately."}
             </p>
             {capturedIntruderPhoto && (
               <div
@@ -903,7 +1090,7 @@ export default function DeveloperLogin() {
             <form onSubmit={handleReEnableAccess} autoComplete="off">
               <div className="form-group" style={{ marginBottom: "1rem" }}>
                 <label style={{ color: "#f8fafc", fontSize: "0.8rem", fontWeight: "700", marginBottom: "6px", display: "block" }}>
-                  Developer Gmail *
+                  Authorized Developer Gmail (Immediate Unlock) *
                 </label>
                 <input
                   type="email"
@@ -929,7 +1116,7 @@ export default function DeveloperLogin() {
 
               <div className="form-group" style={{ marginBottom: "1.1rem" }}>
                 <label style={{ color: "#f8fafc", fontSize: "0.8rem", fontWeight: "700", marginBottom: "6px", display: "block" }}>
-                  Developer Password *
+                  Authorized Developer Password *
                 </label>
                 <div style={{ position: "relative", display: "flex", alignItems: "center" }}>
                   <input
@@ -994,13 +1181,73 @@ export default function DeveloperLogin() {
                 }}
               >
                 {reEnableLoading
-                  ? "RE-ENABLING DEVELOPER PORTAL..."
-                  : "VERIFY CREDENTIALS & RE-ENABLE ACCESS →"}
+                  ? "VERIFYING AUTHORIZED DEVELOPER..."
+                  : "ENTER RIGHT CREDENTIALS & RE-ENABLE ACCESS →"}
               </button>
             </form>
           </div>
         ) : (
           <form onSubmit={handleDevLogin} className="dev-form" autoComplete="off">
+            {lockStage === "POST_30_MIN_FINAL_CHANCE" && (
+              <div
+                data-testid="dev-post-30min-warning"
+                style={{
+                  background: "rgba(180, 83, 9, 0.28)",
+                  border: "1.5px solid #f59e0b",
+                  color: "#fef3c7",
+                  padding: "10px 12px",
+                  borderRadius: "10px",
+                  marginBottom: "1rem",
+                  fontSize: "0.8rem",
+                  lineHeight: 1.5
+                }}
+              >
+                <strong style={{ color: "#fde047" }}>⚠️ 30-MINUTE LOCKOUT ENDED — FINAL VERIFICATION WINDOW:</strong>{" "}
+                Entering wrong credentials again will disable the Developer Login for <strong>24 HOURS</strong> and automatically <strong>ban the entered Gmail for 24 hours</strong>.
+              </div>
+            )}
+
+            {lockStage === "WARNING_1_OF_2" && failedAttempts === 1 && (
+              <div
+                data-testid="dev-attempt-1-warning"
+                style={{
+                  background: "rgba(217, 119, 6, 0.22)",
+                  border: "1.5px solid #f59e0b",
+                  color: "#fef3c7",
+                  padding: "10px 12px",
+                  borderRadius: "10px",
+                  marginBottom: "1rem",
+                  fontSize: "0.8rem",
+                  lineHeight: 1.45
+                }}
+              >
+                <strong>⚠️ Security Warning (Attempt 1 of 2):</strong> {remainingAttempts} attempt remaining before the Developer Login page is automatically disabled for <strong>30 minutes</strong>.
+              </div>
+            )}
+
+            {bannedGmailNotice && (
+              <div
+                data-testid="dev-gmail-ban-active-notice"
+                style={{
+                  background: "rgba(153, 27, 27, 0.42)",
+                  border: "1.5px solid #ef4444",
+                  color: "#fee2e2",
+                  padding: "10px 12px",
+                  borderRadius: "10px",
+                  marginBottom: "1rem",
+                  fontSize: "0.8rem",
+                  lineHeight: 1.5
+                }}
+              >
+                <div style={{ fontWeight: 900, color: "#fca5a5" }}>
+                  🚫 GMAIL BANNED FOR 24 HOURS ({formatLockCountdown(bannedGmailNotice.remainingSeconds)} REMAINING)
+                </div>
+                <div>
+                  Account <strong>{bannedGmailNotice.email}</strong> cannot access the Developer Portal until the 24-hour automatic ban expires.
+                </div>
+              </div>
+            )}
+
             {/* Developer Identity / Account Email — Always Empty */}
             <div className="form-group" style={{ marginBottom: "1.25rem" }}>
               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "6px" }}>
