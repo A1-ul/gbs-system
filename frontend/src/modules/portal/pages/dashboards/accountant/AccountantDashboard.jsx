@@ -17,12 +17,21 @@ import { isDemoSandboxMode, clearAuthStorage } from "../../../../../utils/tokenS
 import { checkDemoEntryLimit, trackDemoEntryCreated } from "../../../../../utils/demoLimitGuard";
 import { useDashboardTabSync } from "../../../../../hooks/useDashboardTabSync";
 import { performSmartBack } from "../../../../../utils/globalNavigationScrollManager";
+import GBSDashboardBlueprintShell from "../../../../../components/common/GBSDashboardBlueprintShell";
+import UniversalDigitalIDCardModal from "../../../../../components/common/UniversalDigitalIDCardModal";
+import {
+  GLOBAL_CURRENCY_CATALOG,
+  getActiveCurrency,
+  syncTenantCurrencyFromServer,
+  saveTenantCurrencyPreference
+} from "../../../../../utils/currencyEngine";
 import "./AccountantDashboard.css";
 
 export default function AccountantDashboard() {
   const navigate = useNavigate();
   const location = useLocation();
   const [showAccountantGuideModal, setShowAccountantGuideModal] = useState(false);
+  const [showMyIdCardModal, setShowMyIdCardModal] = useState(false);
   const [accountantAvatar, setAccountantAvatar] = useState(() => getUserAvatar("ACCOUNTANT"));
 
   useEffect(() => {
@@ -55,10 +64,34 @@ export default function AccountantDashboard() {
     }
   }, [feedback]);
 
-  // Currency Selector State (Saved to localStorage and reflected across student & parent portals)
-  const [currencySymbol, setCurrencySymbol] = useState(() => {
-    return localStorage.getItem("gbs_currency_symbol") || "$";
-  });
+  // School-Wide Preferred Country Currency State (Persisted via /api/v1/currency/tenant & synced to Headmaster, Student, Parent, HR & Alumni)
+  const [activeCurrency, setActiveCurrency] = useState(() => getActiveCurrency());
+  const [selectedCurrencyDraft, setSelectedCurrencyDraft] = useState(() => getActiveCurrency().code || "GHS");
+  const [currencySaving, setCurrencySaving] = useState(false);
+  const [showCurrencySelectorPanel, setShowCurrencySelectorPanel] = useState(() => !getActiveCurrency().confirmedByAccountant);
+  const currencySymbol = activeCurrency?.symbol || localStorage.getItem("gbs_currency_symbol") || "GH₵";
+
+  useEffect(() => {
+    let mounted = true;
+    syncTenantCurrencyFromServer().then((c) => {
+      if (mounted && c) {
+        const normalized = { ...c, code: c.currencyCode || c.code || "GHS", symbol: c.currencySymbol || c.symbol || "GH₵" };
+        setActiveCurrency(normalized);
+        setSelectedCurrencyDraft(normalized.code);
+        if (c.confirmedByAccountant) setShowCurrencySelectorPanel(false);
+      }
+    }).catch(() => { });
+    const onCurChange = () => {
+      const latest = getActiveCurrency();
+      setActiveCurrency(latest);
+      setSelectedCurrencyDraft(latest.code);
+    };
+    window.addEventListener("gbs_currency_changed", onCurChange);
+    return () => {
+      mounted = false;
+      window.removeEventListener("gbs_currency_changed", onCurChange);
+    };
+  }, []);
 
   // Tenant School Branding & Official Crest
   const [reportSchoolName, setReportSchoolName] = useState(() => getActiveSchoolName());
@@ -959,13 +992,43 @@ export default function AccountantDashboard() {
     };
   }, []);
 
-  const handleCurrencyChange = (newSymbol) => {
-    setCurrencySymbol(newSymbol);
-    localStorage.setItem("gbs_currency_symbol", newSymbol);
-    setFeedback({
-      type: "success",
-      message: `Institutional currency standard updated to ${newSymbol}. Now actively reflected across Student & Parent dashboards.`
-    });
+  const handleCurrencyChange = async (nextCodeOrSymbol) => {
+    const matched =
+      GLOBAL_CURRENCY_CATALOG.find((c) => c.code === String(nextCodeOrSymbol || "").trim().toUpperCase()) ||
+      GLOBAL_CURRENCY_CATALOG.find((c) => c.symbol === String(nextCodeOrSymbol || "").trim()) ||
+      GLOBAL_CURRENCY_CATALOG[0];
+
+    setCurrencySaving(true);
+    try {
+      const saved = await saveTenantCurrencyPreference({
+        currencyCode: matched.code,
+        countryCode: matched.countryCode,
+        note: `Confirmed as official school currency by Accountant (${currentUser?.email || "Bursar"})`
+      });
+      const finalCur = {
+        ...saved,
+        code: saved?.currencyCode || matched.code,
+        symbol: saved?.currencySymbol || matched.symbol,
+        name: saved?.currencyName || matched.name,
+        flag: saved?.flag || matched.flag,
+        countryName: saved?.countryName || matched.countryName,
+        confirmedByAccountant: true
+      };
+      setActiveCurrency(finalCur);
+      setSelectedCurrencyDraft(finalCur.code);
+      setShowCurrencySelectorPanel(false);
+      setFeedback({
+        type: "success",
+        message: `🌍 School Preferred Country Currency saved as ${finalCur.flag} ${finalCur.countryName} — ${finalCur.code} (${finalCur.symbol}). Now live across the entire school & Headmaster accounting audits!`
+      });
+    } catch (err) {
+      setFeedback({
+        type: "error",
+        message: err?.response?.data?.message || err.message || "Could not update school preferred currency."
+      });
+    } finally {
+      setCurrencySaving(false);
+    }
   };
 
   const fetchInvoices = async () => {
@@ -1527,203 +1590,187 @@ export default function AccountantDashboard() {
     );
   });
 
+  const accountantMenuItems = [
+    { id: "invoices", label: "Student Invoicing & Arrears", icon: "📑", group: "Billing & Collections", badge: invoices.length || null, description: `Create and dispatch termly fee invoices (${activeCurrency.code} ${activeCurrency.symbol})` },
+    { id: "payments", label: "Payment Verification & Receipts", icon: "💳", group: "Billing & Collections", description: "Verify cash, bank slip & mobile money payments and issue cryptographic receipts" },
+    { id: "debtors", label: "Debtor Registry & Holds", icon: "⚠️", group: "Billing & Collections", description: "Track overdue balances and send parent arrears reminders" },
+    { id: "gateways", label: "Payment Gateways (9 Channels)", icon: "🌐", group: "Billing & Collections", description: "Monitor Paystack, Hubtel, MTN MoMo, Telecel, Cards & Bank settlements" },
+
+    { id: "fee-structures", label: "Fee Schedules & Hostel Tiers", icon: "🏷️", group: "Fee Governance", description: "Configure grade-level fee templates for Headmaster approval" },
+    { id: "matrix", label: "Class Fee Matrix & Totals", icon: "💰", group: "Fee Governance", description: "Full institutional fee matrix and projected termly revenue" },
+
+    { id: "statements", label: "Financial Statements & Audits", icon: "📊", group: "Audits & Disbursements", description: "Daily, weekly, monthly & termly GAAP / IFRS reports synced with Headmaster" },
+    { id: "expenses", label: "Operating Expenses & Payroll", icon: "📉", group: "Audits & Disbursements", description: "Log operating expenses and disburse HR-synced staff payroll" },
+    { id: "headmaster-procurement", label: "Headmaster Procurement Ledger", icon: "🏛️", group: "Audits & Disbursements", description: "Track Headmaster-approved purchases and procurement vouchers" },
+    { id: "alumni-gifts", label: "Alumni Pledges & Gifts", icon: "🎓", group: "Audits & Disbursements", description: "Reconcile philanthropic alumni endowment donations & receipts" },
+    { id: "stationery", label: "Stationery Audit & Expenses", icon: "🎒", group: "Audits & Disbursements", description: "Audit campus stationery stock valuation and sales" },
+
+    { id: "calls", label: "Live Video & Voice Calls", icon: "🎥", group: "Comms & Health", description: "Direct two-way calls with Headmaster, HR, Parents & Staff" },
+    { id: "clinic", label: "My Health Status", icon: "🩺", group: "Comms & Health", description: "Read-only personal health record & referral visibility" }
+  ];
+
+  const accountantKpis = [
+    {
+      label: `Total Billed (${activeCurrency.code})`,
+      value: `${currencySymbol}${(telemetry.totalBilled ?? (isDemoTenant ? 148500 : 0)).toLocaleString()}`,
+      meta: `${invoices.length} invoices issued`,
+      icon: "💰",
+      onClick: () => setActiveTab("invoices")
+    },
+    {
+      label: "Total Collected",
+      value: `${currencySymbol}${(telemetry.totalCollected ?? (isDemoTenant ? 124200 : 0)).toLocaleString()}`,
+      meta: "Synced live with Headmaster",
+      icon: "💳",
+      onClick: () => setActiveTab("payments")
+    },
+    {
+      label: "Arrears Due",
+      value: `${currencySymbol}${(telemetry.totalPending ?? (isDemoTenant ? 24300 : 0)).toLocaleString()}`,
+      meta: "Active debtor accounts",
+      icon: "⏳",
+      onClick: () => setActiveTab("debtors")
+    },
+    {
+      label: "Collection Rate",
+      value: `${telemetry.collectionRate ?? (isDemoTenant ? 83.6 : 0)}%`,
+      meta: `${activeCurrency.flag || "🌍"} ${activeCurrency.countryName || "Official"} Currency`,
+      icon: "📈",
+      onClick: () => setActiveTab("statements")
+    }
+  ];
+
   return (
-    <div className="role-dashboard-wrapper role-theme-accountant">
-      <div
-        className="role-dashboard-bg"
-        style={{ backgroundImage: `url('/assets/finance-hero-bg.jpg')` }}
-      ></div>
-      <div className="role-dashboard-overlay"></div>
-
-      <div className="role-dashboard-content">
-        {/* Header */}
-        <header className="role-header">
-          <div className="role-header-brand" style={{ display: "flex", alignItems: "center", gap: "16px" }}>
-            <img
-              src={customSchoolLogo || "/assets/gbs_crest_badge.jpg"}
-              alt="School Crest"
-              style={{
-                width: "58px",
-                height: "58px",
-                borderRadius: "14px",
-                border: "2.5px solid #f472b6",
-                objectFit: "contain",
-                background: "rgba(15, 23, 42, 0.85)",
-                boxShadow: "0 0 20px rgba(244, 114, 182, 0.45)",
-                padding: "3px"
-              }}
-            />
-            <div className="role-brand-text">
-              <span className="role-portal-badge" style={{ color: "#f472b6", fontSize: "0.95rem", fontWeight: "900", letterSpacing: "0.8px" }}>
-                📊 FINANCE & BURSAR PORTAL • OFFICIAL TENANT
-              </span>
-            </div>
-          </div>
-
-          <div className="role-status-ticker">
-            <span className="ticker-dot"></span>
-            <span>Bursar: <strong>{currentUser.firstName} {currentUser.lastName}</strong></span>
-
-            {/* REQUIREMENT: Institutional Currency Selector */}
-            <div style={{ display: "flex", alignItems: "center", gap: "6px", marginLeft: "8px" }}>
-              <span style={{ fontSize: "0.8rem", color: "#f472b6", fontWeight: "700" }}>💱 Currency:</span>
-              <select
-                value={currencySymbol}
-                onChange={(e) => handleCurrencyChange(e.target.value)}
-                style={{
-                  padding: "4px 8px",
-                  fontSize: "0.82rem",
-                  fontWeight: "700",
-                  borderColor: "#f472b6",
-                  color: "#f8fafc",
-                  background: "rgba(15, 23, 42, 0.9)",
-                  borderRadius: "6px",
-                  cursor: "pointer"
-                }}
-                aria-label="Select institutional currency standard (reflects on Student and Parent dashboards)"
-              >
-                {CURRENCY_OPTIONS.map((c) => (
-                  <option key={c.code} value={c.symbol}>{c.label}</option>
-                ))}
-              </select>
-            </div>
-          </div>
-
-          <div className="role-header-actions">
+    <div className="role-theme-accountant gbs-bp-light-surface">
+      <GBSDashboardBlueprintShell
+        role="ACCOUNTANT"
+        roleLabel="Accountant / Bursar"
+        currentUser={currentUser}
+        schoolNameOverride={reportSchoolName || getActiveSchoolName(currentUser)}
+        schoolLogoOverride={customSchoolLogo}
+        heroSubtitle={`Treasury & Financial Control • Official Currency: ${activeCurrency.flag || "🌍"} ${activeCurrency.code} (${currencySymbol}) — Synced Across Entire School & Headmaster Audits`}
+        kpis={accountantKpis}
+        menuItems={accountantMenuItems}
+        activeTab={activeTab}
+        onSelectTab={(id) => setActiveTab(id)}
+        searchPlaceholder="Search invoices, debtors, gateways, payroll, reports..."
+        onNotificationsClick={() => setActiveTab("debtors")}
+        onMessagesClick={() => setActiveTab("calls")}
+        onOpenOperatingGuide={() => setShowAccountantGuideModal(true)}
+        onOpenIdCard={() => setShowMyIdCardModal(true)}
+        onLogout={handleLogout}
+        testId="accountant-blueprint-dashboard"
+        extraTopActions={
+          <>
             <button
               type="button"
-              className="role-action-btn"
-              onClick={() => performSmartBack(navigate, location)}
-              aria-label="Return to previous view or page"
-              style={{ borderColor: "#64748b", color: "#f8fafc", background: "rgba(30, 41, 59, 0.7)", fontWeight: 700, cursor: "pointer" }}
+              data-testid="accountant-currency-toggle-btn"
+              className="gbs-bp-top-btn gold"
+              onClick={() => setShowCurrencySelectorPanel((v) => !v)}
             >
-              ← Back
+              💱 {activeCurrency.flag || "🌍"} {activeCurrency.code} ({currencySymbol})
             </button>
-            <Link to="/portal/accountant/dashboard" className="role-action-btn">
-              🏠 Finance Desk
-            </Link>
             <button
               type="button"
-              className="role-action-btn"
-              style={{ borderColor: "#10b981", color: "#34d399" }}
+              className="gbs-bp-top-btn maroon"
               onClick={() => setShowAuditModal(true)}
             >
-              🔍 GAAP / IFRS Audit
+              🔍 GAAP Audit
             </button>
-            <button
-              type="button"
-              className="role-action-btn"
-              onClick={() => setShowAccountantGuideModal(true)}
-              style={{
-                borderColor: "#10b981",
-                color: "#6ee7b7",
-                fontWeight: 800,
-                background: "rgba(16, 185, 129, 0.15)",
-                boxShadow: "0 0 10px rgba(16, 185, 129, 0.2)"
-              }}
-            >
-              📖 Operating Guide
-            </button>
-            <button type="button" className="role-action-btn logout" onClick={handleLogout}>
-              🚪 Sign Out
-            </button>
+          </>
+        }
+        topNoticeBanner={
+          <div style={{ display: "flex", flexDirection: "column", gap: "10px" }}>
+            <LiveCallLauncherAndReceiver
+              variant="GLOBAL_RECEIVER"
+              userRole="ACCOUNTANT"
+              currentUser={currentUser}
+              onFeedback={(msg, isErr) => setFeedback({ type: isErr ? "error" : "success", message: msg })}
+            />
+            {showCurrencySelectorPanel && (
+              <div
+                data-testid="accountant-preferred-currency-prompt"
+                style={{
+                  background: "#FFFFFF",
+                  border: "2px solid #D4AF37",
+                  borderLeft: "6px solid #4A0404",
+                  borderRadius: "14px",
+                  padding: "16px 18px",
+                  boxShadow: "0 10px 26px rgba(74, 4, 4, 0.12)",
+                  color: "#161925"
+                }}
+              >
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", flexWrap: "wrap", gap: "12px", marginBottom: "10px" }}>
+                  <div>
+                    <div style={{ fontSize: "0.72rem", fontWeight: 900, color: "#4A0404", textTransform: "uppercase", letterSpacing: "0.05em" }}>
+                      🌍 INSTITUTION PREFERRED COUNTRY CURRENCY SETUP (38 GLOBAL CURRENCIES)
+                    </div>
+                    <h3 style={{ margin: "2px 0 3px", fontSize: "1.02rem", fontWeight: 900, color: "#161925" }}>
+                      Choose Your Country&apos;s Official Currency for School Accounting &amp; Auditing
+                    </h3>
+                    <p style={{ margin: 0, fontSize: "0.82rem", color: "#475569" }}>
+                      Your chosen currency automatically reflects across the entire school — Student Invoices, Parent Payments, Payroll, Alumni Endowment, and Headmaster Financial Audits.
+                    </p>
+                  </div>
+                  {activeCurrency.confirmedByAccountant && (
+                    <button
+                      type="button"
+                      onClick={() => setShowCurrencySelectorPanel(false)}
+                      style={{ background: "#F8FAFC", border: "1px solid #CBD5E1", color: "#475569", borderRadius: "8px", padding: "5px 10px", fontSize: "0.76rem", fontWeight: 800, cursor: "pointer" }}
+                    >
+                      ✕ Hide
+                    </button>
+                  )}
+                </div>
+
+                <div style={{ display: "flex", flexWrap: "wrap", gap: "10px", alignItems: "center" }}>
+                  <select
+                    data-testid="accountant-country-currency-select"
+                    aria-label="Choose school preferred country currency"
+                    value={selectedCurrencyDraft}
+                    onChange={(e) => setSelectedCurrencyDraft(e.target.value)}
+                    style={{
+                      flex: "1 1 280px",
+                      padding: "10px 12px",
+                      borderRadius: "10px",
+                      border: "1.5px solid #4A0404",
+                      background: "#FFFFFF",
+                      color: "#161925",
+                      fontSize: "0.88rem",
+                      fontWeight: 700
+                    }}
+                  >
+                    {GLOBAL_CURRENCY_CATALOG.map((c) => (
+                      <option key={c.code} value={c.code}>
+                        {c.flag} {c.countryName} — {c.code} ({c.symbol}) • {c.name}
+                      </option>
+                    ))}
+                  </select>
+                  <button
+                    type="button"
+                    data-testid="accountant-confirm-currency-btn"
+                    disabled={currencySaving}
+                    onClick={() => handleCurrencyChange(selectedCurrencyDraft)}
+                    style={{
+                      background: "#4A0404",
+                      color: "#FFFFFF",
+                      border: "1.5px solid #D4AF37",
+                      borderRadius: "10px",
+                      padding: "10px 18px",
+                      fontSize: "0.84rem",
+                      fontWeight: 900,
+                      cursor: currencySaving ? "wait" : "pointer"
+                    }}
+                  >
+                    {currencySaving ? "⏳ Syncing Across School..." : "✅ Confirm & Apply School-Wide"}
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
-        </header>
-
-        {/* Universal Window & Navigation Controls Bar */}
-        <div style={{ maxWidth: "1400px", margin: "0 auto", padding: "0 1.5rem" }}>
-          <WindowControlsBar />
-          {/* Prominent Top Center System Branding */}
-          <TopCenterSystemBanner roleTitle="Finance & Bursar Operations" />
-          <LiveCallLauncherAndReceiver
-            variant="GLOBAL_RECEIVER"
-            userRole="ACCOUNTANT"
-            onFeedback={(msg, isErr) => setFeedback({ type: isErr ? "error" : "success", message: msg })}
-          />
-        </div>
-
-        {/* Main Content */}
-        <main className="role-main">
-          {/* Hero Banner with Clear Daytime Real-Life Campus Photo */}
-          <section className="role-hero-banner">
-            <div className="role-hero-text">
-              <span className="role-portal-badge" style={{ color: "#f472b6" }}>
-                FINANCIAL OPERATIONS • ENTERPRISE BLUEPRINT SECTION 6
-              </span>
-              <h1>FINANCE & BURSAR PORTAL</h1>
-              <p className="role-hero-sub">
-                Manage student billing invoices (tuition + hostel accommodation), reconcile payment gateways (Mobile Money & Bank Wires),
-                enforce debtor registration holds, archive operating expenses, and audit institutional balance sheets.
-              </p>
-
-              <div className="role-kpi-row">
-                <div
-                  className="role-kpi-box"
-                  onClick={() => setActiveTab("invoices")}
-                  style={{ cursor: "pointer", transition: "transform 0.15s" }}
-                  aria-label="Click to inspect all student billing invoices"
-                >
-                  <span className="role-kpi-icon">💰</span>
-                  <div className="role-kpi-data">
-                    <span className="role-kpi-title">Total Billed ↗</span>
-                    <strong className="role-kpi-num">{currencySymbol}{(telemetry.totalBilled ?? (isDemoTenant ? 148500 : 0)).toLocaleString()}</strong>
-                  </div>
-                </div>
-                <div
-                  className="role-kpi-box"
-                  onClick={() => setActiveTab("payments")}
-                  style={{ cursor: "pointer", transition: "transform 0.15s" }}
-                  aria-label="Click to inspect confirmed payments and MoMo reconciliations"
-                >
-                  <span className="role-kpi-icon">💳</span>
-                  <div className="role-kpi-data">
-                    <span className="role-kpi-title">Collected ↗</span>
-                    <strong className="role-kpi-num" style={{ color: "#34d399" }}>{currencySymbol}{(telemetry.totalCollected ?? (isDemoTenant ? 124200 : 0)).toLocaleString()}</strong>
-                  </div>
-                </div>
-                <div
-                  className="role-kpi-box"
-                  onClick={() => setActiveTab("debtors")}
-                  style={{ cursor: "pointer", transition: "transform 0.15s" }}
-                  aria-label="Click to view students with outstanding arrears"
-                >
-                  <span className="role-kpi-icon">⏳</span>
-                  <div className="role-kpi-data">
-                    <span className="role-kpi-title">Arrears Due ↗</span>
-                    <strong className="role-kpi-num" style={{ color: "#f87171" }}>{currencySymbol}{(telemetry.totalPending ?? (isDemoTenant ? 24300 : 0)).toLocaleString()}</strong>
-                  </div>
-                </div>
-                <div
-                  className="role-kpi-box"
-                  onClick={() => setActiveTab("statements")}
-                  style={{ cursor: "pointer", transition: "transform 0.15s" }}
-                  aria-label="Click to generate balance sheet and collection reports"
-                >
-                  <span className="role-kpi-icon">📈</span>
-                  <div className="role-kpi-data">
-                    <span className="role-kpi-title">Collection Rate ↗</span>
-                    <strong className="role-kpi-num">{telemetry.collectionRate ?? (isDemoTenant ? 83.6 : 0)}%</strong>
-                  </div>
-                </div>
-              </div>
-            </div>
-
-            {/* Clear Daytime Real-Life Photograph */}
-            <div className="role-hero-photo-frame">
-              <img
-                src="/assets/login-accountant.jpg"
-                alt="Finance Office Daytime Workplace"
-              />
-              <div className="photo-live-pill">
-                <span className="ticker-dot"></span>
-                <span>AUTHENTIC BURSAR & FINANCE SUITE</span>
-              </div>
-              <div className="photo-caption-tag">
-                <strong>Campus Accounting Center</strong>
-                <span>Head of Finance Workspace</span>
-              </div>
-            </div>
-          </section>
+        }
+      >
+        <main className="role-main" style={{ padding: 0, maxWidth: "100%" }}>
 
           {/* Feedback Alert */}
           {feedback && (
@@ -1753,108 +1800,7 @@ export default function AccountantDashboard() {
             onFeedback={(msg, isErr) => setFeedback({ type: isErr ? "error" : "success", message: msg })}
           />
 
-          {/* Workspace Tabs Navigation */}
-          <nav className="role-tab-nav">
-            <button
-              type="button"
-              className={`role-tab-btn ${activeTab === "invoices" ? "active" : ""}`}
-              onClick={() => setActiveTab("invoices")}
-            >
-              📑 Student Invoicing & Arrears
-            </button>
-            <button
-              type="button"
-              className={`role-tab-btn ${activeTab === "debtors" ? "active" : ""}`}
-              onClick={() => setActiveTab("debtors")}
-            >
-              ⚠️ Debtor Registry & Arrears Holds
-            </button>
-            <button
-              type="button"
-              className={`role-tab-btn ${activeTab === "fee-structures" ? "active" : ""}`}
-              onClick={() => setActiveTab("fee-structures")}
-            >
-              🏷️ Fee Schedules & Hostel Tiers
-            </button>
-            <button
-              type="button"
-              className={`role-tab-btn ${activeTab === "matrix" ? "active" : ""}`}
-              onClick={() => setActiveTab("matrix")}
-              style={{ borderLeft: "3px solid #10b981" }}
-            >
-              💰 Class Fee Matrix & Institutional Total
-            </button>
-            <button
-              type="button"
-              className={`role-tab-btn ${activeTab === "gateways" ? "active" : ""}`}
-              onClick={() => setActiveTab("gateways")}
-              style={{ borderColor: "#38bdf8", color: activeTab === "gateways" ? "#fff" : "#7dd3fc", fontWeight: 800 }}
-            >
-              🌐 Payment Gateways & Channels (9)
-            </button>
-            <button
-              type="button"
-              className={`role-tab-btn ${activeTab === "payments" ? "active" : ""}`}
-              onClick={() => setActiveTab("payments")}
-            >
-              💳 Payment Verification & Reconciliations
-            </button>
-            <button
-              type="button"
-              className={`role-tab-btn ${activeTab === "expenses" ? "active" : ""}`}
-              onClick={() => setActiveTab("expenses")}
-            >
-              📉 Operating Expense Ledger & Archive
-            </button>
-            <button
-              type="button"
-              className={`role-tab-btn ${activeTab === "statements" ? "active" : ""}`}
-              onClick={() => setActiveTab("statements")}
-            >
-              📊 Financial Statements & Audit Engine
-            </button>
-            <button
-              type="button"
-              className={`role-tab-btn ${activeTab === "alumni-gifts" ? "active" : ""}`}
-              onClick={() => setActiveTab("alumni-gifts")}
-              style={{ borderLeft: "3px solid #10b981", color: activeTab === "alumni-gifts" ? "#34d399" : undefined, fontWeight: 800 }}
-            >
-              🎓 Alumni Pledges & Philanthropic Gifts
-            </button>
-            <button
-              type="button"
-              className={`role-tab-btn ${activeTab === "headmaster-procurement" ? "active" : ""}`}
-              onClick={() => setActiveTab("headmaster-procurement")}
-              style={{ borderLeft: "3px solid #f59e0b", color: activeTab === "headmaster-procurement" ? "#fbbf24" : undefined, fontWeight: 800 }}
-            >
-              🏛️ Headmaster Purchases & Procurement Audit Ledger
-            </button>
-            <button
-              type="button"
-              data-testid="accountant-stationery-tab"
-              className={`role-tab-btn ${activeTab === "stationery" ? "active" : ""}`}
-              onClick={() => setActiveTab("stationery")}
-              style={{ borderLeft: "3px solid #d4af37", color: activeTab === "stationery" ? "#f6dd84" : undefined, fontWeight: 800 }}
-            >
-              🎒 School Stationery Audit &amp; Expenses
-            </button>
-            <button
-              type="button"
-              className={`role-tab-btn ${activeTab === "calls" ? "active" : ""}`}
-              onClick={() => setActiveTab("calls")}
-              style={{ borderLeft: "3px solid #38bdf8", color: activeTab === "calls" ? "#ffffff" : "#7dd3fc", fontWeight: 800 }}
-            >
-              🎥 Live Video &amp; Voice Calls
-            </button>
-            <button
-              type="button"
-              className={`role-tab-btn ${activeTab === "clinic" ? "active" : ""}`}
-              onClick={() => setActiveTab("clinic")}
-              style={{ borderLeft: "3px solid #10b981", color: activeTab === "clinic" ? "#ffffff" : "#6ee7b7", fontWeight: 800 }}
-            >
-              🏥 School Clinic &amp; Health Billing Ledger
-            </button>
-          </nav>
+          {/* Primary Accountant navigation is cleanly organized in the Royal Maroon Left Sidebar */}
 
           {/* Active Fiscal Year 2026 Notification & Auto-Wrap Banner */}
           <div className="gbs-overview-only" style={{
@@ -4511,12 +4457,13 @@ export default function AccountantDashboard() {
 
           {activeTab === "clinic" && (
             <SchoolClinicHubPanel
-              mode="STAFF"
+              mode="ACCOUNTANT"
+              currentUser={currentUser}
               onFeedback={(msg) => setFeedback({ type: "success", message: msg })}
             />
           )}
         </main>
-      </div>
+      </GBSDashboardBlueprintShell>
 
       {/* MODAL 1: REQUIREMENT: Wrap Financial Year Modal */}
       {showWrapYearModal && (
@@ -5082,6 +5029,12 @@ export default function AccountantDashboard() {
         role="ACCOUNTANT"
         isOpen={showAccountantGuideModal}
         onClose={() => setShowAccountantGuideModal(false)}
+      />
+
+      <UniversalDigitalIDCardModal
+        isOpen={showMyIdCardModal}
+        onClose={() => setShowMyIdCardModal(false)}
+        currentUser={currentUser}
       />
     </div>
   );

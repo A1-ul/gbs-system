@@ -648,6 +648,235 @@ async function pullPatientMedicalDossier(req, rawQuery = '') {
   };
 }
 
+const VALID_REFERRAL_STATUSES = new Set([
+  'TRANSFERRED_EN_ROUTE',
+  'ADMITTED_AT_HOSPITAL',
+  'UNDER_SPECIALIST_CARE',
+  'STABILIZED',
+  'DISCHARGED_RETURNED_TO_CAMPUS'
+]);
+
+const VALID_URGENCY_LEVELS = new Set(['EMERGENCY_CRITICAL', 'URGENT', 'ROUTINE_SPECIALIST']);
+
+/**
+ * List External Hospital Transfers / Medical Referrals for students, teachers, lecturers, and staff.
+ * - Doctors & Nurses see all hospital transfers for their institution with summary counts.
+ * - Other roles see strictly their own (or linked ward's) hospital referral notices read-only.
+ */
+async function listHospitalReferrals(req) {
+  const tidStr = resolveTidStr(req);
+  const role = String(req.user?.role || '').toUpperCase();
+  const isOperator = isClinicOperatorRole(role);
+  const store = readPersistentStore();
+
+  const tenantReferrals = (Array.isArray(store.schoolClinicReferrals) ? store.schoolClinicReferrals : [])
+    .filter((r) => r && String(r.tenantId || '1') === tidStr)
+    .sort((a, b) => new Date(b.transferredAt || b.createdAt || 0).getTime() - new Date(a.transferredAt || a.createdAt || 0).getTime());
+
+  if (!isOperator) {
+    const callerEmail = normalizeEmail(req.user?.email);
+    const callerId = String(req.user?.id || '').trim();
+    const callerName = `${req.user?.firstName || ''} ${req.user?.lastName || ''}`.trim().toLowerCase();
+    const callerPhone = String(req.user?.phone || '').replace(/\D+/g, '');
+
+    const ownReferrals = tenantReferrals.filter((r) => {
+      if (callerEmail && normalizeEmail(r.patientEmail) === callerEmail) return true;
+      if (callerId && String(r.patientId || '').trim() === callerId) return true;
+      if (callerName && String(r.patientName || '').trim().toLowerCase() === callerName) return true;
+      if (role === 'PARENT' && callerPhone.length >= 6) {
+        const emPhone = String(r.emergencyContactPhone || '').replace(/\D+/g, '');
+        if (emPhone && emPhone.includes(callerPhone.slice(-8))) return true;
+      }
+      return false;
+    });
+
+    return {
+      referrals: ownReferrals,
+      ownHealthOnly: true,
+      readOnly: true,
+      summary: null
+    };
+  }
+
+  const activeTransfers = tenantReferrals.filter((r) => r.status !== 'DISCHARGED_RETURNED_TO_CAMPUS').length;
+  const studentReferrals = tenantReferrals.filter((r) => String(r.patientRole || '').toUpperCase() === 'STUDENT').length;
+  const teacherLecturerReferrals = tenantReferrals.filter((r) =>
+    ['TEACHER', 'LECTURER'].includes(String(r.patientRole || '').toUpperCase())
+  ).length;
+  const staffReferrals = tenantReferrals.length - studentReferrals - teacherLecturerReferrals;
+
+  return {
+    referrals: tenantReferrals,
+    ownHealthOnly: false,
+    readOnly: false,
+    summary: {
+      totalReferrals: tenantReferrals.length,
+      activeTransfers,
+      admittedAtHospital: tenantReferrals.filter((r) => r.status === 'ADMITTED_AT_HOSPITAL').length,
+      dischargedReturned: tenantReferrals.filter((r) => r.status === 'DISCHARGED_RETURNED_TO_CAMPUS').length,
+      studentReferrals,
+      teacherLecturerReferrals,
+      staffReferrals
+    }
+  };
+}
+
+/**
+ * Create a new External Hospital Transfer / Medical Referral record (Doctors & Nurses ONLY).
+ */
+async function createHospitalReferral(req) {
+  const tidStr = resolveTidStr(req);
+  const body = req.body || {};
+
+  const patientName = String(body.patientName || '').trim();
+  const destinationHospital = String(body.destinationHospital || '').trim();
+  const clinicalReason = String(body.clinicalReason || body.referralReason || body.preliminaryDiagnosis || '').trim();
+
+  if (!patientName) {
+    throw new AppError('Patient full name is required to record an external hospital transfer.', 400);
+  }
+  if (!destinationHospital) {
+    throw new AppError('Destination hospital name is required for medical reference.', 400);
+  }
+  if (!clinicalReason) {
+    throw new AppError('Clinical reason or preliminary diagnosis is required for hospital transfer.', 400);
+  }
+
+  const nowIso = new Date().toISOString();
+  const rawRole = String(body.patientRole || 'STUDENT').trim().toUpperCase();
+  const patientRole = ['STUDENT', 'TEACHER', 'LECTURER', 'STAFF', 'ADMIN', 'HR', 'ACCOUNTANT', 'SECRETARY'].includes(rawRole)
+    ? rawRole
+    : 'STUDENT';
+  const rawUrgency = String(body.urgencyLevel || 'URGENT').trim().toUpperCase();
+  const urgencyLevel = VALID_URGENCY_LEVELS.has(rawUrgency) ? rawUrgency : 'URGENT';
+  const rawStatus = String(body.status || 'TRANSFERRED_EN_ROUTE').trim().toUpperCase();
+  const status = VALID_REFERRAL_STATUSES.has(rawStatus) ? rawStatus : 'TRANSFERRED_EN_ROUTE';
+
+  const clinicianName =
+    `${req.user?.firstName || ''} ${req.user?.lastName || ''}`.trim() ||
+    req.user?.email ||
+    'School Medical Officer';
+
+  const referralRecord = {
+    id: `HREF-${Date.now()}-${Math.floor(100 + Math.random() * 900)}`,
+    referralCode: `GBS-REF-${String(Date.now()).slice(-6)}`,
+    tenantId: tidStr,
+    linkedVisitId: body.linkedVisitId || null,
+    patientId: String(body.patientId || body.patientEmail || patientName).trim(),
+    patientName,
+    patientRole,
+    patientEmail: normalizeEmail(body.patientEmail) || null,
+    admissionOrStaffId: String(body.admissionOrStaffId || body.admissionNumber || '').trim() || 'ON-FILE',
+    classOrDepartment: String(body.classOrDepartment || '').trim() || (patientRole === 'STUDENT' ? 'Enrolled Class' : 'Academic / Staff Dept'),
+    destinationHospital,
+    hospitalWardUnit: String(body.hospitalWardUnit || 'Emergency & Accident Unit').trim(),
+    hospitalAddress: String(body.hospitalAddress || '').trim(),
+    hospitalPhone: String(body.hospitalPhone || '').trim(),
+    hospitalDoctorName: String(body.hospitalDoctorName || '').trim(),
+    referringClinicianId: req.user?.id || null,
+    referringClinicianName: clinicianName,
+    referringClinicianRole: String(req.user?.role || 'CLINIC_DOCTOR').toUpperCase(),
+    vitalsSummary: String(body.vitalsSummary || '').trim() || 'Recorded at School Clinic Triage',
+    clinicalReason,
+    preliminaryDiagnosis: String(body.preliminaryDiagnosis || clinicalReason).trim(),
+    treatmentGivenBeforeTransfer: String(body.treatmentGivenBeforeTransfer || 'First aid stabilization administered prior to dispatch.').trim(),
+    transportMode: String(body.transportMode || 'SCHOOL_AMBULANCE').trim().toUpperCase(),
+    escortOfficerName: String(body.escortOfficerName || clinicianName).trim(),
+    escortOfficerPhone: String(body.escortOfficerPhone || req.user?.phone || '').trim(),
+    emergencyContactName: String(body.emergencyContactName || 'Parent / Next of Kin').trim(),
+    emergencyContactPhone: String(body.emergencyContactPhone || '').trim(),
+    guardianNotified: Boolean(body.guardianNotified !== false),
+    urgencyLevel,
+    status,
+    transferredAt: body.transferredAt || nowIso,
+    followUpDate: String(body.followUpDate || '').trim(),
+    followUpNotes: String(body.followUpNotes || '').trim(),
+    dischargedAt: status === 'DISCHARGED_RETURNED_TO_CAMPUS' ? nowIso : null,
+    returnedToCampusAt: status === 'DISCHARGED_RETURNED_TO_CAMPUS' ? nowIso : null,
+    createdAt: nowIso,
+    updatedAt: nowIso
+  };
+
+  writePersistentStore((curr) => {
+    const existing = Array.isArray(curr.schoolClinicReferrals) ? curr.schoolClinicReferrals : [];
+    const nextVisits = (curr.schoolClinicVisits || []).map((v) =>
+      body.linkedVisitId && String(v.id) === String(body.linkedVisitId)
+        ? { ...v, disposition: 'REFERRED_TO_HOSPITAL', linkedReferralId: referralRecord.id, updatedAt: nowIso }
+        : v
+    );
+    return {
+      ...curr,
+      schoolClinicVisits: nextVisits,
+      schoolClinicReferrals: [referralRecord, ...existing].slice(0, 2000)
+    };
+  });
+
+  // Safe non-blocking emergency notification to guardian/next-of-kin when requested
+  if (referralRecord.guardianNotified && (referralRecord.emergencyContactPhone || referralRecord.patientEmail)) {
+    try {
+      const smsService = require('../communication/sms.service');
+      if (typeof smsService.sendDirectUserSMS === 'function') {
+        await smsService.sendDirectUserSMS({
+          senderId: req.user?.id || 1,
+          senderName: clinicianName,
+          senderRole: referralRecord.referringClinicianRole,
+          recipientPhone: referralRecord.emergencyContactPhone || 'INBOX_ONLY',
+          recipientEmail: referralRecord.patientEmail,
+          recipientName: referralRecord.emergencyContactName || patientName,
+          recipientRole: patientRole === 'STUDENT' ? 'PARENT' : patientRole,
+          subject: `URGENT SCHOOL CLINIC HOSPITAL REFERRAL — ${patientName}`,
+          message: `School Clinic Medical Notice (${referralRecord.referralCode}): ${patientRole} ${patientName} has been referred to ${destinationHospital} (${referralRecord.hospitalWardUnit}) for medical attention. Reason: ${clinicalReason}. Escort: ${referralRecord.escortOfficerName} ${referralRecord.escortOfficerPhone ? `(${referralRecord.escortOfficerPhone})` : ''}.`,
+          tenantId: parseInt(tidStr, 10) || 1
+        });
+      }
+    } catch { }
+  }
+
+  return referralRecord;
+}
+
+/**
+ * Update an External Hospital Transfer status, receiving hospital physician, or discharge return notes.
+ */
+async function updateHospitalReferral(req, referralId) {
+  const tidStr = resolveTidStr(req);
+  const body = req.body || {};
+  const nowIso = new Date().toISOString();
+  let updated = null;
+
+  writePersistentStore((curr) => {
+    const next = (Array.isArray(curr.schoolClinicReferrals) ? curr.schoolClinicReferrals : []).map((r) => {
+      if (String(r.id) === String(referralId) && String(r.tenantId || '1') === tidStr) {
+        const candidateStatus = body.status ? String(body.status).trim().toUpperCase() : r.status;
+        const nextStatus = VALID_REFERRAL_STATUSES.has(candidateStatus) ? candidateStatus : r.status;
+        const isReturned = nextStatus === 'DISCHARGED_RETURNED_TO_CAMPUS';
+
+        updated = {
+          ...r,
+          status: nextStatus,
+          hospitalWardUnit: body.hospitalWardUnit != null ? String(body.hospitalWardUnit).trim() : r.hospitalWardUnit,
+          hospitalDoctorName: body.hospitalDoctorName != null ? String(body.hospitalDoctorName).trim() : r.hospitalDoctorName,
+          followUpDate: body.followUpDate != null ? String(body.followUpDate).trim() : r.followUpDate,
+          followUpNotes: body.followUpNotes != null ? String(body.followUpNotes).trim() : r.followUpNotes,
+          guardianNotified: body.guardianNotified !== undefined ? Boolean(body.guardianNotified) : r.guardianNotified,
+          dischargedAt: isReturned ? (r.dischargedAt || nowIso) : r.dischargedAt,
+          returnedToCampusAt: isReturned ? (r.returnedToCampusAt || nowIso) : r.returnedToCampusAt,
+          updatedBy: `${req.user?.firstName || ''} ${req.user?.lastName || ''}`.trim() || req.user?.email || 'Clinician',
+          updatedAt: nowIso
+        };
+        return updated;
+      }
+      return r;
+    });
+    return { ...curr, schoolClinicReferrals: next };
+  });
+
+  if (!updated) {
+    throw new AppError('Hospital transfer / referral record not found.', 404);
+  }
+  return updated;
+}
+
 module.exports = {
   getStatus: async () => {
     const store = readPersistentStore();
@@ -656,6 +885,7 @@ module.exports = {
       status: 'OPERATIONAL',
       totalProfiles: (store.schoolClinicProfiles || []).length,
       totalVisits: (store.schoolClinicVisits || []).length,
+      totalReferrals: (store.schoolClinicReferrals || []).length,
       timestamp: new Date().toISOString()
     };
   },
@@ -666,5 +896,8 @@ module.exports = {
   updateClinicVisit,
   pullPatientMedicalDossier,
   listInventory,
-  upsertInventoryItem
+  upsertInventoryItem,
+  listHospitalReferrals,
+  createHospitalReferral,
+  updateHospitalReferral
 };

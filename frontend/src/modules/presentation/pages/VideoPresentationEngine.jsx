@@ -5,6 +5,16 @@ import {
   getOnboardingRates
 } from "../../../utils/pricingEngine";
 import { REAL_ACTION_ROLE_VIDEOS } from "../../../components/common/CartoonRoleVideoHubModal";
+import {
+  buildDynamicPresentationRoleDetails,
+  SYSTEM_GUIDE_VERSION,
+  SYSTEM_GUIDE_LAST_UPDATED
+} from "../../../utils/systemGuideRegistry";
+import {
+  getActiveLocaleConfig,
+  getVoiceLanguageConfig,
+  selectBestSpeechSynthesisVoice
+} from "../../../utils/i18nCountryEngine";
 import WindowControlsBar from "../../../components/common/WindowControlsBar";
 import StudentCooperativeConferenceModal from "../../../components/common/StudentCooperativeConferenceModal";
 import { ROLE_DASHBOARD_DETAILS } from "../data/roleDashboardDetails";
@@ -672,8 +682,8 @@ const ROLE_MODULES = [
         cmd: "Tenant #1 verified active -> Intrusion Sentinel reports 0 unblocked threats."
       }
     ],
-    demoPortalRoute: "/developer",
-    demoCreds: "developer@gbs.com / password123"
+    demoPortalRoute: "/developer-control-center/login",
+    demoCreds: "Authenticated Developer Control Center JWT (LIVE_PRODUCTION)"
   }
 ];
 
@@ -698,9 +708,26 @@ export default function VideoPresentationEngine() {
   const [calcStudents, setCalcStudents] = useState(300);
   const computedFee = calculateOnboardingFee(calcTier, calcStudents, "3_MONTHS");
 
+  const [guideRevision, setGuideRevision] = useState(0);
+  useEffect(() => {
+    const onGuideUpdate = () => setGuideRevision((r) => r + 1);
+    window.addEventListener("gbs_system_guide_updated", onGuideUpdate);
+    return () => window.removeEventListener("gbs_system_guide_updated", onGuideUpdate);
+  }, []);
+
   const activeModule = ROLE_MODULES[activeRoleIdx] || ROLE_MODULES[0];
   const activeStep = activeModule.steps[activeStepIdx] || activeModule.steps[0];
-  const activeRoleDetails = ROLE_DASHBOARD_DETAILS[activeModule.id] || ROLE_DASHBOARD_DETAILS.ADMIN;
+  const baseRoleDetails = ROLE_DASHBOARD_DETAILS[activeModule.id] || ROLE_DASHBOARD_DETAILS.ADMIN;
+  const dynamicRoleDetails = buildDynamicPresentationRoleDetails(activeModule.id);
+  const activeRoleDetails = {
+    ...baseRoleDetails,
+    dashboardPath: dynamicRoleDetails.dashboardPath || baseRoleDetails.dashboardPath,
+    summary: `${dynamicRoleDetails.summary} • Live Auto-Sync v${SYSTEM_GUIDE_VERSION} (${SYSTEM_GUIDE_LAST_UPDATED})`,
+    keyTabs:
+      dynamicRoleDetails.keyTabs && dynamicRoleDetails.keyTabs.length > 0
+        ? dynamicRoleDetails.keyTabs
+        : baseRoleDetails.keyTabs
+  };
   const masterVideo = REAL_ACTION_ROLE_VIDEOS[0];
 
   const speechRef = useRef(null);
@@ -742,12 +769,19 @@ export default function VideoPresentationEngine() {
       setIsPlayingScript(false);
       return;
     }
+    const activeLang = getActiveLocaleConfig()?.language || "en";
+    const voiceCfg = getVoiceLanguageConfig(activeLang);
     const utter = new SpeechSynthesisUtterance(activeStep.narration);
-    utter.rate = 1.02;
+    utter.lang = voiceCfg.speechLocale || "en-US";
+    utter.rate = 1.0;
+    const voices = window.speechSynthesis.getVoices ? window.speechSynthesis.getVoices() : [];
+    const picked = selectBestSpeechSynthesisVoice(voices, activeLang);
+    if (picked) utter.voice = picked;
     utter.onend = () => setIsPlayingScript(false);
     utter.onerror = () => setIsPlayingScript(false);
     speechRef.current = utter;
     setIsPlayingScript(true);
+    try { window.speechSynthesis.resume(); } catch { }
     window.speechSynthesis.speak(utter);
     appendLog(`Speaking ${activeModule.id} — ${activeStep.title}`);
   };

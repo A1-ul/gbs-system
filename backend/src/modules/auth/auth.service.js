@@ -369,7 +369,10 @@ const login = async ({ email, username, identifier, password, portalRole }) => {
       isPermanentlyDeleted(dynUser.email)
     );
     if (isDynDeleted) {
-      throw new AppError('Access Denied: Your institution has been deleted from the system, so you cannot access the system unless you re-register for approval.', 403);
+      throw new AppError(
+        'Access Denied: Your staff or student account has been deleted from the school system. Please re-register and wait for Headmaster approval to regain access.',
+        403
+      );
     }
     if (
       isTenantLockedOut({
@@ -404,14 +407,25 @@ const login = async ({ email, username, identifier, password, portalRole }) => {
         403
       );
     }
+    if (userStatus === 'CALL_TO_REINTERVIEW' || userStatus === 'REINTERVIEW') {
+      throw new AppError(
+        `Re-Interview Required: The Headmaster has called you for a re-interview before final approval. ${dynUser.verificationNotes || dynUser.reinterviewNotes || 'Please contact the school office.'}`,
+        403
+      );
+    }
+    if (userStatus === 'REJECTED') {
+      throw new AppError(
+        `Access Denied: Your application (${cleanId}) was declined by the ${dynUser.role === 'ADMIN' ? 'System Developer' : 'Institution Headmaster'}.`,
+        403
+      );
+    }
     if (
       dynUser.isApproved === false ||
       dynUser.isActive === false ||
       userStatus === 'PENDING' ||
       userStatus === 'PENDING_APPROVAL' ||
       userStatus === 'PENDING_DEVELOPER_APPROVAL' ||
-      userStatus === 'PENDING_HEADMASTER_APPROVAL' ||
-      userStatus === 'REJECTED'
+      userStatus === 'PENDING_HEADMASTER_APPROVAL'
     ) {
       throw new AppError(
         `Access Denied: Your account (${cleanId}) has not been approved by the ${dynUser.role === 'ADMIN' ? 'System Developer' : 'Institution Headmaster'}. Unregistered or unapproved accounts cannot access the system.`,
@@ -480,7 +494,10 @@ const login = async ({ email, username, identifier, password, portalRole }) => {
           isPermanentlyDeleted(dbUser.email)
         );
         if (isDbUserDeleted) {
-          throw new AppError('Access Denied: This user account has been permanently deleted from the system.', 403);
+          throw new AppError(
+            'Access Denied: Your staff or student account has been deleted from the school system. Please re-register and wait for Headmaster approval to regain access.',
+            403
+          );
         }
         if (
           !isDbDev &&
@@ -501,7 +518,21 @@ const login = async ({ email, username, identifier, password, portalRole }) => {
           );
         }
         if (!isDbDev && dbUser.isActive === false) {
-          throw new AppError('Access Denied: Your account is pending approval by the Headmaster or System Developer.', 403);
+          const prof = await prisma.userRegistrationProfile.findUnique({ where: { userId: dbUser.id } }).catch(() => null);
+          const vStat = String(prof?.verificationStatus || '').toUpperCase();
+          if (vStat === 'CALL_TO_REINTERVIEW') {
+            throw new AppError(
+              `Re-Interview Required: The Headmaster has called you for a re-interview before final approval. ${prof?.verificationNotes || 'Please contact the school office.'}`,
+              403
+            );
+          }
+          if (vStat === 'REJECTED') {
+            throw new AppError(
+              `Access Denied: Your application was declined by the Headmaster. ${prof?.verificationNotes || ''}`.trim(),
+              403
+            );
+          }
+          throw new AppError('Access Denied: Your account is awaiting Headmaster approval before you can sign in.', 403);
         }
         user = dbUser;
       }
@@ -511,12 +542,26 @@ const login = async ({ email, username, identifier, password, portalRole }) => {
     }
   }
 
-  // 5. Fallback to built-in system accounts
+  // 5. Fallback to built-in system accounts (still strictly blocked if Headmaster deleted the account)
   if (!user) {
     const fallback = BUILTIN_SYSTEM_USERS.find(
       (u) => u.email.toLowerCase() === cleanId || u.username.toLowerCase() === cleanId
     );
     if (fallback) {
+      const isFallbackDev =
+        String(fallback.role || '').toUpperCase() === 'DEVELOPER' ||
+        String(fallback.email || '').toLowerCase() === 'gabosei48@gmail.com';
+      const isFallbackDeleted =
+        !isFallbackDev &&
+        (isPermanentlyDeleted(fallback.email) ||
+          isPermanentlyDeleted(`User:${fallback.id}`) ||
+          isPermanentlyDeleted(fallback.id));
+      if (isFallbackDeleted) {
+        throw new AppError(
+          'Access Denied: Your staff or student account has been deleted from the school system. Please re-register and wait for Headmaster approval to regain access.',
+          403
+        );
+      }
       user = { ...fallback, password: fallback.passwordHash };
       isBuiltinAccount = true;
     }
@@ -1389,16 +1434,44 @@ const register = async (data) => {
     verificationNotes: qualificationNotes || 'Registered via member sign up portal'
   };
 
+  const cleanRegEmail = email.toLowerCase().trim();
+  const latestStoreBeforeReg = readPersistentStore();
+  const storeUserEntries = [
+    ...(Array.isArray(latestStoreBeforeReg.registeredUsers) ? latestStoreBeforeReg.registeredUsers : []),
+    ...(Array.isArray(latestStoreBeforeReg.users) ? latestStoreBeforeReg.users : [])
+  ];
+  const matchedDeletedStoreUser = storeUserEntries.find(
+    (u) => u && String(u.email || '').trim().toLowerCase() === cleanRegEmail && u.isDeleted === true
+  );
+  const isReRegisteringDeletedInStore = Boolean(
+    matchedDeletedStoreUser || isPermanentlyDeleted(cleanRegEmail)
+  );
+
   try {
     if (!(typeof prisma.isPostgresOnline === 'function' ? await prisma.isPostgresOnline() : await checkPostgresReachable(2000))) {
       throw new Error('PG_OFFLINE_PERSISTENT_FALLBACK');
     }
     const existingEmail = await prisma.user.findUnique({
-      where: { email: email.toLowerCase().trim() }
+      where: { email: cleanRegEmail }
     });
-    if (existingEmail) {
+    const isReRegisteringDeletedUser = Boolean(
+      (existingEmail && existingEmail.isDeleted === true) || isReRegisteringDeletedInStore
+    );
+    if (existingEmail && !existingEmail.isDeleted && !isReRegisteringDeletedInStore) {
       throw new AppError('An account with this email address already exists. Please sign in.', 400);
     }
+
+    // Any previously deleted staff or student who re-registers MUST wait for explicit Headmaster approval
+    const effPreApproved = isReRegisteringDeletedUser ? false : isPreApproved;
+    const effIsActive = effPreApproved;
+    const effVerifyStatus = isReRegisteringDeletedUser
+      ? (userRole === 'ADMIN' ? 'PENDING_DEVELOPER_APPROVAL' : 'PENDING_HEADMASTER_APPROVAL')
+      : initialVerificationStatus;
+    const effVerifyNotes = isReRegisteringDeletedUser
+      ? (qualificationNotes
+          ? `[Re-Registration after prior deletion] ${qualificationNotes}`
+          : 'Re-registered after prior deletion — requires Headmaster approval before login.')
+      : (qualificationNotes || 'Registered via member sign up portal');
 
     let tenant = null;
     if (tenantCode) {
@@ -1431,30 +1504,57 @@ const register = async (data) => {
       tenant = DEFAULT_TENANT;
     }
 
-    // Execute atomic creation of User and UserRegistrationProfile
+    // Execute atomic creation or re-registration update of User and UserRegistrationProfile
     const result = await prisma.$transaction(async (tx) => {
-      const newUser = await tx.user.create({
-        data: {
-          tenantId: tenant.id,
-          firstName: finalFirstName,
-          lastName: finalLastName,
-          username: userUsername,
-          email: email.toLowerCase().trim(),
-          password: hashedPassword,
-          role: userRole,
-          permissions: ['read', 'profile'],
-          isActive,
-          isLocked: false
-        }
-      });
+      const newUser = existingEmail
+        ? await tx.user.update({
+            where: { id: existingEmail.id },
+            data: {
+              tenantId: tenant.id,
+              firstName: finalFirstName,
+              lastName: finalLastName,
+              password: hashedPassword,
+              role: userRole,
+              isDeleted: false,
+              deletedAt: null,
+              isActive: effIsActive,
+              isLocked: false,
+              failedLoginAttempts: 0
+            }
+          })
+        : await tx.user.create({
+            data: {
+              tenantId: tenant.id,
+              firstName: finalFirstName,
+              lastName: finalLastName,
+              username: userUsername,
+              email: cleanRegEmail,
+              password: hashedPassword,
+              role: userRole,
+              permissions: ['read', 'profile'],
+              isActive: effIsActive,
+              isLocked: false
+            }
+          });
 
       const { id: _ignoreProfileId, ...profileDataWithoutId } = dynamicProfile;
-      const regProfile = await tx.userRegistrationProfile.create({
-        data: {
-          ...profileDataWithoutId,
-          userId: newUser.id
-        }
-      });
+      const profilePayload = {
+        ...profileDataWithoutId,
+        verificationStatus: effVerifyStatus,
+        verificationNotes: effVerifyNotes
+      };
+      const regProfile = existingEmail
+        ? await tx.userRegistrationProfile.upsert({
+            where: { userId: newUser.id },
+            update: profilePayload,
+            create: { ...profilePayload, userId: newUser.id }
+          })
+        : await tx.userRegistrationProfile.create({
+            data: {
+              ...profilePayload,
+              userId: newUser.id
+            }
+          });
 
       // If PARENT and linkedStudentId is provided, attempt to establish ParentStudentLink
       if (userRole === 'PARENT' && linkedStudentId) {
@@ -1489,9 +1589,9 @@ const register = async (data) => {
           data: {
             tenantId: tenant.id,
             userId: newUser.id,
-            action: 'NEW_USER_REGISTRATION',
+            action: isReRegisteringDeletedUser ? 'DELETED_USER_REREGISTRATION_SUBMITTED' : 'NEW_USER_REGISTRATION',
             module: 'AUTH',
-            details: `New ${userRole} account registered: ${newUser.email} (${firstName} ${lastName || ''}). Tenant: ${tenant.code}. Verification: ${initialVerificationStatus}. Details: ${qualificationNotes || employeeId || department || 'Credentials submitted'}`
+            details: `${isReRegisteringDeletedUser ? 'Previously deleted' : 'New'} ${userRole} account registered: ${newUser.email} (${finalFirstName} ${finalLastName || ''}). Tenant: ${tenant.code}. Verification: ${effVerifyStatus}. Details: ${effVerifyNotes}`
           }
         });
       } catch { }
@@ -1499,8 +1599,47 @@ const register = async (data) => {
       return { user: newUser, profile: regProfile, tenant };
     });
 
-    const accessToken = isPreApproved ? signToken(result.user.id, result.user.role, result.user.tenantId) : null;
-    const refreshToken = isPreApproved ? signRefreshToken(result.user.id) : null;
+    // If this was a deleted user re-registering, replace their deleted store record with a PENDING (unapproved, inactive) application
+    // so they appear in the Headmaster queue immediately while login remains strictly 403 until approved.
+    if (isReRegisteringDeletedUser) {
+      writePersistentStore((curr) => {
+        const pendingRec = {
+          ...dynamicUserRecord,
+          id: result.user.id,
+          tenantId: result.tenant.id,
+          tenantCode: result.tenant.code,
+          tenantName: result.tenant.name,
+          isDeleted: false,
+          isActive: false,
+          isApproved: false,
+          isLocked: false,
+          isReRegistration: true,
+          status: effVerifyStatus,
+          verificationStatus: effVerifyStatus,
+          verificationNotes: effVerifyNotes,
+          requestedAt: new Date().toISOString()
+        };
+        const filteredReg = (curr.registeredUsers || []).filter(
+          (u) => u && String(u.email || '').trim().toLowerCase() !== cleanRegEmail
+        );
+        const filteredUsers = (curr.users || []).filter(
+          (u) => u && String(u.email || '').trim().toLowerCase() !== cleanRegEmail
+        );
+        const cleanedDeletedIds = (Array.isArray(curr.permanentlyDeletedIds) ? curr.permanentlyDeletedIds : []).filter((entry) => {
+          const val = String(entry || '').trim().toLowerCase();
+          return val !== cleanRegEmail && val !== `user:${String(result.user.id).toLowerCase()}` && val !== String(result.user.id).toLowerCase();
+        });
+        return {
+          ...curr,
+          registeredUsers: [pendingRec, ...filteredReg],
+          users: filteredUsers,
+          permanentlyDeletedIds: cleanedDeletedIds
+        };
+      });
+    }
+
+    const accessToken = effPreApproved ? signToken(result.user.id, result.user.role, result.user.tenantId) : null;
+    const refreshToken = effPreApproved ? signRefreshToken(result.user.id) : null;
 
     if (['STUDENT', 'TEACHER', 'STAFF', 'HR', 'ACCOUNTANT'].includes(userRole)) {
       try {
@@ -1527,35 +1666,100 @@ const register = async (data) => {
     return {
       user: {
         ...userWithoutPassword,
-        isApproved: isPreApproved,
+        isApproved: effPreApproved,
+        isReRegistration: isReRegisteringDeletedUser,
         tenantName: result.tenant.name,
         tenantCode: result.tenant.code,
         verificationStatus: result.profile.verificationStatus
       },
       profile: result.profile,
-      requiresApproval: !isPreApproved,
+      requiresApproval: !effPreApproved,
       accessToken,
       refreshToken,
-      message: isPreApproved
+      message: effPreApproved
         ? 'Account registered and activated.'
-        : 'Registration submitted. Your account is pending verification and approval by the Headmaster / Developer before login is permitted.'
+        : isReRegisteringDeletedUser
+          ? 'Re-registration submitted. Because your previous account was removed, your new application must be approved by the Headmaster before you can sign in.'
+          : 'Registration submitted. Your account is pending verification and approval by the Headmaster / Developer before login is permitted.'
     };
   } catch (dbErr) {
     if (dbErr.isOperational) throw dbErr;
 
-    // Save in dynamic registered users list (pending approval unless pre-approved)
-    DYNAMIC_REGISTERED_USERS.unshift(dynamicUserRecord);
+    // Reload latest dynamic registered users to check duplicates vs re-registration of deleted users
+    const currentStore = readPersistentStore();
+    if (Array.isArray(currentStore.registeredUsers)) {
+      DYNAMIC_REGISTERED_USERS.length = 0;
+      DYNAMIC_REGISTERED_USERS.push(...currentStore.registeredUsers);
+    }
+
+    const existingDynUser = DYNAMIC_REGISTERED_USERS.find(
+      (u) => u && String(u.email || '').trim().toLowerCase() === cleanRegEmail
+    );
+    const isDynReRegistration = Boolean(
+      (existingDynUser && existingDynUser.isDeleted === true) || isReRegisteringDeletedInStore
+    );
+    if (existingDynUser && !existingDynUser.isDeleted && !isReRegisteringDeletedInStore) {
+      throw new AppError('An account with this email address already exists. Please sign in.', 400);
+    }
+
+    const fallbackPreApproved = isDynReRegistration ? false : isPreApproved;
+    const fallbackVerifyStatus = isDynReRegistration
+      ? (userRole === 'ADMIN' ? 'PENDING_DEVELOPER_APPROVAL' : 'PENDING_HEADMASTER_APPROVAL')
+      : initialVerificationStatus;
+    const fallbackVerifyNotes = isDynReRegistration
+      ? (qualificationNotes
+          ? `[Re-Registration after prior deletion] ${qualificationNotes}`
+          : 'Re-registered after prior deletion — requires Headmaster approval before login.')
+      : (qualificationNotes || 'Registered via member sign up portal');
+
+    const finalDynamicRecord = {
+      ...dynamicUserRecord,
+      isDeleted: false,
+      isActive: fallbackPreApproved,
+      isApproved: fallbackPreApproved,
+      isLocked: false,
+      isReRegistration: isDynReRegistration,
+      status: fallbackVerifyStatus,
+      verificationStatus: fallbackVerifyStatus,
+      verificationNotes: fallbackVerifyNotes,
+      requestedAt: new Date().toISOString()
+    };
+
+    const existingIdx = DYNAMIC_REGISTERED_USERS.findIndex(
+      (u) => u && String(u.email || '').trim().toLowerCase() === cleanRegEmail
+    );
+    if (existingIdx >= 0) {
+      DYNAMIC_REGISTERED_USERS.splice(existingIdx, 1);
+    }
+    DYNAMIC_REGISTERED_USERS.unshift(finalDynamicRecord);
     syncAuthStoreToDisk();
+
+    if (isDynReRegistration) {
+      writePersistentStore((curr) => {
+        const cleanedDeletedIds = (Array.isArray(curr.permanentlyDeletedIds) ? curr.permanentlyDeletedIds : []).filter((entry) => {
+          const val = String(entry || '').trim().toLowerCase();
+          return val !== cleanRegEmail && val !== `user:${String(existingDynUser?.id || '').toLowerCase()}` && val !== String(existingDynUser?.id || '').toLowerCase();
+        });
+        const filteredUsers = (curr.users || []).filter(
+          (u) => u && String(u.email || '').trim().toLowerCase() !== cleanRegEmail
+        );
+        return {
+          ...curr,
+          users: filteredUsers,
+          permanentlyDeletedIds: cleanedDeletedIds
+        };
+      });
+    }
 
     if (['STUDENT', 'TEACHER', 'STAFF', 'HR', 'ACCOUNTANT'].includes(userRole)) {
       try {
         const clinicService = require('../clinic/clinic.service');
-        clinicService.syncAdmissionMedicalProfile(dynamicUserRecord.tenantId, {
-          personId: dynamicUserRecord.id,
+        clinicService.syncAdmissionMedicalProfile(finalDynamicRecord.tenantId, {
+          personId: finalDynamicRecord.id,
           personRole: userRole,
           firstName: finalFirstName,
           lastName: finalLastName,
-          email: dynamicUserRecord.email,
+          email: finalDynamicRecord.email,
           phone: phone || whatsappPhone,
           admissionNumber: employeeId || undefined,
           classOrDepartment: department || targetGrade || undefined,
@@ -1568,25 +1772,32 @@ const register = async (data) => {
       } catch { }
     }
 
-    const accessToken = isPreApproved ? signToken(dynamicUserRecord.id, dynamicUserRecord.role, dynamicUserRecord.tenantId) : null;
-    const refreshToken = isPreApproved ? signRefreshToken(dynamicUserRecord.id) : null;
+    const accessToken = fallbackPreApproved ? signToken(finalDynamicRecord.id, finalDynamicRecord.role, finalDynamicRecord.tenantId) : null;
+    const refreshToken = fallbackPreApproved ? signRefreshToken(finalDynamicRecord.id) : null;
 
-    const { password: _, ...userWithoutPassword } = dynamicUserRecord;
+    const { password: _, ...userWithoutPassword } = finalDynamicRecord;
     return {
       user: {
         ...userWithoutPassword,
-        isApproved: isPreApproved,
-        tenantName: DEFAULT_TENANT.name,
-        tenantCode: DEFAULT_TENANT.code,
-        verificationStatus: dynamicProfile.verificationStatus
+        isApproved: fallbackPreApproved,
+        isReRegistration: isDynReRegistration,
+        tenantName: resolvedFallbackTenant.name,
+        tenantCode: resolvedFallbackTenant.code,
+        verificationStatus: fallbackVerifyStatus
       },
-      profile: dynamicProfile,
-      requiresApproval: !isPreApproved,
+      profile: {
+        ...dynamicProfile,
+        verificationStatus: fallbackVerifyStatus,
+        verificationNotes: fallbackVerifyNotes
+      },
+      requiresApproval: !fallbackPreApproved,
       accessToken,
       refreshToken,
-      message: isPreApproved
+      message: fallbackPreApproved
         ? 'Account registered and activated.'
-        : 'Registration submitted. Your account is pending verification and approval by the Headmaster / Developer before login is permitted.'
+        : isDynReRegistration
+          ? 'Re-registration submitted. Because your previous account was removed, your new application must be approved by the Headmaster before you can sign in.'
+          : 'Registration submitted. Your account is pending verification and approval by the Headmaster / Developer before login is permitted.'
     };
   }
 };

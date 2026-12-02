@@ -10,41 +10,38 @@ const router = express.Router();
 const { translateBatchTexts } = require('./uiBatchTranslator.service');
 
 const TRANSLATION_LANG_MAP = {
-  TWI: 'ak',
-  TW: 'ak',
-  AKAN: 'ak',
-  AK: 'ak',
-  GA: 'gaa',
-  GAA: 'gaa',
-  EWE: 'ee',
-  EE: 'ee',
-  HAUSA: 'ha',
-  HA: 'ha',
-  FRENCH: 'fr',
-  FR: 'fr',
-  ENGLISH: 'en',
-  EN: 'en',
-  SPANISH: 'es',
-  ES: 'es',
-  ARABIC: 'ar',
-  AR: 'ar',
-  CHINESE: 'zh-CN',
-  'ZH-CN': 'zh-CN',
-  ZH: 'zh-CN',
-  SWAHILI: 'sw',
-  SW: 'sw',
-  YORUBA: 'yo',
-  YO: 'yo',
-  GERMAN: 'de',
-  DE: 'de',
-  PORTUGUESE: 'pt',
-  PT: 'pt',
-  HINDI: 'hi',
-  HI: 'hi',
-  ZULU: 'zu',
-  ZU: 'zu',
-  JAPANESE: 'ja',
-  JA: 'ja'
+  TWI: 'ak', TW: 'ak', AKAN: 'ak', AK: 'ak',
+  GA: 'gaa', GAA: 'gaa',
+  EWE: 'ee', EE: 'ee',
+  HAUSA: 'ha', HA: 'ha',
+  FRENCH: 'fr', FR: 'fr',
+  ENGLISH: 'en', EN: 'en',
+  SPANISH: 'es', ES: 'es',
+  ARABIC: 'ar', AR: 'ar',
+  CHINESE: 'zh-CN', 'ZH-CN': 'zh-CN', ZH: 'zh-CN',
+  SWAHILI: 'sw', SW: 'sw',
+  YORUBA: 'yo', YO: 'yo',
+  IGBO: 'ig', IG: 'ig',
+  GERMAN: 'de', DE: 'de',
+  PORTUGUESE: 'pt', PT: 'pt',
+  HINDI: 'hi', HI: 'hi',
+  ZULU: 'zu', ZU: 'zu',
+  AMHARIC: 'am', AM: 'am',
+  JAPANESE: 'ja', JA: 'ja',
+  KOREAN: 'ko', KO: 'ko',
+  ITALIAN: 'it', IT: 'it',
+  DUTCH: 'nl', NL: 'nl',
+  POLISH: 'pl', PL: 'pl',
+  RUSSIAN: 'ru', RU: 'ru',
+  TURKISH: 'tr', TR: 'tr',
+  URDU: 'ur', UR: 'ur',
+  BENGALI: 'bn', BN: 'bn',
+  INDONESIAN: 'id', ID: 'id',
+  MALAY: 'ms', MS: 'ms',
+  FILIPINO: 'tl', TAGALOG: 'tl', TL: 'tl', FIL: 'tl',
+  VIETNAMESE: 'vi', VI: 'vi',
+  THAI: 'th', TH: 'th',
+  PERSIAN: 'fa', FARSI: 'fa', FA: 'fa'
 };
 
 const STOP_WORDS_FOR_BREAKDOWN = new Set([
@@ -618,6 +615,127 @@ router.patch('/messages/:id/read', protect, tenantStatusGuard, (req, res) => {
     });
   } catch (err) {
     return res.status(500).json({ status: 'error', message: err.message });
+  }
+});
+
+/**
+ * POST /api/v1/translate/camera-ocr
+ * Extracts text from a camera-captured or uploaded photo of any language (books, signs, boards, notes),
+ * auto-detects the language, translates it into the requested target language, and returns dictionary meaning.
+ */
+router.post('/camera-ocr', async (req, res) => {
+  try {
+    const rawImage = String(req.body?.imageBase64 || '').trim();
+    const targetRaw = String(req.body?.targetLanguage || req.body?.targetLang || 'ENGLISH').trim().toUpperCase();
+    const targetIso = TRANSLATION_LANG_MAP[targetRaw] || TRANSLATION_LANG_MAP[targetRaw.split('-')[0]] || 'en';
+
+    if (!rawImage || !rawImage.startsWith('data:image/')) {
+      return res.status(400).json({
+        success: false,
+        status: 'fail',
+        message: 'Please capture a clear camera photo or upload an image containing text to interpret.'
+      });
+    }
+    if (rawImage.length > 6 * 1024 * 1024) {
+      return res.status(400).json({
+        success: false,
+        status: 'fail',
+        message: 'Image size is too large. Please capture a smaller or cropped photo (under 4MB).'
+      });
+    }
+
+    let extractedText = '';
+    let ocrProvider = 'ocr_space_engine2';
+    let ocrWarning = null;
+
+    try {
+      const formParams = new URLSearchParams();
+      formParams.set('base64Image', rawImage);
+      formParams.set('isOverlayRequired', 'false');
+      formParams.set('OCREngine', '2');
+      formParams.set('scale', 'true');
+      formParams.set('detectOrientation', 'true');
+
+      const ocrApiKey = process.env.OCR_SPACE_API_KEY || 'helloworld';
+      const ocrResp = await fetchWithTimeout(
+        'https://api.ocr.space/parse/image',
+        {
+          method: 'POST',
+          headers: {
+            apikey: ocrApiKey,
+            'Content-Type': 'application/x-www-form-urlencoded'
+          },
+          body: formParams.toString()
+        },
+        12000
+      );
+
+      if (ocrResp.ok) {
+        const ocrJson = await ocrResp.json();
+        const parsedResults = Array.isArray(ocrJson?.ParsedResults) ? ocrJson.ParsedResults : [];
+        extractedText = parsedResults
+          .map((r) => String(r?.ParsedText || '').trim())
+          .filter(Boolean)
+          .join(' ')
+          .replace(/\s+/g, ' ')
+          .trim();
+        if (!extractedText && ocrJson?.ErrorMessage) {
+          ocrWarning = Array.isArray(ocrJson.ErrorMessage) ? ocrJson.ErrorMessage.join('; ') : String(ocrJson.ErrorMessage);
+        }
+      } else {
+        ocrWarning = `Vision OCR service responded with status ${ocrResp.status}`;
+      }
+    } catch (ocrErr) {
+      ocrWarning = ocrErr?.message || 'Unable to reach remote Vision OCR engine right now.';
+    }
+
+    if (!extractedText) {
+      return res.status(200).json({
+        success: true,
+        status: 'needs_manual_text',
+        data: {
+          extractedText: '',
+          detectedSourceLang: 'unknown',
+          translatedText: '',
+          englishMeaning: '',
+          targetLang: targetRaw,
+          iso: targetIso,
+          ocrProvider,
+          warning: ocrWarning || 'No clear printed text was detected in the captured image. Hold the camera steady in good lighting or type the captured words in the box below to translate immediately.'
+        }
+      });
+    }
+
+    const tr = await translateNeuralText(extractedText, targetIso, 'auto');
+    let englishMeaning = '';
+    if (targetIso === 'en') {
+      englishMeaning = tr.translatedText || extractedText;
+    } else {
+      const enTr = await translateNeuralText(extractedText, 'en', 'auto', { skipDictionary: true });
+      englishMeaning = enTr.translatedText || '';
+    }
+
+    return res.status(200).json({
+      success: true,
+      status: 'success',
+      data: {
+        extractedText,
+        detectedSourceLang: tr.detectedSourceLang || 'auto',
+        translatedText: tr.translatedText || extractedText,
+        englishMeaning,
+        targetLang: targetRaw,
+        iso: targetIso,
+        provider: tr.provider || 'neural',
+        ocrProvider,
+        warning: null
+      }
+    });
+  } catch (err) {
+    return res.status(500).json({
+      success: false,
+      status: 'error',
+      message: err?.message || 'Camera text interpretation failed.'
+    });
   }
 });
 

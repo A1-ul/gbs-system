@@ -10,6 +10,7 @@ import {
   fetchTranslatedMessagesInbox,
   markTranslatedMessageRead,
   speakTranslationAloud,
+  interpretCameraImageText,
 } from "../../utils/languageTranslatorEngine";
 
 /**
@@ -68,6 +69,153 @@ export default function UniversalLanguageTranslatorModal({
   const recognitionRef = useRef(null);
   const requestSeqRef = useRef(0);
   const textareaRef = useRef(null);
+
+  // Mode 6: Live Camera Language Capture & Visual Interpreter State
+  const cameraVideoRef = useRef(null);
+  const cameraStreamRef = useRef(null);
+  const [cameraActive, setCameraActive] = useState(false);
+  const [cameraFacing, setCameraFacing] = useState("environment");
+  const [cameraError, setCameraError] = useState("");
+  const [capturedPhotoUrl, setCapturedPhotoUrl] = useState("");
+  const [cameraScanning, setCameraScanning] = useState(false);
+  const [cameraResult, setCameraResult] = useState(null);
+  const [cameraManualText, setCameraManualText] = useState("");
+
+  const stopCameraStream = () => {
+    if (cameraStreamRef.current) {
+      try {
+        cameraStreamRef.current.getTracks().forEach((t) => t.stop());
+      } catch { }
+      cameraStreamRef.current = null;
+    }
+    if (cameraVideoRef.current) {
+      try {
+        cameraVideoRef.current.srcObject = null;
+      } catch { }
+    }
+    setCameraActive(false);
+  };
+
+  const startLanguageCamera = async (facingOverride = cameraFacing) => {
+    stopCameraStream();
+    setCameraError("");
+    setCapturedPhotoUrl("");
+    if (typeof navigator === "undefined" || !navigator.mediaDevices?.getUserMedia) {
+      setCameraError("Camera access is not available in this browser. You can still upload any photo or screenshot below.");
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: {
+          facingMode: { ideal: facingOverride },
+          width: { ideal: 1280 },
+          height: { ideal: 720 }
+        },
+        audio: false
+      });
+      cameraStreamRef.current = stream;
+      setCameraActive(true);
+      setTimeout(() => {
+        if (cameraVideoRef.current) {
+          cameraVideoRef.current.srcObject = stream;
+          cameraVideoRef.current.play?.().catch(() => { });
+        }
+      }, 60);
+    } catch (err) {
+      setCameraError(
+        err?.name === "NotAllowedError"
+          ? "Camera permission was denied. Please allow camera access or upload a photo below."
+          : "Unable to open camera on this device. You can upload any photo or screenshot below."
+      );
+    }
+  };
+
+  const runCameraPhotoInterpretation = async (dataUrl) => {
+    setCapturedPhotoUrl(dataUrl);
+    setCameraScanning(true);
+    setCameraError("");
+    try {
+      const res = await interpretCameraImageText({
+        imageBase64: dataUrl,
+        targetLangCode: selectedLang
+      });
+      setCameraResult(res);
+      if (res.extractedText) {
+        setCameraManualText(res.extractedText);
+        setSourceText(res.extractedText);
+      }
+      if (res.warning) {
+        setCameraError(res.warning);
+      }
+    } catch (err) {
+      setCameraError(err?.message || "Could not interpret captured image. You can type the visible words below.");
+    } finally {
+      setCameraScanning(false);
+    }
+  };
+
+  const handleCaptureCameraFrame = () => {
+    const vid = cameraVideoRef.current;
+    if (!vid || !vid.videoWidth || !vid.videoHeight) {
+      setCameraError("Camera feed is still warming up. Please wait a second and tap Capture again.");
+      return;
+    }
+    const canvas = document.createElement("canvas");
+    const maxW = 1280;
+    const scale = Math.min(1, maxW / vid.videoWidth);
+    canvas.width = Math.round(vid.videoWidth * scale);
+    canvas.height = Math.round(vid.videoHeight * scale);
+    const ctx = canvas.getContext("2d");
+    ctx.drawImage(vid, 0, 0, canvas.width, canvas.height);
+    const dataUrl = canvas.toDataURL("image/jpeg", 0.86);
+    stopCameraStream();
+    runCameraPhotoInterpretation(dataUrl);
+  };
+
+  const handleUploadLanguageImage = (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === "string") {
+        stopCameraStream();
+        runCameraPhotoInterpretation(reader.result);
+      }
+    };
+    reader.readAsDataURL(file);
+    e.target.value = "";
+  };
+
+  const handleTranslateCapturedText = async () => {
+    const textToInterpret = String(cameraManualText || "").trim();
+    if (!textToInterpret) return;
+    setCameraScanning(true);
+    setCameraError("");
+    try {
+      const full = await performFullTranslationAndMeaning(textToInterpret, selectedLang);
+      setCameraResult({
+        extractedText: textToInterpret,
+        detectedSourceLang: full?.detectedSourceLang || "auto",
+        translatedText: full?.translatedText || "",
+        englishMeaning: full?.meaning?.definition || full?.backTranslation || "",
+        meaning: full?.meaning || null,
+        targetLang: selectedLang,
+        warning: null
+      });
+      setSourceText(textToInterpret);
+    } catch (err) {
+      setCameraError(err?.message || "Translation lookup failed.");
+    } finally {
+      setCameraScanning(false);
+    }
+  };
+
+  useEffect(() => {
+    if (!isOpen || translatorMode !== "CAMERA_INTERPRETER") {
+      stopCameraStream();
+    }
+    return () => stopCameraStream();
+  }, [isOpen, translatorMode]);
 
   const loadInboxMessages = async (roleOverride = inboxFilterRole) => {
     try {
@@ -217,7 +365,8 @@ export default function UniversalLanguageTranslatorModal({
       !isOpen ||
       translatorMode === "RECEIVED_MESSAGES_INBOX" ||
       translatorMode === "JOLLY_PHONICS_42" ||
-      translatorMode === "COUNTRY_ALPHABETS"
+      translatorMode === "COUNTRY_ALPHABETS" ||
+      translatorMode === "CAMERA_INTERPRETER"
     ) {
       return;
     }
@@ -661,11 +810,362 @@ export default function UniversalLanguageTranslatorModal({
                 🌍 5. Country &amp; Language Alphabets
               </div>
               <div style={{ fontSize: "11px", color: "#d6d3d1", marginTop: "3px" }}>
-                Learn letter sounds &amp; how alphabets are written across all 17 countries &amp; languages
+                Learn letter sounds &amp; alphabets across 50+ countries &amp; 32 global languages
+              </div>
+            </button>
+
+            <button
+              type="button"
+              data-no-hud-notice="true"
+              data-testid="translator-mode-camera-interpreter"
+              onClick={() => setTranslatorMode("CAMERA_INTERPRETER")}
+              style={{
+                padding: "12px 14px",
+                borderRadius: "10px",
+                cursor: "pointer",
+                textAlign: "left",
+                border:
+                  translatorMode === "CAMERA_INTERPRETER"
+                    ? "2px solid #f8d26e"
+                    : "1px solid rgba(212, 175, 55, 0.45)",
+                background:
+                  translatorMode === "CAMERA_INTERPRETER"
+                    ? "linear-gradient(135deg, #4a0404 0%, #751212 65%, #b88416 100%)"
+                    : "rgba(74, 4, 4, 0.72)",
+                color: "#ffffff",
+              }}
+            >
+              <div style={{ fontWeight: 900, fontSize: "13px", color: "#f8d26e" }}>
+                📷 6. Camera Language Capture &amp; Meaning
+              </div>
+              <div style={{ fontSize: "11px", color: "#f5f5f4", marginTop: "3px" }}>
+                Point camera or upload photo of any language to extract words, translate &amp; search meanings
               </div>
             </button>
           </div>
         </div>
+
+        {translatorMode === "CAMERA_INTERPRETER" && (
+          <div
+            style={{
+              background: "#ffffff",
+              color: "#161925",
+              border: "2px solid #4a0404",
+              borderRadius: "14px",
+              overflow: "hidden",
+              marginBottom: "16px"
+            }}
+          >
+            <div
+              style={{
+                background: "linear-gradient(90deg, #4a0404 0%, #5e0a0a 100%)",
+                color: "#ffffff",
+                padding: "12px 16px",
+                borderBottom: "2.5px solid #d4af37",
+                display: "flex",
+                justifyContent: "space-between",
+                alignItems: "center",
+                flexWrap: "wrap",
+                gap: "10px"
+              }}
+            >
+              <div>
+                <h3 style={{ margin: 0, fontSize: "15px", fontWeight: 800, color: "#ffffff" }}>
+                  📷 Live Camera Language Capture &amp; Visual Interpreter
+                </h3>
+                <div style={{ fontSize: "12px", color: "#f8d26e", marginTop: "2px" }}>
+                  Capture any textbook, board, sign, or foreign language phrase — translate &amp; search meanings across 32 world languages.
+                </div>
+              </div>
+              <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+                <label style={{ fontSize: "12px", fontWeight: 700, color: "#f8d26e" }}>Interpret Into:</label>
+                <select
+                  value={selectedLang}
+                  onChange={(e) => setSelectedLang(e.target.value)}
+                  style={{
+                    padding: "6px 10px",
+                    borderRadius: "8px",
+                    background: "#ffffff",
+                    color: "#161925",
+                    border: "1.5px solid #d4af37",
+                    fontSize: "12px",
+                    fontWeight: 700
+                  }}
+                >
+                  {SUPPORTED_TRANSLATION_LANGUAGES.map((l) => (
+                    <option key={l.code} value={l.code}>
+                      {l.flag} {l.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
+            <div style={{ padding: "16px", display: "flex", flexDirection: "column", gap: "14px" }}>
+              {/* Camera Controls */}
+              <div style={{ display: "flex", gap: "10px", flexWrap: "wrap", alignItems: "center" }}>
+                {!cameraActive ? (
+                  <button
+                    type="button"
+                    data-no-hud-notice="true"
+                    onClick={() => startLanguageCamera(cameraFacing)}
+                    style={{
+                      padding: "9px 16px",
+                      borderRadius: "9px",
+                      background: "#4a0404",
+                      color: "#ffffff",
+                      border: "1.5px solid #4a0404",
+                      fontWeight: 800,
+                      fontSize: "13px",
+                      cursor: "pointer"
+                    }}
+                  >
+                    📷 Open Live Camera
+                  </button>
+                ) : (
+                  <>
+                    <button
+                      type="button"
+                      data-no-hud-notice="true"
+                      onClick={handleCaptureCameraFrame}
+                      style={{
+                        padding: "9px 18px",
+                        borderRadius: "9px",
+                        background: "linear-gradient(90deg, #f8d26e, #d4af37)",
+                        color: "#260303",
+                        border: "1.5px solid #b88416",
+                        fontWeight: 900,
+                        fontSize: "13px",
+                        cursor: "pointer"
+                      }}
+                    >
+                      📸 Capture &amp; Interpret Language
+                    </button>
+                    <button
+                      type="button"
+                      data-no-hud-notice="true"
+                      onClick={() => {
+                        const nextFacing = cameraFacing === "environment" ? "user" : "environment";
+                        setCameraFacing(nextFacing);
+                        startLanguageCamera(nextFacing);
+                      }}
+                      style={{
+                        padding: "9px 14px",
+                        borderRadius: "9px",
+                        background: "#ffffff",
+                        color: "#4a0404",
+                        border: "1.5px solid #d0d5e2",
+                        fontWeight: 700,
+                        fontSize: "12px",
+                        cursor: "pointer"
+                      }}
+                    >
+                      🔄 Switch Front/Rear Camera
+                    </button>
+                    <button
+                      type="button"
+                      data-no-hud-notice="true"
+                      onClick={stopCameraStream}
+                      style={{
+                        padding: "9px 14px",
+                        borderRadius: "9px",
+                        background: "#fee2e2",
+                        color: "#991b1b",
+                        border: "1.5px solid #fca5a5",
+                        fontWeight: 700,
+                        fontSize: "12px",
+                        cursor: "pointer"
+                      }}
+                    >
+                      ⏹ Close Camera
+                    </button>
+                  </>
+                )}
+
+                <label
+                  style={{
+                    padding: "9px 15px",
+                    borderRadius: "9px",
+                    background: "#fdf6e2",
+                    color: "#4a0404",
+                    border: "1.5px solid #d4af37",
+                    fontWeight: 800,
+                    fontSize: "13px",
+                    cursor: "pointer",
+                    display: "inline-flex",
+                    alignItems: "center",
+                    gap: "6px"
+                  }}
+                >
+                  <span>🖼️ Upload Photo / Screenshot</span>
+                  <input
+                    type="file"
+                    accept="image/*"
+                    capture="environment"
+                    onChange={handleUploadLanguageImage}
+                    style={{ display: "none" }}
+                  />
+                </label>
+              </div>
+
+              {cameraError && (
+                <div style={{ padding: "10px 14px", borderRadius: "9px", background: "#fffbeb", border: "1.5px solid #fcd34d", color: "#92400e", fontSize: "13px", fontWeight: 600 }}>
+                  ⚠️ {cameraError}
+                </div>
+              )}
+
+              {/* Live Video Viewfinder OR Captured Photo Preview */}
+              {cameraActive && (
+                <div style={{ position: "relative", borderRadius: "12px", overflow: "hidden", background: "#000000", border: "2px solid #d4af37", maxHeight: "320px" }}>
+                  <video
+                    ref={cameraVideoRef}
+                    autoPlay
+                    playsInline
+                    muted
+                    style={{ width: "100%", maxHeight: "320px", objectFit: "cover", display: "block" }}
+                  />
+                  <div
+                    style={{
+                      position: "absolute",
+                      inset: "16%",
+                      border: "2px dashed #f8d26e",
+                      borderRadius: "10px",
+                      pointerEvents: "none"
+                    }}
+                  />
+                  <div
+                    style={{
+                      position: "absolute",
+                      bottom: "10px",
+                      left: "50%",
+                      transform: "translateX(-50%)",
+                      background: "rgba(41, 2, 2, 0.85)",
+                      color: "#f8d26e",
+                      padding: "4px 12px",
+                      borderRadius: "999px",
+                      fontSize: "11px",
+                      fontWeight: 700,
+                      whiteSpace: "nowrap"
+                    }}
+                  >
+                    Align text inside the gold frame &amp; click Capture
+                  </div>
+                </div>
+              )}
+
+              {!cameraActive && capturedPhotoUrl && (
+                <div style={{ display: "flex", gap: "12px", alignItems: "center", flexWrap: "wrap", background: "#f8f9fb", padding: "10px", borderRadius: "10px", border: "1px solid #e3e6ee" }}>
+                  <img
+                    src={capturedPhotoUrl}
+                    alt="Captured language text"
+                    style={{ width: "140px", height: "96px", objectFit: "cover", borderRadius: "8px", border: "1.5px solid #d4af37" }}
+                  />
+                  <div style={{ flex: 1, minWidth: "200px" }}>
+                    <div style={{ fontWeight: 800, color: "#4a0404", fontSize: "13px" }}>
+                      {cameraScanning ? "🔍 Reading text & detecting language..." : "✅ Snapshot Captured"}
+                    </div>
+                    <div style={{ fontSize: "12px", color: "#5b6577", marginTop: "3px" }}>
+                      Detected Language: <strong>{String(cameraResult?.detectedSourceLang || "Scanning...").toUpperCase()}</strong>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* Editable Extracted Text Box + Re-Interpret Button */}
+              <div style={{ display: "flex", flexDirection: "column", gap: "6px" }}>
+                <label style={{ fontSize: "12px", fontWeight: 800, color: "#4a0404" }}>
+                  Captured / Detected Words (editable for handwritten or low-light photos):
+                </label>
+                <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
+                  <input
+                    type="text"
+                    value={cameraManualText}
+                    onChange={(e) => setCameraManualText(e.target.value)}
+                    placeholder="Extracted text from camera appears here — or edit/type any word to search its meaning..."
+                    style={{
+                      flex: "1 1 260px",
+                      padding: "9px 12px",
+                      borderRadius: "8px",
+                      border: "1.5px solid #d0d5e2",
+                      color: "#161925",
+                      background: "#ffffff",
+                      fontSize: "13px"
+                    }}
+                  />
+                  <button
+                    type="button"
+                    data-no-hud-notice="true"
+                    disabled={cameraScanning || !cameraManualText.trim()}
+                    onClick={handleTranslateCapturedText}
+                    style={{
+                      padding: "9px 16px",
+                      borderRadius: "8px",
+                      background: "#4a0404",
+                      color: "#ffffff",
+                      border: "1.5px solid #4a0404",
+                      fontWeight: 800,
+                      fontSize: "12px",
+                      cursor: "pointer"
+                    }}
+                  >
+                    {cameraScanning ? "Interpreting..." : "🌐 Search Meaning & Translate"}
+                  </button>
+                </div>
+              </div>
+
+              {/* Interpreted Translation & Meaning Output */}
+              {cameraResult && (cameraResult.translatedText || cameraResult.englishMeaning) && (
+                <div
+                  style={{
+                    background: "#fdf6e2",
+                    border: "1.5px solid #d4af37",
+                    borderRadius: "12px",
+                    padding: "14px 16px",
+                    display: "flex",
+                    flexDirection: "column",
+                    gap: "8px"
+                  }}
+                >
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "8px" }}>
+                    <span style={{ fontSize: "12px", fontWeight: 800, color: "#5e0a0a" }}>
+                      INTERPRETED MEANING ({selectedLang})
+                    </span>
+                    <button
+                      type="button"
+                      data-no-hud-notice="true"
+                      onClick={() => speakTranslationAloud(cameraResult.translatedText || cameraResult.englishMeaning, selectedLang)}
+                      style={{
+                        padding: "5px 12px",
+                        borderRadius: "8px",
+                        background: "#4a0404",
+                        color: "#f8d26e",
+                        border: "none",
+                        fontWeight: 800,
+                        fontSize: "12px",
+                        cursor: "pointer"
+                      }}
+                    >
+                      🔊 Pronounce Aloud
+                    </button>
+                  </div>
+                  <div style={{ fontSize: "16px", fontWeight: 900, color: "#4a0404", lineHeight: 1.4 }}>
+                    {cameraResult.translatedText || cameraResult.englishMeaning}
+                  </div>
+                  {cameraResult.englishMeaning && cameraResult.englishMeaning !== cameraResult.translatedText && (
+                    <div style={{ fontSize: "13px", color: "#334155" }}>
+                      <strong>Meaning / Explanation:</strong> {cameraResult.englishMeaning}
+                    </div>
+                  )}
+                  {cameraResult.meaning?.definition && (
+                    <div style={{ fontSize: "12px", color: "#475569", background: "#ffffff", padding: "8px 10px", borderRadius: "8px", border: "1px solid #e3e6ee" }}>
+                      <strong>Dictionary Definition:</strong> {cameraResult.meaning.definition}
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          </div>
+        )}
 
         {translatorMode === "JOLLY_PHONICS_42" && (
           <PhonicsAndAlphabetsLearningStudio mode="JOLLY_PHONICS" />
@@ -924,7 +1424,8 @@ export default function UniversalLanguageTranslatorModal({
 
         {translatorMode !== "RECEIVED_MESSAGES_INBOX" &&
           translatorMode !== "JOLLY_PHONICS_42" &&
-          translatorMode !== "COUNTRY_ALPHABETS" && (
+          translatorMode !== "COUNTRY_ALPHABETS" &&
+          translatorMode !== "CAMERA_INTERPRETER" && (
           <>
             {/* Language Grid */}
             <div style={{ marginBottom: "14px" }}>

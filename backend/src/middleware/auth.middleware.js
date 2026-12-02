@@ -361,18 +361,31 @@ const protect = async (req, res, next) => {
         (String(user.id || '').startsWith('usr_') && isPermanentlyDeleted(user.id)) ||
         isPermanentlyDeleted(user.email));
     if (user.isLocked || user.isDeleted || user.isActive === false || isUserDeletedFlag) {
-      return next(new AppError('User account is suspended, locked, or permanently deleted.', 403));
+      return next(
+        new AppError(
+          'Access Denied: Your account has been removed or suspended from the school system. Please re-register and wait for Headmaster approval to regain access.',
+          403
+        )
+      );
     }
 
     const userStatusStr = String(user.status || '').toUpperCase();
     const profileVerifyStr = String(user.verificationStatus || user.registrationProfile?.verificationStatus || '').toUpperCase();
+    if (user.role !== 'DEVELOPER' && (userStatusStr === 'CALL_TO_REINTERVIEW' || profileVerifyStr === 'CALL_TO_REINTERVIEW')) {
+      return next(
+        new AppError(
+          'Re-Interview Required: The Headmaster has called you for a re-interview before approving your account. Please contact the school office.',
+          403
+        )
+      );
+    }
     if (
       user.role !== 'DEVELOPER' &&
       (user.isApproved === false ||
-        ['PENDING', 'PENDING_APPROVAL', 'PENDING_HEADMASTER_APPROVAL', 'PENDING_DEVELOPER_APPROVAL', 'REJECTED'].includes(userStatusStr) ||
-        ['PENDING', 'PENDING_APPROVAL', 'PENDING_HEADMASTER_APPROVAL', 'PENDING_DEVELOPER_APPROVAL', 'REJECTED'].includes(profileVerifyStr))
+        ['PENDING', 'PENDING_APPROVAL', 'PENDING_HEADMASTER_APPROVAL', 'PENDING_DEVELOPER_APPROVAL', 'REJECTED', 'DELETED'].includes(userStatusStr) ||
+        ['PENDING', 'PENDING_APPROVAL', 'PENDING_HEADMASTER_APPROVAL', 'PENDING_DEVELOPER_APPROVAL', 'REJECTED', 'DELETED'].includes(profileVerifyStr))
     ) {
-      return next(new AppError('Access Denied: Your account is awaiting Headmaster approval or has been rejected.', 403));
+      return next(new AppError('Access Denied: Your account is awaiting Headmaster approval or has been declined.', 403));
     }
 
     const dbTenantStatus = String(user.tenant?.status || '').toUpperCase();

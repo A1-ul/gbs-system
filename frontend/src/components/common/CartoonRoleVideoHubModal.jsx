@@ -1,473 +1,40 @@
 import React, { useState, useRef, useEffect } from "react";
 import WindowControlsBar from "./WindowControlsBar";
+import {
+  buildDynamicRoleVideos,
+  SYSTEM_GUIDE_VERSION,
+  SYSTEM_GUIDE_LAST_UPDATED
+} from "../../utils/systemGuideRegistry";
+import {
+  getActiveLocaleConfig,
+  getVoiceLanguageConfig,
+  selectBestSpeechSynthesisVoice
+} from "../../utils/i18nCountryEngine";
 
 /**
- * GBS COMPLETE 10-ROLE REAL-ACTION VIDEO PRESENTATION & INTERACTIVE CINEMA HUB
- * Covers ALL 10 Institutional & Developer Roles with exact commands, tabs, clicks,
- * actions, and activities performed by each user.
- * Features both an instant 60FPS HTML5 Live Role-Action Walkthrough Cinema Canvas
- * AND the HTML5 MP4 Video Stream so the presentation video ALWAYS displays and plays
- * on 100% of desktop and mobile devices without black screens or autoplay blocks.
+ * GBS COMPLETE ALL-ROLES AUTO-UPDATING VIDEO PRESENTATION & INTERACTIVE CINEMA HUB
+ * Dynamically generated from `systemGuideRegistry.js` so Presentation Videos ALWAYS
+ * reflect the latest dashboard tabs, features, and release updates automatically.
  */
-export const REAL_ACTION_ROLE_VIDEOS = [
-  {
-    id: "MASTER",
-    roleKey: "MASTER",
-    badge: "🎬 COMPLETE ALL-10-ROLES MASTER FILM",
-    title: "Complete System Walkthrough (All 10 Roles, Commands & Activities)",
-    subtitle: "Headmaster • Teacher • Student • Parent • Accountant • HR • Staff • Alumni • Inventory • Developer",
-    videoSrc: "/videos/gbs_complete_system_roles_master_guide.mp4",
-    poster: "/assets/real/headmaster_desk.jpg",
-    accent: "#f59e0b",
-    route: "/login",
-    durationLabel: "Full 10-Role Master Walkthrough",
-    exactCommands: [
-      "🏛️ Top Bar: '🎬 Presentation Video', '📖 Operating Guide', '🌐 Language Translator', '⛶ Full Display', '🚪 Sign Out'",
-      "👔 Headmaster: '📹 Inbuilt CCTV & Mobile', '🎓 Admissions Intake', '🚌 Bus Transport', '💳 Fee Approvals', '🚪 Sign Out'",
-      "👩‍🏫 Teacher: '➕ Set Questions & Schedule Timed Exam', 'Multi-Format Question Bank (MCQ / Theory / True-False / Short Answer / Fill-in-Blank / Case Study)', '➕ Add Timetable Entry'",
-      "🎓 Student: '🚀 Begin Active Examination Now', 'Multi-Format Question Navigator (MC / TH / TF / SA / FB / CS)', '📅 Official Examination Timetable Guide'",
-      "👨‍👩‍👧 Parent & 💳 Accountant: '📲 Pay School Fees via MoMo/Card', '🚌 Track Child School Bus GPS', '📊 GAAP Balance Sheet & Auto-Reconciliation'",
-      "👥 HR, 🛠️ Staff, 🎖️ Alumni, 📦 Inventory & 🛡️ Developer: 'Biometric Attendance', 'QR Gate Pass', 'Transcript Request', 'Stock Requisition', 'Tenant Auto-Lock & Live Map'"
-    ],
-    scenes: [
-      {
-        step: "SCENE 1 • HEADMASTER & EXECUTIVE GOVERNANCE",
-        command: "Click '📹 Inbuilt CCTV & Mobile' → '🎓 Admissions' → '💳 Fee Approvals' → '🚪 Sign Out'",
-        action: "Headmaster verifies voice biometrics, inspects drop-list user registration counts, approves student admissions & teacher lesson notes, links campus CCTV to mobile, and signs out cleanly.",
-        image: "/assets/real/headmaster_desk.jpg"
-      },
-      {
-        step: "SCENE 2 • TEACHER MULTI-FORMAT QUESTION BANK & EXAM TIMETABLE",
-        command: "Click '➕ Set Questions & Schedule Timed Exam' → Select MCQ / Theory / True-False Tab → Click '➕ Add Timetable Entry'",
-        action: "Teacher chooses any exam format from the high-contrast Multi-Format Question Bank, adds Examination Timetable Guide entries when exam times are scheduled, grades typed theory scripts, and runs the AI OMR Scanner.",
-        image: "/assets/real/teacher_scanner.jpg"
-      },
-      {
-        step: "SCENE 3 • STUDENT ONLINE EXAM & E-LEARNING ARENA",
-        command: "Click '🚀 Begin Active Examination Now' → Answer MCQ, True/False & Typed Theory → Click '✅ Submit Exam'",
-        action: "Student checks the Official Examination Timetable & Revision Procedure Guide, jumps between Multiple Choice, True/False, Fill-in-Blank, and Theory Essay questions, and downloads AI-proctored transcripts.",
-        image: "/assets/real/student_elearning.jpg"
-      },
-      {
-        step: "SCENE 4 • PARENT MOBILE HUB & ACCOUNTANT TREASURY",
-        command: "Parent clicks '💳 Pay Tuition (MoMo)' • Accountant clicks '🧾 Issue Invoice' & '⚖️ Run GAAP Audit'",
-        action: "Parent pays school fees via Mobile Money/Bank Card and tracks the school bus live on GPS; Accountant reconciles ledger payments in real time and authorizes payroll.",
-        image: "/assets/real/parent_mobile.jpg"
-      },
-      {
-        step: "SCENE 5 • HR, STAFF, ALUMNI, INVENTORY & DEVELOPER CONTROL",
-        command: "HR '📋 Biometric Roster' • Staff '🛡️ Gate QR' • Alumni '📜 Transcript' • Inventory '📦 Stock' • Dev '🛡️ Sentinel'",
-        action: "HR processes staff leave & salary tiers; Staff logs facility maintenance & gate security; Alumni verifies digital degrees; Inventory tracks lab stock; Developer oversees all tenants, live GPS map, and 7-day grace billing lock.",
-        image: "/assets/real/staff_gate_turnstile.jpg"
-      }
-    ],
-    highlights: [
-      "Covers all 10 system portals end-to-end with zero skipped roles, commands, or activities",
-      "Shows exact button labels, tab switches, modal workflows, and real-time cross-portal synchronization",
-      "Works identically in Live Production Mode and Interactive Demo Sandbox Mode across desktop & mobile"
-    ]
-  },
-  {
-    id: "ADMIN",
-    roleKey: "ADMIN",
-    badge: "ROLE 1 • HEADMASTER / PRINCIPAL",
-    title: "Headmaster Command Center — Exact Commands, Controls & Sign Out",
-    subtitle: "Voice Biometric Gate • User Registration Counts • Admissions • CCTV Mobile Link • Timetable & Lesson Approval • Sign Out",
-    videoSrc: "/videos/video1_headmaster_role_guide.mp4",
-    poster: "/assets/real/headmaster_desk.jpg",
-    accent: "#38bdf8",
-    route: "/portal/admin/dashboard",
-    durationLabel: "Headmaster Role Guide",
-    exactCommands: [
-      "🚪 Top Header & Universal Bar: Click '🚪 Sign Out' (Red Button) to securely end session, or '📖 Operating Guide' / '🎬 Presentation Video'",
-      "✏️ Branding Banner: Click '✏️ Change School Name & Upload Logo' to upload school crest and set official institution name across all portals",
-      "📊 User Registration Drop-List: Inspect live counts of Teachers, Students, Parents, Accountants, HR, Staff, Alumni & Inventory officers",
-      "🎓 Admissions & Bus Transport KPIs: Click 'Students Admitted ↗' or 'Students Boarding Bus ↗' to approve applicants and assign bus routes/drivers",
-      "📹 Exclusive Inbuilt CCTV & Mobile: Click '📹 Inbuilt CCTV & Mobile' to view 24/7 quad-cam feeds and pair with Headmaster's smartphone",
-      "📝 Academic & Fee Governance: Approve Teacher Lesson Notes, Weekly Attendance Archives, Academic Timetables, Fee Structures & Emergency Parent GPS"
-    ],
-    scenes: [
-      {
-        step: "STEP 1 • VOICE BIOMETRIC LOGIN & SCHOOL BRANDING",
-        command: "Speak passphrase or click ' Verify Voice Biometrics' → Click '✏️ Change School Name & Upload Logo'",
-        action: "Headmaster authenticates into /portal/admin/dashboard, confirms the exact institution name and logo crest, and reviews live KPI counters.",
-        image: "/assets/real/headmaster_desk.jpg"
-      },
-      {
-        step: "STEP 2 • ADMISSIONS, TIMETABLE & TEACHER CHECKUP DESK",
-        command: "Click '📂 Admissions' → '✅ Approve Admission' → Click '📚 Lesson & Attendance Checkup'",
-        action: "Headmaster approves new student admissions, inspects teacher weekly attendance registers and lesson notes, and publishes official academic calendars.",
-        image: "/assets/real/teacher_scanner.jpg"
-      },
-      {
-        step: "STEP 3 • EXCLUSIVE CCTV MOBILE LINK, BUS ROUTES & SIGN OUT",
-        command: "Click '📹 Inbuilt CCTV & Mobile' → Click '🚌 Bus Transport' → Click '🚪 Sign Out'",
-        action: "Headmaster monitors live campus CCTV cameras, assigns bus fares and drivers, locates parents via Emergency GPS, and clicks the red '🚪 Sign Out' button when finished.",
-        image: "/assets/real/staff_gate_turnstile.jpg"
-      }
-    ],
-    highlights: [
-      "Prominent red '🚪 Sign Out' button always visible in both the Top Window Bar and Headmaster Header",
-      "Real-time oversight of Admissions, Bus Boarding, Fee Approvals, Teacher Checkup, and Inbuilt CCTV",
-      "Instant synchronization of School Name & Crest Logo to every dashboard and printable report"
-    ]
-  },
-  {
-    id: "TEACHER",
-    roleKey: "TEACHER",
-    badge: "ROLE 2 • TEACHER & ACADEMIC FACULTY",
-    title: "Teacher Portal — Question Bank, Exam Timetable & Script Scanner",
-    subtitle: "MCQ / Theory / True-False / Short Answer / Fill-in-Blank / Case Study • Exam Timetable Guide • Theory Grading • Script Scanner",
-    videoSrc: "/videos/video2_teacher_role_guide.mp4",
-    poster: "/assets/real/teacher_scanner.jpg",
-    accent: "#10b981",
-    route: "/portal/teacher/dashboard",
-    durationLabel: "Teacher Role Guide",
-    exactCommands: [
-      "➕ Set Questions & Schedule Timed Exam: Click '➕ Set Questions & Schedule Timed Exam' or any format pill on Card 1",
-      "📚 Multi-Format Question Bank Tabs: Click '📘 Multiple Choice (MCQ)', '✍️ Theory / Essay', '☑️ True or False', '📝 Short Answer', '🔤 Fill in Blank', or '🧪 Case Study / Practical'",
-      "🎯 Configure Chosen Question Bank: Click '➕ Add [Format] Question' or '🎯 Set Entire Exam to [Format] Only', set marks/options/marking rubric, and click '📢 Schedule & Publish Exam'",
-      "📅 Official Examination Timetable Guide: Click '➕ Add Timetable Entry' or '📅 Create / Edit Timetable Guide' anytime exam times are scheduled for students, or click '🔄 Sync Exam Times'",
-      "✍️ Grade Submitted Student Theory Scripts: Click '👁️ Open & Grade Script' on Card 3 to mark typed essays and publish scores to Student & Parent portals",
-      "🖨️ AI OMR Scanner & Weekly Attendance: Scan paper answer sheets with custom A/B/C/D keys, mark M-F roll-call attendance, archive approved registers, and submit Lesson Notes"
-    ],
-    scenes: [
-      {
-        step: "STEP 1 • SELECT FORMAT IN MULTI-FORMAT QUESTION BANK",
-        command: "Click '➕ Set Questions & Schedule Timed Exam' → Click '📘 Multiple Choice', '✍️ Theory / Essay', or '☑️ True or False'",
-        action: "Teacher sees high-contrast dark/colored Question Bank tabs with clear white & gold inscriptions, selects any question format (or mixed formats), and configures questions, options, or marking rubrics.",
-        image: "/assets/real/teacher_scanner.jpg"
-      },
-      {
-        step: "STEP 2 • ADD TIMETABLE ENTRY ON EXAMINATION TIMETABLE GUIDE",
-        command: "Click '➕ Add Timetable Entry' or '📅 Create / Edit Timetable Guide' → Enter Date, Start/End Time, Format & Hall → Click '📢 Publish Examination Timetable to Students'",
-        action: "Teacher adds examination timetable entries whenever there are exam times for students, syncs scheduled timed exams with one click, and publishes the guide to all Student Dashboards.",
-        image: "/assets/real/student_elearning.jpg"
-      },
-      {
-        step: "STEP 3 • GRADE TYPED THEORY SCRIPTS, SCAN OMR & ARCHIVE ATTENDANCE",
-        command: "Click '👁️ Open & Grade Script' → Award Marks & Save → Click '🖨️ AI Exam Scanner' → Click '📋 Attendance & Lesson Notes'",
-        action: "Teacher grades students' typed Theory/Essay/Short-Answer responses, scans physical OMR sheets, submits weekly attendance to the Headmaster, and archives approved registers.",
-        image: "/assets/real/headmaster_desk.jpg"
-      }
-    ],
-    highlights: [
-      "All 6 Multi-Format Question Bank tabs have crisp white/gold inscriptions on dark colored backgrounds",
-      "Teachers can add Examination Timetable Guide entries at any time and sync scheduled timed exams",
-      "Full support for Multiple Choice, True/False, Fill-in-Blank, Short Answer, Theory Essay, and Case Study exams"
-    ]
-  },
-  {
-    id: "STUDENT",
-    roleKey: "STUDENT",
-    badge: "ROLE 3 • STUDENT E-LEARNING & CBT PORTAL",
-    title: "Student Portal — Multi-Format Online Exams, Timetable Guide & E-Learning",
-    subtitle: "Official Examination Timetable Guide • Answer MCQ, True/False, Fill-in-Blank & Theory • AI Tutor • Transcripts",
-    videoSrc: "/videos/video3_student_role_guide.mp4",
-    poster: "/assets/real/student_elearning.jpg",
-    accent: "#8b5cf6",
-    route: "/portal/student/dashboard",
-    durationLabel: "Student Role Guide",
-    exactCommands: [
-      "📚 Official Examination Timetable & Revision Procedure Guide: View Course Code, Paper Format (MCQ / Theory / Mixed), Date, Start–End Time, Hall, Invigilator & Permitted Tools",
-      "🚀 Begin Active Examination Now: Click '🚀 Begin Active Examination Now' inside the Examination & Testing Center tab",
-      "🧭 Multi-Format Question Navigator: Click '📘 Multiple Choice', '✍️ Theory / Essay', '☑️ True / False', '📝 Short Answer', '🔤 Fill in Blank', or '🧪 Case Study' to jump directly to each section",
-      "✍️ Answer According to Teacher's Format: Click radio options A/B/C/D for MCQ, True/False for T/F, type exact terms for Fill-in-Blank, or type full essays for Theory/Case Study",
-      "✅ Submit Examination & View Results: Click '✅ Submit Final Examination' for instant objective grading and automatic delivery of Theory scripts to the Teacher Grading Desk",
-      "🎥 Video Classroom, Assignments & Transcripts: Watch topic videos, submit homework files, and download official watermarked Terminal Report Cards"
-    ],
-    scenes: [
-      {
-        step: "STEP 1 • REVIEW OFFICIAL EXAMINATION TIMETABLE GUIDE",
-        command: "Open '📝 Examination & Testing Center' → Review 'OFFICIAL EXAMINATION TIMETABLE & REVISION PROCEDURE GUIDE'",
-        action: "Student inspects every scheduled paper, its question format badge, date, start/end time window, examination hall, invigilator, permitted tools, and syllabus scope.",
-        image: "/assets/real/student_elearning.jpg"
-      },
-      {
-        step: "STEP 2 • ANSWER MULTI-FORMAT QUESTIONS (MCQ, TRUE/FALSE, THEORY)",
-        command: "Click '🚀 Begin Active Examination Now' → Use Format Navigator ('📘 Multiple Choice', '✍️ Theory / Essay', '☑️ True / False') → Click '✅ Submit'",
-        action: "Student easily answers every question according to the exact format set by the teacher—clicking options for MCQ/True-False or typing structured answers for Theory, Short Answer, Fill-in-Blank, and Case Study.",
-        image: "/assets/real/teacher_scanner.jpg"
-      }
-    ],
-    highlights: [
-      "Students see the exact Teacher-authored Examination Timetable Guide with paper format badges",
-      "Section navigator lets students jump between MCQ, Theory, True/False, Short Answer, Fill-in-Blank & Case Study",
-      "Auto-saves typed essays and grades objective questions immediately upon submission"
-    ]
-  },
-  {
-    id: "PARENT",
-    roleKey: "PARENT",
-    badge: "ROLE 4 • PARENT & GUARDIAN MOBILE HUB",
-    title: "Parent & Guardian Portal — MoMo Tuition Payment, Live Bus GPS & Reports",
-    subtitle: "Multi-Child Selector • Instant Mobile Money / Card Fee Payment • Live School Bus GPS • Teacher Voice Notes & Academic Reports",
-    videoSrc: "/videos/video4_parent_role_guide.mp4",
-    poster: "/assets/real/parent_mobile.jpg",
-    accent: "#ec4899",
-    route: "/portal/parent/dashboard",
-    durationLabel: "Parent Role Guide",
-    exactCommands: [
-      "👶 Switch Ward / Child Selector: Select any enrolled child to inspect their real-time attendance, exam scores, and fee balance",
-      "💳 Pay School Fees (MoMo / Bank Card): Click '💳 Pay Tuition / Invoice Now', select MTN MoMo, Telecel Cash, AirtelTigo, or Visa/Mastercard, and download instant receipt",
-      "🚌 Live School Bus GPS Tracker: Click '🚌 Track School Bus GPS' to see the assigned bus route, driver contact, and live boarding/alighting alerts",
-      "🎙️ Teacher Voice Notes & WhatsApp Alert Center: Listen to recorded voice notes from teachers or send a direct message to faculty/administration",
-      "📜 Download Official Terminal Report Card: View verified subject grades, Headmaster remarks, and attendance summary"
-    ],
-    scenes: [
-      {
-        step: "STEP 1 • PAY TUITION VIA MOBILE MONEY & DOWNLOAD RECEIPT",
-        command: "Click '💳 Fee Invoices & MoMo Payment' → Enter Amount & MoMo Number → Click '✅ Authorize Payment'",
-        action: "Parent settles ward tuition fees from any mobile phone or computer, automatically updating the Accountant's ledger and generating a verifiable digital receipt.",
-        image: "/assets/real/parent_mobile.jpg"
-      },
-      {
-        step: "STEP 2 • TRACK SCHOOL BUS GPS & REVIEW WARD EXAM RESULTS",
-        command: "Click '🚌 Bus GPS & Safety' → Click '📊 Academic Reports & Voice Notes'",
-        action: "Parent monitors the child's school bus location in real time, checks daily gate check-in timestamps, and reviews published exam scores.",
-        image: "/assets/real/accountant_finance.jpg"
-      }
-    ],
-    highlights: [
-      "Instant Mobile Money & Card tuition settlement with automatic receipt generation",
-      "Live GPS bus tracking, gate turnstile SMS notifications, and teacher voice note playback",
-      "Full mobile responsiveness across Android, iPhone, tablet, and desktop browsers"
-    ]
-  },
-  {
-    id: "ACCOUNTANT",
-    roleKey: "ACCOUNTANT",
-    badge: "ROLE 5 • ACCOUNTANT & BURSAR TREASURY",
-    title: "Accountant Dashboard — Multi-Gateway Receipts, Reports & Payroll",
-    subtitle: "Invoices • Debtors • Fee Structures • Class Matrix • Payment Gateways (Paystack/Hubtel) • Financial Reports • Payroll",
-    videoSrc: "/videos/video5_accountant_role_guide.mp4",
-    poster: "/assets/real/accountant_finance.jpg",
-    accent: "#14b8a6",
-    route: "/portal/accountant/dashboard",
-    durationLabel: "Accountant Role Guide",
-    exactCommands: [
-      "🧾 Create & Dispatch Term Invoices: Click 'Invoices' -> 'Generate Term Fee Invoice' to bill classes or students from the database",
-      "🌐 Multi-Gateway Verification & Reconciliation: Open 'Payment Gateways' tab, inspect Paystack/Hubtel/Bank settlements, click 'Verify with Provider' or 'Sync Pending Transactions'",
-      "📊 Daily, Weekly, Monthly & Termly Reports: Open 'Statements & Audits' tab to view real-time period collections, unpaid balances, failed/cancelled attempts, and refunds",
-      "📢 Defaulter Arrears Reminder: Open 'Debtors' tab and send overdue reminders to parents/guardians",
-      "💵 Procurement & Alumni Gifts: Track Headmaster procurement approvals and Alumni endowment disbursements in one linked ledger"
-    ],
-    scenes: [
-      {
-        step: "STEP 1 • VERIFY GATEWAY TRANSACTIONS & RECONCILE PENDING RECORDS",
-        command: "Click 'Payment Gateways' → Enter Reference (GBS-FEE-...) → Click 'Verify with Provider' or 'Sync Pending Transactions'",
-        action: "Accountant verifies incoming MTN MoMo, Telecel Cash, AT Money, Visa, Mastercard, and Bank Direct transactions server-to-server, confirms bank slips, or processes refunds cleanly.",
-        image: "/assets/real/accountant_finance.jpg"
-      },
-      {
-        step: "STEP 2 • REVIEW DAILY/MONTHLY/TERMLY REPORTS & AUDIT YEAR-END LEDGER",
-        command: "Click 'Statements & Audits' → Switch 'DAILY / WEEKLY / MONTHLY / TERMLY' → Click 'Run Full GAAP / IFRS Audit'",
-        action: "Accountant reviews live database collection totals per gateway and outstanding student balances, and closes/archives completed financial years.",
-        image: "/assets/real/headmaster_desk.jpg"
-      }
-    ],
-    highlights: [
-      "Zero-discrepancy daily cash and Mobile Money reconciliation engine",
-      "Automated synchronization with HR salary tiers and Headmaster fee approvals",
-      "One-click export of audit-ready Trial Balance, Income Statement, and Balance Sheet"
-    ]
-  },
-  {
-    id: "HR",
-    roleKey: "HR",
-    badge: "ROLE 6 • HUMAN RESOURCES (HR) & PERSONNEL",
-    title: "HR Management Portal — Staff Recruitment, Biometric Clock-In & Salary Tiers",
-    subtitle: "Staff Directory • Biometric Attendance • Leave Approvals • Salary Grouping • Performance Appraisals",
-    videoSrc: "/videos/video6_staff_hr_role_guide.mp4",
-    poster: "/assets/real/staff_gate_turnstile.jpg",
-    accent: "#f97316",
-    route: "/portal/hr/dashboard",
-    durationLabel: "HR Role Guide",
-    exactCommands: [
-      "👥 Onboard & Manage Staff Directory: Click '➕ Register New Staff / Faculty' to issue staff IDs, roles, and department assignments",
-      "⏱️ Biometric Attendance & Punctuality Audit: Click '⏱️ Biometric Clock-In Log' to inspect daily staff arrival/departure times",
-      "🏖️ Leave Request Adjudication: Click '✅ Approve Leave' or '❌ Decline Leave' on pending medical, casual, or maternity leave applications",
-      "💰 Salary Grouping & Grade Tiers: Click '💰 Configure Salary Structure' to set base pay and allowances synced to the Accountant Payroll",
-      "📈 Staff Appraisal & Welfare: Record termly KPI evaluations and issue official HR letters"
-    ],
-    scenes: [
-      {
-        step: "STEP 1 • STAFF ONBOARDING & BIOMETRIC ATTENDANCE AUDIT",
-        command: "Click '👥 Staff Directory' → '➕ Add Staff' → Click '⏱️ Biometric Attendance'",
-        action: "HR Officer registers teaching and non-teaching personnel, assigns departments, and audits daily biometric turnstile clock-in logs.",
-        image: "/assets/real/staff_gate_turnstile.jpg"
-      },
-      {
-        step: "STEP 2 • LEAVE APPROVALS & SALARY TIER CONFIGURATION",
-        command: "Click '🏖️ Leave Desk' → '✅ Approve' → Click '💰 Salary Grouping'",
-        action: "HR Officer approves staff leave requests, updates salary grade structures, and syncs approved payroll rosters to the Accountant Treasury.",
-        image: "/assets/real/accountant_finance.jpg"
-      }
-    ],
-    highlights: [
-      "Complete personnel lifecycle from recruitment and biometric attendance to appraisal",
-      "Direct leave approval workflow and automated payroll tier sync with the Accountant Portal",
-      "Dedicated coral-amber blended dashboard theme with clear tab navigation"
-    ]
-  },
-  {
-    id: "STAFF",
-    roleKey: "STAFF",
-    badge: "ROLE 7 • NON-TEACHING & OPERATIONS STAFF",
-    title: "Staff Operations Portal — Gate QR Security, Transport Fleet & Facility Logs",
-    subtitle: "Campus Gate QR Turnstile • Bus Fleet Dispatch • Sickbay & Hostel Logs • Facility Maintenance Tickets",
-    videoSrc: "/videos/video6_staff_hr_role_guide.mp4",
-    poster: "/assets/real/staff_gate_turnstile.jpg",
-    accent: "#06b6d4",
-    route: "/portal/staff/dashboard",
-    durationLabel: "Staff Role Guide",
-    exactCommands: [
-      "🛡️ Gate QR & Visitor Turnstile Check-In: Click '🛡️ Scan Gate QR Pass' to verify student/staff IDs and log campus visitors",
-      "🚌 Transport Fleet & Route Dispatch: Click '🚌 Log Bus Departure / Arrival' to update live school bus status for Parents and Headmaster",
-      "🛠️ Facility Maintenance & Repair Tickets: Click '➕ Log Maintenance Ticket' to report electrical, plumbing, or classroom repairs",
-      "🏥 Sickbay, Hostel & Duty Roster: Record student clinic visits, hostel roll-calls, and daily operational shift handovers"
-    ],
-    scenes: [
-      {
-        step: "STEP 1 • CAMPUS GATE QR SCANNING & VISITOR SECURITY",
-        command: "Click '🛡️ Gate Security & QR Scanner' → Scan Student/Visitor Pass → Log Entry",
-        action: "Security and operations staff verify digital ID badges at the turnstile, triggering instant parent attendance notifications.",
-        image: "/assets/real/staff_gate_turnstile.jpg"
-      },
-      {
-        step: "STEP 2 • FACILITY MAINTENANCE TICKETS & FLEET DISPATCH",
-        command: "Click '🛠️ Facility Tickets' → '➕ Submit Repair Log' → Click '🚌 Bus Dispatch'",
-        action: "Operations staff log campus maintenance work orders and update daily school bus dispatch telemetry.",
-        image: "/assets/real/headmaster_desk.jpg"
-      }
-    ],
-    highlights: [
-      "Real-time campus gate security QR verification and visitor badge logging",
-      "Integrated transport dispatch, sickbay logbook, and facility maintenance tracker",
-      "Instant escalation of urgent campus safety alerts to the Headmaster Command Center"
-    ]
-  },
-  {
-    id: "ALUMNI",
-    roleKey: "ALUMNI",
-    badge: "ROLE 8 • ALUMNI & CONVOCATION NETWORK",
-    title: "Alumni Portal — Official Transcripts, Degree Verification & Endowment Pledges",
-    subtitle: "Digital Transcript Requests • Employer Certificate Verification • Endowment Donations • Mentorship & Job Board",
-    videoSrc: "/videos/gbs_complete_system_roles_master_guide.mp4",
-    poster: "/assets/real/student_elearning.jpg",
-    accent: "#eab308",
-    route: "/portal/alumni/dashboard",
-    durationLabel: "Alumni Role Guide",
-    exactCommands: [
-      "📜 Request Official Academic Transcript: Click '📜 Request Official Transcript / Attestation' and track processing status",
-      "🔍 Instant Certificate & Degree Verification: Click '🔍 Verify Graduate Credential' using the cryptographic Alumni Verification Code",
-      "🤝 Endowment Fund & Project Pledge: Click '💝 Contribute to Alma Mater Endowment' via Mobile Money or Card",
-      "💼 Career Mentorship & Convocation Directory: Post internship/job openings and connect with graduating cohorts"
-    ],
-    scenes: [
-      {
-        step: "STEP 1 • OFFICIAL TRANSCRIPT REQUEST & CREDENTIAL VERIFICATION",
-        command: "Click '📜 Transcripts & Certificates' → '➕ Request Transcript' → Download Verified PDF",
-        action: "Alumni graduate requests an official watermarked academic transcript or shares a cryptographic verification code with employers and universities.",
-        image: "/assets/real/student_elearning.jpg"
-      },
-      {
-        step: "STEP 2 • ALMA MATER ENDOWMENT PLEDGES & MENTORSHIP",
-        command: "Click '💝 Endowment & Donations' → '🤝 Career Mentorship Board'",
-        action: "Alumni contribute to school infrastructure projects and mentor current students.",
-        image: "/assets/real/headmaster_desk.jpg"
-      }
-    ],
-    highlights: [
-      "Tamper-proof QR and cryptographic graduate credential verification",
-      "Online academic transcript ordering and endowment project contribution tracking",
-      "Dedicated royal gold-violet blended dashboard aesthetic"
-    ]
-  },
-  {
-    id: "INVENTORY",
-    roleKey: "INVENTORY",
-    badge: "ROLE 9 • INVENTORY, STORES & PROCUREMENT",
-    title: "Inventory Portal — Stock Ledger, Low-Stock Alerts & Department Requisitions",
-    subtitle: "Real-Time Stock Quantities • FEFO Batch & Expiry Tracking • Department Requisition Approval • Supplier Purchase Orders",
-    videoSrc: "/videos/video6_staff_hr_role_guide.mp4",
-    poster: "/assets/real/accountant_finance.jpg",
-    accent: "#84cc16",
-    route: "/portal/inventory/dashboard",
-    durationLabel: "Inventory Role Guide",
-    exactCommands: [
-      "📦 Add & Audit Campus Stock Items: Click '➕ Register New Stock Item' to record textbooks, lab chemicals, uniforms, ICT gear, or stationery",
-      "⚠️ Low-Stock & Expiry Quarantine Alerts: Inspect items flagged below reorder threshold and quarantine damaged/expired batches",
-      "📋 Approve Departmental Requisitions: Click '✅ Issue Stock' on requisition requests from Science Labs, Kitchen, Admin, or Faculty",
-      "🚚 Supplier Purchase Orders & Goods Received (GRN): Click '➕ Create Purchase Order' and verify supplier deliveries"
-    ],
-    scenes: [
-      {
-        step: "STEP 1 • STOCK LEDGER AUDIT & LOW-STOCK REORDER ALERTS",
-        command: "Click '📦 Stock Inventory Ledger' → '➕ Add Stock Item' → Check '⚠️ Low Stock Alerts'",
-        action: "Inventory Officer tracks real-time quantities across textbooks, laboratory equipment, ICT assets, and infirmary supplies.",
-        image: "/assets/real/accountant_finance.jpg"
-      },
-      {
-        step: "STEP 2 • DEPARTMENT REQUISITION ISSUANCE & SUPPLIER GRN",
-        command: "Click '📋 Department Requisitions' → '✅ Approve & Issue' → Click '🚚 Suppliers & POs'",
-        action: "Inventory Officer fulfills faculty resource requests and logs supplier Goods Received Notes synced with the Accountant.",
-        image: "/assets/real/staff_gate_turnstile.jpg"
-      }
-    ],
-    highlights: [
-      "Real-time stock deduction, low-stock threshold alerts, and batch quarantine controls",
-      "End-to-end departmental requisition approval and supplier purchase order workflow",
-      "Synchronized asset valuation with Headmaster and Accountant portals"
-    ]
-  },
-  {
-    id: "DEVELOPER",
-    roleKey: "DEVELOPER",
-    badge: "ROLE 10 • PLATFORM DEVELOPER CONTROL CENTER",
-    title: "Developer Console — School Approvals, Subscriptions, Gateways & Security",
-    subtitle: "School Signups • Headmaster Photo Checks • Security Alerts • Subscriptions & Auto-Lock • Payment Gateways • Backups • Maps",
-    videoSrc: "/videos/video7_developer_role_guide.mp4",
-    poster: "/assets/real/headmaster_desk.jpg",
-    accent: "#38bdf8",
-    route: "/developer",
-    durationLabel: "Developer Role Guide",
-    exactCommands: [
-      "🏫 School Signups & Photo Checks: Open 'School Signups & Approvals' -> Inspect registration, verify Headmaster photo & OTP, click 'Approve Institution'",
-      "💳 Payment Gateways & Subscriptions: Open 'Payment Gateways' tab to configure Paystack/Hubtel subaccounts, TEST vs LIVE mode, retry webhooks, and verify 0554594193 platform renewals",
-      "📊 Server Health & Auto-Lock Controls: Open 'Server Health & Subscriptions' -> Monitor 14-day notices, 7-day grace countdowns, Lock/Unlock tenants, or run 'Auto-Lock Delinquent Tenants'",
-      "🛡️ Security, Backups & Activity Log: Inspect 'Login & Security Alerts', download 'Database Backups', check 'School Locations' GPS map, and review full 'Activity History'",
-      "⚡ System Navigation & Multi-DB: Switch cleanly between all 16 Developer tabs with plain-English controls, Demo/Live mode toggle, and WebRTC Headmaster calls"
-    ],
-    scenes: [
-      {
-        step: "STEP 1 • APPROVE ONBOARDED SCHOOLS & MANAGE SUBSCRIPTIONS",
-        command: "Login '/developer-control-center/login' → Click 'School Signups & Approvals' → Approve School → Check 'Server Health & Subscriptions' (MoMo 0554594193)",
-        action: "Developer reviews newly registered schools, activates school portals with exact branding, checks GH₵ 3/5/10 per-student subscription countdowns, and locks/restores access safely.",
-        image: "/assets/real/headmaster_desk.jpg"
-      },
-      {
-        step: "STEP 2 • CONFIGURE PAYMENT GATEWAYS, WEBHOOKS & MONITOR INFRASTRUCTURE",
-        command: "Click 'Payment Gateways' → Configure Paystack/Hubtel Subaccounts → Click 'Sync Pending Transactions' / 'Retry Failed Webhooks' → Inspect 'Database Backups' & 'Login Alerts'",
-        action: "Developer configures multi-school gateway routing (with server-masked keys), reconciles missing webhooks, checks intrusion alerts, and opens school GPS locations.",
-        image: "/assets/real/teacher_scanner.jpg"
-      }
-    ],
-    highlights: [
-      "Complete 16-tab Developer Console written in clear everyday English",
-      "Central Payment Gateways & Webhook Monitor with school subaccount routing and masked secrets",
-      "School signup approval, GH₵ 3/5/10 billing, auto-lock restoration, encrypted backups, and GPS map"
-    ]
-  }
-];
+export const REAL_ACTION_ROLE_VIDEOS = buildDynamicRoleVideos();
 
 export default function CartoonRoleVideoHubModal({ isOpen, onClose, initialRole = "MASTER", initialVideoId = null }) {
+  const [roleVideos, setRoleVideos] = useState(() => buildDynamicRoleVideos());
   const effectiveInitialRole = initialVideoId || initialRole || "MASTER";
+
+  useEffect(() => {
+    const syncVideos = () => setRoleVideos(buildDynamicRoleVideos());
+    window.addEventListener("gbs_system_guide_updated", syncVideos);
+    return () => window.removeEventListener("gbs_system_guide_updated", syncVideos);
+  }, []);
+
   const resolveInitialId = (roleInput) => {
     const clean = String(roleInput || "MASTER").toUpperCase().trim();
-    if (REAL_ACTION_ROLE_VIDEOS.some((v) => v.id === clean)) return clean;
+    if (roleVideos.some((v) => v.id === clean)) return clean;
     if (clean.includes("HEADMASTER") || clean.includes("PRINCIPAL") || clean.includes("ADMIN")) return "ADMIN";
-    if (clean.includes("TEACH") || clean.includes("FACULTY")) return "TEACHER";
+    if (clean.includes("CLINIC") || clean.includes("DOCTOR") || clean.includes("NURSE")) return "CLINIC";
+    if (clean.includes("SECRETARY")) return "SECRETARY";
+    if (clean.includes("TEACH") || clean.includes("FACULTY") || clean.includes("LECTUR")) return "TEACHER";
     if (clean.includes("STUD") || clean.includes("PUPIL")) return "STUDENT";
     if (clean.includes("PAREN") || clean.includes("GUARD")) return "PARENT";
     if (clean.includes("ACCOUNT") || clean.includes("BURSAR") || clean.includes("FINANC")) return "ACCOUNTANT";
@@ -499,13 +66,13 @@ export default function CartoonRoleVideoHubModal({ isOpen, onClose, initialRole 
     }
   }, [effectiveInitialRole]);
 
-  const activeVideo = REAL_ACTION_ROLE_VIDEOS.find((v) => v.id === selectedId) || REAL_ACTION_ROLE_VIDEOS[0];
+  const activeVideo = roleVideos.find((v) => v.id === selectedId) || roleVideos[0];
   const scenes = activeVideo.scenes || [];
   const currentScene = scenes[activeSceneIdx] || scenes[0];
 
   // Preload scene images for the 60FPS HTML5 Live Action Walkthrough Canvas
   useEffect(() => {
-    REAL_ACTION_ROLE_VIDEOS.forEach((v) => {
+    roleVideos.forEach((v) => {
       (v.scenes || []).forEach((sc) => {
         if (sc.image && !loadedImagesRef.current[sc.image]) {
           const img = new Image();
@@ -514,7 +81,7 @@ export default function CartoonRoleVideoHubModal({ isOpen, onClose, initialRole 
         }
       });
     });
-  }, []);
+  }, [roleVideos]);
 
   // Auto-advance scenes in Live Action Cinema
   useEffect(() => {
@@ -697,12 +264,19 @@ export default function CartoonRoleVideoHubModal({ isOpen, onClose, initialRole 
       return;
     }
     window.speechSynthesis.cancel();
-    const scriptText = `${activeVideo.title}. ${ (activeVideo.scenes || []).map((s) => `${s.step}. Command: ${s.command}. ${s.action}`).join(" ") }`;
+    const activeLang = activeVideo.id === "DEVELOPER" ? "en" : (getActiveLocaleConfig()?.language || "en");
+    const voiceCfg = getVoiceLanguageConfig(activeLang);
+    const scriptText = `${activeVideo.title}. ${(activeVideo.scenes || []).map((s) => `${s.step}. ${s.command}. ${s.action}`).join(" ")}`;
     const utter = new SpeechSynthesisUtterance(scriptText);
+    utter.lang = voiceCfg.speechLocale || "en-US";
     utter.rate = 0.98;
+    const voices = window.speechSynthesis.getVoices ? window.speechSynthesis.getVoices() : [];
+    const picked = selectBestSpeechSynthesisVoice(voices, activeLang);
+    if (picked) utter.voice = picked;
     utter.onend = () => setIsNarrating(false);
     utter.onerror = () => setIsNarrating(false);
     setIsNarrating(true);
+    try { window.speechSynthesis.resume(); } catch { }
     window.speechSynthesis.speak(utter);
   };
 
@@ -732,8 +306,8 @@ export default function CartoonRoleVideoHubModal({ isOpen, onClose, initialRole 
           maxWidth: "1280px",
           maxHeight: "94vh",
           overflowY: "auto",
-          background: "linear-gradient(145deg, #090d16 0%, #0f172a 55%, #172036 100%)",
-          border: `2px solid ${activeVideo.accent}`,
+          background: "linear-gradient(145deg, #2D0303 0%, #4A0404 52%, #1C0505 100%)",
+          border: "2px solid #D4AF37",
           borderRadius: "20px",
           boxShadow: "0 25px 80px rgba(0, 0, 0, 0.85)",
           color: "#f8fafc",
@@ -775,10 +349,10 @@ export default function CartoonRoleVideoHubModal({ isOpen, onClose, initialRole 
                   letterSpacing: "0.06em"
                 }}
               >
-                🎥 OFFICIAL 10-ROLE VIDEO PRESENTATION &amp; EXACT COMMANDS GUIDE
+                🎥 OFFICIAL ALL-ROLES PRESENTATION THEATRE • AUTO-SYNCED v{SYSTEM_GUIDE_VERSION}
               </span>
-              <span style={{ color: "#34d399", fontSize: "0.76rem", fontWeight: 800 }}>
-                ● All 10 Roles • Exact Commands, Tabs, Actions &amp; Activities
+              <span style={{ color: "#FEF3C7", fontSize: "0.76rem", fontWeight: 800 }}>
+                ● Auto-Updated {SYSTEM_GUIDE_LAST_UPDATED} • All 12 Portals &amp; Live Dashboard Tabs
               </span>
             </div>
             <h2 style={{ margin: "6px 0 3px", fontSize: "1.35rem", fontWeight: 900, color: "#ffffff" }}>
@@ -837,9 +411,9 @@ export default function CartoonRoleVideoHubModal({ isOpen, onClose, initialRole 
           {/* Left Column: All 10 Roles + Master Film Selector */}
           <div style={{ display: "flex", flexDirection: "column", gap: "8px", maxHeight: "74vh", overflowY: "auto", paddingRight: "4px" }}>
             <div style={{ fontSize: "0.75rem", fontWeight: 900, color: "#fde68a", textTransform: "uppercase", letterSpacing: "0.06em" }}>
-              📋 Select Role Presentation (All 10 System Roles Included):
+              📋 Select Role Presentation (All {roleVideos.length - 1} Portals + Master Film):
             </div>
-            {REAL_ACTION_ROLE_VIDEOS.map((item) => {
+            {roleVideos.map((item) => {
               const isSelected = item.id === selectedId;
               return (
                 <button

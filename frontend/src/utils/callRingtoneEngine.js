@@ -10,6 +10,13 @@
  * - Auto-unlocks AudioContext cleanly on any user interaction and stops immediately on answer/decline/end.
  */
 
+import {
+  getPreferredLanguageCode,
+  getVoiceLanguageConfig,
+  selectBestSpeechSynthesisVoice,
+  isDeveloperPortalContext
+} from "./i18nCountryEngine";
+
 let ringAudioCtx = null;
 let outgoingTimer = null;
 let incomingTimer = null;
@@ -113,37 +120,54 @@ export function stopOutgoingRingbackTone() {
 }
 
 /**
- * Builds the clear GBS AI Voice Assistant incoming call announcement phrase,
- * e.g. "You have an incoming video call from the Headmaster, Dr. Arthur Pendleton."
+ * Builds the clear GBS AI Voice Assistant incoming call announcement phrase
+ * in the user's active system language (strictly English on Developer Portal),
+ * e.g. "There is an incoming video call from Mr. Samuel Mensah, Headmaster."
  */
-export function buildIncomingCallAnnouncementPhrase({ callerName, callerPosition, mediaMode = "VIDEO" } = {}) {
-  const modeLabel = String(mediaMode || "VIDEO").toUpperCase() === "VOICE" ? "voice call" : "video call";
+export function buildIncomingCallAnnouncementPhrase({ callerName, callerPosition, mediaMode = "VIDEO", langCode = null } = {}) {
+  const activeLang = isDeveloperPortalContext() ? "en" : (langCode || getPreferredLanguageCode() || "en");
+  const cfg = getVoiceLanguageConfig(activeLang);
+  const isVoice = String(mediaMode || "VIDEO").toUpperCase() === "VOICE";
   const cleanPos = String(callerPosition || "").trim();
   const cleanName = String(callerName || "").trim();
-  if (cleanPos && cleanName) {
-    return `You have an incoming ${modeLabel} from the ${cleanPos}, ${cleanName}.`;
+  const callerIdentity = cleanName && cleanPos
+    ? `${cleanName}, ${cleanPos}`
+    : cleanName || cleanPos || "a school member";
+
+  if (cfg?.phrases && typeof cfg.phrases.incomingCall === "function") {
+    const modeWord = isVoice ? (cfg.phrases.voiceLabel || "voice") : (cfg.phrases.videoLabel || "video");
+    return cfg.phrases.incomingCall(modeWord, callerIdentity);
   }
-  if (cleanPos) {
-    return `You have an incoming ${modeLabel} from the ${cleanPos}.`;
-  }
-  if (cleanName) {
-    return `You have an incoming ${modeLabel} from ${cleanName}.`;
-  }
-  return `You have an incoming ${modeLabel}.`;
+  const modeLabel = isVoice ? "voice" : "video";
+  return `There is an incoming ${modeLabel} call from ${callerIdentity}.`;
 }
 
-function speakIncomingCallAnnouncement(phrase) {
+function speakIncomingCallAnnouncement(phrase, langCode = null) {
   if (typeof window === "undefined" || !("speechSynthesis" in window) || !phrase) return;
   try {
+    const activeLang = isDeveloperPortalContext() ? "en" : (langCode || getPreferredLanguageCode() || "en");
+    const cfg = getVoiceLanguageConfig(activeLang);
     window.speechSynthesis.cancel();
-    const u = new SpeechSynthesisUtterance(phrase);
-    u.rate = 0.98;
-    u.pitch = 1.04;
-    u.volume = 1.0;
-    const voices = window.speechSynthesis.getVoices?.() || [];
-    const preferred = voices.find((v) => /en[-_](GB|US|GH|NG)/i.test(v.lang)) || voices[0];
-    if (preferred) u.voice = preferred;
-    window.speechSynthesis.speak(u);
+    if (typeof window.speechSynthesis.resume === "function") {
+      window.speechSynthesis.resume();
+    }
+    setTimeout(() => {
+      try {
+        const u = new SpeechSynthesisUtterance(phrase);
+        u.rate = 0.98;
+        u.pitch = 1.03;
+        u.volume = 1.0;
+        const voices = window.speechSynthesis.getVoices?.() || [];
+        const preferred = selectBestSpeechSynthesisVoice(voices, cfg.code);
+        if (preferred) {
+          u.voice = preferred;
+          u.lang = preferred.lang || cfg.speechLocale || "en-US";
+        } else {
+          u.lang = cfg.speechLocale || "en-US";
+        }
+        window.speechSynthesis.speak(u);
+      } catch { }
+    }, 60);
   } catch { }
 }
 

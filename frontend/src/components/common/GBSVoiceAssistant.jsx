@@ -1,7 +1,13 @@
 import React, { useState, useEffect, useRef } from "react";
 import { useNavigate } from "react-router-dom";
 import apiClient from "../../api/client/apiClient";
-import { getLanguageProfile } from "../../utils/i18nCountryEngine";
+import {
+  getLanguageProfile,
+  getPreferredLanguageCode,
+  getVoiceLanguageConfig,
+  selectBestSpeechSynthesisVoice,
+  isDeveloperPortalContext
+} from "../../utils/i18nCountryEngine";
 import { JOLLY_PHONICS_42_SOUNDS, COUNTRY_ALPHABETS_CATALOG } from "../../utils/phonicsAndAlphabetsData";
 import { playJollyPhonicsExactSound, playCountryAlphabetExactSound } from "../../utils/phonicsAudioEngine";
 
@@ -511,6 +517,11 @@ export default function GBSVoiceAssistant() {
   const [selectedVoiceIndex, setSelectedVoiceIndex] = useState(0);
   const [availableVoices, setAvailableVoices] = useState([]);
   const [activeVoiceLabel, setActiveVoiceLabel] = useState("Clear Active English");
+  const [activeVoiceLangCode, setActiveVoiceLangCode] = useState(() =>
+    isDeveloperPortalContext() ? "en" : getPreferredLanguageCode()
+  );
+  const [incomingCallAlert, setIncomingCallAlert] = useState(null);
+  const voiceTranslationCacheRef = useRef(new Map());
 
           const recognitionRef = useRef(null);
           const synthRef = useRef(typeof window !== "undefined" ? window.speechSynthesis : null);
@@ -563,26 +574,60 @@ export default function GBSVoiceAssistant() {
           useEffect(() => {
             if (typeof window === "undefined" || !("speechSynthesis" in window)) {
               setSpeechSupported(false);
-              return;
+              return undefined;
             }
-            const loadVoices = () => {
+            const loadVoicesForCurrentLanguage = () => {
               const voices = window.speechSynthesis.getVoices();
+              const resolvedLang = isDeveloperPortalContext() ? "en" : (getPreferredLanguageCode() || "en");
+              setActiveVoiceLangCode(resolvedLang);
+              const langCfg = getVoiceLanguageConfig(resolvedLang);
               if (voices && voices.length > 0) {
-                const englishVoices = voices.filter((v) => String(v.lang || "").toLowerCase().startsWith("en"));
-                const pool = englishVoices.length > 0 ? englishVoices : voices;
-                setAvailableVoices(pool);
-                const preferred = selectPreferredAmericanMaleVoice(pool);
+                setAvailableVoices(voices);
+                const preferred =
+                  resolvedLang === "en"
+                    ? selectPreferredAmericanMaleVoice(voices) || selectBestSpeechSynthesisVoice(voices, "en")
+                    : selectBestSpeechSynthesisVoice(voices, resolvedLang);
                 if (preferred) {
-                  const prefIdx = pool.indexOf(preferred);
+                  const prefIdx = voices.indexOf(preferred);
                   if (prefIdx >= 0) setSelectedVoiceIndex(prefIdx);
-                  setActiveVoiceLabel(`${preferred.name} (${preferred.lang || "en-US"})`);
+                  setActiveVoiceLabel(`${langCfg.nativeName || langCfg.label} • ${preferred.name}`);
+                } else {
+                  setActiveVoiceLabel(`${langCfg.nativeName || langCfg.label} (${langCfg.speechLocale})`);
                 }
+              } else {
+                setActiveVoiceLabel(`${langCfg.nativeName || langCfg.label} (${langCfg.speechLocale})`);
               }
             };
-            loadVoices();
+            loadVoicesForCurrentLanguage();
             if (window.speechSynthesis.onvoiceschanged !== undefined) {
-              window.speechSynthesis.onvoiceschanged = loadVoices;
+              window.speechSynthesis.onvoiceschanged = loadVoicesForCurrentLanguage;
             }
+            window.addEventListener("gbs_locale_changed", loadVoicesForCurrentLanguage);
+            window.addEventListener("gbs_voice_language_switched", loadVoicesForCurrentLanguage);
+            return () => {
+              window.removeEventListener("gbs_locale_changed", loadVoicesForCurrentLanguage);
+              window.removeEventListener("gbs_voice_language_switched", loadVoicesForCurrentLanguage);
+            };
+          }, []);
+
+          // Listen for incoming call voice alerts so the AI Assistant visibly shows the live alert badge
+          useEffect(() => {
+            if (typeof window === "undefined") return undefined;
+            const handleIncomingVoiceAlert = (e) => {
+              const detail = e?.detail || {};
+              if (detail.active) {
+                setIncomingCallAlert({
+                  callerName: detail.callerName || "School Member",
+                  callerPosition: detail.callerPosition || "",
+                  mediaMode: detail.mediaMode || "VIDEO",
+                  phrase: detail.phrase || ""
+                });
+              } else {
+                setIncomingCallAlert(null);
+              }
+            };
+            window.addEventListener("gbs_voice_ai_incoming_call", handleIncomingVoiceAlert);
+            return () => window.removeEventListener("gbs_voice_ai_incoming_call", handleIncomingVoiceAlert);
           }, []);
 
           const appendMessage = (sender, text, formation = null, answerOnly = null) => {
@@ -631,10 +676,12 @@ export default function GBSVoiceAssistant() {
 
             const syncRecognitionLocale = () => {
               try {
-                recognition.lang = getLanguageProfile().speechLocale || "en-US";
+                const resolvedLang = isDeveloperPortalContext() ? "en" : getPreferredLanguageCode();
+                recognition.lang = getLanguageProfile(resolvedLang).speechLocale || "en-US";
               } catch { }
             };
             window.addEventListener("gbs_locale_changed", syncRecognitionLocale);
+            window.addEventListener("gbs_voice_language_switched", syncRecognitionLocale);
 
             recognition.onstart = () => {
               setIsListening(true);
@@ -699,91 +746,149 @@ export default function GBSVoiceAssistant() {
             return () => {
               clearSilenceTimer();
               window.removeEventListener("gbs_locale_changed", syncRecognitionLocale);
+              window.removeEventListener("gbs_voice_language_switched", syncRecognitionLocale);
               try {
                 recognition.stop();
               } catch { }
             };
           }, []);
 
-          const speakAloud = (text, onComplete = null) => {
+          const translateTextForActiveVoiceLanguage = async (rawText, targetLangCode) => {
+            const clean = String(rawText || "").trim();
+            if (!clean || !targetLangCode || targetLangCode === "en") return clean;
+            const cacheKey = `${targetLangCode}::${clean.slice(0, 320)}`;
+            if (voiceTranslationCacheRef.current.has(cacheKey)) {
+              return voiceTranslationCacheRef.current.get(cacheKey);
+            }
+            try {
+              const res = await apiClient.post("/translate", {
+                text: clean,
+                targetLanguage: targetLangCode
+              });
+              const translated =
+                res?.data?.data?.translatedText ||
+                res?.data?.translatedText ||
+                clean;
+              if (translated && typeof translated === "string") {
+                if (voiceTranslationCacheRef.current.size > 200) {
+                  voiceTranslationCacheRef.current.clear();
+                }
+                voiceTranslationCacheRef.current.set(cacheKey, translated);
+                return translated;
+              }
+            } catch { }
+            return clean;
+          };
+
+          const speakAloud = (text, onComplete = null, options = {}) => {
             if (!synthRef.current || !("speechSynthesis" in window)) {
               if (onComplete) onComplete();
               return;
             }
 
-            try {
-              synthRef.current.cancel();
-            } catch { }
+            const resolvedLangCode = isDeveloperPortalContext()
+              ? "en"
+              : (options?.langCode || getPreferredLanguageCode() || activeVoiceLangCode || "en");
+            const langCfg = getVoiceLanguageConfig(resolvedLangCode);
 
-            const cleanedSpeech = formatTextForClearSpeech(text);
-            const chunks = splitSpeechIntoNaturalChunks(cleanedSpeech);
-            if (chunks.length === 0) {
-              if (onComplete) onComplete();
-              return;
-            }
+            const executeSpeech = (spokenSourceText) => {
+              try {
+                synthRef.current.cancel();
+                if (typeof synthRef.current.resume === "function") {
+                  synthRef.current.resume();
+                }
+              } catch { }
 
-            const allVoices =
-              (availableVoices && availableVoices.length > 0)
-                ? availableVoices
-                : (typeof window !== "undefined" && window.speechSynthesis?.getVoices ? window.speechSynthesis.getVoices() : []);
-            const chosenVoice = allVoices[selectedVoiceIndex] || selectPreferredAmericanMaleVoice(allVoices) || allVoices[0] || null;
-            const effectiveRate = Math.min(1.12, Math.max(0.92, Number(voiceRate) || 1.02));
-            const effectivePitch = Math.min(1.14, Math.max(1.02, Number(voicePitch) || 1.06));
-
-            let finished = false;
-            const finishSpeech = () => {
-              if (finished) return;
-              finished = true;
-              setIsSpeaking(false);
-              isSpeakingRef.current = false;
-              if (onComplete) {
-                onComplete();
-              } else {
-                setTimeout(() => safelyStartRecognition(), 120);
-              }
-            };
-
-            const speakChunkAt = (idx) => {
-              if (idx >= chunks.length) {
-                finishSpeech();
+              const cleanedSpeech = formatTextForClearSpeech(spokenSourceText);
+              const chunks = splitSpeechIntoNaturalChunks(cleanedSpeech);
+              if (chunks.length === 0) {
+                if (onComplete) onComplete();
                 return;
               }
-              const utterance = new SpeechSynthesisUtterance(chunks[idx]);
-              if (chosenVoice) {
-                utterance.voice = chosenVoice;
-                utterance.lang = chosenVoice.lang || "en-US";
-              } else {
-                utterance.lang = "en-US";
-              }
-              utterance.rate = effectiveRate;
-              utterance.pitch = effectivePitch;
-              utterance.volume = 1.0;
 
-              if (idx === 0) {
-                utterance.onstart = () => {
-                  setIsSpeaking(true);
-                  isSpeakingRef.current = true;
-                  clearSilenceTimer();
-                  if (recognitionRef.current) {
-                    try {
-                      recognitionRef.current.stop();
-                    } catch { }
-                  }
-                };
-              }
+              const allVoices =
+                (typeof window !== "undefined" && window.speechSynthesis?.getVoices?.().length > 0)
+                  ? window.speechSynthesis.getVoices()
+                  : availableVoices || [];
 
-              utterance.onend = () => {
-                if (idx + 1 < chunks.length) {
-                  speakChunkAt(idx + 1);
+              const chosenVoice =
+                resolvedLangCode === "en"
+                  ? (allVoices[selectedVoiceIndex] && String(allVoices[selectedVoiceIndex].lang || "").toLowerCase().startsWith("en")
+                    ? allVoices[selectedVoiceIndex]
+                    : selectPreferredAmericanMaleVoice(allVoices) || selectBestSpeechSynthesisVoice(allVoices, "en"))
+                  : selectBestSpeechSynthesisVoice(allVoices, resolvedLangCode);
+
+              const effectiveRate = Math.min(1.12, Math.max(0.92, Number(voiceRate) || 1.0));
+              const effectivePitch = Math.min(1.14, Math.max(1.0, Number(voicePitch) || 1.04));
+
+              let finished = false;
+              const finishSpeech = () => {
+                if (finished) return;
+                finished = true;
+                setIsSpeaking(false);
+                isSpeakingRef.current = false;
+                if (onComplete) {
+                  onComplete();
                 } else {
-                  finishSpeech();
+                  setTimeout(() => safelyStartRecognition(), 120);
                 }
               };
-              utterance.onerror = finishSpeech;
-              synthRef.current.speak(utterance);
+
+              const speakChunkAt = (idx) => {
+                if (idx >= chunks.length) {
+                  finishSpeech();
+                  return;
+                }
+                const utterance = new SpeechSynthesisUtterance(chunks[idx]);
+                if (chosenVoice) {
+                  utterance.voice = chosenVoice;
+                  utterance.lang = chosenVoice.lang || langCfg.speechLocale || "en-US";
+                } else {
+                  utterance.lang = langCfg.speechLocale || "en-US";
+                }
+                utterance.rate = effectiveRate;
+                utterance.pitch = effectivePitch;
+                utterance.volume = 1.0;
+
+                if (idx === 0) {
+                  utterance.onstart = () => {
+                    setIsSpeaking(true);
+                    isSpeakingRef.current = true;
+                    clearSilenceTimer();
+                    if (recognitionRef.current) {
+                      try {
+                        recognitionRef.current.stop();
+                      } catch { }
+                    }
+                  };
+                }
+
+                utterance.onend = () => {
+                  if (idx + 1 < chunks.length) {
+                    speakChunkAt(idx + 1);
+                  } else {
+                    finishSpeech();
+                  }
+                };
+                utterance.onerror = finishSpeech;
+                synthRef.current.speak(utterance);
+              };
+
+              setTimeout(() => speakChunkAt(0), 50);
             };
 
-            speakChunkAt(0);
+            if (resolvedLangCode !== "en" && !options?.skipTranslation) {
+              translateTextForActiveVoiceLanguage(text, resolvedLangCode)
+                .then((translated) => {
+                  if (translated && translated !== text) {
+                    setAssistantResponse(translated);
+                  }
+                  executeSpeech(translated || text);
+                })
+                .catch(() => executeSpeech(text));
+            } else {
+              executeSpeech(text);
+            }
           };
 
           const enterSleepMode = (
@@ -828,9 +933,15 @@ export default function GBSVoiceAssistant() {
             continuousRef.current = true;
             refreshSystemMemory();
 
-            setAssistantResponse(INTRO_GREETING);
-            appendMessage("assistant", INTRO_GREETING);
-            speakAloud(INTRO_GREETING);
+            const activeLang = isDeveloperPortalContext() ? "en" : (getPreferredLanguageCode() || "en");
+            const langCfg = getVoiceLanguageConfig(activeLang);
+            const localizedWelcome = activeLang === "en" ? INTRO_GREETING : (langCfg?.phrases?.welcome || INTRO_GREETING);
+            setAssistantResponse(localizedWelcome);
+            appendMessage("assistant", localizedWelcome);
+            speakAloud(localizedWelcome, null, {
+              langCode: activeLang,
+              skipTranslation: activeLang !== "en" && Boolean(langCfg?.phrases?.welcome)
+            });
           };
 
           const handleDragStart = (e) => {
@@ -1217,7 +1328,35 @@ export default function GBSVoiceAssistant() {
 
             return (
               <>
-                {/* Brain-Only Movable Assistant Symbol (Free from dashboard blockages & zero tooltips) */}
+                {/* Live Incoming Call Voice Alert Pill above Assistant Orb */}
+                {incomingCallAlert && (
+                  <div
+                    role="status"
+                    style={{
+                      position: "fixed",
+                      bottom: `${assistantPos.bottom + 62}px`,
+                      right: `${assistantPos.right}px`,
+                      zIndex: 100000,
+                      maxWidth: "330px",
+                      background: "linear-gradient(135deg, #4a0404 0%, #290202 100%)",
+                      color: "#ffffff",
+                      border: "2px solid #d4af37",
+                      borderRadius: "14px",
+                      padding: "10px 14px",
+                      boxShadow: "0 12px 30px rgba(41, 2, 2, 0.55)",
+                      fontSize: "0.82rem",
+                      fontWeight: 700,
+                      lineHeight: 1.35
+                    }}
+                  >
+                    <div style={{ color: "#f8d26e", fontSize: "0.72rem", fontWeight: 800, marginBottom: "3px" }}>
+                      🔊 AI VOICE CALL ALERT ({incomingCallAlert.mediaMode})
+                    </div>
+                    <div>{incomingCallAlert.phrase || `Incoming call from ${incomingCallAlert.callerName}`}</div>
+                  </div>
+                )}
+
+                {/* Brain-Only Movable Assistant Symbol (Maroon & Gold Blueprint) */}
                 <div
                   className="gbs-voice-assistant-launcher"
                   onMouseDown={handleDragStart}
@@ -1239,23 +1378,21 @@ export default function GBSVoiceAssistant() {
                     data-testid="gbs-brain-assistant-btn"
                     onClick={toggleAssistant}
                     style={{
-                      width: "50px",
-                      height: "50px",
+                      width: "52px",
+                      height: "52px",
                       borderRadius: "50%",
-                      border: isOpen && !isSleeping ? "2.5px solid #f5d061" : "2px solid #d4af37",
+                      border: isOpen && !isSleeping ? "2.5px solid #f8d26e" : "2px solid #d4af37",
                       background: isOpen && !isSleeping
-                        ? "radial-gradient(circle at 35% 35%, #d4af37 0%, #0d2247 58%, #060f1e 100%)"
-                        : "radial-gradient(circle at 35% 35%, #0d2247 0%, #081833 75%, #060f1e 100%)",
+                        ? "radial-gradient(circle at 35% 35%, #edb944 0%, #5e0a0a 58%, #290202 100%)"
+                        : "radial-gradient(circle at 35% 35%, #5e0a0a 0%, #4a0404 75%, #290202 100%)",
                       boxShadow: isOpen && !isSleeping
-                        ? "0 0 24px rgba(212, 175, 55, 0.72), 0 0 36px rgba(56, 189, 248, 0.35)"
-                        : "0 4px 16px rgba(0, 0, 0, 0.55), 0 0 12px rgba(212, 175, 55, 0.35)",
+                        ? "0 0 22px rgba(212, 175, 55, 0.72), 0 6px 18px rgba(41, 2, 2, 0.45)"
+                        : "0 4px 16px rgba(41, 2, 2, 0.48), 0 0 10px rgba(212, 175, 55, 0.35)",
                       display: "flex",
                       alignItems: "center",
                       justifyContent: "center",
                       cursor: "pointer",
-                      outline: "none",
-                      transition: "all 0.25s ease",
-                      transform: isOpen && !isSleeping ? "scale(1.06)" : "scale(1)"
+                      outline: "none"
                     }}
                   >
                     <span style={{ fontSize: "23px", lineHeight: 1 }} aria-hidden="true">🧠</span>
@@ -1278,17 +1415,15 @@ export default function GBSVoiceAssistant() {
                       width: isMinimized ? "340px" : "410px",
                       maxWidth: "calc(100vw - 24px)",
                       maxHeight: isMinimized ? "62px" : "80vh",
-                      background: "linear-gradient(155deg, rgba(8, 24, 51, 0.98) 0%, rgba(13, 34, 71, 0.98) 100%)",
+                      background: "linear-gradient(155deg, rgba(61, 4, 4, 0.98) 0%, rgba(41, 2, 2, 0.99) 100%)",
                       border: "2px solid #d4af37",
                       borderRadius: "20px",
-                      boxShadow: "0 25px 60px rgba(0, 0, 0, 0.85), 0 0 35px rgba(212, 175, 55, 0.35)",
-                      backdropFilter: "blur(20px)",
+                      boxShadow: "0 25px 60px rgba(41, 2, 2, 0.65), 0 0 28px rgba(212, 175, 55, 0.32)",
                       zIndex: 99998,
                       overflow: "hidden",
                       display: "flex",
                       flexDirection: "column",
-                      color: "#f8fafc",
-                      fontFamily: "system-ui, -apple-system, sans-serif"
+                      color: "#ffffff"
                     }}
                   >
                     {/* Draggable Header with Minimize & Sleep Controls */}
@@ -1297,7 +1432,7 @@ export default function GBSVoiceAssistant() {
                       onTouchStart={handleDragStart}
                       style={{
                         padding: "12px 14px",
-                        background: "linear-gradient(135deg, #050f23 0%, #0d2247 100%)",
+                        background: "linear-gradient(135deg, #290202 0%, #4a0404 100%)",
                         borderBottom: isMinimized ? "none" : "1px solid rgba(212, 175, 55, 0.45)",
                         display: "flex",
                         justifyContent: "space-between",

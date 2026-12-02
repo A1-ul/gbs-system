@@ -12,6 +12,9 @@ import { getActiveSchoolName, getActiveSchoolLogo } from "../../../utils/schoolB
 import { isDemoSandboxMode, clearAuthStorage } from "../../../utils/tokenStorage";
 import { checkDemoEntryLimit, trackDemoEntryCreated } from "../../../utils/demoLimitGuard";
 import { useDashboardTabSync } from "../../../hooks/useDashboardTabSync";
+import GBSDashboardBlueprintShell from "../../../components/common/GBSDashboardBlueprintShell";
+import UniversalDigitalIDCardModal from "../../../components/common/UniversalDigitalIDCardModal";
+import { getActiveCurrency, syncTenantCurrencyFromServer } from "../../../utils/currencyEngine";
 import "../../portal/pages/dashboards/teacher/TeacherDashboard.css";
 
 export default function AlumniDashboard() {
@@ -19,6 +22,35 @@ export default function AlumniDashboard() {
   const isDemoMode = isDemoSandboxMode();
   const [alumniNotice, setAlumniNotice] = useState(null);
   const [showRoleGuide, setShowRoleGuide] = useState(false);
+  const [showMyIdCardModal, setShowMyIdCardModal] = useState(false);
+  const [activeCurrency, setActiveCurrency] = useState(() => getActiveCurrency());
+
+  useEffect(() => {
+    let mounted = true;
+    syncTenantCurrencyFromServer().then((c) => {
+      if (mounted && c) {
+        setActiveCurrency({
+          ...c,
+          code: c.currencyCode || c.code || "GHS",
+          symbol: c.currencySymbol || c.symbol || "GH₵"
+        });
+      }
+    }).catch(() => { });
+    const onCur = () => setActiveCurrency(getActiveCurrency());
+    window.addEventListener("gbs_currency_changed", onCur);
+    return () => {
+      mounted = false;
+      window.removeEventListener("gbs_currency_changed", onCur);
+    };
+  }, []);
+
+  const currentUserObj = useMemo(() => {
+    try {
+      const stored = JSON.parse(localStorage.getItem("gbs_user") || "null");
+      if (stored) return stored;
+    } catch { }
+    return { firstName: "Graduated", lastName: "Alumni", email: "alumni@gbs.com", role: "ALUMNI" };
+  }, []);
 
   // Dynamic School Name & Crest (synced with Headmaster customization & registered tenant)
   const [reportSchoolName, setReportSchoolName] = useState(() => getActiveSchoolName());
@@ -592,6 +624,7 @@ export default function AlumniDashboard() {
       campaign: alumniPledgeForm.campaign.trim() || "General Campus Endowment",
       pledgedAmount: pledged,
       redeemedAmount: redeemed,
+      currency: activeCurrency.code || "GHS",
       fulfillmentStatus: status,
       paymentMethod: alumniPledgeForm.paymentMethod,
       notes: alumniPledgeForm.notes || "",
@@ -630,168 +663,103 @@ export default function AlumniDashboard() {
     }
   };
 
+  const handleLogout = () => {
+    clearAuthStorage();
+    navigate("/login/alumni");
+  };
+
+  const alumniMenuItems = [
+    { id: "CUMULATIVE_RECORDS", label: "Cumulative Records", icon: "📚", group: "Academic Credentials", description: "Day-1 to graduation course grades, credits & honors" },
+    { id: "OFFICIAL_TRANSCRIPT", label: "Official Sealed Transcript", icon: "📜", group: "Academic Credentials", description: "Stamped transcripts & employer/university verification" },
+    { id: "CLEARANCE_FORMS", label: "Graduation Clearance", icon: "🏛️", group: "Academic Credentials", description: "Multi-department sign-off certificate & bursar clearance" },
+
+    { id: "BATCHES", label: "Completion Batches", icon: "🏆", group: "Convocation & Network", description: "Graduating cohorts, valedictorians & year archives" },
+    { id: "ZOOM_REUNIONS", label: "Reunions & Mentorship", icon: "🎥", group: "Convocation & Network", badge: savedMeetings.length || null, description: "1-click virtual reunions & career mentorship calls" },
+    { id: "DIRECTORY", label: "Global Alumni Directory", icon: "🌍", group: "Convocation & Network", description: "Search verified graduates across chapters & industries" },
+
+    { id: "ENDOWMENT", label: "Giving & Scholarship Fund", icon: "💝", group: "Endowment & Welfare", description: `Campus endowment & student bursaries (${activeCurrency.code} ${activeCurrency.symbol})` },
+    { id: "MY_HEALTH", label: "My Health Status", icon: "🩺", group: "Endowment & Welfare", description: "Read-only historical campus clinic dossier" }
+  ];
+
+  const alumniKpis = [
+    {
+      label: "Cumulative GPA (CGPA)",
+      value: `${alumniProfile.cumulativeGpa} / 4.00`,
+      meta: alumniProfile.classification || "Distinction Honours",
+      icon: "⭐",
+      onClick: () => setActiveTab("CUMULATIVE_RECORDS")
+    },
+    {
+      label: "Total Earned Credits",
+      value: `${alumniProfile.totalCreditsEarned} Credits`,
+      meta: "100% Curriculum Completed",
+      icon: "📜",
+      onClick: () => setActiveTab("OFFICIAL_TRANSCRIPT")
+    },
+    {
+      label: "Convocation Cohort",
+      value: alumniProfile.completionBatch || "Class of 2024",
+      meta: `Index: ${alumniProfile.indexNumber}`,
+      icon: "🎓",
+      onClick: () => setActiveTab("BATCHES")
+    },
+    {
+      label: `Endowment (${activeCurrency.code})`,
+      value: "Giving Active",
+      meta: "Support scholarships & STEM labs",
+      icon: "💝",
+      onClick: () => setActiveTab("ENDOWMENT")
+    }
+  ];
+
   return (
-    <div className="role-dashboard-wrapper role-theme-alumni">
-      <div
-        className="role-dashboard-bg"
-        style={{ backgroundImage: `url('/assets/academic-records-bg.jpg')` }}
-      />
-      <div className="role-dashboard-overlay" />
-      <div className="role-dashboard-content" style={{ color: "#f8fafc", fontFamily: "'Inter', sans-serif", padding: "12px" }}>
-        {/* Universal Navigation & Window Controls */}
-        <WindowControlsBar title="Alumni & Convocation Network" />
-
-        {/* Prominent Top Center System Branding */}
-        <TopCenterSystemBanner roleTitle="Alumni & Convocation Network" />
-
-        {/* Dynamic Official School Header Banner */}
-        <div className="role-header" style={{
-          padding: "1rem 2rem",
-          display: "flex",
-          justifyContent: "space-between",
-          alignItems: "center",
-          flexWrap: "wrap",
-          gap: "1rem",
-          borderRadius: "14px",
-          marginBottom: "1rem"
-        }}>
-          <div style={{ display: "flex", alignItems: "center", gap: "14px" }}>
-            <img
-              src={customSchoolLogo || "/assets/gbs_crest_badge.jpg"}
-              alt="School Crest"
-              style={{
-                width: "58px",
-                height: "58px",
-                borderRadius: "14px",
-                objectFit: "contain",
-                background: "rgba(15, 23, 42, 0.85)",
-                border: "2.5px solid #6366f1",
-                boxShadow: "0 0 20px rgba(99, 102, 241, 0.45)",
-                padding: "3px"
-              }}
-            />
-            <div>
-              <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
-                <span style={{ fontSize: "0.75rem", fontWeight: "800", color: "#818cf8", letterSpacing: "1px", textTransform: "uppercase" }}>
-                  Official Alumni & Convocation Network
-                </span>
-                <span style={{ background: "rgba(16, 185, 129, 0.2)", color: "#34d399", fontSize: "0.7rem", padding: "2px 8px", borderRadius: "20px", fontWeight: "700" }}>
-                  ✓ PERMANENT ARCHIVE VERIFIED
-                </span>
-              </div>
-              <h1 style={{ margin: "2px 0 0", fontSize: "1.35rem", fontWeight: "800", color: "#f8fafc" }}>
-                {reportSchoolName}
-              </h1>
-              <p style={{ margin: 0, fontSize: "0.75rem", color: "#94a3b8" }}>
-                {reportSchoolName} • Cumulative Academic Transcripts & Batches Registry
-              </p>
-            </div>
-          </div>
-
-          {/* Alumni Verified Identity Pill */}
-          <div style={{ display: "flex", alignItems: "center", gap: "12px" }}>
-            <button
-              type="button"
-              onClick={() => setShowVerificationModal(true)}
-              style={{
-                background: "rgba(56, 189, 248, 0.12)",
-                border: "1px solid rgba(56, 189, 248, 0.4)",
-                color: "#38bdf8",
-                padding: "8px 14px",
-                borderRadius: "8px",
-                cursor: "pointer",
-                fontSize: "0.82rem",
-                fontWeight: "700",
-                display: "flex",
-                alignItems: "center",
-                gap: "6px"
-              }}
-            >
-              🔍 Verify Graduate Registry
-            </button>
-
-            <div style={{
-              background: "rgba(255, 255, 255, 0.05)",
-              border: "1px solid rgba(255, 255, 255, 0.1)",
-              borderRadius: "10px",
-              padding: "8px 14px",
-              display: "flex",
-              alignItems: "center",
-              gap: "10px"
-            }}>
-              <div style={{
-                width: "36px",
-                height: "36px",
-                borderRadius: "50%",
-                background: "linear-gradient(135deg, #10b981, #06b6d4)",
-                display: "flex",
-                alignItems: "center",
-                justifyContent: "center",
-                fontWeight: "800",
-                color: "#0f172a"
-              }}>
-                DB
-              </div>
-              <div style={{ textAlign: "left", fontSize: "0.8rem" }}>
-                <strong style={{ color: "#f8fafc", display: "block" }}>{alumniProfile.fullName}</strong>
-                <span style={{ color: "#94a3b8" }}>{alumniProfile.completionBatch} • Index: {alumniProfile.indexNumber}</span>
-              </div>
-            </div>
-
-            <button
-              type="button"
-              onClick={() => setShowRoleGuide(true)}
-              style={{
-                background: "rgba(245, 158, 11, 0.16)",
-                border: "1px solid rgba(251, 191, 36, 0.5)",
-                color: "#fbbf24",
-                padding: "8px 12px",
-                borderRadius: "8px",
-                cursor: "pointer",
-                fontSize: "0.8rem",
-                fontWeight: "700"
-              }}
-            >
-              📖 Operating Guide
-            </button>
-
-            <button
-              type="button"
-              onClick={() => {
-                clearAuthStorage();
-                navigate("/login/alumni");
-              }}
-              style={{
-                background: "rgba(239, 68, 68, 0.15)",
-                border: "1px solid rgba(239, 68, 68, 0.3)",
-                color: "#f87171",
-                padding: "8px 12px",
-                borderRadius: "8px",
-                cursor: "pointer",
-                fontSize: "0.8rem",
-                fontWeight: "700"
-              }}
-            >
-              Sign Out
-            </button>
-          </div>
-        </div>
-
-        {/* Main Container */}
-        <div style={{ maxWidth: "1400px", margin: "0 auto", padding: "1.5rem 2rem" }}>
+    <div className="role-theme-alumni gbs-bp-light-surface">
+      <GBSDashboardBlueprintShell
+        role="ALUMNI"
+        roleLabel="Alumni & Convocation Member"
+        currentUser={currentUserObj}
+        schoolNameOverride={reportSchoolName}
+        schoolLogoOverride={customSchoolLogo}
+        heroSubtitle={`${alumniProfile.degreeAwarded} • ${alumniProfile.completionBatch} • Verified Transcripts, Reunions, Endowment (${activeCurrency.code}) & Official Alumni ID`}
+        kpis={alumniKpis}
+        menuItems={alumniMenuItems}
+        activeTab={activeTab}
+        onSelectTab={(id) => setActiveTab(id)}
+        searchPlaceholder="Search transcripts, clearance, batches, reunions, alumni directory..."
+        notificationCount={savedMeetings.length}
+        onNotificationsClick={() => setActiveTab("ZOOM_REUNIONS")}
+        onMessagesClick={() => setActiveTab("DIRECTORY")}
+        onOpenOperatingGuide={() => setShowRoleGuide(true)}
+        onOpenIdCard={() => setShowMyIdCardModal(true)}
+        onLogout={handleLogout}
+        testId="alumni-blueprint-dashboard"
+        extraTopActions={
+          <button
+            type="button"
+            className="gbs-bp-top-btn maroon"
+            onClick={() => setShowVerificationModal(true)}
+          >
+            🔍 Verify Graduate
+          </button>
+        }
+        topNoticeBanner={
           <LiveCallLauncherAndReceiver
             variant="GLOBAL_RECEIVER"
             userRole="ALUMNI"
+            currentUser={currentUserObj}
             onFeedback={(msg, isErr) => setAlumniNotice({ type: isErr ? "error" : "success", message: msg })}
           />
+        }
+      >
+        <div style={{ maxWidth: "100%", margin: "0 auto", padding: 0 }}>
           {alumniNotice && (
             <div style={{
               marginBottom: "1rem",
               padding: "12px 16px",
               borderRadius: "10px",
-              background: alumniNotice.type === "error" ? "rgba(239, 68, 68, 0.18)" : "rgba(16, 185, 129, 0.18)",
+              background: alumniNotice.type === "error" ? "rgba(239, 68, 68, 0.14)" : "rgba(16, 185, 129, 0.14)",
               border: `1px solid ${alumniNotice.type === "error" ? "#ef4444" : "#10b981"}`,
-              color: alumniNotice.type === "error" ? "#fca5a5" : "#34d399",
+              color: alumniNotice.type === "error" ? "#b91c1c" : "#047857",
               fontWeight: 700,
               display: "flex",
               justifyContent: "space-between",
@@ -801,85 +769,6 @@ export default function AlumniDashboard() {
               <button type="button" onClick={() => setAlumniNotice(null)} style={{ background: "transparent", border: "none", color: "inherit", cursor: "pointer", fontWeight: 800 }}>✕</button>
             </div>
           )}
-
-          {/* Scholar Banner & Key Metric Highlights */}
-          <div className="gbs-kpi-summary-strip" style={{
-            background: "linear-gradient(135deg, rgba(30, 27, 75, 0.7) 0%, rgba(15, 23, 42, 0.9) 100%)",
-            border: "1px solid rgba(129, 140, 248, 0.25)",
-            borderRadius: "16px",
-            padding: "1.75rem",
-            marginBottom: "1.5rem",
-            display: "grid",
-            gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))",
-            gap: "1.5rem",
-            boxShadow: "0 20px 40px rgba(0,0,0,0.4)"
-          }}>
-            <div>
-              <span style={{ fontSize: "0.75rem", color: "#818cf8", fontWeight: "800", letterSpacing: "1px", textTransform: "uppercase" }}>
-                ACADEMIC DEGREE CONFERRED
-              </span>
-              <h2 style={{ fontSize: "1.15rem", margin: "6px 0 4px", color: "#f8fafc", fontWeight: "800" }}>
-                {alumniProfile.degreeAwarded}
-              </h2>
-              <p style={{ margin: 0, fontSize: "0.85rem", color: "#a5b4fc" }}>
-                Classification: <strong>{alumniProfile.classification}</strong>
-              </p>
-            </div>
-
-            <div style={{ borderLeft: "1px solid rgba(255,255,255,0.08)", paddingLeft: "1.5rem" }}>
-              <span style={{ fontSize: "0.75rem", color: "#94a3b8", fontWeight: "700", textTransform: "uppercase" }}>
-                Cumulative GPA (CGPA)
-              </span>
-              <div style={{ fontSize: "2rem", fontWeight: "900", color: "#34d399", marginTop: "2px" }}>
-                {alumniProfile.cumulativeGpa} <span style={{ fontSize: "1rem", color: "#94a3b8", fontWeight: "600" }}>/ 4.00</span>
-              </div>
-              <span style={{ fontSize: "0.75rem", color: "#10b981" }}>✓ Top 1% of Graduating Class</span>
-            </div>
-
-            <div style={{ borderLeft: "1px solid rgba(255,255,255,0.08)", paddingLeft: "1.5rem" }}>
-              <span style={{ fontSize: "0.75rem", color: "#94a3b8", fontWeight: "700", textTransform: "uppercase" }}>
-                Total Earned Credits
-              </span>
-              <div style={{ fontSize: "2rem", fontWeight: "900", color: "#38bdf8", marginTop: "2px" }}>
-                {alumniProfile.totalCreditsEarned} <span style={{ fontSize: "1rem", color: "#94a3b8", fontWeight: "600" }}>Credits</span>
-              </div>
-              <span style={{ fontSize: "0.75rem", color: "#60a5fa" }}>100% Curriculum Completed</span>
-            </div>
-
-            <div style={{ borderLeft: "1px solid rgba(255,255,255,0.08)", paddingLeft: "1.5rem" }}>
-              <span style={{ fontSize: "0.75rem", color: "#94a3b8", fontWeight: "700", textTransform: "uppercase" }}>
-                Current Profession & Industry
-              </span>
-              <div style={{ fontSize: "1.05rem", fontWeight: "800", color: "#f8fafc", marginTop: "6px" }}>
-                {alumniProfile.currentRole}
-              </div>
-              <span style={{ fontSize: "0.8rem", color: "#cbd5e1" }}>{alumniProfile.company}</span>
-            </div>
-          </div>
-
-          {/* Interactive Navigation Tabs */}
-          <nav className="role-tab-nav">
-            {[
-              { id: "CUMULATIVE_RECORDS", label: "📚 Cumulative Records (Day 1 to End)", icon: "📈" },
-              { id: "OFFICIAL_TRANSCRIPT", label: "📜 Official Sealed Transcript", icon: "🎓" },
-              { id: "CLEARANCE_FORMS", label: "📋 Graduation Clearance & Sign-Off", icon: "🏛️" },
-              { id: "BATCHES", label: "👥 Completion Batches (2022–2026)", icon: "🏆" },
-              { id: "ZOOM_REUNIONS", label: "🎥 1-Click Zoom Reunions & Mentorship", icon: "🌐" },
-              { id: "DIRECTORY", label: "🔍 Global Alumni Directory", icon: "🌍" },
-              { id: "ENDOWMENT", label: "💝 Giving & Scholarship Fund", icon: "✨" },
-              { id: "MY_HEALTH", label: "My Health Status", icon: "🩺" }
-            ].map(tab => (
-              <button
-                key={tab.id}
-                type="button"
-                className={`role-tab-btn ${activeTab === tab.id ? "active" : ""}`}
-                onClick={() => setActiveTab(tab.id)}
-              >
-                <span>{tab.icon}</span>
-                <span>{tab.label}</span>
-              </button>
-            ))}
-          </nav>
 
           {/* TAB 1: CUMULATIVE ACADEMIC RECORDS FROM DAY 1 OF ENROLLMENT TO COMPLETION */}
           {activeTab === "CUMULATIVE_RECORDS" && (
@@ -1323,7 +1212,7 @@ export default function AlumniDashboard() {
                         libraryStatus: "CLEARED ✓",
                         labStatus: "CLEARED ✓",
                         facilitiesStatus: "CLEARED ✓",
-                        accountsStatus: "CLEARED (GH₵ 0.00 Arrears) ✓",
+                        accountsStatus: `CLEARED (${activeCurrency.symbol} 0.00 Arrears) ✓`,
                         headmasterStatus: "CONFERRED & AFFIXED ✓",
                         officer: "Prof. Arthur Sterling"
                       };
@@ -1465,7 +1354,7 @@ export default function AlumniDashboard() {
                     </tr>
                     <tr style={{ borderBottom: "1px solid #e2e8f0" }}>
                       <td style={{ padding: "10px" }}><strong>💳 Bursar & Accounts Office</strong></td>
-                      <td style={{ padding: "10px", color: "#475569" }}>Tuition fees, graduation fee, and laboratory deposits reconciled. Arrears balance: <strong>GH₵ 0.00</strong>.</td>
+                      <td style={{ padding: "10px", color: "#475569" }}>Tuition fees, graduation fee, and laboratory deposits reconciled. Arrears balance: <strong>{activeCurrency.symbol} 0.00</strong>.</td>
                       <td style={{ padding: "10px", color: "#059669", fontWeight: 800 }}>✓ CLEARED</td>
                       <td style={{ padding: "10px" }}>Mr. Isaac Ofori (Finance Controller)</td>
                       <td style={{ padding: "10px" }}>2026-11-05</td>
@@ -1959,6 +1848,7 @@ export default function AlumniDashboard() {
             </div>
           )}
         </div>
+      </GBSDashboardBlueprintShell>
 
         {/* MODAL 1: SCHEDULE ALUMNI ZOOM REUNION */}
         {showScheduleMeetingModal && (
@@ -2374,7 +2264,7 @@ export default function AlumniDashboard() {
                   <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "10px", marginBottom: "10px" }}>
                     <div>
                       <label style={{ display: "block", fontSize: "0.78rem", color: "#cbd5e1", marginBottom: "4px", fontWeight: 700 }}>
-                        6. Pledged Amount ($ / GH₵) *
+                        6. Pledged Amount ({activeCurrency.code} / {activeCurrency.symbol}) *
                       </label>
                       <input
                         type="number"
@@ -2454,7 +2344,11 @@ export default function AlumniDashboard() {
           isOpen={showRoleGuide}
           onClose={() => setShowRoleGuide(false)}
         />
-      </div>
+        <UniversalDigitalIDCardModal
+          isOpen={showMyIdCardModal}
+          onClose={() => setShowMyIdCardModal(false)}
+          currentUser={currentUserObj}
+        />
     </div>
   );
 }

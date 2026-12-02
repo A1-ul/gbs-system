@@ -20,21 +20,38 @@ import { resolveApiUrl } from "../api/client/apiConfig";
  */
 
 export const SUPPORTED_TRANSLATION_LANGUAGES = [
-  { code: "TWI", iso: "ak", name: "Twi (Akan - Ghana)", flag: "🇬🇭", speechLang: "ak-GH", aliases: ["twi", "akan", "ashanti", "asante", "fante"] },
+  { code: "TWI", iso: "ak", name: "Twi (Akan - Ghana)", flag: "🇬🇭", speechLang: "en-GH", aliases: ["twi", "akan", "ashanti", "asante", "fante"] },
   { code: "GA", iso: "gaa", name: "Ga (Greater Accra - Ghana)", flag: "🇬🇭", speechLang: "en-GH", aliases: ["ga", "gaa"] },
-  { code: "EWE", iso: "ee", name: "Ewe (Volta - Ghana/Togo)", flag: "🇬🇭", speechLang: "ee-GH", aliases: ["ewe", "eve"] },
-  { code: "HAUSA", iso: "ha", name: "Hausa (West Africa)", flag: "🇳🇬", speechLang: "ha-NG", aliases: ["hausa"] },
+  { code: "EWE", iso: "ee", name: "Ewe (Volta - Ghana/Togo)", flag: "🇬🇭", speechLang: "en-GH", aliases: ["ewe", "eve"] },
+  { code: "HAUSA", iso: "ha", name: "Hausa (West Africa)", flag: "🇳🇬", speechLang: "en-NG", aliases: ["hausa"] },
+  { code: "YORUBA", iso: "yo", name: "Yorùbá (Nigeria/Benin)", flag: "🇳🇬", speechLang: "en-NG", aliases: ["yoruba"] },
+  { code: "IGBO", iso: "ig", name: "Igbo (Nigeria)", flag: "🇳🇬", speechLang: "en-NG", aliases: ["igbo"] },
+  { code: "SWAHILI", iso: "sw", name: "Kiswahili (East Africa)", flag: "🇰🇪", speechLang: "sw-KE", aliases: ["swahili", "kiswahili"] },
+  { code: "ZULU", iso: "zu", name: "isiZulu (South Africa)", flag: "🇿🇦", speechLang: "zu-ZA", aliases: ["zulu", "isizulu"] },
+  { code: "AMHARIC", iso: "am", name: "Amharic (አማርኛ - Ethiopia)", flag: "🇪🇹", speechLang: "am-ET", aliases: ["amharic"] },
+  { code: "ENGLISH", iso: "en", name: "English (Global Standard)", flag: "🇬🇧", speechLang: "en-US", aliases: ["english"] },
   { code: "FRENCH", iso: "fr", name: "French (Français)", flag: "🇫🇷", speechLang: "fr-FR", aliases: ["french", "francais", "français"] },
-  { code: "ENGLISH", iso: "en", name: "English (Standard & Simplified)", flag: "🇬🇧", speechLang: "en-GB", aliases: ["english"] },
   { code: "SPANISH", iso: "es", name: "Spanish (Español)", flag: "🇪🇸", speechLang: "es-ES", aliases: ["spanish", "espanol", "español"] },
   { code: "ARABIC", iso: "ar", name: "Arabic (العربية)", flag: "🇸🇦", speechLang: "ar-SA", aliases: ["arabic"] },
+  { code: "HINDI", iso: "hi", name: "Hindi (हिन्दी - India)", flag: "🇮🇳", speechLang: "hi-IN", aliases: ["hindi"] },
+  { code: "URDU", iso: "ur", name: "Urdu (اردو - Pakistan)", flag: "🇵🇰", speechLang: "ur-PK", aliases: ["urdu"] },
+  { code: "BENGALI", iso: "bn", name: "Bengali (বাংলা - Bangladesh/India)", flag: "🇧🇩", speechLang: "bn-BD", aliases: ["bengali", "bangla"] },
   { code: "CHINESE", iso: "zh-CN", name: "Mandarin Chinese (中文)", flag: "🇨🇳", speechLang: "zh-CN", aliases: ["chinese", "mandarin"] },
-  { code: "SWAHILI", iso: "sw", name: "Kiswahili (East Africa)", flag: "🇰🇪", speechLang: "sw-KE", aliases: ["swahili", "kiswahili"] },
-  { code: "YORUBA", iso: "yo", name: "Yoruba (West Africa)", flag: "🇳🇬", speechLang: "yo-NG", aliases: ["yoruba"] },
+  { code: "JAPANESE", iso: "ja", name: "Japanese (日本語)", flag: "🇯🇵", speechLang: "ja-JP", aliases: ["japanese"] },
+  { code: "KOREAN", iso: "ko", name: "Korean (한국어)", flag: "🇰🇷", speechLang: "ko-KR", aliases: ["korean"] },
   { code: "GERMAN", iso: "de", name: "German (Deutsch)", flag: "🇩🇪", speechLang: "de-DE", aliases: ["german", "deutsch"] },
-  { code: "PORTUGUESE", iso: "pt", name: "Portuguese (Português)", flag: "🇵🇹", speechLang: "pt-PT", aliases: ["portuguese", "portugues"] },
-  { code: "HINDI", iso: "hi", name: "Hindi (हिन्दी)", flag: "🇮🇳", speechLang: "hi-IN", aliases: ["hindi"] },
-  { code: "ZULU", iso: "zu", name: "isiZulu (Southern Africa)", flag: "🇿🇦", speechLang: "zu-ZA", aliases: ["zulu", "isizulu"] }
+  { code: "PORTUGUESE", iso: "pt", name: "Portuguese (Português)", flag: "🇵🇹", speechLang: "pt-BR", aliases: ["portuguese", "portugues"] },
+  { code: "ITALIAN", iso: "it", name: "Italian (Italiano)", flag: "🇮🇹", speechLang: "it-IT", aliases: ["italian", "italiano"] },
+  { code: "DUTCH", iso: "nl", name: "Dutch (Nederlands)", flag: "🇳🇱", speechLang: "nl-NL", aliases: ["dutch", "nederlands"] },
+  { code: "POLISH", iso: "pl", name: "Polish (Polski)", flag: "🇵🇱", speechLang: "pl-PL", aliases: ["polish", "polski"] },
+  { code: "RUSSIAN", iso: "ru", name: "Russian (Русский)", flag: "🇷🇺", speechLang: "ru-RU", aliases: ["russian"] },
+  { code: "TURKISH", iso: "tr", name: "Turkish (Türkçe)", flag: "🇹🇷", speechLang: "tr-TR", aliases: ["turkish", "turkce"] },
+  { code: "INDONESIAN", iso: "id", name: "Indonesian (Bahasa Indonesia)", flag: "🇮🇩", speechLang: "id-ID", aliases: ["indonesian"] },
+  { code: "MALAY", iso: "ms", name: "Malay (Bahasa Melayu)", flag: "🇲🇾", speechLang: "ms-MY", aliases: ["malay"] },
+  { code: "FILIPINO", iso: "tl", name: "Filipino / Tagalog", flag: "🇵🇭", speechLang: "fil-PH", aliases: ["filipino", "tagalog"] },
+  { code: "VIETNAMESE", iso: "vi", name: "Vietnamese (Tiếng Việt)", flag: "🇻🇳", speechLang: "vi-VN", aliases: ["vietnamese"] },
+  { code: "THAI", iso: "th", name: "Thai (ไทย)", flag: "🇹🇭", speechLang: "th-TH", aliases: ["thai"] },
+  { code: "PERSIAN", iso: "fa", name: "Persian / Farsi (فارسی)", flag: "🌍", speechLang: "fa-IR", aliases: ["persian", "farsi"] }
 ];
 
 export const RECEIVER_ROLES = [
@@ -1697,3 +1714,50 @@ export async function sendTranslatedMessageToReceiver({
 
   return messageRecord;
 }
+
+/**
+ * Sends a captured camera frame or uploaded photo (base64 data URL) to the backend
+ * Vision OCR + Neural Translator endpoint (/api/v1/translate/camera-ocr), auto-detects
+ * the captured language, extracts the words, translates into targetLangCode, and returns meaning.
+ */
+export async function interpretCameraImageText({ imageBase64, targetLangCode = "ENGLISH" }) {
+  const cleanImg = String(imageBase64 || "").trim();
+  if (!cleanImg.startsWith("data:image/")) {
+    throw new Error("Please capture a camera snapshot or choose an image file first.");
+  }
+
+  const endpoint = resolveApiUrl("/translate/camera-ocr");
+  const resp = await fetch(endpoint, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      imageBase64: cleanImg,
+      targetLanguage: targetLangCode
+    })
+  });
+
+  const payload = await resp.json().catch(() => ({}));
+  if (!resp.ok) {
+    throw new Error(payload?.message || `Camera interpretation failed (HTTP ${resp.status}).`);
+  }
+
+  const data = payload?.data || {};
+  const extracted = String(data.extractedText || "").trim();
+  let fullDictionary = null;
+  if (extracted) {
+    try {
+      fullDictionary = await performFullTranslationAndMeaning(extracted, targetLangCode);
+    } catch { }
+  }
+
+  return {
+    extractedText: extracted,
+    detectedSourceLang: data.detectedSourceLang || "auto",
+    translatedText: data.translatedText || fullDictionary?.translatedText || "",
+    englishMeaning: data.englishMeaning || fullDictionary?.meaning?.definition || "",
+    meaning: fullDictionary?.meaning || null,
+    targetLang: targetLangCode,
+    warning: data.warning || null
+  };
+}
+

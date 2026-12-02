@@ -186,7 +186,6 @@
 }
 
 .alumni-card:hover {
-  border-color: rgba(168, 85, 247, 0.4);
-  transform: translateY(-2px);
-  box-shadow: 0 8px 24px rgba(168, 85, 247, 0.15);
+  border-color: #D4AF37;
+  box-shadow: 0 6px 18px rgba(74, 4, 4, 0.12);
 }

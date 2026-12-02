@@ -394,6 +394,7 @@ app.use('/api/v1/clinic', require('../modules/clinic/clinic.routes'));
 app.use('/api/v1/health-clinic', require('../modules/clinic/clinic.routes'));
 app.use('/api/v1/finance', financeRoutes);
 app.use('/api/v1/fees', financeRoutes);
+app.use('/api/v1/currency', require('../modules/currency/currency.routes'));
 app.use('/api/v1/payments', require('../modules/payments/payments.routes'));
 app.use('/api/v1/voice-auth', voiceAuthRoutes);
 app.use('/api/v1/security/voice', voiceAuthRoutes);

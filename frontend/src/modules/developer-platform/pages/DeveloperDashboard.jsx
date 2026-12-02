@@ -25,6 +25,8 @@ import FinancialReportsPanel from "../../../components/common/FinancialReportsPa
 import UniversityOperationsPanel from "../../../components/common/UniversityOperationsPanel";
 import GBSLiveMapMobileTracker from "../../../components/common/GBSLiveMapMobileTracker";
 import { stopAndRestoreEnglishForDeveloper } from "../../../utils/domTranslator";
+import GBSDashboardBlueprintShell from "../../../components/common/GBSDashboardBlueprintShell";
+import DeveloperCurrencyExchangePanel from "../components/DeveloperCurrencyExchangePanel";
 import "./DeveloperPlatform.css";
 
 const BASE_URL = `${getApiBaseUrl()}/dev-control`;
@@ -132,6 +134,8 @@ function purgeStaleSyntheticLocalStorage() {
 const DEV_MODULE_LABELS = {
   onboarding: "Tenant Onboarding & Approvals",
   headmaster_verifications: "Headmaster Picture Verification",
+  currency_exchange: "Global Currency Exchange & Rates (38 Currencies)",
+  payment_admin: "Payment Gateways & Settlement",
   intrusion_sentinel: "Tenant Intrusion Sentinel & Penalty",
   headmaster_messages: "Headmaster Directives & Replies",
   headmaster_calls: "Headmaster Video & Voice Calls",
@@ -145,8 +149,7 @@ const DEV_MODULE_LABELS = {
   biometrics: "Security & Face Access",
   locations: "School Locations & Map",
   multidb: "Multi-DB & Disaster Recovery",
-  digitaltwin: "Campus Map & Sensors",
-  payment_admin: "Payment Gateways & Settlement"
+  digitaltwin: "Campus Map & Sensors"
 };
 
 function readDevScrollMap() {
@@ -5550,331 +5553,211 @@ export default function DeveloperDashboard() {
     (a) => a.status === "PENDING_DEVELOPER_APPROVAL" || a.status === "PENDING" || (!a.isApproved && a.status !== "APPROVED" && a.status !== "REJECTED")
   );
   const pendingAppsCount = pendingIncomingList.length;
+  const pendingHmVerifyCount = headmasterReplacements.filter((h) => h.status === "PENDING_DEVELOPER_VERIFICATION").length;
+  const unresolvedAlertsCount = alerts.filter((a) => !a.isResolved).length;
+
+  const devMenuItems = [
+    { id: "onboarding", label: "School Signups & Approvals", icon: "🏫", group: "Schools & Governance", badge: pendingAppsCount || onboardedTenants.length || null, description: "Review new school signups, approve, lock or restore tenants" },
+    { id: "headmaster_verifications", label: "Headmaster Picture Verification", icon: "👑", group: "Schools & Governance", badge: pendingHmVerifyCount || null, description: "Verify Headmaster identity portraits & leadership handovers" },
+    { id: "licenses", label: "School Licenses & Billing", icon: "🔑", group: "Schools & Governance", badge: licenses.length || null, description: "Subscription cycles, grace countdowns & automated lockouts" },
+    { id: "locations", label: "School Locations & Map", icon: "🗺️", group: "Schools & Governance", badge: tenantPins.length || null, description: "Live geographic school coordinates & global footprint" },
+
+    { id: "currency_exchange", label: "Global Currency Exchange (38)", icon: "💱", group: "Finance & Global FX Engine", description: "38-currency converter (USD ↔ GHS & global), live refresh & official rate verification" },
+    { id: "payment_admin", label: "Payment Gateways & Webhooks", icon: "💳", group: "Finance & Global FX Engine", description: "Paystack/Hubtel subaccounts, TEST/LIVE controls & settlement logs" },
+
+    { id: "intrusion_sentinel", label: "Intrusion Sentinel & Penalty", icon: "🚨", group: "Security & Headmaster Support", badge: securityViolations.length || null, description: "Unauthorized access alerts, IP blocks & cross-tenant integrity" },
+    { id: "biometrics", label: "Security & Face Access", icon: "🛡️", group: "Security & Headmaster Support", description: "Root biometric controls, PIN policy & hardware liveness" },
+    { id: "headmaster_calls", label: "Headmaster Video & Voice Calls", icon: "📹", group: "Security & Headmaster Support", description: "Direct two-way executive support calls with school Headmasters" },
+    { id: "headmaster_messages", label: "Headmaster Directives & Replies", icon: "💬", group: "Security & Headmaster Support", badge: headmasterMessages.length || null, description: "Official platform notices & Headmaster escalations" },
+
+    { id: "telemetry", label: "Server Health & Subscriptions", icon: "📊", group: "Infrastructure & Platform Engine", description: "Live Render runtime telemetry, CPU, memory & PostgreSQL pool" },
+    { id: "rcce", label: "GBS-RCCE Engine Control", icon: "⚡", group: "Infrastructure & Platform Engine", description: "Central control engine, feature toggles & live cluster switches" },
+    { id: "backups", label: "Database Backups & Recovery", icon: "💾", group: "Infrastructure & Platform Engine", badge: backups.length || null, description: "Encrypted PostgreSQL snapshots & recovery verification" },
+    { id: "alerts", label: "System Alerts & Telemetry", icon: "🔔", group: "Infrastructure & Platform Engine", badge: unresolvedAlertsCount || null, description: "Active infrastructure warnings & incident resolution" },
+    { id: "deployments", label: "App Releases & Deployments", icon: "🚀", group: "Infrastructure & Platform Engine", badge: deployments.length || null, description: "Production release history & Render build tracking" },
+    { id: "audit-logs", label: "Activity History & Audit Logs", icon: "📜", group: "Infrastructure & Platform Engine", badge: auditLogs.length || null, description: "Immutable developer audit trail across all mutations" },
+    { id: "multidb", label: "Multi-DB & Disaster Recovery", icon: "🗄️", group: "Infrastructure & Platform Engine", description: "Replication status, failover readiness & storage resilience" },
+    { id: "digitaltwin", label: "Campus Map & Sensors", icon: "🌐", group: "Infrastructure & Platform Engine", description: "3D campus digital twin & IoT telemetry console" }
+  ];
+
+  const devKpis = [
+    {
+      label: "Onboarded Schools",
+      value: `${onboardedTenants.length}`,
+      meta: pendingAppsCount > 0 ? `${pendingAppsCount} pending approval` : "LIVE_PRODUCTION tenants",
+      icon: "🏫",
+      onClick: () => setActiveTab("onboarding")
+    },
+    {
+      label: "Global FX Engine",
+      value: "38 Currencies",
+      meta: "USD ↔ GHS Converter & Verified Rates",
+      icon: "💱",
+      onClick: () => setActiveTab("currency_exchange")
+    },
+    {
+      label: "Security & Alerts",
+      value: `${unresolvedAlertsCount} Active`,
+      meta: `${securityViolations.length} intrusion sentinel events`,
+      icon: "🚨",
+      onClick: () => setActiveTab("intrusion_sentinel")
+    },
+    {
+      label: "Database & Backups",
+      value: metrics.database?.connected === true ? "PG ACTIVE" : "STANDBY",
+      meta: `${backups.length} snapshots • ${metrics.metrics?.activeLocks || 0} locks`,
+      icon: "💾",
+      onClick: () => setActiveTab("backups")
+    }
+  ];
 
   return (
     <div
-      className={`dev-dashboard-layout role-theme-developer ${isFullPageTab ? "dev-module-page-active" : ""}`}
+      className={`dev-dashboard-layout role-theme-developer gbs-bp-light-surface ${isFullPageTab ? "dev-module-page-active" : ""}`}
       data-gbs-developer-portal="true"
       data-gbs-no-translate="true"
+      lang="en"
+      dir="ltr"
     >
-      <div
-        className="dev-dashboard-real-bg"
-        style={{ backgroundImage: `url('/assets/developer-command-center-bg.jpg')` }}
-      ></div>
-      <div className="dev-dashboard-real-overlay"></div>
-      {/* Universal Navigation & Scroll Controls */}
-      <WindowControlsBar title="Developer Mission Control" onBack={handleDevBack} />
-
-      {/* Prominent Top Center System Branding */}
-      <TopCenterSystemBanner roleTitle="Developer Mission Control" isDeveloper={true} />
-      <LiveCallLauncherAndReceiver
-        variant="GLOBAL_RECEIVER"
-        userRole="DEVELOPER"
+      <GBSDashboardBlueprintShell
+        role="DEVELOPER"
+        roleLabel="Root Platform Architect • LIVE_PRODUCTION"
+        isDeveloper={true}
         currentUser={developerIdentity}
-        onFeedback={(msg) => showNotification(msg)}
-      />
-
-      {isFullPageTab && (
-        <div
-          className="dev-module-page-bar"
-          data-testid="dev-module-page-bar"
-        >
-          <div style={{ display: "flex", alignItems: "center", gap: "10px", flexWrap: "wrap", color: "#f8fafc", fontWeight: 800, fontSize: "0.9rem" }}>
-            <button
-              type="button"
-              data-testid="dev-module-back-btn"
-              onClick={handleDevBack}
-              style={{ background: "rgba(30, 41, 59, 0.95)", border: "1.5px solid #38bdf8", color: "#e0f2fe", borderRadius: "8px", padding: "6px 14px", fontWeight: 800, cursor: "pointer", fontSize: "0.82rem" }}
-            >
-              ← Back
-            </button>
-            <button
-              type="button"
-              data-testid="dev-module-overview-btn"
-              onClick={handleDevOverview}
-              style={{ background: "rgba(16, 185, 129, 0.2)", border: "1.5px solid #10b981", color: "#6ee7b7", borderRadius: "8px", padding: "6px 14px", fontWeight: 800, cursor: "pointer", fontSize: "0.82rem" }}
-            >
-              🏠 Developer Overview
-            </button>
-            <span style={{ background: "#0284c7", color: "#fff", padding: "3px 10px", borderRadius: "999px", fontSize: "0.72rem", fontWeight: 900 }}>
-              DEDICATED MODULE PAGE
-            </span>
-            <span>
-              <strong style={{ color: "#38bdf8" }}>{DEV_MODULE_LABELS[activeTab] || activeTab}</strong>
-            </span>
-          </div>
-          <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", alignItems: "center" }}>
-            <div className="dev-module-switcher-wrap" ref={devSwitcherRef}>
-              <button
-                type="button"
-                data-testid="dev-module-switcher-btn"
-                aria-haspopup="menu"
-                aria-expanded={devModuleMenuOpen}
-                onMouseDown={(e) => e.stopPropagation()}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  setDevModuleMenuOpen((o) => !o);
-                }}
-                style={{ background: "rgba(30, 41, 59, 0.92)", border: "1.5px solid #d4af37", color: "#fde68a", borderRadius: "8px", padding: "6px 14px", fontWeight: 800, cursor: "pointer", fontSize: "0.8rem" }}
-              >
-                ☰ Switch Module {devModuleMenuOpen ? "▴" : "▾"}
-              </button>
-              {devModuleMenuOpen && (
-                <div
-                  className="dev-module-switcher-menu"
-                  role="menu"
-                  onMouseDown={(e) => e.stopPropagation()}
-                  onPointerDown={(e) => e.stopPropagation()}
-                >
-                  {Object.entries(DEV_MODULE_LABELS).map(([key, label]) => (
-                    <button
-                      key={key}
-                      type="button"
-                      role="menuitem"
-                      className={`dev-module-switcher-item ${activeTab === key ? "active" : ""}`}
-                      onMouseDown={(e) => e.stopPropagation()}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        setActiveTab(key);
-                      }}
-                    >
-                      <span>{label}</span>
-                      {activeTab === key && <span style={{ color: "#38bdf8", fontSize: "0.72rem" }}>● ACTIVE</span>}
-                    </button>
-                  ))}
-                </div>
-              )}
-            </div>
-            <button
-              type="button"
-              onClick={() => openCurrentTabInNewPage(activeTab)}
-              style={{ background: "rgba(56, 189, 248, 0.2)", border: "1px solid #38bdf8", color: "#7dd3fc", borderRadius: "8px", padding: "6px 14px", fontWeight: 800, cursor: "pointer", fontSize: "0.8rem" }}
-            >
-              ↗ Open in New Tab
-            </button>
-          </div>
-        </div>
-      )}
-
-      {/* High-Security Header */}
-      <header className="dev-header">
-        <div className="dev-brand" style={{ display: "flex", alignItems: "center", gap: "14px" }}>
-          <img
-            src="/assets/gbs_crest_badge.jpg"
-            alt="GBS System Crest"
-            style={{ width: "52px", height: "52px", borderRadius: "12px", border: "2px solid #38bdf8", objectFit: "cover", boxShadow: "0 0 20px rgba(56, 189, 248, 0.45)", padding: "2px" }}
-          />
-          <div>
-            <div className="dev-pin-indicator" style={{ display: "inline-flex", alignItems: "center", gap: "8px" }}>
-              <span className="pin-dot"></span>
-              <span>ENGINEER: <strong>GABRIEL OSEI (gabosei48@gmail.com)</strong> • ROOT ARCHITECT</span>
-            </div>
-            <span style={{ color: "#38bdf8", fontSize: "0.92rem", fontWeight: "900", letterSpacing: "0.6px", display: "block", marginTop: "3px" }}>
-              🛠️ DEVELOPER MISSION CONTROL • ROOT ENGINE
-            </span>
-          </div>
-        </div>
-
-        <div className="dev-nav">
-          {/* REAL-LIFE PHOTOGRAPHIC PADLOCK STATUS WIDGET */}
-          <div
-            className="dev-padlock-quick-widget"
-            onClick={() => {
-              const newLockState = masterTenantLockStatus !== "LOCKED";
-              handleSystemLockToggle(newLockState);
-            }}
-            aria-label="Interactive Real Padlock: Click to toggle system lock state"
-            style={{
-              display: "flex",
-              alignItems: "center",
-              gap: "8px",
-              background: masterTenantLockStatus === "LOCKED" ? "rgba(239, 68, 68, 0.2)" : "rgba(16, 185, 129, 0.2)",
-              border: `1.5px solid ${masterTenantLockStatus === "LOCKED" ? "#ef4444" : "#10b981"}`,
-              borderRadius: "10px",
-              padding: "4px 10px",
-              cursor: "pointer"
-            }}
-          >
-            <img
-              src={masterTenantLockStatus === "LOCKED" ? "/assets/padlock_locked.jpg" : "/assets/padlock_unlocked.jpg"}
-              alt="Real Padlock Status"
+        schoolNameOverride="GBS Company of Management System"
+        heroSubtitle="LIVE_PRODUCTION Command Center (Standard English LTR) • School Onboarding, 38-Currency Global FX Converter, Payment Gateways, Intrusion Sentinel, RCCE & PostgreSQL Cluster"
+        kpis={devKpis}
+        menuItems={devMenuItems}
+        activeTab={activeTab}
+        onSelectTab={(id) => setActiveTab(id)}
+        searchPlaceholder="Search schools, currency FX, gateways, licenses, alerts, backups, audit logs..."
+        notificationCount={pendingAppsCount + unresolvedAlertsCount}
+        onNotificationsClick={() => setActiveTab(pendingAppsCount > 0 ? "onboarding" : "alerts")}
+        onMessagesClick={() => setActiveTab("headmaster_messages")}
+        onOpenOperatingGuide={() => setShowDevGuideModal(true)}
+        onOpenIdCard={null}
+        onLogout={handleLogout}
+        testId="developer-blueprint-dashboard"
+        extraTopActions={
+          <div style={{ display: "inline-flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+            <span
+              onClick={handleToggleEnvironment}
+              role="button"
+              tabIndex={0}
+              onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") handleToggleEnvironment(); }}
               style={{
-                width: "32px",
-                height: "32px",
-                borderRadius: "6px",
-                objectFit: "cover",
-                border: `1.5px solid ${masterTenantLockStatus === "LOCKED" ? "#ef4444" : "#10b981"}`
-              }}
-            />
-            <div style={{ textAlign: "left" }}>
-              <div style={{ fontSize: "0.65rem", color: "#94a3b8", fontWeight: 800, textTransform: "uppercase" }}>
-                PADLOCK SENTINEL
-              </div>
-              <div style={{ fontSize: "0.78rem", fontWeight: 900, color: masterTenantLockStatus === "LOCKED" ? "#f87171" : "#34d399" }}>
-                {masterTenantLockStatus === "LOCKED" ? "🔒 LOCKED" : "🔓 UNLOCKED"}
-              </div>
-            </div>
-          </div>
-
-          {/* ORIGINAL LIVE PRODUCTION CLUSTER CONTROLLER */}
-          <div
-            className="dev-env-cluster-widget"
-            style={{
-              display: "flex",
-              alignItems: "center",
-              gap: "8px",
-              background: "rgba(16, 185, 129, 0.16)",
-              border: "1.5px solid #10b981",
-              borderRadius: "10px",
-              padding: "4px 10px",
-              cursor: "pointer"
-            }}
-            onClick={handleToggleEnvironment}
-            aria-label="Original Live Production Mode — Click to re-verify production cluster status"
-          >
-            <div style={{
-              width: "10px",
-              height: "10px",
-              borderRadius: "50%",
-              background: "#10b981",
-              boxShadow: "0 0 10px #10b981"
-            }}></div>
-            <div style={{ textAlign: "left" }}>
-              <div style={{ fontSize: "0.62rem", color: "#94a3b8", fontWeight: 800, textTransform: "uppercase" }}>
-                OPERATING MODE
-              </div>
-              <div style={{ fontSize: "0.78rem", fontWeight: 900, color: "#34d399" }}>
-                🟢 LIVE PRODUCTION
-              </div>
-            </div>
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                handleCreateSnapshotBackup();
-              }}
-              style={{
-                marginLeft: "4px",
-                padding: "2px 7px",
-                borderRadius: "5px",
-                background: "rgba(56, 189, 248, 0.25)",
-                border: "1px solid #38bdf8",
-                color: "#38bdf8",
-                fontSize: "0.68rem",
-                fontWeight: 800,
+                display: "inline-flex",
+                alignItems: "center",
+                gap: "6px",
+                padding: "6px 10px",
+                borderRadius: "8px",
+                background: "#ECFDF5",
+                border: "1px solid #10B981",
+                color: "#065F46",
+                fontSize: "0.74rem",
+                fontWeight: 900,
                 cursor: "pointer"
               }}
-              aria-label="Click to take an instant PostgreSQL database snapshot backup"
+              aria-label="Original Live Production Mode — Click to re-verify production cluster status"
+            >
+              🟢 LIVE_PRODUCTION
+            </span>
+            <button
+              type="button"
+              className="gbs-bp-top-btn"
+              onClick={() => handleSystemLockToggle(masterTenantLockStatus !== "LOCKED")}
+              style={{
+                borderColor: masterTenantLockStatus === "LOCKED" ? "#DC2626" : "#10B981",
+                color: masterTenantLockStatus === "LOCKED" ? "#991B1B" : "#065F46"
+              }}
+              aria-label="Toggle global tenant padlock sentinel"
+            >
+              {masterTenantLockStatus === "LOCKED" ? "🔒 LOCKED" : "🔓 UNLOCKED"}
+            </button>
+            <button
+              type="button"
+              className="gbs-bp-top-btn maroon"
+              onClick={() => setActiveTab("currency_exchange")}
+            >
+              💱 FX Desk
+            </button>
+            <button
+              type="button"
+              className="gbs-bp-top-btn"
+              onClick={handleCreateSnapshotBackup}
+              aria-label="Take instant PostgreSQL database snapshot backup"
             >
               💾 Backup
             </button>
+            <button
+              type="button"
+              className="gbs-bp-top-btn"
+              onClick={() => navigate("/developer-control-center/ai-diagnostics")}
+            >
+              🤖 AI Diagnostics
+            </button>
+            <button
+              type="button"
+              className="gbs-bp-top-btn"
+              onClick={handleLockConsole}
+            >
+              🔒 Lock Console
+            </button>
           </div>
-          <button
-            type="button"
-            onClick={() => {
-              if (window.openGBSTranslator) {
-                window.openGBSTranslator();
-              } else {
-                window.dispatchEvent(new CustomEvent("gbs_open_translator"));
-              }
-            }}
-            style={{
-              background: "linear-gradient(135deg, rgba(99, 102, 241, 0.35), rgba(79, 70, 229, 0.45))",
-              border: "1.5px solid #818cf8",
-              color: "#c7d2fe",
-              fontWeight: 800,
-              padding: "7px 14px",
-              borderRadius: "8px",
-              cursor: "pointer",
-              display: "flex",
-              alignItems: "center",
-              gap: "6px"
-            }}
-            aria-label="Open Universal Language Translator & Explainer for all languages & SMS notifications"
-          >
-            🌐 Language Explainer
-          </button>
-          <button
-            type="button"
-            onClick={handleDevBack}
-            style={{
-              background: "rgba(30, 41, 59, 0.8)",
-              border: "1.5px solid #64748b",
-              color: "#f8fafc",
-              fontWeight: 800,
-              padding: "7px 14px",
-              borderRadius: "8px",
-              cursor: "pointer",
-              display: "flex",
-              alignItems: "center",
-              gap: "6px"
-            }}
-            aria-label="Return to previous view without resetting page"
-          >
-            ← Back
-          </button>
-          <button
-            type="button"
-            onClick={() => navigate("/login")}
-            style={{
-              background: "linear-gradient(135deg, #1e293b, #334155)",
-              border: "1.5px solid #38bdf8",
-              color: "#38bdf8",
-              fontWeight: 800,
-              display: "flex",
-              alignItems: "center",
-              gap: "6px",
-              boxShadow: "0 2px 8px rgba(56, 189, 248, 0.25)"
-            }}
-            aria-label="Return to Main Portal Selection"
-          >
-            ⬅ Return to Portal Selection
-          </button>
-          <button onClick={() => navigate("/developer-control-center/ai-diagnostics")}>
-            🤖 AI Diagnostics
-          </button>
-          <button
-            type="button"
-            onClick={() => navigate("/presentation-engine")}
-            style={{ borderColor: "#f59e0b", color: "#fbbf24", fontWeight: 800 }}
-          >
-            🎬 Video Presentation Engine
-          </button>
-          <button onClick={() => navigate("/infrastructure")} style={{ borderColor: "#38bdf8", color: "#7dd3fc" }}>
-            ⚡ Multi-DB & DR
-          </button>
-          <button onClick={() => navigate("/digital-twin")} style={{ borderColor: "#818cf8", color: "#c7d2fe" }}>
-            🌐 Campus Digital Twin
-          </button>
-          <button onClick={() => navigate("/developer-control-center/sharding")}>
-            🖧 Sharding Console
-          </button>
-          <button onClick={() => navigate("/location/live-tracking")}>
-            🗺️ Live Tenant Map
-          </button>
-          <button onClick={handleLockConsole} style={{ borderColor: "#f59e0b", color: "#fbbf24" }}>
-            🔒 Lock Console
-          </button>
-          <button
-            type="button"
-            onClick={() => setShowDevGuideModal(true)}
-            style={{
-              borderColor: "#10b981",
-              color: "#6ee7b7",
-              fontWeight: 800,
-              background: "rgba(16, 185, 129, 0.15)",
-              boxShadow: "0 0 10px rgba(16, 185, 129, 0.2)"
-            }}
-          >
-            📖 Operating Guide
-          </button>
-          <button className="dev-logout-btn" onClick={handleLogout}>
-            🚪 Sign Out
-          </button>
-        </div>
-      </header>
-
-      <main className="dev-main">
+        }
+        topNoticeBanner={
+          <div style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
+            <LiveCallLauncherAndReceiver
+              variant="GLOBAL_RECEIVER"
+              userRole="DEVELOPER"
+              currentUser={developerIdentity}
+              onFeedback={(msg) => showNotification(msg)}
+            />
+            {isFullPageTab && (
+              <div
+                className="dev-module-page-bar"
+                data-testid="dev-module-page-bar"
+                style={{ borderRadius: "10px" }}
+              >
+                <div style={{ display: "flex", alignItems: "center", gap: "10px", flexWrap: "wrap", color: "#f8fafc", fontWeight: 800, fontSize: "0.86rem" }}>
+                  <button
+                    type="button"
+                    data-testid="dev-module-back-btn"
+                    onClick={handleDevBack}
+                    style={{ background: "#2D0303", border: "1.5px solid #D4AF37", color: "#FEF3C7", borderRadius: "8px", padding: "5px 12px", fontWeight: 800, cursor: "pointer", fontSize: "0.8rem" }}
+                  >
+                    ← Back
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="dev-module-overview-btn"
+                    onClick={handleDevOverview}
+                    style={{ background: "#4A0404", border: "1.5px solid #D4AF37", color: "#FFFFFF", borderRadius: "8px", padding: "5px 12px", fontWeight: 800, cursor: "pointer", fontSize: "0.8rem" }}
+                  >
+                    🏠 Developer Overview
+                  </button>
+                  <span style={{ background: "#D4AF37", color: "#2D0303", padding: "3px 10px", borderRadius: "999px", fontSize: "0.7rem", fontWeight: 900 }}>
+                    DEDICATED MODULE PAGE
+                  </span>
+                  <span>
+                    <strong style={{ color: "#FEF3C7" }}>{DEV_MODULE_LABELS[activeTab] || activeTab}</strong>
+                  </span>
+                </div>
+                <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", alignItems: "center" }}>
+                  <button
+                    type="button"
+                    onClick={() => openCurrentTabInNewPage(activeTab)}
+                    style={{ background: "rgba(212, 175, 55, 0.22)", border: "1px solid #D4AF37", color: "#FEF3C7", borderRadius: "8px", padding: "5px 12px", fontWeight: 800, cursor: "pointer", fontSize: "0.78rem" }}
+                  >
+                    ↗ Open in New Tab
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+        }
+      >
+        <main className="dev-main" style={{ padding: 0, maxWidth: "100%" }}>
         {actionStatus && <div className="action-notification">{actionStatus}</div>}
 
         <div className="dev-overview-only">
@@ -6542,162 +6425,19 @@ export default function DeveloperDashboard() {
           )}
         </div>
 
-        {/* Interactive Developer Tab Navigation */}
-        <div className="dev-tab-navigation">
-          <button
-            className={`dev-tab-btn ${activeTab === "onboarding" ? "active" : ""}`}
-            onClick={() => setActiveTab("onboarding")}
-            style={{
-              borderColor: pendingAppsCount > 0 ? "#f59e0b" : "#10b981",
-              background: pendingAppsCount > 0 ? (activeTab === "onboarding" ? "#f59e0b" : "rgba(245, 158, 11, 0.15)") : undefined,
-              color: pendingAppsCount > 0 ? (activeTab === "onboarding" ? "#0f172a" : "#fbbf24") : (activeTab === "onboarding" ? "#fff" : "#34d399"),
-              fontWeight: 800,
-              boxShadow: pendingAppsCount > 0 ? "0 0 14px rgba(245, 158, 11, 0.4)" : "none"
-            }}
-          >
-            🏫 Tenant Onboarding & Approvals {pendingAppsCount > 0 ? `(${pendingAppsCount} PENDING)` : `(${onboardedTenants.length})`}
-          </button>
-          <button
-            className={`dev-tab-btn ${activeTab === "headmaster_verifications" ? "active" : ""}`}
-            onClick={() => setActiveTab("headmaster_verifications")}
-            style={{ borderColor: "#38bdf8", color: activeTab === "headmaster_verifications" ? "#fff" : "#38bdf8", fontWeight: 800 }}
-          >
-            👑 Headmaster Picture Verification ({headmasterReplacements.filter((h) => h.status === "PENDING_DEVELOPER_VERIFICATION").length})
-          </button>
-          <button
-            className={`dev-tab-btn ${activeTab === "intrusion_sentinel" ? "active" : ""}`}
-            onClick={() => setActiveTab("intrusion_sentinel")}
-            style={{
-              borderColor: "#ef4444",
-              background: activeTab === "intrusion_sentinel" ? "rgba(239, 68, 68, 0.3)" : "rgba(239, 68, 68, 0.12)",
-              color: activeTab === "intrusion_sentinel" ? "#ffffff" : "#fca5a5",
-              fontWeight: 900,
-              boxShadow: securityViolations.length > 0 ? "0 0 14px rgba(239, 68, 68, 0.45)" : "none"
-            }}
-          >
-            🚨 Tenant Intrusion Sentinel & Penalty ({securityViolations.length})
-          </button>
-          <button
-            className={`dev-tab-btn ${activeTab === "headmaster_messages" ? "active" : ""}`}
-            onClick={() => setActiveTab("headmaster_messages")}
-            style={{
-              borderColor: "#8b5cf6",
-              background: activeTab === "headmaster_messages" ? "rgba(139, 92, 246, 0.3)" : "rgba(139, 92, 246, 0.12)",
-              color: activeTab === "headmaster_messages" ? "#ffffff" : "#c4b5fd",
-              fontWeight: 800
-            }}
-          >
-            💬 Headmaster Directives &amp; Replies ({headmasterMessages.length})
-          </button>
-
-          <button
-            className={`dev-tab-btn ${activeTab === "headmaster_calls" ? "active" : ""}`}
-            data-testid="dev-tab-headmaster-calls"
-            onClick={() => setActiveTab("headmaster_calls")}
-            style={{
-              borderColor: "#10b981",
-              background: activeTab === "headmaster_calls" ? "linear-gradient(135deg, rgba(16, 185, 129, 0.35), rgba(2, 132, 199, 0.4))" : "rgba(16, 185, 129, 0.14)",
-              color: activeTab === "headmaster_calls" ? "#ffffff" : "#6ee7b7",
-              fontWeight: 900
-            }}
-          >
-            📹 Headmaster Video Calls
-          </button>
-
-          <button
-            className={`dev-tab-btn ${activeTab === "rcce" ? "active" : ""}`}
-            onClick={() => setActiveTab("rcce")}
-            style={{
-              borderColor: "#d4af37",
-              background: activeTab === "rcce" ? "linear-gradient(135deg, rgba(212, 175, 55, 0.3) 0%, rgba(180, 83, 9, 0.4) 100%)" : "rgba(212, 175, 55, 0.1)",
-              color: activeTab === "rcce" ? "#ffffff" : "#fbbf24",
-              fontWeight: 800
-            }}
-          >
-            ⚡ GBS-RCCE Engine &amp; Server Control
-          </button>
-
-          <button
-            className={`dev-tab-btn ${activeTab === "telemetry" ? "active" : ""}`}
-            onClick={() => setActiveTab("telemetry")}
-          >
-            📊 Server Health &amp; Subscriptions
-          </button>
-          <button
-            className={`dev-tab-btn ${activeTab === "backups" ? "active" : ""}`}
-            onClick={() => setActiveTab("backups")}
-          >
-            💾 Database Backups ({backups.length})
-          </button>
-          <button
-            className={`dev-tab-btn ${activeTab === "alerts" ? "active" : ""}`}
-            onClick={() => setActiveTab("alerts")}
-          >
-            🚨 System Alerts ({alerts.filter(a => !a.isResolved).length})
-          </button>
-          <button
-            className={`dev-tab-btn ${activeTab === "deployments" ? "active" : ""}`}
-            onClick={() => setActiveTab("deployments")}
-          >
-            🚀 App Releases ({deployments.length})
-          </button>
-          <button
-            className={`dev-tab-btn ${activeTab === "audit-logs" ? "active" : ""}`}
-            onClick={() => setActiveTab("audit-logs")}
-          >
-            📜 Activity History ({auditLogs.length})
-          </button>
-          <button
-            className={`dev-tab-btn ${activeTab === "licenses" ? "active" : ""}`}
-            onClick={() => setActiveTab("licenses")}
-          >
-            🔑 School Licenses &amp; Country Cedis ({licenses.length})
-          </button>
-          <button
-            className={`dev-tab-btn ${activeTab === "biometrics" ? "active" : ""}`}
-            onClick={() => setActiveTab("biometrics")}
-          >
-            🛡️ Security &amp; Face Access
-          </button>
-          <button
-            className={`dev-tab-btn ${activeTab === "locations" ? "active" : ""}`}
-            onClick={() => setActiveTab("locations")}
-          >
-            🗺️ School Locations ({tenantPins.length})
-          </button>
-          <button
-            className={`dev-tab-btn ${activeTab === "multidb" ? "active" : ""}`}
-            onClick={() => setActiveTab("multidb")}
-            style={{ borderColor: "#38bdf8", color: activeTab === "multidb" ? "#fff" : "#7dd3fc" }}
-          >
-            ⚡ Database &amp; Recovery
-          </button>
-          <button
-            className={`dev-tab-btn ${activeTab === "digitaltwin" ? "active" : ""}`}
-            onClick={() => setActiveTab("digitaltwin")}
-            style={{ borderColor: "#818cf8", color: activeTab === "digitaltwin" ? "#fff" : "#c7d2fe" }}
-          >
-            🌐 Campus Map &amp; Sensors
-          </button>
-          <button
-            className={`dev-tab-btn ${activeTab === "payment_admin" ? "active" : ""}`}
-            onClick={() => setActiveTab("payment_admin")}
-            style={{ borderColor: "#10b981", color: activeTab === "payment_admin" ? "#fff" : "#6ee7b7" }}
-          >
-            💳 Payment Gateways
-          </button>
+        {/* Developer Module Navigation managed cleanly via Left-Side Blueprint Sidebar */}
+        <div style={{ display: "flex", justifyContent: "flex-end", marginBottom: "12px", gap: "8px", flexWrap: "wrap" }}>
           <button
             type="button"
             data-testid="dev-open-tab-new-page-btn"
             onClick={() => openCurrentTabInNewPage(activeTab)}
             style={{
-              marginLeft: "auto",
-              background: "linear-gradient(135deg, #0284c7, #2563eb)",
-              border: "1.5px solid #7dd3fc",
-              color: "#ffffff",
-              borderRadius: "9px",
-              padding: "8px 14px",
-              fontWeight: 900,
+              background: "#4A0404",
+              border: "1.5px solid #D4AF37",
+              color: "#FEF3C7",
+              borderRadius: "8px",
+              padding: "7px 14px",
+              fontWeight: 800,
               fontSize: "0.78rem",
               cursor: "pointer",
               display: "inline-flex",
@@ -6705,7 +6445,7 @@ export default function DeveloperDashboard() {
               gap: "6px"
             }}
           >
-            ↗ Open Active Tab in New Page (Full Display)
+            ↗ Open Active Module in New Tab
           </button>
         </div>
 
@@ -11949,6 +11689,14 @@ export default function DeveloperDashboard() {
           </div>
         )}
 
+        {activeTab === "currency_exchange" && (
+          <div className="tab-pane-content" data-testid="developer-currency-exchange-tab">
+            <DeveloperCurrencyExchangePanel
+              onFeedback={(msg) => showNotification(msg)}
+            />
+          </div>
+        )}
+
         {activeTab === "payment_admin" && (
           <div className="tab-pane-content">
             <FinancialReportsPanel currencySymbol="GHS" />
@@ -13578,13 +13326,14 @@ export default function DeveloperDashboard() {
           </button>
         </div>
 
-        <UniversalRoleGuideModal
-          role="DEVELOPER"
-          isOpen={showDevGuideModal}
-          onClose={() => setShowDevGuideModal(false)}
-        />
-
       </main>
+      </GBSDashboardBlueprintShell>
+
+      <UniversalRoleGuideModal
+        role="DEVELOPER"
+        isOpen={showDevGuideModal}
+        onClose={() => setShowDevGuideModal(false)}
+      />
     </div>
   );
 }

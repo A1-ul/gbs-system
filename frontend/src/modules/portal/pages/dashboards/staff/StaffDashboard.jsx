@@ -13,11 +13,35 @@ import SchoolClinicHubPanel from "../../../../../components/common/SchoolClinicH
 import SchoolStationeryHubPanel from "../../../../../components/common/SchoolStationeryHubPanel";
 import StaffAttendanceClockWidget from "../../../../../components/common/StaffAttendanceClockWidget";
 import LiveCallLauncherAndReceiver from "../../../../../components/common/LiveCallLauncherAndReceiver";
+import GBSDashboardBlueprintShell from "../../../../../components/common/GBSDashboardBlueprintShell";
+import UniversalDigitalIDCardModal from "../../../../../components/common/UniversalDigitalIDCardModal";
+import { getActiveCurrency, syncTenantCurrencyFromServer } from "../../../../../utils/currencyEngine";
 import "./StaffDashboard.css";
 
 export default function StaffDashboard() {
   const navigate = useNavigate();
   const [showStaffGuideModal, setShowStaffGuideModal] = useState(false);
+  const [showMyIdCardModal, setShowMyIdCardModal] = useState(false);
+  const [activeCurrency, setActiveCurrency] = useState(() => getActiveCurrency());
+
+  useEffect(() => {
+    let mounted = true;
+    syncTenantCurrencyFromServer().then((c) => {
+      if (mounted && c) {
+        setActiveCurrency({
+          ...c,
+          code: c.currencyCode || c.code || "GHS",
+          symbol: c.currencySymbol || c.symbol || "GH₵"
+        });
+      }
+    }).catch(() => { });
+    const onCur = () => setActiveCurrency(getActiveCurrency());
+    window.addEventListener("gbs_currency_changed", onCur);
+    return () => {
+      mounted = false;
+      window.removeEventListener("gbs_currency_changed", onCur);
+    };
+  }, []);
   const { activeTab, setActiveTab } = useDashboardTabSync("duties", "gbs_staff_active_tab");
   const [loading, setLoading] = useState(false);
   const [feedback, setFeedback] = useState(null);
@@ -321,186 +345,102 @@ export default function StaffDashboard() {
     navigate("/login/staff");
   };
 
+  const openTasksCount = tasks.filter((t) => t.status !== "COMPLETED" && t.status !== "RESOLVED").length;
+  const lowStockCount = inventoryItems.filter((it) => it.status === "LOW_STOCK").length;
+
+  const staffMenuItems = [
+    { id: "duties", label: "Operational Duties & Tasks", icon: "📌", group: "Shift Operations & Security", badge: openTasksCount || null, description: "Workplace clock-in proof, shift checklist & work orders" },
+    { id: "maintenance", label: "Facility & Maintenance", icon: "🛠️", group: "Shift Operations & Security", description: "Log campus plumbing, electrical, HVAC & repair requests" },
+    { id: "incidents", label: "Incident & Safety Escalation", icon: "🚨", group: "Shift Operations & Security", description: "Immediate campus security & safety escalation to Headmaster" },
+
+    { id: "inventory", label: "Inventory Depot & Supplies", icon: "📦", group: "Supplies, Stores & Admissions", badge: lowStockCount || null, description: `Campus stores, stock restock & requisitions (${activeCurrency.code} ${activeCurrency.symbol})` },
+    { id: "stationery", label: "Stationery Store & Expenses", icon: "🎒", group: "Supplies, Stores & Admissions", description: "Approved school stationery stock & supply tracking" },
+    { id: "admissions", label: "Admissions Verification", icon: "📂", group: "Supplies, Stores & Admissions", badge: applications.length || null, description: "Verify applicant certificates & intake documentation" },
+
+    { id: "calls", label: "Live Video & Voice Calls", icon: "🎥", group: "Communication & Welfare", description: "Two-way campus calls with Headmaster, HR & colleagues" },
+    { id: "clinic", label: "School Clinic & Health Desk", icon: "🏥", group: "Communication & Welfare", description: "Personal health record & hospital transfer alerts" }
+  ];
+
+  const staffKpis = [
+    {
+      label: "Open Shift Tasks",
+      value: `${openTasksCount} Pending`,
+      meta: `${tasks.length} total facility work orders`,
+      icon: "📌",
+      onClick: () => setActiveTab("duties")
+    },
+    {
+      label: "Inventory Depot",
+      value: `${inventoryItems.length} SKUs`,
+      meta: lowStockCount > 0 ? `${lowStockCount} low-stock alert(s)` : "Stock levels healthy",
+      icon: "📦",
+      onClick: () => setActiveTab("inventory")
+    },
+    {
+      label: "Admissions Intake",
+      value: `${applications.length} Files`,
+      meta: "Document verification queue",
+      icon: "📂",
+      onClick: () => setActiveTab("admissions")
+    },
+    {
+      label: "Transport & Campus Ops",
+      value: "All Active",
+      meta: "Fleet, CCTV & facilities online",
+      icon: "🚌",
+      onClick: () => navigate("/transport")
+    }
+  ];
+
   return (
-    <div className="role-dashboard-wrapper role-theme-staff">
-      <div
-        className="role-dashboard-bg"
-        style={{ backgroundImage: `url('/assets/login-staff.jpg')` }}
-      ></div>
-      <div className="role-dashboard-overlay"></div>
-
-      <div className="role-dashboard-content">
-        {/* Universal Navigation & Scroll Controls */}
-        <WindowControlsBar title="Campus Operations & Staff" />
-
-        {/* Prominent Top Center System Branding */}
-        <TopCenterSystemBanner roleTitle="Campus Operations & Staff" />
-        <LiveCallLauncherAndReceiver
-          variant="GLOBAL_RECEIVER"
-          userRole="STAFF"
-          currentUser={currentUser}
-          onFeedback={(msg, isErr) => setFeedback({ type: isErr ? "error" : "success", message: msg })}
-        />
-
-        {/* Header */}
-        <header className="role-header">
-          <div className="role-header-brand">
-            <img
-              src={customSchoolLogo || "/assets/gbs_crest_badge.jpg"}
-              alt="School Crest"
-              className="role-crest"
-              style={{ width: "58px", height: "58px", borderRadius: "12px", border: "2px solid #38bdf8", objectFit: "contain", background: "rgba(15,23,42,0.85)", padding: "2px" }}
-            />
-            <div className="role-brand-text">
-              <span className="role-portal-badge" style={{ color: "#38bdf8", fontSize: "0.95rem", fontWeight: "900", letterSpacing: "0.8px" }}>
-                💼 CAMPUS OPERATIONS & STAFF PORTAL
-              </span>
-            </div>
-          </div>
-
-          <div className="role-status-ticker">
-            <span className="ticker-dot"></span>
-            <span>Staff Member: <strong>{currentUser.firstName} {currentUser.lastName}</strong></span>
-            <span>Department: <strong>FACILITIES & LOGISTICS</strong></span>
-            <span>Status: <strong>DUTY ACTIVE</strong></span>
-          </div>
-
-          <div className="role-header-actions">
-            <Link to="/portal/staff/dashboard" className="role-action-btn">
-              🏠 Staff Desk
-            </Link>
-            <Link to="/facility" className="role-action-btn">
-              🛠️ Facility Work Orders
-            </Link>
-            <Link to="/cctv" className="role-action-btn">
-              📹 CCTV Security
-            </Link>
+    <div className="role-theme-staff gbs-bp-light-surface">
+      <GBSDashboardBlueprintShell
+        role="STAFF"
+        roleLabel="Campus Operations Staff"
+        currentUser={currentUser}
+        schoolNameOverride={schoolName}
+        schoolLogoOverride={customSchoolLogo}
+        heroSubtitle={`Facilities, Gate Security & Campus Logistics • Workplace Clock-In Proof, Inventory (${activeCurrency.code}), Maintenance & Official Staff ID`}
+        kpis={staffKpis}
+        menuItems={staffMenuItems}
+        activeTab={activeTab}
+        onSelectTab={(id) => setActiveTab(id)}
+        searchPlaceholder="Search duties, inventory SKUs, admissions files, maintenance, safety..."
+        notificationCount={openTasksCount + lowStockCount}
+        onNotificationsClick={() => setActiveTab("duties")}
+        onMessagesClick={() => setActiveTab("calls")}
+        onOpenOperatingGuide={() => setShowStaffGuideModal(true)}
+        onOpenIdCard={() => setShowMyIdCardModal(true)}
+        onLogout={handleLogout}
+        testId="staff-blueprint-dashboard"
+        extraTopActions={
+          <div style={{ display: "inline-flex", gap: "8px", flexWrap: "wrap" }}>
             <button
               type="button"
-              className={`role-action-btn ${activeTab === "inventory" ? "active" : ""}`}
-              onClick={() => setActiveTab("inventory")}
-              style={{ cursor: "pointer", background: activeTab === "inventory" ? "rgba(16, 185, 129, 0.3)" : undefined }}
+              className="gbs-bp-top-btn maroon"
+              onClick={() => navigate("/cctv")}
             >
-              📦 Inventory Depot
+              📹 CCTV
             </button>
-            <Link to="/transport" className="role-action-btn">
-              🚌 Transport Fleet
-            </Link>
-            <Link to="/library" className="role-action-btn">
-              📚 Library
-            </Link>
             <button
               type="button"
-              className="role-action-btn"
-              onClick={() => setShowStaffGuideModal(true)}
-              style={{
-                background: "linear-gradient(135deg, #10b981 0%, #059669 100%)",
-                border: "1.5px solid rgba(52, 211, 153, 0.6)",
-                color: "#ffffff",
-                boxShadow: "0 4px 14px rgba(16, 185, 129, 0.35)",
-                display: "inline-flex",
-                alignItems: "center",
-                gap: "6px"
-              }}
+              className="gbs-bp-top-btn"
+              onClick={() => navigate("/transport")}
             >
-              📖 Operating Guide
-            </button>
-            <button type="button" className="role-action-btn logout" onClick={handleLogout}>
-              🚪 Sign Out
+              🚌 Fleet
             </button>
           </div>
-        </header>
-
-        {/* Main Content */}
-        <main className="role-main">
-          {/* Hero Banner with Clear Daytime Real-Life Campus Photo */}
-          <section className="role-hero-banner">
-            <div className="role-hero-text">
-              <span className="role-portal-badge" style={{ color: "#94a3b8" }}>
-                CAMPUS LOGISTICS • SECTION 7 MASTER BLUEPRINT
-              </span>
-              <h1>CAMPUS OPERATIONS & STAFF PORTAL</h1>
-              <p className="role-hero-sub">
-                Coordinate campus facilities, execute scheduled maintenance and safety routines,
-                verify admissions documentation, and escalate operational alerts to administration.
-              </p>
-
-              <div className="role-kpi-row">
-                <div
-                  className="role-kpi-box"
-                  onClick={() => setActiveTab("duties")}
-                  style={{ cursor: "pointer", transition: "transform 0.15s, border-color 0.15s" }}
-                  aria-label="Click to view Operational Duties & Tasks"
-                  onMouseEnter={(e) => { e.currentTarget.style.transform = "translateY(-3px)"; e.currentTarget.style.borderColor = "#38bdf8"; }}
-                  onMouseLeave={(e) => { e.currentTarget.style.transform = "none"; e.currentTarget.style.borderColor = ""; }}
-                >
-                  <span className="role-kpi-icon">📌</span>
-                  <div className="role-kpi-data">
-                    <span className="role-kpi-title">Open Tasks</span>
-                    <strong className="role-kpi-num">{tasks.filter((t) => t.status !== "COMPLETED").length} Pending</strong>
-                  </div>
-                </div>
-                <div
-                  className="role-kpi-box"
-                  onClick={() => navigate("/transport")}
-                  style={{ cursor: "pointer", transition: "transform 0.15s, border-color 0.15s" }}
-                  aria-label="Click to view Transport Fleet"
-                  onMouseEnter={(e) => { e.currentTarget.style.transform = "translateY(-3px)"; e.currentTarget.style.borderColor = "#34d399"; }}
-                  onMouseLeave={(e) => { e.currentTarget.style.transform = "none"; e.currentTarget.style.borderColor = ""; }}
-                >
-                  <span className="role-kpi-icon">🚌</span>
-                  <div className="role-kpi-data">
-                    <span className="role-kpi-title">Transport Fleet</span>
-                    <strong className="role-kpi-num" style={{ color: "#34d399" }}>All Active</strong>
-                  </div>
-                </div>
-                <div
-                  className="role-kpi-box"
-                  onClick={() => setActiveTab("admissions")}
-                  style={{ cursor: "pointer", transition: "transform 0.15s, border-color 0.15s" }}
-                  aria-label="Click to view Admissions Document Verification"
-                  onMouseEnter={(e) => { e.currentTarget.style.transform = "translateY(-3px)"; e.currentTarget.style.borderColor = "#38bdf8"; }}
-                  onMouseLeave={(e) => { e.currentTarget.style.transform = "none"; e.currentTarget.style.borderColor = ""; }}
-                >
-                  <span className="role-kpi-icon">📂</span>
-                  <div className="role-kpi-data">
-                    <span className="role-kpi-title">Admissions Intake</span>
-                    <strong className="role-kpi-num">{applications.length} Records</strong>
-                  </div>
-                </div>
-                <div
-                  className="role-kpi-box"
-                  onClick={() => setActiveTab("maintenance")}
-                  style={{ cursor: "pointer", transition: "transform 0.15s, border-color 0.15s" }}
-                  aria-label="Click to view Campus Facility & Maintenance"
-                  onMouseEnter={(e) => { e.currentTarget.style.transform = "translateY(-3px)"; e.currentTarget.style.borderColor = "#38bdf8"; }}
-                  onMouseLeave={(e) => { e.currentTarget.style.transform = "none"; e.currentTarget.style.borderColor = ""; }}
-                >
-                  <span className="role-kpi-icon">⚡</span>
-                  <div className="role-kpi-data">
-                    <span className="role-kpi-title">Campus Facilities</span>
-                    <strong className="role-kpi-num" style={{ color: "#38bdf8" }}>100% Online</strong>
-                  </div>
-                </div>
-              </div>
-            </div>
-
-            {/* Clear Daytime Real-Life Photograph */}
-            <div className="role-hero-photo-frame">
-              <img
-                src="/assets/login-staff.jpg"
-                alt="Staff Operations Facility Workspace"
-              />
-              <div className="photo-live-pill">
-                <span className="ticker-dot"></span>
-                <span>AUTHENTIC CAMPUS OPERATIONS CENTER</span>
-              </div>
-              <div className="photo-caption-tag">
-                <strong>Administration & Logistics</strong>
-                <span>Daylight Operations Hub</span>
-              </div>
-            </div>
-          </section>
+        }
+        topNoticeBanner={
+          <LiveCallLauncherAndReceiver
+            variant="GLOBAL_RECEIVER"
+            userRole="STAFF"
+            currentUser={currentUser}
+            onFeedback={(msg, isErr) => setFeedback({ type: isErr ? "error" : "success", message: msg })}
+          />
+        }
+      >
+        <main className="role-main" style={{ padding: 0, maxWidth: "100%" }}>
 
           {/* Feedback Alert */}
           {feedback && (
@@ -531,69 +471,7 @@ export default function StaffDashboard() {
             onFeedback={(msg, isErr) => setFeedback({ type: isErr ? "error" : "success", message: msg })}
           />
 
-          {/* Workspace Tabs Navigation */}
-          <nav className="role-tab-nav">
-            <button
-              type="button"
-              className={`role-tab-btn ${activeTab === "duties" ? "active" : ""}`}
-              onClick={() => setActiveTab("duties")}
-            >
-              📌 Operational Duties & Tasks
-            </button>
-            <button
-              type="button"
-              className={`role-tab-btn ${activeTab === "inventory" ? "active" : ""}`}
-              onClick={() => setActiveTab("inventory")}
-            >
-              📦 Inventory Depot & Supplies
-            </button>
-            <button
-              type="button"
-              className={`role-tab-btn ${activeTab === "admissions" ? "active" : ""}`}
-              onClick={() => setActiveTab("admissions")}
-            >
-              📂 Admissions Document Verification
-            </button>
-            <button
-              type="button"
-              className={`role-tab-btn ${activeTab === "maintenance" ? "active" : ""}`}
-              onClick={() => setActiveTab("maintenance")}
-            >
-              🛠️ Campus Facility & Maintenance
-            </button>
-            <button
-              type="button"
-              className={`role-tab-btn ${activeTab === "incidents" ? "active" : ""}`}
-              onClick={() => setActiveTab("incidents")}
-            >
-              🚨 Incident & Safety Escalation
-            </button>
-            <button
-              type="button"
-              data-testid="staff-stationery-tab"
-              className={`role-tab-btn ${activeTab === "stationery" ? "active" : ""}`}
-              onClick={() => setActiveTab("stationery")}
-              style={{ borderLeft: "3px solid #d4af37", fontWeight: 800 }}
-            >
-              🎒 Stationery Store &amp; Expenses
-            </button>
-            <button
-              type="button"
-              className={`role-tab-btn ${activeTab === "calls" ? "active" : ""}`}
-              onClick={() => setActiveTab("calls")}
-              style={{ borderLeft: "3px solid #38bdf8", color: activeTab === "calls" ? "#ffffff" : "#7dd3fc", fontWeight: 800 }}
-            >
-              🎥 Live Video &amp; Voice Calls
-            </button>
-            <button
-              type="button"
-              className={`role-tab-btn ${activeTab === "clinic" ? "active" : ""}`}
-              onClick={() => setActiveTab("clinic")}
-              style={{ borderLeft: "3px solid #10b981", color: activeTab === "clinic" ? "#ffffff" : "#6ee7b7", fontWeight: 800 }}
-            >
-              🏥 School Clinic &amp; Medical Desk
-            </button>
-          </nav>
+          {/* Workspace Tabs managed cleanly via Left-Side Blueprint Sidebar */}
 
           {/* TAB 1: OPERATIONAL DUTIES */}
           {activeTab === "duties" && (
@@ -978,9 +856,9 @@ export default function StaffDashboard() {
                   </strong>
                 </div>
                 <div style={{ background: "rgba(15, 23, 42, 0.7)", border: "1px solid rgba(139, 92, 246, 0.3)", borderRadius: "10px", padding: "12px" }}>
-                  <span style={{ fontSize: "0.72rem", color: "#94a3b8", display: "block" }}>VALUATION</span>
+                  <span style={{ fontSize: "0.72rem", color: "#94a3b8", display: "block" }}>VALUATION ({activeCurrency.code})</span>
                   <strong style={{ fontSize: "1.3rem", color: "#c084fc" }}>
-                    ${inventoryItems.reduce((acc, it) => acc + ((it.quantity_on_hand || 0) * (it.unit_price || 0)), 0).toFixed(2)}
+                    {activeCurrency.symbol} {inventoryItems.reduce((acc, it) => acc + ((it.quantity_on_hand || 0) * (it.unit_price || 0)), 0).toFixed(2)}
                   </strong>
                 </div>
               </div>
@@ -1051,7 +929,7 @@ export default function StaffDashboard() {
                           <span style={{ fontSize: "0.75rem", color: "#64748b" }}>{it.unit}</span>
                         </td>
                         <td>{it.reorder_level}</td>
-                        <td style={{ fontWeight: 700 }}>${it.unit_price?.toFixed(2)}</td>
+                        <td style={{ fontWeight: 700 }}>{activeCurrency.symbol} {Number(it.unit_price || 0).toFixed(2)}</td>
                         <td>📍 {it.location}</td>
                         <td>
                           <span style={{
@@ -1113,13 +991,20 @@ export default function StaffDashboard() {
             />
           )}
         </main>
-      </div>
+      </GBSDashboardBlueprintShell>
 
       {/* Universal Role Operating Guide Modal */}
       <UniversalRoleGuideModal
         role="STAFF"
         isOpen={showStaffGuideModal}
         onClose={() => setShowStaffGuideModal(false)}
+      />
+
+      {/* Official Digital Staff ID Card Modal */}
+      <UniversalDigitalIDCardModal
+        isOpen={showMyIdCardModal}
+        onClose={() => setShowMyIdCardModal(false)}
+        currentUser={currentUser}
       />
     </div>
   );

@@ -159,6 +159,16 @@ export default function LiveCallLauncherAndReceiver({
         callSock.on("incoming_call_invite", () => {
           pollIncomingAndConferences();
         });
+        callSock.on("live_class_started", (payload) => {
+          pollIncomingAndConferences();
+          if (isHeadmaster && payload?.teacherName && typeof window !== "undefined" && typeof window.showGBSOpenNotice === "function") {
+            window.showGBSOpenNotice(
+              `🎓 Live Online Class Started by ${payload.teacherName} — Class: ${payload.className || "Assigned Class"} (${payload.subject || payload.title || "Live Session"}). You can join or exit anytime.`,
+              "info",
+              "ONGOING ONLINE CLASS ALERT"
+            );
+          }
+        });
         callSock.on("call_ended", () => {
           pollIncomingAndConferences();
         });
@@ -388,6 +398,106 @@ export default function LiveCallLauncherAndReceiver({
 
   return (
     <>
+      {/* HEADMASTER LIVE ONGOING ONLINE CLASS SUPERVISION ALERT (Join & Exit Anytime) */}
+      {isHeadmaster && activeConferences.filter((c) => c.callScope === "CLASS_CONFERENCE").length > 0 && (
+        <div
+          data-testid="headmaster-ongoing-online-class-alert"
+          style={{
+            background: "linear-gradient(135deg, #4a0404 0%, #290202 100%)",
+            border: "2px solid #d4af37",
+            borderRadius: "14px",
+            padding: "14px 18px",
+            marginBottom: "14px",
+            color: "#ffffff",
+            display: "flex",
+            flexDirection: "column",
+            gap: "10px",
+            boxShadow: "0 10px 28px rgba(41, 2, 2, 0.3)"
+          }}
+        >
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "8px" }}>
+            <div style={{ fontSize: "0.78rem", fontWeight: 900, color: "#f8d26e", textTransform: "uppercase", letterSpacing: "0.6px" }}>
+              🎓 ONGOING ONLINE CLASS LIVE NOW — HEADMASTER SUPERVISION NOTIFICATION
+            </div>
+            <span style={{ fontSize: "0.74rem", background: "rgba(212, 175, 55, 0.22)", border: "1px solid #d4af37", color: "#f8d26e", padding: "2px 10px", borderRadius: "999px", fontWeight: 800 }}>
+              {activeConferences.filter((c) => c.callScope === "CLASS_CONFERENCE").length} Active Class(es) • Join &amp; Exit Anytime
+            </span>
+          </div>
+
+          {activeConferences
+            .filter((c) => c.callScope === "CLASS_CONFERENCE")
+            .map((cls) => (
+              <div
+                key={cls.id}
+                data-testid={`headmaster-live-class-row-${cls.id}`}
+                style={{
+                  display: "flex",
+                  justifyContent: "space-between",
+                  alignItems: "center",
+                  flexWrap: "wrap",
+                  gap: "12px",
+                  background: "rgba(255, 255, 255, 0.08)",
+                  border: "1px solid rgba(212, 175, 55, 0.45)",
+                  borderRadius: "10px",
+                  padding: "10px 14px"
+                }}
+              >
+                <div style={{ minWidth: "220px", flex: "1 1 auto" }}>
+                  <div style={{ fontSize: "0.98rem", fontWeight: 900, color: "#ffffff" }}>
+                    👨‍🏫 Teacher: {cls.initiatorName || "Faculty Instructor"}
+                  </div>
+                  <div style={{ fontSize: "0.84rem", color: "#f8d26e", fontWeight: 700, marginTop: "2px" }}>
+                    🏫 Class Organized: {cls.className || "All Assigned Students"}
+                    {cls.subject ? ` • Subject: ${cls.subject}` : ""}
+                  </div>
+                  <div style={{ fontSize: "0.76rem", color: "#f5f5f4", marginTop: "2px" }}>
+                    Topic: <strong>{cls.title}</strong> • Started:{" "}
+                    {cls.startedAt ? new Date(cls.startedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "Just now"} •{" "}
+                    👥 {(cls.participants || []).length} participant(s) in class
+                  </div>
+                </div>
+                <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    data-testid={`headmaster-join-live-class-btn-${cls.id}`}
+                    onClick={() => handleAcceptCall(cls, "VIDEO")}
+                    style={{
+                      background: "linear-gradient(90deg, #f8d26e, #d4af37)",
+                      color: "#260303",
+                      border: "1.5px solid #f8d26e",
+                      borderRadius: "8px",
+                      padding: "8px 15px",
+                      fontWeight: 900,
+                      cursor: "pointer",
+                      fontSize: "0.82rem"
+                    }}
+                  >
+                    🎥 Join Live Class
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => handleAcceptCall(cls, "VOICE")}
+                    style={{
+                      background: "rgba(255, 255, 255, 0.14)",
+                      color: "#ffffff",
+                      border: "1px solid rgba(255, 255, 255, 0.4)",
+                      borderRadius: "8px",
+                      padding: "8px 13px",
+                      fontWeight: 800,
+                      cursor: "pointer",
+                      fontSize: "0.8rem"
+                    }}
+                  >
+                    🎙️ Join Audio Only
+                  </button>
+                </div>
+              </div>
+            ))}
+        </div>
+      )}
+
       {/* Incoming Direct Call Notification Banner (Visible globally across dashboards) */}
       {incomingCalls.length > 0 && (
         <div

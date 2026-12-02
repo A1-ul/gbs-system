@@ -22,12 +22,30 @@ import { isDemoSandboxMode, clearAuthStorage } from "../../../../../utils/tokenS
 import { checkDemoEntryLimit, trackDemoEntryCreated } from "../../../../../utils/demoLimitGuard";
 import { useDashboardTabSync } from "../../../../../hooks/useDashboardTabSync";
 import { performSmartBack } from "../../../../../utils/globalNavigationScrollManager";
+import GBSDashboardBlueprintShell from "../../../../../components/common/GBSDashboardBlueprintShell";
+import UniversalDigitalIDCardModal from "../../../../../components/common/UniversalDigitalIDCardModal";
+import { getActiveCurrency, syncTenantCurrencyFromServer } from "../../../../../utils/currencyEngine";
 import "./StudentDashboard.css";
 
 export function StudentDashboard({ initialTab } = {}) {
   const navigate = useNavigate();
   const location = useLocation();
   const [showStudentGuideModal, setShowStudentGuideModal] = useState(false);
+  const [showMyIdCardModal, setShowMyIdCardModal] = useState(false);
+  const [activeCurrency, setActiveCurrency] = useState(() => getActiveCurrency());
+
+  useEffect(() => {
+    let mounted = true;
+    syncTenantCurrencyFromServer().then((c) => {
+      if (mounted && c) setActiveCurrency({ ...c, code: c.currencyCode || c.code || "GHS", symbol: c.currencySymbol || c.symbol || "GH₵" });
+    }).catch(() => { });
+    const onCur = () => setActiveCurrency(getActiveCurrency());
+    window.addEventListener("gbs_currency_changed", onCur);
+    return () => {
+      mounted = false;
+      window.removeEventListener("gbs_currency_changed", onCur);
+    };
+  }, []);
   const [showCoopModal, setShowCoopModal] = useState(false);
   const [selectedCoopRoom, setSelectedCoopRoom] = useState(null);
   const [coopCallMode, setCoopCallMode] = useState("VIDEO");
@@ -1214,7 +1232,7 @@ export function StudentDashboard({ initialTab } = {}) {
     <div class="row"><span>Payment Gateway &amp; Method</span><strong>${item.gateway || "VERIFIED"} • ${item.channel || item.paymentMethod || "MOMO"}</strong></div>
     <div class="row"><span>Status</span><strong>${item.gatewayStatus || "SUCCESSFUL"}</strong></div>
     <div class="row"><span>Date &amp; Time</span><strong>${new Date(item.paidAt || item.issuedAt || item.createdAt || Date.now()).toLocaleString()}</strong></div>
-    <div class="amt">Amount Paid: ${item.currency || "GHS"} ${Number(item.amountPaid || 0).toFixed(2)}</div>
+    <div class="amt">Amount Paid: ${item.currency || activeCurrency.code || "GHS"} ${Number(item.amountPaid || 0).toFixed(2)}</div>
   </div>
   <script>window.onload = function() { window.print(); };</script>
 </body>
@@ -1712,12 +1730,13 @@ export function StudentDashboard({ initialTab } = {}) {
     } catch { }
 
     setLoading(false);
+    const curSym = activeCurrency.symbol || activeCurrency.code || "GH₵";
     setFeedback({
       type: "success",
-      message: `🎉 Payment of GH₵ ${amt.toFixed(2)} processed successfully via ${paymentChannel}! Remaining arrears: GH₵ ${newArrears.toFixed(2)}.`
+      message: `🎉 Payment of ${curSym} ${amt.toFixed(2)} processed successfully via ${paymentChannel}! Remaining arrears: ${curSym} ${newArrears.toFixed(2)}.`
     });
     if (window.showGBSOpenNotice) {
-      window.showGBSOpenNotice(`Payment of GH₵ ${amt.toFixed(2)} confirmed!`, "success", "Payment Confirmation");
+      window.showGBSOpenNotice(`Payment of ${curSym} ${amt.toFixed(2)} confirmed!`, "success", "Payment Confirmation");
     }
     setShowFeePaymentModal(false);
   };
@@ -2525,101 +2544,98 @@ export function StudentDashboard({ initialTab } = {}) {
     navigate("/login/student");
   };
 
+  const studentMenuItems = [
+    { id: "timetable", label: "Class & Exam Timetable", icon: "🗓️", group: "Academics & Learning", description: "Daily lesson schedule & Official Examination Timetable Guide" },
+    { id: "courses", label: "Courses & Streams", icon: "📚", group: "Academics & Learning", description: "Enrolled subjects, academic streams & placements" },
+    { id: "assignments", label: "Homework & Submissions", icon: "📝", group: "Academics & Learning", badge: assignments.length || null, description: "Pending homework uploads & continuous assessment grades" },
+    { id: "exams", label: `Online Exams ${isExamPortalLocked ? "🔒" : ""}`, icon: "🎯", group: "Academics & Learning", badge: exams.length || null, description: "Timed Multi-Format CBT Examinations (MCQ, Theory, True/False, Case Study)" },
+    { id: "attendance", label: "My Attendance Record", icon: "✅", group: "Academics & Learning", description: "Daily classroom roll-call & term attendance percentage" },
+    { id: "report-card", label: "Verified Report Card", icon: "📄", group: "Academics & Learning", description: "School-branded printable terminal report cards & GPA" },
+
+    { id: "meetings", label: "Live Classes & Calls", icon: "💻", group: "Live Class & Media", description: "Join live teacher online classes & two-way calls" },
+    { id: "topicVideos", label: "Teacher Topic Videos", icon: "🎬", group: "Live Class & Media", description: "Replay recorded topic explanations & voice notes anytime" },
+    { id: "library", label: "Digital E-Library", icon: "📖", group: "Live Class & Media", description: "24/7 digital textbooks & multi-language study resources" },
+
+    { id: "peer-chat", label: "Peer Chat & Study Circle", icon: "💬", group: "Collaboration", description: "Classmate study discussions & academic Q&A" },
+    { id: "cooperative-conferencing", label: "Cooperative Video Study", icon: "🎙️", group: "Collaboration", description: "Interactive student voice & video study circles" },
+    { id: "alumni", label: "Alumni Hall of Fame", icon: "🎓", group: "Collaboration", description: "School graduates directory & mentorship inspiration" },
+
+    { id: "fees-history", label: "Fees & Receipts Ledger", icon: "💳", group: "Fees, Campus & Health", description: `Tuition invoices, self-payments & receipts (${activeCurrency.code} ${activeCurrency.symbol})` },
+    { id: "stationery", label: "School Stationery Store", icon: "🎒", group: "Fees, Campus & Health", description: "Approved school books, uniforms & stationery pricing" },
+    { id: "clinic", label: "My Health Status", icon: "🩺", group: "Fees, Campus & Health", description: "Read-only personal health record & hospital referral notice" }
+  ];
+
+  const studentKpis = [
+    {
+      label: "Current GPA",
+      value: "3.88 / 4.0",
+      meta: `${academicLevel} • ${academicTerm}`,
+      icon: "⭐",
+      onClick: () => setActiveTab("report-card")
+    },
+    {
+      label: "Scheduled Exams",
+      value: `${exams.length > 0 ? exams.length : 3}`,
+      meta: isExamPortalLocked ? "Exam clearance required" : "Multi-format CBT ready",
+      icon: "🎯",
+      onClick: () => setActiveTab("exams")
+    },
+    {
+      label: "Homework Tasks",
+      value: `${assignments.length}`,
+      meta: "Submit before deadline",
+      icon: "📝",
+      onClick: () => setActiveTab("assignments")
+    },
+    {
+      label: "Attendance Rate",
+      value: `${attendanceSummary?.rate || "98.5%"}`,
+      meta: "Verified classroom roll-call",
+      icon: "✅",
+      onClick: () => setActiveTab("attendance")
+    }
+  ];
+
   return (
-    <div className="role-dashboard-wrapper role-theme-student">
-      <div
-        className="role-dashboard-bg"
-        style={{ backgroundImage: `url('/images/student_login_bg.jpg')` }}
-      ></div>
-      <div className="role-dashboard-overlay"></div>
-
-      <div className="role-dashboard-content">
-        {/* Universal Navigation & Scroll Controls */}
-        <WindowControlsBar title="Student Learning Portal" />
-
-        {/* Prominent Top Center System Branding */}
-        <TopCenterSystemBanner roleTitle="Student Learning Portal" />
-        <LiveCallLauncherAndReceiver
-          variant="GLOBAL_RECEIVER"
-          userRole="STUDENT"
-          currentUser={currentUser}
-          onFeedback={(msg, isErr) => setFeedback({ type: isErr ? "error" : "success", message: msg })}
-        />
-
-        {/* Header */}
-        <header className="role-header">
-          <div className="role-header-brand" style={{ display: "flex", alignItems: "center", gap: "16px" }}>
-            <img
-              src={customSchoolLogo || "/assets/gbs_crest_badge.jpg"}
-              alt="School Crest"
-              style={{
-                width: "58px",
-                height: "58px",
-                borderRadius: "14px",
-                border: "2.5px solid #a855f7",
-                objectFit: "contain",
-                background: "rgba(15, 23, 42, 0.85)",
-                boxShadow: "0 0 20px rgba(168, 85, 247, 0.45)",
-                padding: "3px"
-              }}
-            />
-            <div className="role-brand-text">
-              <span className="role-portal-badge" style={{ color: "#38bdf8", fontSize: "0.95rem", fontWeight: "900", letterSpacing: "0.8px" }}>
-                🎓 {String(institutionProfile?.studentRoleTitle || "STUDENT").toUpperCase()} PORTAL • {String(institutionProfile?.shortName || institutionProfile?.shortLabel || "INSTITUTION").toUpperCase()}
-              </span>
-            </div>
-          </div>
-
-          <div className="role-status-ticker">
-            <span className="ticker-dot"></span>
-            <span>Student: <strong>{currentUser.firstName} {currentUser.lastName}</strong></span>
-            <span>Level: <strong>{academicLevel}</strong></span>
-            <span>Exam Term: <strong>{academicTerm}</strong></span>
-          </div>
-
-          <div className="role-header-actions">
-            <button
-              type="button"
-              className="role-action-btn"
-              onClick={() => performSmartBack(navigate, location)}
-              aria-label="Return to previous view or page"
-              style={{ borderColor: "#64748b", color: "#f8fafc", background: "rgba(30, 41, 59, 0.7)", fontWeight: 700, cursor: "pointer" }}
-            >
-              ← Back
-            </button>
-            <Link to="/portal/student/dashboard" className="role-action-btn">
-              🏠 Learning Hub
-            </Link>
-            <button
-              type="button"
-              className="role-action-btn"
-              onClick={() => setActiveTab("alumni")}
-              style={{ borderColor: "#a855f7", color: "#c084fc" }}
-            >
-              🎓 Alumni Hall of Fame
-            </button>
-            <button
-              type="button"
-              className="role-action-btn"
-              onClick={() => setShowStudentGuideModal(true)}
-              style={{
-                borderColor: "#10b981",
-                color: "#6ee7b7",
-                fontWeight: 800,
-                background: "rgba(16, 185, 129, 0.15)",
-                boxShadow: "0 0 10px rgba(16, 185, 129, 0.2)"
-              }}
-            >
-              📖 Operating Guide
-            </button>
-            <button type="button" className="role-action-btn logout" onClick={handleLogout}>
-              🚪 Sign Out
-            </button>
-          </div>
-        </header>
-
-        {/* Main Content */}
-        <main className="role-main">
+    <div className="role-theme-student gbs-bp-light-surface">
+      <GBSDashboardBlueprintShell
+        role="STUDENT"
+        roleLabel={institutionProfile?.studentRoleTitle || "Student Scholar"}
+        currentUser={currentUser}
+        schoolNameOverride={getActiveSchoolName(currentUser)}
+        schoolLogoOverride={customSchoolLogo}
+        heroSubtitle={`${academicLevel} • ${academicTerm} • Official Student Portal, Online Exams, Digital Library & Student ID`}
+        kpis={studentKpis}
+        menuItems={studentMenuItems}
+        activeTab={activeTab}
+        onSelectTab={(id) => setActiveTab(id)}
+        searchPlaceholder="Search timetable, exams, assignments, library, fees..."
+        notificationCount={assignments.length}
+        onNotificationsClick={() => setActiveTab("assignments")}
+        onMessagesClick={() => setActiveTab("peer-chat")}
+        onOpenOperatingGuide={() => setShowStudentGuideModal(true)}
+        onOpenIdCard={() => setShowMyIdCardModal(true)}
+        onLogout={handleLogout}
+        testId="student-blueprint-dashboard"
+        extraTopActions={
+          <button
+            type="button"
+            className="gbs-bp-top-btn maroon"
+            onClick={() => setActiveTab("exams")}
+          >
+            🎯 Online Exams
+          </button>
+        }
+        topNoticeBanner={
+          <LiveCallLauncherAndReceiver
+            variant="GLOBAL_RECEIVER"
+            userRole="STUDENT"
+            currentUser={currentUser}
+            onFeedback={(msg, isErr) => setFeedback({ type: isErr ? "error" : "success", message: msg })}
+          />
+        }
+      >
+        <main className="role-main" style={{ padding: 0, maxWidth: "100%" }}>
           {/* Active Live Class Broadcast Sentinel from Faculty */}
           {activeLiveBroadcast && (
             <div style={{
@@ -2799,88 +2815,7 @@ export function StudentDashboard({ initialTab } = {}) {
             </div>
           </div>
 
-          {/* Hero Banner with Clear Daytime Real-Life Campus Photo */}
-          <section className="role-hero-banner">
-            <div className="role-hero-text">
-              <span className="role-portal-badge" style={{ color: "#a855f7" }}>
-                STUDENT DESK • SECTION 4 MASTER BLUEPRINT
-              </span>
-              <h1>STUDENT LEARNING PORTAL</h1>
-              <p className="role-hero-sub">
-                Access your personalized class timetable, submit homework assignments, take online examinations,
-                track verified report card grades, and join live virtual classrooms.
-              </p>
-
-              <div className="role-kpi-row">
-                <div
-                  className="role-kpi-box"
-                  onClick={() => setActiveTab("report-card")}
-                  style={{ cursor: "pointer", transition: "transform 0.15s" }}
-                  aria-label="Click to view term report card and GPA analytics"
-                >
-                  <span className="role-kpi-icon">⭐</span>
-                  <div className="role-kpi-data">
-                    <span className="role-kpi-title">Current GPA ↗</span>
-                    <strong className="role-kpi-num">3.88 / 4.0</strong>
-                  </div>
-                </div>
-                <div
-                  className="role-kpi-box"
-                  onClick={() => setActiveTab("exams")}
-                  style={{ cursor: "pointer", transition: "transform 0.15s" }}
-                  aria-label="Click to view examination timetable and status"
-                >
-                  <span className="role-kpi-icon">📝</span>
-                  <div className="role-kpi-data">
-                    <span className="role-kpi-title">Exams Remaining ↗</span>
-                    <strong className="role-kpi-num" style={{ color: "#38bdf8" }}>
-                      {exams.length > 0 ? exams.length : 3} to Write
-                    </strong>
-                  </div>
-                </div>
-                <div
-                  className="role-kpi-box"
-                  onClick={() => setActiveTab("assignments")}
-                  style={{ cursor: "pointer", transition: "transform 0.15s" }}
-                  aria-label="Click to view homework tasks and assignment submission desk"
-                >
-                  <span className="role-kpi-icon">⏳</span>
-                  <div className="role-kpi-data">
-                    <span className="role-kpi-title">Homework Due ↗</span>
-                    <strong className="role-kpi-num">{assignments.length} Tasks</strong>
-                  </div>
-                </div>
-                <div
-                  className="role-kpi-box"
-                  onClick={() => setActiveTab("attendance")}
-                  style={{ cursor: "pointer", transition: "transform 0.15s" }}
-                  aria-label="Click to view attendance record and term presence rate"
-                >
-                  <span className="role-kpi-icon">🎯</span>
-                  <div className="role-kpi-data">
-                    <span className="role-kpi-title">Attendance ↗</span>
-                    <strong className="role-kpi-num">{attendanceSummary?.rate || "98.5%"} Present</strong>
-                  </div>
-                </div>
-              </div>
-            </div>
-
-            {/* Clear Daytime Real-Life Photograph */}
-            <div className="role-hero-photo-frame">
-              <img
-                src="/images/student_dash_banner.jpg"
-                alt="Student Campus Life Daytime"
-              />
-              <div className="photo-live-pill">
-                <span className="ticker-dot"></span>
-                <span>AUTHENTIC INTERNATIONAL STUDENTS</span>
-              </div>
-              <div className="photo-caption-tag">
-                <strong>Modern Campus Pavilion</strong>
-                <span>Daylight Learning Complex</span>
-              </div>
-            </div>
-          </section>
+          {/* Blueprint Shell already renders the Royal Maroon/Gold Hero Banner and 4-Column KPI strip */}
 
           {/* Feedback Alert */}
           {feedback && (
@@ -3002,11 +2937,11 @@ export function StudentDashboard({ initialTab } = {}) {
                   OFFICIAL STUDENT TUITION & LEDGER STATUS
                 </div>
                 <div style={{ fontSize: "1.1rem", fontWeight: 900, color: "#f8fafc" }}>
-                  Total Billed: {studentFeeStatement?.feeSummary?.currency || "GHS"} {Number(studentFeeStatement?.feeSummary?.totalBilled ?? 0).toFixed(2)} • Total Settled: {studentFeeStatement?.feeSummary?.currency || "GHS"} {Number(studentFeeStatement?.feeSummary?.totalPaid ?? 0).toFixed(2)}
+                  Total Billed: {activeCurrency.symbol} {Number(studentFeeStatement?.feeSummary?.totalBilled ?? 0).toFixed(2)} • Total Settled: {activeCurrency.symbol} {Number(studentFeeStatement?.feeSummary?.totalPaid ?? 0).toFixed(2)}
                 </div>
                 <div style={{ fontSize: "0.82rem", color: feeBalance > 0 ? "#fca5a5" : "#a7f3d0", marginTop: "2px" }}>
                   {feeBalance > 0
-                    ? `Outstanding Balance Due: ${studentFeeStatement?.feeSummary?.currency || "GHS"} ${feeBalance.toFixed(2)} — Pay directly to School Official Account / MoMo (Ref: ${studentFeeStatement?.student?.fullName || currentUser?.firstName || "Student"})`
+                    ? `Outstanding Balance Due: ${activeCurrency.symbol} ${feeBalance.toFixed(2)} (${activeCurrency.code}) — Pay directly to School Official Account / MoMo (Ref: ${studentFeeStatement?.student?.fullName || currentUser?.firstName || "Student"})`
                     : "✓ All billed school fees are settled. You can still pay new school bills or advance fees anytime."}
                 </div>
               </div>
@@ -3030,7 +2965,7 @@ export function StudentDashboard({ initialTab } = {}) {
                 }}
               >
                 {feeBalance > 0
-                  ? `💳 Pay School Fees (${studentFeeStatement?.feeSummary?.currency || "GHS"} ${feeBalance.toFixed(2)}) →`
+                  ? `💳 Pay School Fees (${studentFeeStatement?.feeSummary?.currency || activeCurrency.code || "GHS"} ${feeBalance.toFixed(2)}) →`
                   : "💳 Pay School Bill / Advance Fee →"}
               </button>
               <button
@@ -3052,117 +2987,7 @@ export function StudentDashboard({ initialTab } = {}) {
             </div>
           </div>
 
-          {/* Workspace Tabs Navigation */}
-          <nav className="role-tab-nav">
-            <button
-              type="button"
-              className={`role-tab-btn ${activeTab === "timetable" ? "active" : ""}`}
-              onClick={() => setActiveTab("timetable")}
-            >
-              🗓️ My Class Timetable
-            </button>
-            <button
-              type="button"
-              className={`role-tab-btn ${activeTab === "assignments" ? "active" : ""}`}
-              onClick={() => setActiveTab("assignments")}
-            >
-              📝 Homework & Submissions
-            </button>
-            <button
-              type="button"
-              className={`role-tab-btn ${activeTab === "exams" ? "active" : ""}`}
-              onClick={() => setActiveTab("exams")}
-            >
-              🎯 Examinations & Schedule {isExamPortalLocked && "🔒"}
-            </button>
-            <button
-              type="button"
-              className={`role-tab-btn ${activeTab === "meetings" ? "active" : ""}`}
-              onClick={() => setActiveTab("meetings")}
-            >
-              💻 Live Classes & References
-            </button>
-            <button
-              type="button"
-              className={`role-tab-btn ${activeTab === "topicVideos" ? "active" : ""}`}
-              onClick={() => setActiveTab("topicVideos")}
-              style={{ borderLeft: "3px solid #38bdf8", color: activeTab === "topicVideos" ? "#38bdf8" : undefined }}
-            >
-              🎬 Teacher Topic Videos (Play & Watch)
-            </button>
-            <button
-              type="button"
-              className={`role-tab-btn ${activeTab === "report-card" ? "active" : ""}`}
-              onClick={() => setActiveTab("report-card")}
-            >
-              📄 Verified Report Card
-            </button>
-            <button
-              type="button"
-              className={`role-tab-btn ${activeTab === "courses" ? "active" : ""}`}
-              onClick={() => setActiveTab("courses")}
-              style={{ borderLeft: "3px solid #10b981" }}
-            >
-              📚 Courses, Streams &amp; Placements
-            </button>
-            <button
-              type="button"
-              className={`role-tab-btn ${activeTab === "alumni" ? "active" : ""}`}
-              onClick={() => setActiveTab("alumni")}
-              style={{ borderLeft: "3px solid #a855f7" }}
-            >
-              🎓 Alumni Directory & Hall of Fame
-            </button>
-            <button
-              type="button"
-              className={'role-tab-btn ' + (activeTab === "library" ? "active" : "")}
-              onClick={() => setActiveTab("library")}
-              style={{ borderLeft: "3px solid #f59e0b", color: activeTab === "library" ? "#fbbf24" : undefined, fontWeight: 800 }}
-            >
-              📚 Digital Library & E-Books
-            </button>
-            <button
-              type="button"
-              className={'role-tab-btn ' + (activeTab === "fees-history" ? "active" : "")}
-              onClick={() => setActiveTab("fees-history")}
-              style={{ borderLeft: "3px solid #10b981", color: activeTab === "fees-history" ? "#34d399" : undefined, fontWeight: 800 }}
-            >
-              💳 Lifetime Fee History & Receipts (Day 1)
-            </button>
-            <button
-              type="button"
-              className={`role-tab-btn ${activeTab === "peer-chat" ? "active" : ""}`}
-              onClick={() => setActiveTab("peer-chat")}
-              style={{ borderLeft: "3px solid #06b6d4", color: activeTab === "peer-chat" ? "#22d3ee" : undefined, fontWeight: 800 }}
-            >
-              💬 Peer Chat & Study Circle
-            </button>
-            <button
-              type="button"
-              className={`role-tab-btn ${activeTab === "cooperative-conferencing" ? "active" : ""}`}
-              onClick={() => setActiveTab("cooperative-conferencing")}
-              style={{ borderLeft: "3px solid #8b5cf6", color: activeTab === "cooperative-conferencing" ? "#c084fc" : undefined, fontWeight: 800 }}
-            >
-              🎙️ Cooperative Voice & Video Conferencing
-            </button>
-            <button
-              type="button"
-              data-testid="student-stationery-tab"
-              className={`role-tab-btn ${activeTab === "stationery" ? "active" : ""}`}
-              onClick={() => setActiveTab("stationery")}
-              style={{ borderLeft: "3px solid #d4af37", fontWeight: 800 }}
-            >
-              🎒 School Stationery Store
-            </button>
-            <button
-              type="button"
-              className={`role-tab-btn ${activeTab === "clinic" ? "active" : ""}`}
-              onClick={() => setActiveTab("clinic")}
-              style={{ borderLeft: "3px solid #10b981", color: activeTab === "clinic" ? "#ffffff" : "#6ee7b7", fontWeight: 800 }}
-            >
-              🏥 School Clinic &amp; Medical File
-            </button>
-          </nav>
+          {/* Primary Student navigation is cleanly organized in the Royal Maroon Left Sidebar */}
 
           {/* TAB 1: TIMETABLE */}
           {activeTab === "timetable" && (
@@ -3411,15 +3236,15 @@ export function StudentDashboard({ initialTab } = {}) {
                     }}>
                       <div>
                         <span style={{ fontSize: "0.72rem", color: "#94a3b8", display: "block" }}>TOTAL TERM FEES</span>
-                        <strong style={{ color: "#f8fafc" }}>GH₵ {totalTermFees.toFixed(2)}</strong>
+                        <strong style={{ color: "#f8fafc" }}>{activeCurrency.symbol} {totalTermFees.toFixed(2)}</strong>
                       </div>
                       <div>
                         <span style={{ fontSize: "0.72rem", color: "#94a3b8", display: "block" }}>AMOUNT PAID ({paidPercentage}%)</span>
-                        <strong style={{ color: "#38bdf8" }}>GH₵ {totalPaid.toFixed(2)}</strong>
+                        <strong style={{ color: "#38bdf8" }}>{activeCurrency.symbol} {totalPaid.toFixed(2)}</strong>
                       </div>
                       <div>
                         <span style={{ fontSize: "0.72rem", color: "#94a3b8", display: "block" }}>NEEDED FOR 80% CLEARANCE</span>
-                        <strong style={{ color: "#f59e0b" }}>GH₵ {Math.max(0, (totalTermFees * 0.8) - totalPaid).toFixed(2)}</strong>
+                        <strong style={{ color: "#f59e0b" }}>{activeCurrency.symbol} {Math.max(0, (totalTermFees * 0.8) - totalPaid).toFixed(2)}</strong>
                       </div>
                     </div>
 
@@ -3465,7 +3290,7 @@ export function StudentDashboard({ initialTab } = {}) {
                             <span>🎓</span> RESCHEDULED LATE EXAM WRITING CLEARANCE GRANTED (80%+ PAID)
                           </div>
                           <p style={{ margin: "4px 0 0", color: "#cbd5e1", fontSize: "0.82rem" }}>
-                            You have paid {paidPercentage}% of term fees (GH₵ {totalPaid.toFixed(2)}). As an authorized candidate, you are cleared to sit for examinations with late scheduling dispensation.
+                            You have paid {paidPercentage}% of term fees ({activeCurrency.symbol} {totalPaid.toFixed(2)}). As an authorized candidate, you are cleared to sit for examinations with late scheduling dispensation.
                           </p>
                         </div>
                         <button
@@ -5859,7 +5684,7 @@ export function StudentDashboard({ initialTab } = {}) {
 
           {/* TAB: STUDENT SELF-PAYMENT FEES, SCHOOL BILLS & VERIFIED RECEIPTS LEDGER */}
           {activeTab === "fees-history" && (() => {
-            const feeCur = studentFeeStatement?.feeSummary?.currency || "GHS";
+            const feeCur = studentFeeStatement?.feeSummary?.currency || activeCurrency.code || "GHS";
             const totalBilledLive = Number(studentFeeStatement?.feeSummary?.totalBilled || 0);
             const totalPaidLive = Number(studentFeeStatement?.feeSummary?.totalPaid || 0);
             const outstandingLive = Number(studentFeeStatement?.feeSummary?.outstandingBalance ?? feeBalance ?? 0);
@@ -6944,7 +6769,7 @@ export function StudentDashboard({ initialTab } = {}) {
             />
           )}
         </main>
-      </div>
+      </GBSDashboardBlueprintShell>
 
       {/* MODAL 1: REQUIREMENT: Exam Submission Notice Confirmation */}
       {showExamConfirmModal && (
@@ -7976,7 +7801,7 @@ export function StudentDashboard({ initialTab } = {}) {
 
               <div>
                 <label style={{ display: "block", fontSize: "0.75rem", color: "#94a3b8", marginBottom: "4px" }}>
-                  Payment Amount (GH₵) *
+                  Payment Amount ({activeCurrency.code} / {activeCurrency.symbol}) *
                 </label>
                 <input
                   type="number"
@@ -8017,7 +7842,7 @@ export function StudentDashboard({ initialTab } = {}) {
                   className="btn-primary"
                   style={{ flex: 1, padding: "10px", background: "linear-gradient(135deg, #10b981, #059669)", fontWeight: 800 }}
                 >
-                  Confirm Payment (GH₵ {parseFloat(paymentAmount || 0).toFixed(2)})
+                  Confirm Payment ({activeCurrency.symbol} {parseFloat(paymentAmount || 0).toFixed(2)})
                 </button>
               </div>
             </form>
@@ -8824,7 +8649,7 @@ export function StudentDashboard({ initialTab } = {}) {
         tenantId={currentUser?.tenantId || 1}
         invoiceId={selectedFeeInvoiceTarget && /^\d+$/.test(String(selectedFeeInvoiceTarget.id || "")) ? Number(selectedFeeInvoiceTarget.id) : null}
         amount={selectedFeeInvoiceTarget?.balanceDue || (feeBalance > 0 ? feeBalance : null)}
-        currency="GHS"
+        currency={activeCurrency.code || "GHS"}
         title={selectedFeeInvoiceTarget?.title || studentFeeStatement?.feeSummary?.feeDescription || "Student School Fees & Bills Self-Payment"}
         studentId={studentFeeStatement?.student?.id || currentUser?.id || "3"}
         studentIdentifier={String(studentFeeStatement?.student?.studentCode || studentFeeStatement?.student?.id || currentUser?.id || "3")}
@@ -8833,7 +8658,7 @@ export function StudentDashboard({ initialTab } = {}) {
           loadVerifiedStudentFees();
           setFeedback({
             type: "success",
-            message: `Payment verified & posted to School Accountant Ledger! Receipt ${receipt?.receiptNumber || transaction?.receiptNumber} (${transaction?.payeeReference || "Student Self-Payment"}). Remaining balance: ${receipt?.currency || "GHS"} ${Number(receipt?.balanceAfter ?? 0).toFixed(2)}.`
+            message: `Payment verified & posted to School Accountant Ledger! Receipt ${receipt?.receiptNumber || transaction?.receiptNumber} (${transaction?.payeeReference || "Student Self-Payment"}). Remaining balance: ${receipt?.currency || activeCurrency.code || "GHS"} ${Number(receipt?.balanceAfter ?? 0).toFixed(2)}.`
           });
         }}
       />
@@ -9027,6 +8852,12 @@ export function StudentDashboard({ initialTab } = {}) {
         role="STUDENT"
         isOpen={showStudentGuideModal}
         onClose={() => setShowStudentGuideModal(false)}
+      />
+
+      <UniversalDigitalIDCardModal
+        isOpen={showMyIdCardModal}
+        onClose={() => setShowMyIdCardModal(false)}
+        currentUser={currentUser}
       />
 
       <StudentCooperativeConferenceModal

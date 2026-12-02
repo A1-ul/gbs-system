@@ -15,6 +15,26 @@ const DISPOSITIONS = [
   "TEACHER_SICK_LEAVE"
 ];
 
+const REFERRAL_ROLES = ["STUDENT", "TEACHER", "LECTURER", "STAFF", "ADMIN", "HR", "ACCOUNTANT", "SECRETARY"];
+const REFERRAL_URGENCIES = [
+  { value: "EMERGENCY_CRITICAL", label: "🚨 Emergency / Critical" },
+  { value: "URGENT", label: "⚠️ Urgent Referral" },
+  { value: "ROUTINE_SPECIALIST", label: "📋 Routine Specialist Reference" }
+];
+const REFERRAL_TRANSPORTS = [
+  { value: "SCHOOL_AMBULANCE", label: "🚑 School Ambulance" },
+  { value: "EXTERNAL_AMBULANCE", label: "🚑 External / National Ambulance (EMS)" },
+  { value: "SCHOOL_VEHICLE", label: "🚐 Official School Vehicle" },
+  { value: "PARENT_PICKUP", label: "🚗 Parent / Family Emergency Pickup" }
+];
+const REFERRAL_STATUS_LABELS = {
+  TRANSFERRED_EN_ROUTE: "🚑 En Route / Transferred",
+  ADMITTED_AT_HOSPITAL: "🏥 Admitted at Hospital",
+  UNDER_SPECIALIST_CARE: "🩺 Under Specialist Care",
+  STABILIZED: "💚 Stabilized",
+  DISCHARGED_RETURNED_TO_CAMPUS: "✅ Discharged & Returned to Campus"
+};
+
 export default function SchoolClinicHubPanel({
   mode = "STUDENT", // Clinical operations ONLY for "CLINIC_DOCTOR" | "CLINIC_NURSE" | "DOCTOR" | "NURSE" | "CLINIC"; all other portals are strictly Read-Only Personal Health Status!
   currentUser = null,
@@ -27,7 +47,8 @@ export default function SchoolClinicHubPanel({
   const isClinicOperator = ["CLINIC_DOCTOR", "CLINIC_NURSE", "DOCTOR", "NURSE", "CLINIC"].includes(normalizedMode);
 
   const [internalSubTab, setInternalSubTab] = useState(isClinicOperator ? "DIRECTORY_PROFILES" : "MY_HEALTH");
-  const activeSubTab = forcedSubTab || internalSubTab;
+  const resolvedForcedTab = forcedSubTab === "REFERRALS" ? "HOSPITAL_REFERRALS" : forcedSubTab;
+  const activeSubTab = resolvedForcedTab || internalSubTab;
   const setActiveSubTab = (next) => {
     setInternalSubTab(next);
     if (typeof onSubTabChange === "function") onSubTabChange(next);
@@ -39,6 +60,9 @@ export default function SchoolClinicHubPanel({
   const [visits, setVisits] = useState([]);
   const [summary, setSummary] = useState(null);
   const [inventory, setInventory] = useState([]);
+  const [referrals, setReferrals] = useState([]);
+  const [referralSummary, setReferralSummary] = useState(null);
+  const [referralFilter, setReferralFilter] = useState("ALL"); // ALL | STUDENT | TEACHER_LECTURER | ACTIVE | RETURNED
 
   // Clinic Doctor/Nurse Cross-Portal Dossier & Staff/Student Directory Filters
   const [pullQuery, setPullQuery] = useState("");
@@ -92,6 +116,29 @@ export default function SchoolClinicHubPanel({
     unit: "tablets"
   });
 
+  const [referralForm, setReferralForm] = useState({
+    patientName: "",
+    patientRole: "STUDENT",
+    patientEmail: "",
+    admissionOrStaffId: "",
+    classOrDepartment: "",
+    destinationHospital: "",
+    hospitalWardUnit: "Accident & Emergency Unit",
+    hospitalPhone: "",
+    hospitalAddress: "",
+    urgencyLevel: "URGENT",
+    transportMode: "SCHOOL_AMBULANCE",
+    escortOfficerName: callerFullName || "",
+    escortOfficerPhone: currentUser?.phone || "",
+    vitalsSummary: "Temp 38.6°C | BP 120/80 | Pulse 92 bpm",
+    clinicalReason: "",
+    preliminaryDiagnosis: "",
+    treatmentGivenBeforeTransfer: "",
+    emergencyContactName: "",
+    emergencyContactPhone: "",
+    guardianNotified: true
+  });
+
   const isDemo = isDemoSandboxMode();
 
   const notify = (text, isError = false) => {
@@ -104,13 +151,14 @@ export default function SchoolClinicHubPanel({
     try {
       const requests = [
         apiClient.get("/clinic/profiles").catch(() => null),
-        apiClient.get("/clinic/visits").catch(() => null)
+        apiClient.get("/clinic/visits").catch(() => null),
+        apiClient.get("/clinic/referrals").catch(() => null)
       ];
       if (isClinicOperator) {
         requests.push(apiClient.get("/clinic/inventory").catch(() => null));
       }
 
-      const [profRes, visRes, invRes] = await Promise.all(requests);
+      const [profRes, visRes, refRes, invRes] = await Promise.all(requests);
 
       let nextProfiles = profRes?.data?.data?.profiles;
       let nextVisits = visRes?.data?.data?.visits;
@@ -153,6 +201,11 @@ export default function SchoolClinicHubPanel({
 
       setProfiles(nextProfiles);
       setVisits(nextVisits);
+      const nextReferrals = Array.isArray(refRes?.data?.data?.referrals)
+        ? refRes.data.data.referrals
+        : (isDemo ? getTenantScopedRecord("clinic_hospital_referrals", []) : []);
+      setReferrals(nextReferrals);
+      setReferralSummary(isClinicOperator ? refRes?.data?.data?.summary ?? null : null);
       setSummary(isClinicOperator ? visRes?.data?.data?.summary ?? null : null);
       setInventory(isClinicOperator ? invRes?.data?.data?.inventory ?? (isDemo ? getTenantScopedRecord("clinic_inventory", []) : []) : []);
     } finally {
@@ -294,6 +347,119 @@ export default function SchoolClinicHubPanel({
     }
   };
 
+  const handleSelectReferralPerson = (selectedId) => {
+    const matched = profiles.find((p) => String(p.id) === String(selectedId));
+    if (!matched) return;
+    setReferralForm((prev) => ({
+      ...prev,
+      patientName: matched.fullName || prev.patientName,
+      patientRole: matched.personRole || "STUDENT",
+      patientEmail: matched.email || "",
+      admissionOrStaffId: matched.admissionNumber || "",
+      classOrDepartment: matched.classOrDepartment || "",
+      emergencyContactName: matched.emergencyContactName || "Parent / Next of Kin",
+      emergencyContactPhone: matched.emergencyContactPhone || matched.phone || ""
+    }));
+  };
+
+  const handleCreateReferral = async (e) => {
+    e.preventDefault();
+    if (!isClinicOperator) {
+      return notify("Access Denied: Only School Clinic Doctors and Nurses can log hospital referrals.", true);
+    }
+    if (!referralForm.patientName.trim() || !referralForm.destinationHospital.trim() || !referralForm.clinicalReason.trim()) {
+      return notify("Patient Name, Destination Hospital, and Clinical Reason are required.", true);
+    }
+    try {
+      const res = await apiClient.post("/clinic/referrals", referralForm);
+      const created = res?.data?.data?.referral;
+      await loadClinicData();
+      if (created) {
+        setTenantScopedRecord("clinic_hospital_referrals", [created, ...referrals]);
+      }
+      setReferralForm((prev) => ({
+        ...prev,
+        patientName: "",
+        patientEmail: "",
+        admissionOrStaffId: "",
+        classOrDepartment: "",
+        destinationHospital: "",
+        hospitalPhone: "",
+        hospitalAddress: "",
+        clinicalReason: "",
+        preliminaryDiagnosis: "",
+        treatmentGivenBeforeTransfer: ""
+      }));
+      notify(res?.data?.message || `🚑 Hospital transfer recorded cleanly for ${created?.patientName || referralForm.patientName}.`);
+    } catch (err) {
+      notify(err?.response?.data?.message || err.message || "Failed to record hospital transfer.", true);
+    }
+  };
+
+  const handleUpdateReferralStatus = async (referralId, nextStatus) => {
+    if (!isClinicOperator) return;
+    try {
+      const res = await apiClient.patch(`/clinic/referrals/${referralId}`, { status: nextStatus });
+      await loadClinicData();
+      notify(res?.data?.message || `✅ Hospital transfer updated to ${REFERRAL_STATUS_LABELS[nextStatus] || nextStatus}.`);
+    } catch (err) {
+      notify(err?.response?.data?.message || "Failed to update hospital transfer status.", true);
+    }
+  };
+
+  const handlePrintReferralSlip = (refItem) => {
+    if (!refItem || typeof window === "undefined") return;
+    const win = window.open("", "_blank", "width=760,height=880");
+    if (!win) {
+      notify("Popup blocked — please allow popups to print the Official Hospital Referral Slip.", true);
+      return;
+    }
+    const esc = (s) => String(s || "—").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+    win.document.write(`<!DOCTYPE html>
+<html><head><title>Hospital Referral Slip - ${esc(refItem.referralCode)}</title>
+<style>
+  body { font-family: 'Segoe UI', Arial, sans-serif; color: #161925; margin: 28px; line-height: 1.5; }
+  .hdr { background: #4A0404; color: #fff; padding: 18px 22px; border-bottom: 4px solid #D4AF37; border-radius: 10px 10px 0 0; }
+  .hdr h1 { margin: 0; font-size: 20px; }
+  .hdr p { margin: 4px 0 0; color: #FEF3C7; font-size: 13px; }
+  .box { border: 1.5px solid #CBD5E1; border-top: none; padding: 18px 22px; border-radius: 0 0 10px 10px; }
+  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-bottom: 14px; }
+  .field { background: #F8FAFC; padding: 10px 12px; border-radius: 6px; border: 1px solid #E2E8F0; }
+  .lbl { font-size: 11px; font-weight: 800; color: #4A0404; text-transform: uppercase; display: block; }
+  .val { font-size: 14px; font-weight: 700; color: #161925; }
+  .full { margin-bottom: 12px; background: #FFFBEB; border: 1px solid #D4AF37; padding: 12px; border-radius: 6px; }
+  .sig { display: flex; justify-content: space-between; margin-top: 32px; font-size: 12px; }
+  .sig div { border-top: 1px solid #334155; padding-top: 6px; width: 42%; text-align: center; }
+</style></head>
+<body>
+  <div class="hdr">
+    <h1>OFFICIAL SCHOOL CLINIC HOSPITAL TRANSFER &amp; REFERRAL SLIP</h1>
+    <p>Referral Code: ${esc(refItem.referralCode)} • Urgency: ${esc(refItem.urgencyLevel)} • Dispatched: ${esc(String(refItem.transferredAt || refItem.createdAt || "").replace("T", " ").slice(0, 16))}</p>
+  </div>
+  <div class="box">
+    <div class="grid">
+      <div class="field"><span class="lbl">Patient Full Name</span><span class="val">${esc(refItem.patientName)}</span></div>
+      <div class="field"><span class="lbl">Campus Role &amp; ID</span><span class="val">${esc(refItem.patientRole)} • ${esc(refItem.admissionOrStaffId)}</span></div>
+      <div class="field"><span class="lbl">Class / Department</span><span class="val">${esc(refItem.classOrDepartment)}</span></div>
+      <div class="field"><span class="lbl">Current Status</span><span class="val">${esc(REFERRAL_STATUS_LABELS[refItem.status] || refItem.status)}</span></div>
+      <div class="field"><span class="lbl">Receiving Hospital</span><span class="val">${esc(refItem.destinationHospital)}</span></div>
+      <div class="field"><span class="lbl">Ward / Specialist Unit &amp; Phone</span><span class="val">${esc(refItem.hospitalWardUnit)} ${refItem.hospitalPhone ? "• " + esc(refItem.hospitalPhone) : ""}</span></div>
+      <div class="field"><span class="lbl">Transport &amp; Escort Officer</span><span class="val">${esc(refItem.transportMode)} • ${esc(refItem.escortOfficerName)} (${esc(refItem.escortOfficerPhone)})</span></div>
+      <div class="field"><span class="lbl">Emergency Contact / Guardian</span><span class="val">${esc(refItem.emergencyContactName)} • ${esc(refItem.emergencyContactPhone)}</span></div>
+    </div>
+    <div class="full"><span class="lbl">Vitals Summary</span><div class="val">${esc(refItem.vitalsSummary)}</div></div>
+    <div class="full"><span class="lbl">Clinical Reason &amp; Preliminary Diagnosis</span><div class="val">${esc(refItem.clinicalReason)} ${refItem.preliminaryDiagnosis && refItem.preliminaryDiagnosis !== refItem.clinicalReason ? " — " + esc(refItem.preliminaryDiagnosis) : ""}</div></div>
+    <div class="full"><span class="lbl">First Aid / Treatment Given Before Transfer</span><div class="val">${esc(refItem.treatmentGivenBeforeTransfer)}</div></div>
+    <div class="sig">
+      <div>Referring School Clinician: ${esc(refItem.referringClinicianName)} (${esc(refItem.referringClinicianRole)})</div>
+      <div>Receiving Hospital Officer Stamp &amp; Signature</div>
+    </div>
+  </div>
+  <script>window.print();</script>
+</body></html>`);
+    win.document.close();
+  };
+
   // STRICT READ-ONLY PERSONAL / LINKED-WARD MEDICAL HEALTH STATUS FOR ALL NON-CLINIC STAFF & USERS
   // (Headmaster, Teacher, Secretary, Accountant, HR, Non-Teaching Staff, Student, Parent)
   // They ONLY see their medical health status WITHOUT editing and CANNOT see what is happening inside the School Clinic.
@@ -431,6 +597,41 @@ export default function SchoolClinicHubPanel({
               </table>
             </div>
           </div>
+
+          {referrals.length > 0 && (
+            <div>
+              <h4 style={{ margin: "0 0 10px 0", color: "#fbbf24" }}>
+                🚑 {isParentView ? "Linked Ward External Hospital Transfer / Referral Notices" : "My External Hospital Transfer / Referral Notices"} ({referrals.length})
+              </h4>
+              <div style={{ display: "grid", gap: "10px" }}>
+                {referrals.map((r) => (
+                  <div
+                    key={r.id}
+                    style={{
+                      padding: "13px 15px",
+                      borderRadius: "12px",
+                      background: "rgba(74, 4, 4, 0.35)",
+                      border: "1.5px solid #D4AF37",
+                      color: "#f8fafc"
+                    }}
+                  >
+                    <div style={{ display: "flex", justifyContent: "space-between", flexWrap: "wrap", gap: "8px", marginBottom: "4px" }}>
+                      <strong style={{ color: "#FEF3C7" }}>
+                        {r.referralCode} • {r.destinationHospital} ({r.hospitalWardUnit})
+                      </strong>
+                      <span style={{ fontSize: "0.78rem", fontWeight: 800, color: "#6ee7b7" }}>
+                        {REFERRAL_STATUS_LABELS[r.status] || r.status}
+                      </span>
+                    </div>
+                    <div style={{ fontSize: "0.82rem", color: "#e2e8f0", lineHeight: 1.5 }}>
+                      <div>Reason: <strong>{r.clinicalReason}</strong></div>
+                      <div>Escort: <strong>{r.escortOfficerName}</strong> {r.escortOfficerPhone ? `(${r.escortOfficerPhone})` : ""} • Transferred: {String(r.transferredAt || r.createdAt || "").slice(0, 16).replace("T", " ")}</div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
         </div>
       </div>
     );
@@ -506,6 +707,15 @@ export default function SchoolClinicHubPanel({
           <strong style={{ fontSize: "1.55rem", color: "#fcd34d" }}>{summary?.lowStockItemsCount ?? 0}</strong>
           <span style={{ fontSize: "0.72rem", color: "#94a3b8" }}>Medicine Supplies Monitored</span>
         </div>
+        <div style={kpiCardStyle}>
+          <span style={{ fontSize: "0.76rem", color: "#cbd5e1" }}>External Hospital Transfers</span>
+          <strong style={{ fontSize: "1.55rem", color: (referralSummary?.activeTransfers || 0) > 0 ? "#fbbf24" : "#6ee7b7" }}>
+            {referralSummary?.totalReferrals ?? referrals.length}
+          </strong>
+          <span style={{ fontSize: "0.72rem", color: "#94a3b8" }}>
+            Active: {referralSummary?.activeTransfers ?? referrals.filter((r) => r.status !== "DISCHARGED_RETURNED_TO_CAMPUS").length} • Students / Teachers / Lecturers
+          </span>
+        </div>
       </div>
 
       {/* School Clinic Medical Officer (Doctor / Nurse) Clock-In & Clock-Out Desk */}
@@ -573,6 +783,7 @@ export default function SchoolClinicHubPanel({
           { id: "TREAT_ADMIT", label: "🩺 Admit / Treat Student or Staff" },
           { id: "REGISTRATIONS", label: `📋 Admission Medical Registry (${profiles.length})` },
           { id: "VISITS", label: `🏥 Clinic Visits & Sickbay Log (${visits.length})` },
+          { id: "HOSPITAL_REFERRALS", label: `🚑 Hospital Transfers & Referrals (${referrals.length})` },
           { id: "INVENTORY", label: `💊 Clinic Pharmacy Stock (${inventory.length})` }
         ].map((t) => (
           <button
@@ -860,6 +1071,304 @@ export default function SchoolClinicHubPanel({
                 </div>
               </div>
             ))}
+          </div>
+        </div>
+      )}
+
+      {/* TAB 5: EXTERNAL HOSPITAL TRANSFERS & MEDICAL REFERRALS REGISTRY */}
+      {activeSubTab === "HOSPITAL_REFERRALS" && (
+        <div style={{ display: "grid", gap: "18px" }}>
+          <div
+            style={{
+              padding: "16px",
+              borderRadius: "14px",
+              background: "linear-gradient(135deg, rgba(74, 4, 4, 0.82) 0%, rgba(30, 12, 18, 0.92) 100%)",
+              border: "1.5px solid #D4AF37"
+            }}
+          >
+            <h3 style={{ margin: "0 0 4px 0", color: "#FEF3C7", fontSize: "1.06rem", fontWeight: 900 }}>
+              🚑 Record External Hospital Transfer / Medical Referral (Students, Teachers, Lecturers &amp; Staff)
+            </h3>
+            <p style={{ margin: "0 0 14px 0", fontSize: "0.82rem", color: "#e2e8f0" }}>
+              Log every student, teacher, lecturer, or staff member transferred from the School Clinic to an external hospital for specialist or emergency medical reference.
+            </p>
+
+            <form onSubmit={handleCreateReferral} style={{ display: "grid", gap: "12px" }}>
+              <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(210px, 1fr))", gap: "10px" }}>
+                <select
+                  aria-label="Auto-fill patient from campus directory"
+                  onChange={(e) => handleSelectReferralPerson(e.target.value)}
+                  defaultValue=""
+                  style={inputStyle}
+                >
+                  <option value="">⚡ Quick Auto-Fill from Campus Directory...</option>
+                  {profiles.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.fullName} ({p.personRole} • {p.classOrDepartment})
+                    </option>
+                  ))}
+                </select>
+                <input
+                  required
+                  placeholder="Patient Full Name *"
+                  value={referralForm.patientName}
+                  onChange={(e) => setReferralForm({ ...referralForm, patientName: e.target.value })}
+                  style={inputStyle}
+                />
+                <select
+                  aria-label="Patient Campus Role"
+                  value={referralForm.patientRole}
+                  onChange={(e) => setReferralForm({ ...referralForm, patientRole: e.target.value })}
+                  style={inputStyle}
+                >
+                  {REFERRAL_ROLES.map((r) => (
+                    <option key={r} value={r}>
+                      Role: {r}
+                    </option>
+                  ))}
+                </select>
+                <input
+                  placeholder="Class / Faculty Department"
+                  value={referralForm.classOrDepartment}
+                  onChange={(e) => setReferralForm({ ...referralForm, classOrDepartment: e.target.value })}
+                  style={inputStyle}
+                />
+              </div>
+
+              <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(210px, 1fr))", gap: "10px" }}>
+                <input
+                  required
+                  placeholder="Destination Hospital Name * (e.g. Korle-Bu Teaching Hospital)"
+                  value={referralForm.destinationHospital}
+                  onChange={(e) => setReferralForm({ ...referralForm, destinationHospital: e.target.value })}
+                  style={inputStyle}
+                />
+                <input
+                  placeholder="Hospital Ward / Unit (e.g. Emergency / Pediatric / Surgical)"
+                  value={referralForm.hospitalWardUnit}
+                  onChange={(e) => setReferralForm({ ...referralForm, hospitalWardUnit: e.target.value })}
+                  style={inputStyle}
+                />
+                <input
+                  placeholder="Receiving Hospital Phone Number"
+                  value={referralForm.hospitalPhone}
+                  onChange={(e) => setReferralForm({ ...referralForm, hospitalPhone: e.target.value })}
+                  style={inputStyle}
+                />
+                <select
+                  aria-label="Referral Urgency Level"
+                  value={referralForm.urgencyLevel}
+                  onChange={(e) => setReferralForm({ ...referralForm, urgencyLevel: e.target.value })}
+                  style={inputStyle}
+                >
+                  {REFERRAL_URGENCIES.map((u) => (
+                    <option key={u.value} value={u.value}>{u.label}</option>
+                  ))}
+                </select>
+              </div>
+
+              <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(210px, 1fr))", gap: "10px" }}>
+                <select
+                  aria-label="Transfer Transport Mode"
+                  value={referralForm.transportMode}
+                  onChange={(e) => setReferralForm({ ...referralForm, transportMode: e.target.value })}
+                  style={inputStyle}
+                >
+                  {REFERRAL_TRANSPORTS.map((tr) => (
+                    <option key={tr.value} value={tr.value}>{tr.label}</option>
+                  ))}
+                </select>
+                <input
+                  placeholder="Escort Nurse / Officer Full Name"
+                  value={referralForm.escortOfficerName}
+                  onChange={(e) => setReferralForm({ ...referralForm, escortOfficerName: e.target.value })}
+                  style={inputStyle}
+                />
+                <input
+                  placeholder="Escort Officer Phone"
+                  value={referralForm.escortOfficerPhone}
+                  onChange={(e) => setReferralForm({ ...referralForm, escortOfficerPhone: e.target.value })}
+                  style={inputStyle}
+                />
+                <input
+                  placeholder="Emergency Contact / Parent Phone"
+                  value={referralForm.emergencyContactPhone}
+                  onChange={(e) => setReferralForm({ ...referralForm, emergencyContactPhone: e.target.value })}
+                  style={inputStyle}
+                />
+              </div>
+
+              <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(260px, 1fr))", gap: "10px" }}>
+                <input
+                  required
+                  placeholder="Clinical Reason / Preliminary Diagnosis for Hospital Transfer *"
+                  value={referralForm.clinicalReason}
+                  onChange={(e) => setReferralForm({ ...referralForm, clinicalReason: e.target.value })}
+                  style={inputStyle}
+                />
+                <input
+                  placeholder="First Aid / Stabilization Administered Before Transfer"
+                  value={referralForm.treatmentGivenBeforeTransfer}
+                  onChange={(e) => setReferralForm({ ...referralForm, treatmentGivenBeforeTransfer: e.target.value })}
+                  style={inputStyle}
+                />
+                <input
+                  placeholder="Vitals Summary (Temp, BP, Pulse, SpO2)"
+                  value={referralForm.vitalsSummary}
+                  onChange={(e) => setReferralForm({ ...referralForm, vitalsSummary: e.target.value })}
+                  style={inputStyle}
+                />
+              </div>
+
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "10px" }}>
+                <label style={{ display: "inline-flex", alignItems: "center", gap: "8px", fontSize: "0.82rem", color: "#FEF3C7", fontWeight: 700, cursor: "pointer" }}>
+                  <input
+                    type="checkbox"
+                    checked={referralForm.guardianNotified}
+                    onChange={(e) => setReferralForm({ ...referralForm, guardianNotified: e.target.checked })}
+                  />
+                  Send Urgent Referral Alert to Emergency Contact / Guardian
+                </label>
+                <button type="submit" style={primaryBtnStyle}>
+                  🚑 Log Hospital Transfer &amp; Generate Referral Slip
+                </button>
+              </div>
+            </form>
+          </div>
+
+          {/* Filter Strip for Transferred Students, Teachers & Lecturers */}
+          <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", alignItems: "center" }}>
+            {[
+              { key: "ALL", label: `All Transfers (${referrals.length})` },
+              { key: "STUDENT", label: `Students (${referrals.filter((r) => r.patientRole === "STUDENT").length})` },
+              { key: "TEACHER_LECTURER", label: `Teachers & Lecturers (${referrals.filter((r) => ["TEACHER", "LECTURER"].includes(r.patientRole)).length})` },
+              { key: "ACTIVE", label: `Active External Care (${referrals.filter((r) => r.status !== "DISCHARGED_RETURNED_TO_CAMPUS").length})` },
+              { key: "RETURNED", label: `Discharged & Returned (${referrals.filter((r) => r.status === "DISCHARGED_RETURNED_TO_CAMPUS").length})` }
+            ].map((flt) => (
+              <button
+                key={flt.key}
+                type="button"
+                onClick={() => setReferralFilter(flt.key)}
+                style={{
+                  background: referralFilter === flt.key ? "#D4AF37" : "rgba(74, 4, 4, 0.72)",
+                  color: referralFilter === flt.key ? "#2D0303" : "#FFFFFF",
+                  border: "1px solid #D4AF37",
+                  borderRadius: "8px",
+                  padding: "6px 12px",
+                  fontWeight: 800,
+                  fontSize: "0.78rem",
+                  cursor: "pointer"
+                }}
+              >
+                {flt.label}
+              </button>
+            ))}
+          </div>
+
+          {/* Hospital Transfers Registry Table */}
+          <div style={{ overflowX: "auto" }}>
+            <table style={{ width: "100%", borderCollapse: "collapse", fontSize: "0.83rem" }}>
+              <thead>
+                <tr>
+                  <th style={thStyle}>Ref Code &amp; Date</th>
+                  <th style={thStyle}>Patient &amp; Role</th>
+                  <th style={thStyle}>Destination Hospital &amp; Ward</th>
+                  <th style={thStyle}>Clinical Reason &amp; Escort</th>
+                  <th style={thStyle}>Status</th>
+                  <th style={thStyle}>Update &amp; Referral Slip</th>
+                </tr>
+              </thead>
+              <tbody>
+                {(() => {
+                  const filteredRefs = referrals.filter((r) => {
+                    if (referralFilter === "STUDENT") return r.patientRole === "STUDENT";
+                    if (referralFilter === "TEACHER_LECTURER") return ["TEACHER", "LECTURER"].includes(r.patientRole);
+                    if (referralFilter === "ACTIVE") return r.status !== "DISCHARGED_RETURNED_TO_CAMPUS";
+                    if (referralFilter === "RETURNED") return r.status === "DISCHARGED_RETURNED_TO_CAMPUS";
+                    return true;
+                  });
+                  if (filteredRefs.length === 0) {
+                    return (
+                      <tr>
+                        <td colSpan={6} style={{ padding: "16px", textAlign: "center", color: "#94a3b8" }}>
+                          No external hospital transfers recorded under this filter yet.
+                        </td>
+                      </tr>
+                    );
+                  }
+                  return filteredRefs.map((r) => (
+                    <tr key={r.id} style={{ borderBottom: "1px solid rgba(255,255,255,0.1)" }}>
+                      <td style={tdStyle}>
+                        <strong style={{ color: "#FEF3C7" }}>{r.referralCode}</strong>
+                        <br />
+                        <span style={{ fontSize: "0.74rem", color: "#cbd5e1" }}>
+                          {String(r.transferredAt || r.createdAt || "").slice(0, 16).replace("T", " ")}
+                        </span>
+                      </td>
+                      <td style={tdStyle}>
+                        <strong>{r.patientName}</strong>
+                        <br />
+                        <span style={{ fontSize: "0.74rem", color: "#D4AF37", fontWeight: 800 }}>
+                          {r.patientRole} • {r.classOrDepartment}
+                        </span>
+                      </td>
+                      <td style={tdStyle}>
+                        <strong>{r.destinationHospital}</strong>
+                        <br />
+                        <span style={{ fontSize: "0.75rem", color: "#cbd5e1" }}>
+                          {r.hospitalWardUnit} {r.hospitalPhone ? `• ${r.hospitalPhone}` : ""}
+                        </span>
+                      </td>
+                      <td style={tdStyle}>
+                        <div>{r.clinicalReason}</div>
+                        <span style={{ fontSize: "0.74rem", color: "#94a3b8" }}>
+                          Escort: {r.escortOfficerName} ({r.transportMode})
+                        </span>
+                      </td>
+                      <td style={tdStyle}>
+                        <span
+                          style={{
+                            fontWeight: 800,
+                            color: r.status === "DISCHARGED_RETURNED_TO_CAMPUS" ? "#6ee7b7" : "#fbbf24"
+                          }}
+                        >
+                          {REFERRAL_STATUS_LABELS[r.status] || r.status}
+                        </span>
+                      </td>
+                      <td style={tdStyle}>
+                        <div style={{ display: "flex", gap: "6px", flexWrap: "wrap" }}>
+                          {r.status !== "ADMITTED_AT_HOSPITAL" && r.status !== "DISCHARGED_RETURNED_TO_CAMPUS" && (
+                            <button
+                              type="button"
+                              onClick={() => handleUpdateReferralStatus(r.id, "ADMITTED_AT_HOSPITAL")}
+                              style={{ background: "#4A0404", color: "#FEF3C7", border: "1px solid #D4AF37", borderRadius: "6px", padding: "4px 8px", fontSize: "0.72rem", fontWeight: 800, cursor: "pointer" }}
+                            >
+                              🏥 Admitted
+                            </button>
+                          )}
+                          {r.status !== "DISCHARGED_RETURNED_TO_CAMPUS" && (
+                            <button
+                              type="button"
+                              onClick={() => handleUpdateReferralStatus(r.id, "DISCHARGED_RETURNED_TO_CAMPUS")}
+                              style={{ background: "#059669", color: "#fff", border: "none", borderRadius: "6px", padding: "4px 8px", fontSize: "0.72rem", fontWeight: 800, cursor: "pointer" }}
+                            >
+                              ✅ Returned
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => handlePrintReferralSlip(r)}
+                            style={{ background: "#D4AF37", color: "#2D0303", border: "none", borderRadius: "6px", padding: "4px 8px", fontSize: "0.72rem", fontWeight: 900, cursor: "pointer" }}
+                          >
+                            🖨️ Print Slip
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  ));
+                })()}
+              </tbody>
+            </table>
           </div>
         </div>
       )}

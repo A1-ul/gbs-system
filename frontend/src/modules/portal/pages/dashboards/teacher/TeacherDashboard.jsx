@@ -42,11 +42,14 @@ import { checkDemoEntryLimit, trackDemoEntryCreated } from "../../../../../utils
 import { isDemoSandboxMode, clearAuthStorage } from "../../../../../utils/tokenStorage";
 import { useDashboardTabSync } from "../../../../../hooks/useDashboardTabSync";
 import { performSmartBack } from "../../../../../utils/globalNavigationScrollManager";
+import GBSDashboardBlueprintShell from "../../../../../components/common/GBSDashboardBlueprintShell";
+import UniversalDigitalIDCardModal from "../../../../../components/common/UniversalDigitalIDCardModal";
 import "./TeacherDashboard.css";
 
 export default function TeacherDashboard() {
   const navigate = useNavigate();
   const location = useLocation();
+  const [showMyIdCardModal, setShowMyIdCardModal] = useState(false);
 
   // Faculty Authenticated User Identity
   // Digital Signature Pad State for Teacher Endorsement
@@ -510,9 +513,11 @@ export default function TeacherDashboard() {
       const resolvedClassName = meetingInfo.className || targetClassObj?.name || "Assigned Class";
       const res = await apiClient.post("/video/calls/initiate", {
         callScope: "CLASS_CONFERENCE",
+        isLiveClass: true,
         mediaMode: meetingInfo.mediaMode || "VIDEO",
         title: meetingInfo.title || `Live Online Class (${resolvedClassName})`,
         className: resolvedClassName,
+        subject: meetingInfo.subject || teacherProfile?.department || "Academic Subject",
         roomCode: meetingInfo.roomCode || (meetingInfo.meetingId ? `GBS-CLASS-${meetingInfo.meetingId}` : undefined)
       });
       const liveSess = res?.data?.data?.session;
@@ -521,7 +526,7 @@ export default function TeacherDashboard() {
         setActiveTeacherLiveWebRtcSession(liveSess);
         setFeedback({
           type: "success",
-          message: `🎓 Live Online Class "${liveSess.title}" is NOW LIVE! All students can join immediately from their Student Dashboard.`
+          message: `🎓 Live Online Class "${liveSess.title}" is NOW LIVE! Headmaster & enrolled students notified — Headmaster can join & exit anytime without ending your class.`
         });
       }
     } catch (err) {
@@ -4217,199 +4222,115 @@ export default function TeacherDashboard() {
     return (sum / roster.length).toFixed(1);
   };
 
+  const teacherPendingPlansCount = teacherPlans.filter((p) => p.status === "PENDING_VETTING").length;
+  const teacherPendingTranscriptsCount = parentTranscriptRequests.filter((r) => r.status === "PENDING_HEAD_OF_ACADEMICS_RELEASE").length;
+
+  const teacherMenuItems = [
+    { id: "attendance", label: "Student Attendance Register", icon: "📋", group: "Classroom & Attendance", description: "Individual tick-by-tick daily roll-call & weekly register submission" },
+    { id: "classes", label: "My Classes & Rosters", icon: "📚", group: "Classroom & Attendance", badge: classes.length || null, description: "Assigned subjects, class rosters & live class launchpad" },
+    { id: "assignments", label: "Lessons & Assignments", icon: "📝", group: "Classroom & Attendance", badge: assignments.length || null, description: "Publish homework, collect submissions & record continuous assessment" },
+    { id: "defaulters", label: "Defaulters & Absentees", icon: "⚠️", group: "Classroom & Attendance", description: "Track missed exams, unsubmitted assignments & chronic absentees" },
+
+    { id: "exams", label: "Question Bank & Grading", icon: "🎯", group: "Examinations & AI Grading", description: "Multi-format exams (MCQ, Theory, True/False, Case Study) & timetable guide" },
+    { id: "examVetting", label: "Exam Vetting Submissions", icon: "✅", group: "Examinations & AI Grading", description: "Submit end-of-term / semester exams for Headmaster vetting & confirmation" },
+    { id: "examsMonitor", label: "Live Exams Monitor", icon: "📡", group: "Examinations & AI Grading", description: "Real-time online examination proctoring & completion status" },
+    { id: "scanner", label: "AI OMR Script Scanner", icon: "📱", group: "Examinations & AI Grading", description: "Scan & auto-grade paper bubble sheets against master answer keys" },
+    { id: "transcripts", label: "Terminal Reports & Transcripts", icon: "📜", group: "Examinations & AI Grading", badge: teacherPendingTranscriptsCount || null, description: "Verify terminal scores, teacher remarks & Head of Academics release" },
+
+    { id: "lessonPlans", label: "Lesson Plans & Notes", icon: "📑", group: "Curriculum & Content", badge: teacherPendingPlansCount || null, description: "Author weekly NaCCA / GES lesson notes & track Headmaster vetting" },
+    { id: "curriculum", label: "Curriculum & Progression", icon: "🧭", group: "Curriculum & Content", description: "Syllabus coverage, placements & academic progression" },
+    { id: "topicVideos", label: "Class Topic Videos", icon: "🎬", group: "Curriculum & Content", description: "Upload recorded topic explanations & voice notes for absent scholars" },
+
+    { id: "meetings", label: "Live Online Classes & Calls", icon: "🎥", group: "Live Classes & Comms", badge: meetings.length || null, description: "Start interactive online classes (alerts Headmaster live) & video/voice calls" },
+    { id: "communications", label: "Parent & Admin Notices", icon: "💬", group: "Live Classes & Comms", description: "Direct messages, voice notes & official faculty notices" },
+
+    { id: "profile", label: "Faculty Profile", icon: "👤", group: "Profile & Campus", description: "Personal faculty dossier, qualifications & digital signature" },
+    { id: "stationery", label: "School Stationery Desk", icon: "🎒", group: "Profile & Campus", description: "Inspect approved school stationery items and pricing" },
+    { id: "clinic", label: "My Health Status", icon: "🩺", group: "Profile & Campus", description: "Read-only personal health record & hospital referral notice" }
+  ];
+
+  const teacherKpis = [
+    {
+      label: "Assigned Classes",
+      value: `${classes.length}`,
+      meta: `${assignedStaffPosition?.schoolTier || "SHS"} Academic Faculty`,
+      icon: "📚",
+      onClick: () => setActiveTab("classes")
+    },
+    {
+      label: "Enrolled Students",
+      value: `${roster.length}`,
+      meta: "Tick-by-tick daily roll call",
+      icon: "👥",
+      onClick: () => setActiveTab("attendance")
+    },
+    {
+      label: "Published Assignments",
+      value: `${assignments.length}`,
+      meta: `${teacherPendingPlansCount} lesson plans pending`,
+      icon: "📝",
+      onClick: () => setActiveTab("assignments")
+    },
+    {
+      label: "Live Online Classes",
+      value: `${meetings.length}`,
+      meta: "Auto-notifies Headmaster",
+      icon: "🎥",
+      onClick: () => setActiveTab("meetings")
+    }
+  ];
+
   return (
-    <div className="role-dashboard-wrapper role-theme-teacher">
-      <div
-        className="role-dashboard-bg"
-        style={{ backgroundImage: `url('/images/teacher_login_bg.jpg')` }}
-      ></div>
-      <div className="role-dashboard-overlay"></div>
-
-      <div className="role-dashboard-content">
-        {/* Universal Navigation & Scroll Controls */}
-        <WindowControlsBar title="Teacher Academic Suite" />
-
-        {/* Prominent Top Center System Branding */}
-        <TopCenterSystemBanner roleTitle="Teacher Academic Suite" />
-        <LiveCallLauncherAndReceiver
-          variant="GLOBAL_RECEIVER"
-          userRole="TEACHER"
-          currentUser={currentUser}
-          onFeedback={(msg, isErr) => setFeedback({ type: isErr ? "error" : "success", message: msg })}
-        />
-
-        {/* Header */}
-        <header className="role-header">
-          <div className="role-header-brand" style={{ display: "flex", alignItems: "center", gap: "16px" }}>
-            <img
-              src={customSchoolLogo || "/assets/gbs_crest_badge.jpg"}
-              alt="School Crest"
-              style={{
-                width: "58px",
-                height: "58px",
-                borderRadius: "14px",
-                border: "2.5px solid #34d399",
-                objectFit: "contain",
-                background: "rgba(15, 23, 42, 0.85)",
-                boxShadow: "0 0 20px rgba(52, 211, 153, 0.45)",
-                padding: "3px"
-              }}
-            />
-            <div className="role-brand-text">
-              <span className="role-portal-badge" style={{ color: "#34d399", fontSize: "0.95rem", fontWeight: "900", letterSpacing: "0.8px" }}>
-                👨‍🏫 {String(institutionProfile?.facultyRoleTitle || "TEACHER").toUpperCase()} SUITE • {String(institutionProfile?.shortName || institutionProfile?.shortLabel || "INSTITUTION").toUpperCase()}
-              </span>
-            </div>
-          </div>
-
-          <div className="role-status-ticker">
-            <span className="ticker-dot"></span>
-            <span>Teacher: <strong>{currentUser.firstName} {currentUser.lastName}</strong></span>
-            <span>Position: <strong style={{ color: "#38bdf8" }}>{assignedStaffPosition?.positionTitle || "Head of Academics"} ({assignedStaffPosition?.schoolTier || "SHS"})</strong></span>
-            <span>Status: <strong>AUTHENTICATED</strong></span>
-          </div>
-
-          <div className="role-header-actions">
+    <div className="role-theme-teacher gbs-bp-light-surface">
+      <GBSDashboardBlueprintShell
+        role="TEACHER"
+        roleLabel={institutionProfile?.facultyRoleTitle || "Teacher / Lecturer"}
+        currentUser={currentUser}
+        schoolNameOverride={getActiveSchoolName(currentUser)}
+        schoolLogoOverride={customSchoolLogo}
+        heroSubtitle={`${assignedStaffPosition?.positionTitle || "Senior Educator"} (${assignedStaffPosition?.schoolTier || "SHS"}) • Live Online Classrooms, Multi-Format Exams & AI OMR Grading`}
+        kpis={teacherKpis}
+        menuItems={teacherMenuItems}
+        activeTab={activeTab}
+        onSelectTab={(id) => setActiveTab(id)}
+        searchPlaceholder="Search teacher tabs, classes, exams, lesson plans..."
+        notificationCount={teacherPendingPlansCount + teacherPendingTranscriptsCount}
+        messageCount={meetings.length}
+        onNotificationsClick={() => setActiveTab("lessonPlans")}
+        onMessagesClick={() => setActiveTab("communications")}
+        onOpenOperatingGuide={() => setShowTeacherGuideModal(true)}
+        onOpenIdCard={() => setShowMyIdCardModal(true)}
+        onProfileClick={() => setActiveTab("profile")}
+        onLogout={handleLogout}
+        testId="teacher-blueprint-dashboard"
+        extraTopActions={
+          <>
             <button
               type="button"
-              className="role-action-btn"
-              onClick={() => performSmartBack(navigate, location)}
-              aria-label="Return to previous view or page"
-              style={{ borderColor: "#64748b", color: "#f8fafc", background: "rgba(30, 41, 59, 0.7)", fontWeight: 700, cursor: "pointer" }}
+              className="gbs-bp-top-btn maroon"
+              onClick={() => handleLaunchInSystemLiveClassRoom({ title: `Live Class — ${teacherProfile?.department || "Faculty Session"}` })}
             >
-              ← Back
-            </button>
-            <Link to="/portal/teacher/dashboard" className="role-action-btn">
-              🏠 Suite Home
-            </Link>
-            <button
-              type="button"
-              className="role-action-btn"
-              onClick={() => setActiveTab("profile")}
-              style={{ borderColor: "#34d399", color: "#34d399", fontWeight: 800 }}
-              aria-label="View & Edit Faculty Profile"
-            >
-              👤 My Profile
+              🎥 Start Live Class
             </button>
             <button
               type="button"
-              className="role-action-btn"
+              className="gbs-bp-top-btn gold"
               onClick={() => setShowMobileCameraScanner(true)}
-              style={{ borderColor: "#a855f7", color: "#c084fc", fontWeight: 800, background: "rgba(168, 85, 247, 0.15)" }}
-              aria-label="Launch Phone Camera AI Exam Scanner"
             >
-              📸 Mobile Camera Scanner
+              📸 AI Scanner
             </button>
-            <button
-              type="button"
-              className="role-action-btn"
-              onClick={() => setActiveTab("scanner")}
-              style={{ borderColor: "#a855f7", color: "#c084fc" }}
-            >
-              📱 Exam Script Scanner
-            </button>
-            <button
-              type="button"
-              className="role-action-btn"
-              onClick={() => setShowTeacherGuideModal(true)}
-              style={{
-                borderColor: "#10b981",
-                color: "#6ee7b7",
-                fontWeight: 800,
-                background: "rgba(16, 185, 129, 0.15)",
-                boxShadow: "0 0 10px rgba(16, 185, 129, 0.2)"
-              }}
-            >
-              📖 Operating Guide
-            </button>
-            <button type="button" className="role-action-btn logout" onClick={handleLogout}>
-              🚪 Sign Out
-            </button>
-          </div>
-        </header>
-
-        {/* Main Content */}
-        <main className="role-main">
-          {/* Hero Banner with Clear Daytime Real-Life Campus Photo */}
-          <section className="role-hero-banner">
-            <div className="role-hero-text">
-              <span className="role-portal-badge" style={{ color: "#34d399" }}>
-                FACULTY WORKSPACE • PRODUCTION ACADEMIC ENGINE
-              </span>
-              <h1>TEACHER ACADEMIC SUITE</h1>
-              <p className="role-hero-sub">
-                Manage assigned classes, mark student daily attendance registers individually, author and upload lesson assignments,
-                administer term examination marks, and launch live interactive classrooms.
-              </p>
-
-              <div className="role-kpi-row">
-                <div
-                  className="role-kpi-box"
-                  onClick={() => setActiveTab("classes")}
-                  style={{ cursor: "pointer", transition: "transform 0.15s" }}
-                  aria-label="Click to manage assigned classes"
-                >
-                  <span className="role-kpi-icon">📚</span>
-                  <div className="role-kpi-data">
-                    <span className="role-kpi-title">Classes ↗</span>
-                    <strong className="role-kpi-num">{classes.length} Registered</strong>
-                  </div>
-                </div>
-                <div
-                  className="role-kpi-box"
-                  onClick={() => setActiveTab("attendance")}
-                  style={{ cursor: "pointer", transition: "transform 0.15s" }}
-                  aria-label="Click to view student enrollment and attendance roster"
-                >
-                  <span className="role-kpi-icon">👥</span>
-                  <div className="role-kpi-data">
-                    <span className="role-kpi-title">Students ↗</span>
-                    <strong className="role-kpi-num">{roster.length} Enrolled</strong>
-                  </div>
-                </div>
-                <div
-                  className="role-kpi-box"
-                  onClick={() => setActiveTab("assignments")}
-                  style={{ cursor: "pointer", transition: "transform 0.15s" }}
-                  aria-label="Click to view published lesson assignments"
-                >
-                  <span className="role-kpi-icon">📝</span>
-                  <div className="role-kpi-data">
-                    <span className="role-kpi-title">Assignments ↗</span>
-                    <strong className="role-kpi-num">{assignments.length} Published</strong>
-                  </div>
-                </div>
-                <div
-                  className="role-kpi-box"
-                  onClick={() => setActiveTab("meetings")}
-                  style={{ cursor: "pointer", transition: "transform 0.15s" }}
-                  aria-label="Click to view scheduled live interactive classrooms"
-                >
-                  <span className="role-kpi-icon">💻</span>
-                  <div className="role-kpi-data">
-                    <span className="role-kpi-title">Live Classes ↗</span>
-                    <strong className="role-kpi-num">{meetings.length} Scheduled</strong>
-                  </div>
-                </div>
-              </div>
-            </div>
-
-            {/* Clear Daytime Real-Life Photograph */}
-            <div className="role-hero-photo-frame">
-              <img
-                src="/images/teacher_dash_banner.jpg"
-                alt="Teacher Instruction Suite"
-              />
-              <div className="photo-live-pill">
-                <span className="ticker-dot"></span>
-                <span>AUTHENTIC CAMPUS INSTRUCTION FACILITY</span>
-              </div>
-              <div className="photo-caption-tag">
-                <strong>Academic Instruction Facility</strong>
-                <span>Daylight Planning Suite</span>
-              </div>
-            </div>
-          </section>
+          </>
+        }
+        topNoticeBanner={
+          <LiveCallLauncherAndReceiver
+            variant="GLOBAL_RECEIVER"
+            userRole="TEACHER"
+            currentUser={currentUser}
+            onFeedback={(msg, isErr) => setFeedback({ type: isErr ? "error" : "success", message: msg })}
+          />
+        }
+      >
+        <main className="role-main" style={{ padding: 0, maxWidth: "100%" }}>
 
           {/* Feedback Alert */}
           {feedback && (
@@ -4636,141 +4557,7 @@ export default function TeacherDashboard() {
             onFeedback={(msg, isErr) => setFeedback({ type: isErr ? "error" : "success", message: msg })}
           />
 
-          {/* Workspace Tabs Navigation */}
-          <nav className="role-tab-nav">
-            <button
-              type="button"
-              className={`role-tab-btn ${activeTab === "attendance" ? "active" : ""}`}
-              onClick={() => setActiveTab("attendance")}
-            >
-              📋 Student Attendance Register
-            </button>
-            <button
-              type="button"
-              className={`role-tab-btn ${activeTab === "classes" ? "active" : ""}`}
-              onClick={() => setActiveTab("classes")}
-            >
-              📚 Assigned Classes & Rosters
-            </button>
-            <button
-              type="button"
-              className={`role-tab-btn ${activeTab === "assignments" ? "active" : ""}`}
-              onClick={() => setActiveTab("assignments")}
-            >
-              📝 Lessons & Assignments
-            </button>
-            <button
-              type="button"
-              className={`role-tab-btn ${activeTab === "exams" ? "active" : ""}`}
-              onClick={() => setActiveTab("exams")}
-            >
-              🎯 Exams & Result Grading
-            </button>
-            <button
-              type="button"
-              className={`role-tab-btn ${activeTab === "examVetting" ? "active" : ""}`}
-              onClick={() => setActiveTab("examVetting")}
-              style={{ borderLeft: "3px solid #f59e0b", color: activeTab === "examVetting" ? "#fbbf24" : undefined, fontWeight: 800 }}
-            >
-              📝 Send End-of-Term / Semester Exams for Vetting
-            </button>
-            <button
-              type="button"
-              data-testid="teacher-exams-monitor-tab"
-              className={`role-tab-btn ${activeTab === "examsMonitor" ? "active" : ""}`}
-              onClick={() => setActiveTab("examsMonitor")}
-              style={{ borderLeft: "3px solid #d4af37", color: activeTab === "examsMonitor" ? "#f6dd84" : undefined, fontWeight: 800 }}
-            >
-              📡 EXAMS MONITOR
-            </button>
-            <button
-              type="button"
-              className={`role-tab-btn ${activeTab === "scanner" ? "active" : ""}`}
-              onClick={() => setActiveTab("scanner")}
-              style={{ borderLeft: "3px solid #d4af37" }}
-            >
-              📱 Exam Script Scanner &amp; Marking
-            </button>
-            <button
-              type="button"
-              className={`role-tab-btn ${activeTab === "communications" ? "active" : ""}`}
-              onClick={() => setActiveTab("communications")}
-            >
-              💬 Parent & Admin Notices
-            </button>
-            <button
-              type="button"
-              className={`role-tab-btn ${activeTab === "meetings" ? "active" : ""}`}
-              onClick={() => setActiveTab("meetings")}
-            >
-              💻 Live Video Conferences &amp; Classrooms
-            </button>
-            <button
-              type="button"
-              className={`role-tab-btn ${activeTab === "topicVideos" ? "active" : ""}`}
-              onClick={() => setActiveTab("topicVideos")}
-              style={{ borderLeft: "3px solid #10b981", color: activeTab === "topicVideos" ? "#34d399" : undefined }}
-            >
-              🎬 Class Topic Videos (In Teacher's Absence)
-            </button>
-            <button
-              type="button"
-              className={`role-tab-btn ${activeTab === "lessonPlans" ? "active" : ""}`}
-              onClick={() => setActiveTab("lessonPlans")}
-              style={{ borderLeft: "3px solid #38bdf8", color: activeTab === "lessonPlans" ? "#38bdf8" : undefined }}
-            >
-              📑 Plans & Notes Vetting ({teacherPlans.filter((p) => p.status === "PENDING_VETTING").length} Pending)
-            </button>
-            <button
-              type="button"
-              className={`role-tab-btn ${activeTab === "transcripts" ? "active" : ""}`}
-              onClick={() => setActiveTab("transcripts")}
-              style={{ borderLeft: "3px solid #fbbf24", color: activeTab === "transcripts" ? "#fbbf24" : undefined }}
-            >
-              📜 Head of Academics Transcripts ({parentTranscriptRequests.filter((r) => r.status === "PENDING_HEAD_OF_ACADEMICS_RELEASE").length} Pending)
-            </button>
-            <button
-              type="button"
-              className={`role-tab-btn ${activeTab === "curriculum" ? "active" : ""}`}
-              onClick={() => setActiveTab("curriculum")}
-              style={{ borderLeft: "3px solid #10b981", color: activeTab === "curriculum" ? "#34d399" : undefined, fontWeight: 800 }}
-            >
-              📚 Curriculum, Placements &amp; Progression
-            </button>
-            <button
-              type="button"
-              className={`role-tab-btn ${activeTab === "profile" ? "active" : ""}`}
-              onClick={() => setActiveTab("profile")}
-              style={{ borderLeft: "3px solid #34d399", color: activeTab === "profile" ? "#34d399" : undefined, fontWeight: 800 }}
-            >
-              👤 Faculty Profile
-            </button>
-            <button
-              type="button"
-              className={`role-tab-btn ${activeTab === "defaulters" ? "active" : ""}`}
-              onClick={() => setActiveTab("defaulters")}
-              style={{ borderLeft: "3px solid #f59e0b", color: activeTab === "defaulters" ? "#fde68a" : "#fcd34d", fontWeight: 800 }}
-            >
-              📋 Defaulters (Exams / Assignments / Attendance)
-            </button>
-            <button
-              type="button"
-              data-testid="teacher-stationery-tab"
-              className={`role-tab-btn ${activeTab === "stationery" ? "active" : ""}`}
-              onClick={() => setActiveTab("stationery")}
-              style={{ borderLeft: "3px solid #d4af37", fontWeight: 800 }}
-            >
-              🎒 School Stationery &amp; Prices
-            </button>
-            <button
-              type="button"
-              className={`role-tab-btn ${activeTab === "clinic" ? "active" : ""}`}
-              onClick={() => setActiveTab("clinic")}
-              style={{ borderLeft: "3px solid #10b981", color: activeTab === "clinic" ? "#ffffff" : "#6ee7b7", fontWeight: 800 }}
-            >
-              🏥 School Clinic &amp; Sickbay
-            </button>
-          </nav>
+          {/* Primary Teacher navigation is cleanly organized in the Royal Maroon Left Sidebar */}
 
           {/* ======================================================== */}
           {/* TAB 1: ATTENDANCE REGISTER (INDIVIDUAL SELECTION REQUIRED) */}
@@ -10062,7 +9849,7 @@ export default function TeacherDashboard() {
             />
           )}
         </main>
-      </div >
+      </GBSDashboardBlueprintShell>
 
       {/* ======================================================== */}
       {/* ======================================================== */}
@@ -13799,6 +13586,12 @@ export default function TeacherDashboard() {
         role="TEACHER"
         isOpen={showTeacherGuideModal}
         onClose={() => setShowTeacherGuideModal(false)}
+      />
+
+      <UniversalDigitalIDCardModal
+        isOpen={showMyIdCardModal}
+        onClose={() => setShowMyIdCardModal(false)}
+        currentUser={currentUser}
       />
     </div >
   );

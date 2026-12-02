@@ -31,11 +31,15 @@ import { openUrlSafely } from "../../../../../utils/safeWindow";
 import { isDemoSandboxMode, clearAuthStorage } from "../../../../../utils/tokenStorage";
 import { checkDemoEntryLimit, trackDemoEntryCreated } from "../../../../../utils/demoLimitGuard";
 import { useDashboardTabSync } from "../../../../../hooks/useDashboardTabSync";
+import GBSDashboardBlueprintShell from "../../../../../components/common/GBSDashboardBlueprintShell";
+import UniversalDigitalIDCardModal from "../../../../../components/common/UniversalDigitalIDCardModal";
+import { getActiveCurrency, syncTenantCurrencyFromServer } from "../../../../../utils/currencyEngine";
 import "./AdminDashboard.css";
 
 export function AdminDashboard({ initialTab } = {}) {
   const navigate = useNavigate();
   const [showAdminGuideModal, setShowAdminGuideModal] = useState(false);
+  const [showMyIdCardModal, setShowMyIdCardModal] = useState(false);
   const [showHeadmasterRenewalCheckout, setShowHeadmasterRenewalCheckout] = useState(false);
   const [showHeadmasterSignaturePad, setShowHeadmasterSignaturePad] = useState(false);
   const [headmasterSignature, setHeadmasterSignature] = useState(() => {
@@ -46,7 +50,21 @@ export function AdminDashboard({ initialTab } = {}) {
       return null;
     }
   });
-  const currencySymbol = localStorage.getItem("gbs_currency_symbol") || "$";
+  const [activeCurrency, setActiveCurrency] = useState(() => getActiveCurrency());
+  const currencySymbol = activeCurrency?.symbol || localStorage.getItem("gbs_currency_symbol") || "GH₵";
+
+  useEffect(() => {
+    let mounted = true;
+    syncTenantCurrencyFromServer().then((c) => {
+      if (mounted && c) setActiveCurrency(c);
+    }).catch(() => { });
+    const onCurChange = () => setActiveCurrency(getActiveCurrency());
+    window.addEventListener("gbs_currency_changed", onCurChange);
+    return () => {
+      mounted = false;
+      window.removeEventListener("gbs_currency_changed", onCurChange);
+    };
+  }, []);
 
   const triggerAudioFeedback = (type = "success") => {
     try {
@@ -711,7 +729,7 @@ export function AdminDashboard({ initialTab } = {}) {
   // CCTV Live Snapshot Preview Modal
   const [activeCctvSnapshotModal, setActiveCctvSnapshotModal] = useState(null);
 
-  // Headmaster Notification & Approval Queue for Staff Self-Registration
+  // Headmaster 4-Tab Staff Membership Applications Queue (Pending / Approved / Rejected / Call to Re-interview)
   const [pendingStaff, setPendingStaff] = useState(() => {
     try {
       const saved = JSON.parse(localStorage.getItem("gbs_pending_staff_registrations") || "[]");
@@ -719,11 +737,34 @@ export function AdminDashboard({ initialTab } = {}) {
     } catch { }
     return [];
   });
+  const [staffApplicationsQueue, setStaffApplicationsQueue] = useState({
+    all: [],
+    pending: [],
+    approved: [],
+    rejected: [],
+    callToReinterview: [],
+    counts: { total: 0, pending: 0, approved: 0, rejected: 0, callToReinterview: 0 }
+  });
+  const [staffQueueSubTab, setStaffQueueSubTab] = useState("PENDING"); // "PENDING" | "APPROVED" | "REJECTED" | "CALL_TO_REINTERVIEW"
+  const [reinterviewTarget, setReinterviewTarget] = useState(null);
+  const [reinterviewForm, setReinterviewForm] = useState({
+    interviewDate: new Date(Date.now() + 86400000 * 2).toISOString().slice(0, 10),
+    interviewTime: "10:00",
+    venue: "Headmaster Conference Office / Live GBS Video",
+    notes: "Please bring original academic certificates and national identification for verification."
+  });
 
   const fetchPendingStaff = async () => {
     try {
-      const res = await apiClient.get("/users/pending-staff");
-      const remoteList = res?.data?.data?.pendingStaff || [];
+      const res = await apiClient.get("/users/staff-applications").catch(() => apiClient.get("/users/pending-staff"));
+      const payload = res?.data?.data || {};
+      const apps = payload.applications || (Array.isArray(payload.pending) ? payload : null);
+      const remoteList = Array.isArray(apps?.pending)
+        ? apps.pending
+        : Array.isArray(payload.pendingStaff)
+          ? payload.pendingStaff
+          : [];
+
       let localList = [];
       try {
         localList = JSON.parse(localStorage.getItem("gbs_pending_staff_registrations") || "[]");
@@ -735,14 +776,33 @@ export function AdminDashboard({ initialTab } = {}) {
       });
       localList.forEach((s) => {
         const k = String(s.email || s.id).toLowerCase().trim();
-        if (!mergedMap.has(k) && !String(s.status || "").includes("APPROVED") && s.status !== "REJECTED") {
+        const st = String(s.status || s.verificationStatus || "").toUpperCase();
+        if (!mergedMap.has(k) && !st.includes("APPROVED") && st !== "REJECTED" && st !== "CALL_TO_REINTERVIEW") {
           mergedMap.set(k, s);
         }
       });
-      const merged = Array.from(mergedMap.values());
-      setPendingStaff(merged);
+      const mergedPending = Array.from(mergedMap.values());
+      setPendingStaff(mergedPending);
+
+      const approvedList = Array.isArray(apps?.approved) ? apps.approved : [];
+      const rejectedList = Array.isArray(apps?.rejected) ? apps.rejected : [];
+      const reinterviewList = Array.isArray(apps?.callToReinterview) ? apps.callToReinterview : [];
+      setStaffApplicationsQueue({
+        all: Array.isArray(apps?.all) ? apps.all : [...mergedPending, ...approvedList, ...rejectedList, ...reinterviewList],
+        pending: mergedPending,
+        approved: approvedList,
+        rejected: rejectedList,
+        callToReinterview: reinterviewList,
+        counts: {
+          total: mergedPending.length + approvedList.length + rejectedList.length + reinterviewList.length,
+          pending: mergedPending.length,
+          approved: approvedList.length,
+          rejected: rejectedList.length,
+          callToReinterview: reinterviewList.length
+        }
+      });
       try {
-        localStorage.setItem("gbs_pending_staff_registrations", JSON.stringify(merged));
+        localStorage.setItem("gbs_pending_staff_registrations", JSON.stringify(mergedPending));
       } catch { }
     } catch {
       try {
@@ -753,7 +813,11 @@ export function AdminDashboard({ initialTab } = {}) {
   };
 
   useEffect(() => {
-    if (activeTab === "staff") {
+    fetchPendingStaff();
+  }, []);
+
+  useEffect(() => {
+    if (activeTab === "staff" || activeTab === "roster") {
       fetchPendingStaff();
     }
   }, [activeTab]);
@@ -1169,6 +1233,43 @@ export function AdminDashboard({ initialTab } = {}) {
       type: "success",
       message: "Staff registration request declined and blocked from system access by Headmaster."
     });
+    fetchPendingStaff();
+  };
+
+  const handleCallForReinterview = async (e) => {
+    if (e) e.preventDefault();
+    if (!reinterviewTarget) return;
+    setLoading(true);
+    try {
+      await apiClient.post("/users/reinterview-staff", {
+        staffId: reinterviewTarget.id,
+        email: reinterviewTarget.email,
+        interviewDate: reinterviewForm.interviewDate,
+        interviewTime: reinterviewForm.interviewTime,
+        venue: reinterviewForm.venue,
+        notes: reinterviewForm.notes
+      });
+      const staffFullName = `${reinterviewTarget.firstName || ""} ${reinterviewTarget.lastName || ""}`.trim() || reinterviewTarget.email;
+      triggerToast(
+        "success",
+        "Applicant Called for Re-Interview",
+        `${staffFullName} moved to Call to Re-interview (${reinterviewForm.interviewDate} at ${reinterviewForm.interviewTime}).`
+      );
+      setFeedback({
+        type: "success",
+        message: `📞 ${staffFullName} has been called for a re-interview (${reinterviewForm.interviewDate} • ${reinterviewForm.interviewTime} • ${reinterviewForm.venue}). Login remains restricted until final approval.`
+      });
+      setReinterviewTarget(null);
+      setStaffQueueSubTab("CALL_TO_REINTERVIEW");
+      await fetchPendingStaff();
+    } catch (err) {
+      setFeedback({
+        type: "error",
+        message: err?.response?.data?.message || err.message || "Failed to schedule staff re-interview."
+      });
+    } finally {
+      setLoading(false);
+    }
   };
 
   // Requirement: Exact Registered Tenant School Name & Custom School Logo / Crest Attached (Exclusive Headmaster Permit)
@@ -5390,326 +5491,423 @@ export function AdminDashboard({ initialTab } = {}) {
     navigate("/login/admin");
   };
 
-  return (
-    <div className="role-dashboard-wrapper role-theme-admin">
+  const headmasterPendingFeeCount = accountantIncrementRequests.filter((r) => r.status === "PENDING_HEADMASTER_APPROVAL").length;
+  const headmasterAdmittedCount =
+    enrolledStudents.length + applications.filter((a) => a.stage === "APPROVED" || a.status === "APPROVED").length;
+
+  const headmasterMenuItems = [
+    { id: "staff", label: "Pending Staff Applications", icon: "🔔", group: "Executive Governance", badge: staffApplicationsQueue.counts.pending || null, description: "Pending, Approved, Rejected & Call to Re-interview staff membership queue" },
+    { id: "roster", label: "School Directory & Roster", icon: "👥", group: "Executive Governance", description: "Role headcount breakdown, qualification verification & member directory" },
+    { id: "staffAttendance", label: "Staff Clock-In Verification", icon: "⏱️", group: "Executive Governance", description: "Verify daily staff workplace arrival photo proofs & attendance policy" },
+    { id: "admissions", label: "Admissions Intake", icon: "📂", group: "Executive Governance", badge: applications.length || null, description: "Review student applications, approve admissions & issue official letters" },
+    { id: "leadership", label: "Leadership & Succession", icon: "👑", group: "Executive Governance", description: "School leadership registry & succession governance dossier" },
+    { id: "devDirectives", label: "Developer Directives", icon: "🛡️", group: "Executive Governance", badge: developerMessages.length || null, description: "Official system directives & compliance notices from Developer Control" },
+
+    { id: "academics", label: "Classes & Live Lessons", icon: "📚", group: "Academics & Vetting", badge: classes.length || null, description: "Class rosters, curriculum setup & live ongoing online class supervision" },
+    { id: "examVetting", label: "Exam Vetting Desk", icon: "📝", group: "Academics & Vetting", description: "Inspect and approve teacher-submitted examinations before release" },
+    { id: "lessonVetting", label: "Lesson Notes Vetting", icon: "📑", group: "Academics & Vetting", badge: teacherLessonPlans.filter((p) => p.status === "PENDING_VETTING").length || null, description: "Review and sign off on teacher weekly NaCCA / GES lesson plans" },
+    { id: "attendanceCrossCheck", label: "Weekly Attendance Audit", icon: "📋", group: "Academics & Vetting", badge: weeklyAttendanceReports.filter((r) => r.status === "PENDING_CROSS_CHECK").length || null, description: "Cross-check and approve teacher-submitted weekly student attendance" },
+    { id: "planner", label: "Academic Planner & Promotions", icon: "🗓️", group: "Academics & Vetting", description: "Academic term schedule and automated end-of-year student promotions" },
+    { id: "defaulters", label: "Missed Exams & Absentees", icon: "⚠️", group: "Academics & Vetting", description: "Track missed examinations, unsubmitted homework & absentees" },
+
+    { id: "feeApprovals", label: "Fee Approvals & Gateways", icon: "💳", group: "Finance & Audits", badge: headmasterPendingFeeCount || null, description: `Approve Accountant fee schedules & live collections (${activeCurrency.code} ${activeCurrency.symbol})` },
+    { id: "audits", label: "Audit & Compliance Ledger", icon: "📊", group: "Finance & Audits", description: "Institutional financial audits, receipts & compliance trail" },
+    { id: "hr_audits", label: "HR Audit Reports", icon: "👔", group: "Finance & Audits", badge: submittedHrReports.length || null, description: "Review HR personnel audit reports & staffing directives" },
+    { id: "stationery", label: "Stationery & Price Desk", icon: "🎒", group: "Finance & Audits", description: "School stationery inventory and approved pricing" },
+
+    { id: "locator", label: "Emergency Guardian Locator", icon: "📍", group: "Safety & Campus", description: "Instant parent phone lookup & live Google Maps GPS emergency routing" },
+    { id: "cctv", label: "Inbuilt Campus CCTV", icon: "📹", group: "Safety & Campus", description: "Headmaster-exclusive campus CCTV quad-feeds & mobile phone pairing" },
+    { id: "busTransport", label: "School Bus Transport", icon: "🚌", group: "Safety & Campus", badge: busAssignments.length || null, description: "Manage bus routes, drivers, fares & student boarding assignments" },
+    { id: "clinic", label: "My Health Status", icon: "🩺", group: "Safety & Campus", description: "Read-only personal health status & referral visibility" },
+
+    { id: "communications", label: "Live Calls, SMS & WhatsApp", icon: "📞", group: "Communications", description: "Two-way video/voice calls, SMS, WhatsApp & email broadcast center" },
+    { id: "circulars", label: "School Circulars", icon: "📢", group: "Communications", description: "Publish official circulars & announcements across all portals" },
+    { id: "inquiries", label: "Parent Inquiries", icon: "💬", group: "Communications", badge: parentInquiries.length || null, description: "Respond to parent questions & institutional feedback" }
+  ];
+
+  const headmasterKpis = [
+    {
+      label: "Pending Staff Queue",
+      value: `${staffApplicationsQueue.counts.pending} Pending`,
+      meta: `${staffApplicationsQueue.counts.approved} Approved • ${staffApplicationsQueue.counts.callToReinterview} Re-interview`,
+      icon: "🔔",
+      onClick: () => setActiveTab("staff")
+    },
+    {
+      label: "Students Admitted",
+      value: `${headmasterAdmittedCount}`,
+      meta: `${applications.length} in admissions pipeline`,
+      icon: "🎓",
+      onClick: () => setActiveTab("admissions")
+    },
+    {
+      label: `Fee Approvals (${activeCurrency.code})`,
+      value: `${headmasterPendingFeeCount} Pending`,
+      meta: `${invoices.length} active school invoices`,
+      icon: "💳",
+      onClick: () => setActiveTab("feeApprovals")
+    },
+    {
+      label: "Students Boarding Bus",
+      value: `${busAssignments.length}`,
+      meta: `${classes.length} active class tiers • CCTV Ready`,
+      icon: "🚌",
+      onClick: () => setActiveTab("busTransport")
+    }
+  ];
+
+  const renderStaffApplicationsQueueCard = () => {
+    const activeList =
+      staffQueueSubTab === "APPROVED"
+        ? staffApplicationsQueue.approved
+        : staffQueueSubTab === "REJECTED"
+          ? staffApplicationsQueue.rejected
+          : staffQueueSubTab === "CALL_TO_REINTERVIEW"
+            ? staffApplicationsQueue.callToReinterview
+            : staffApplicationsQueue.pending;
+
+    return (
       <div
-        className="role-dashboard-bg"
-        style={{ backgroundImage: `url('/images/admin_login_bg.jpg')` }}
-      ></div>
-      <div className="role-dashboard-overlay"></div>
+        data-testid="headmaster-staff-applications-panel"
+        style={{
+          marginTop: "1rem",
+          background: "#FFFFFF",
+          border: "1.5px solid #E2E8F0",
+          borderTop: "4px solid #4A0404",
+          borderRadius: "14px",
+          padding: "1.25rem",
+          color: "#161925"
+        }}
+      >
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "1rem", flexWrap: "wrap", gap: "10px" }}>
+          <div>
+            <h3 style={{ margin: 0, color: "#4A0404", fontSize: "1.08rem", fontWeight: 900 }}>
+              🔔 STAFF MEMBERSHIP APPLICATIONS — HEADMASTER APPROVAL QUEUE
+            </h3>
+            <p style={{ margin: "3px 0 0", fontSize: "0.82rem", color: "#475569" }}>
+              Review, approve, decline, or call applicants for re-interview. Deleted staff or students remain blocked until re-registered and approved here.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={fetchPendingStaff}
+            style={{
+              background: "#4A0404",
+              color: "#FFFFFF",
+              border: "1.5px solid #D4AF37",
+              borderRadius: "8px",
+              padding: "7px 13px",
+              fontSize: "0.78rem",
+              fontWeight: 800,
+              cursor: "pointer"
+            }}
+          >
+            🔄 Refresh Queue
+          </button>
+        </div>
 
-      <div className="role-dashboard-content">
-        {/* Universal Navigation & Scroll Controls */}
-        <WindowControlsBar title="Headmaster Command Center" />
-
-        {/* Prominent Top Center System Branding */}
-        <TopCenterSystemBanner roleTitle="Headmaster Command Center" />
-        <LiveCallLauncherAndReceiver
-          variant="GLOBAL_RECEIVER"
-          userRole="ADMIN"
-          currentUser={currentUser}
-          onFeedback={(msg, isErr) => setFeedback({ type: isErr ? "error" : "success", message: msg })}
-        />
-
-        {/* Header */}
-        <header className="role-header">
-          <div className="role-header-brand" style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "16px", flexWrap: "wrap", width: "100%" }}>
-            {/* Registered Institution Logo (Increased Design Size on Left) */}
-            <div style={{ display: "flex", alignItems: "center", gap: "14px", flexWrap: "wrap" }}>
-              <img
-                src={customSchoolLogo || "/assets/gbs_crest_badge.jpg"}
-                alt="School Crest"
-                style={{
-                  width: "58px",
-                  height: "58px",
-                  borderRadius: "14px",
-                  border: "2.5px solid #38bdf8",
-                  objectFit: "contain",
-                  background: "rgba(15, 23, 42, 0.85)",
-                  boxShadow: "0 0 20px rgba(56, 189, 248, 0.45)",
-                  padding: "3px"
-                }}
-              />
-              <div className="role-brand-text">
-                <span className="role-portal-badge" style={{ color: "#f5d061", fontSize: "0.95rem", fontWeight: "900", letterSpacing: "0.8px" }}>
-                  🏫 {(reportSchoolName || getActiveSchoolName(currentUser)).toUpperCase()} • {String(institutionProfile?.leadershipRoleTitle || "HEADMASTER").toUpperCase()} ({String(institutionProfile?.shortName || institutionProfile?.shortLabel || "INSTITUTION").toUpperCase()})
-                </span>
-              </div>
-            </div>
-
-            {/* Always-Visible Primary Headmaster Top-Right Controls: Operating Guide, Presentation Video & Sign Out */}
-            <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+        {/* 4 Status Tabs: Pending / Approved / Rejected / Call to Re-interview */}
+        <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", marginBottom: "1rem" }}>
+          {[
+            { key: "PENDING", label: `⏳ Pending (${staffApplicationsQueue.counts.pending})` },
+            { key: "APPROVED", label: `✅ Approved (${staffApplicationsQueue.counts.approved})` },
+            { key: "CALL_TO_REINTERVIEW", label: `📞 Call to Re-interview (${staffApplicationsQueue.counts.callToReinterview})` },
+            { key: "REJECTED", label: `❌ Rejected (${staffApplicationsQueue.counts.rejected})` }
+          ].map((tabBtn) => {
+            const isAct = staffQueueSubTab === tabBtn.key;
+            return (
               <button
+                key={tabBtn.key}
                 type="button"
-                className="role-action-btn"
-                onClick={() => setShowAdminGuideModal(true)}
+                data-testid={`staff-queue-tab-${tabBtn.key.toLowerCase()}`}
+                onClick={() => setStaffQueueSubTab(tabBtn.key)}
                 style={{
-                  borderColor: "#10b981",
-                  color: "#ffffff",
+                  background: isAct ? "#4A0404" : "#F8FAFC",
+                  color: isAct ? "#FFFFFF" : "#161925",
+                  border: isAct ? "2px solid #D4AF37" : "1px solid #CBD5E1",
+                  borderRadius: "9px",
+                  padding: "8px 14px",
+                  fontSize: "0.8rem",
                   fontWeight: 800,
-                  background: "linear-gradient(135deg, #059669, #047857)",
-                  boxShadow: "0 2px 10px rgba(16, 185, 129, 0.35)"
+                  cursor: "pointer"
                 }}
               >
-                📖 Operating Guide
+                {tabBtn.label}
               </button>
-              <Link
-                to="/presentation"
-                className="role-action-btn"
-                style={{
-                  borderColor: "#f59e0b",
-                  color: "#0f172a",
-                  fontWeight: 900,
-                  background: "linear-gradient(135deg, #fbbf24, #d97706)",
-                  boxShadow: "0 2px 10px rgba(245, 158, 11, 0.35)"
-                }}
-              >
-                🎬 Presentation Video
-              </Link>
+            );
+          })}
+        </div>
+
+        {/* Inline Re-Interview Scheduler Card */}
+        {reinterviewTarget && (
+          <form
+            onSubmit={handleCallForReinterview}
+            data-testid="reinterview-scheduler-form"
+            style={{
+              marginBottom: "1rem",
+              padding: "14px 16px",
+              borderRadius: "12px",
+              background: "#FFFBEB",
+              border: "2px solid #D4AF37",
+              color: "#161925"
+            }}
+          >
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "10px", flexWrap: "wrap", gap: "8px" }}>
+              <strong style={{ color: "#4A0404", fontSize: "0.92rem" }}>
+                📞 Schedule Re-Interview for {reinterviewTarget.firstName} {reinterviewTarget.lastName} ({reinterviewTarget.role})
+              </strong>
               <button
                 type="button"
-                className="role-action-btn logout"
-                onClick={handleLogout}
-                style={{
-                  background: "linear-gradient(135deg, #ef4444, #b91c1c)",
-                  border: "2px solid #fca5a5",
-                  color: "#ffffff",
-                  fontWeight: 900,
-                  padding: "8px 18px",
-                  borderRadius: "8px",
-                  boxShadow: "0 4px 14px rgba(239, 68, 68, 0.55)"
-                }}
+                onClick={() => setReinterviewTarget(null)}
+                style={{ background: "transparent", border: "1px solid #94A3B8", color: "#475569", borderRadius: "6px", padding: "3px 9px", fontWeight: 800, cursor: "pointer" }}
               >
-                🚪 Sign Out
+                ✕ Cancel
               </button>
             </div>
-          </div>
-
-          <div className="role-status-ticker">
-            <span className="ticker-dot"></span>
-            <span>School: <strong>{reportSchoolName || getActiveSchoolName(currentUser)}</strong></span>
-            <span>Headmaster: <strong>{currentUser.firstName} {currentUser.lastName}</strong></span>
-            <span>Tenancy: <strong>{currentUser?.tenantCode || localStorage.getItem("gbs_tenant_code") || "ACTIVE"}</strong></span>
-            <span>Security: <strong>VOICE &amp; ROLE ACCESS ACTIVE</strong></span>
-          </div>
-
-          <div className="role-header-actions">
-            <button type="button" className="role-action-btn" onClick={() => navigate(-1)}>
-              ← Return / Back
-            </button>
-            <Link to="/portal/admin/dashboard" className="role-action-btn">
-              🏠 Cockpit
-            </Link>
-            <Link to="/facility" className="role-action-btn">
-              🛠️ Facility
-            </Link>
-            <button
-              type="button"
-              className="role-action-btn"
-              onClick={() => setActiveTab("cctv")}
-              style={{
-                borderColor: activeTab === "cctv" ? "#ef4444" : "#38bdf8",
-                background: activeTab === "cctv" ? "rgba(239, 68, 68, 0.2)" : "rgba(56, 189, 248, 0.14)",
-                color: activeTab === "cctv" ? "#fca5a5" : "#38bdf8",
-                fontWeight: 800
-              }}
-              aria-label="Open Headmaster Exclusive Inbuilt Campus CCTV & Mobile Device Link"
-            >
-              📹 Inbuilt CCTV &amp; Mobile
-            </button>
-            <Link to="/migration" className="role-action-btn">
-              📦 Migration
-            </Link>
-            <Link to="/library" className="role-action-btn">
-              📚 Library
-            </Link>
-            <Link to="/transport" className="role-action-btn">
-              🚌 Transport
-            </Link>
-            <Link to="/inventory" className="role-action-btn">
-              📦 Inventory
-            </Link>
-            <Link to="/hr" className="role-action-btn">
-              👔 HR Staff
-            </Link>
-            <button
-              type="button"
-              className="role-action-btn"
-              onClick={() => setShowAdminGuideModal(true)}
-              style={{
-                borderColor: "#10b981",
-                color: "#6ee7b7",
-                fontWeight: 800,
-                background: "rgba(16, 185, 129, 0.15)",
-                boxShadow: "0 0 10px rgba(16, 185, 129, 0.2)"
-              }}
-            >
-              📖 Operating Guide
-            </button>
-            <button type="button" className="role-action-btn logout" onClick={handleLogout}>
-              🚪 Sign Out
-            </button>
-          </div>
-        </header>
-
-        {/* Developer Lock / Suspension Notification Banner */}
-        {tenantLocked && (
-          <div style={{ background: "linear-gradient(90deg, #b91c1c, #991b1b)", color: "#fff", padding: "14px 24px", borderRadius: "10px", margin: "14px 2rem 0", display: "flex", alignItems: "center", justifyContent: "space-between", border: "2px solid #ef4444", boxShadow: "0 4px 20px rgba(239, 68, 68, 0.45)" }}>
-            <div style={{ display: "flex", alignItems: "center", gap: "14px" }}>
-              <span style={{ fontSize: "1.8rem" }}>🔒</span>
-              <div>
-                <strong style={{ fontSize: "1rem", letterSpacing: "0.5px", display: "block" }}>INSTITUTIONAL TENANT SUSPENDED / LOCKED BY PLATFORM DEVELOPER</strong>
-                <span style={{ fontSize: "0.82rem", color: "#fecaca" }}>Reason: {tenantLockReason || "Developer Console Administrative Security Lock"}. System operations restricted until unlocked by Developer Platform.</span>
-              </div>
-            </div>
-            <span style={{ background: "rgba(0,0,0,0.35)", padding: "6px 14px", borderRadius: "8px", fontSize: "0.8rem", fontFamily: "monospace", border: "1px solid rgba(255,255,255,0.2)" }}>TENANT STATUS: LOCKED</span>
-          </div>
-        )}
-
-        {/* Headmaster Action Notification: Change School Logo & Confirm Exact School Name */}
-        {(!schoolBrandingNotice?.confirmed || schoolBrandingNotice?.needsLogo || schoolBrandingNotice?.needsNameConfirmation) && (
-          <div style={{ background: "linear-gradient(135deg, rgba(245, 158, 11, 0.2), rgba(217, 119, 6, 0.16))", border: "2px solid #f59e0b", borderRadius: "12px", padding: "14px 20px", margin: "14px 2rem 0", display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: "12px", boxShadow: "0 4px 20px rgba(245, 158, 11, 0.25)" }}>
-            <div style={{ display: "flex", alignItems: "center", gap: "14px", flex: 1 }}>
-              <span style={{ fontSize: "1.9rem" }}>📢</span>
-              <div>
-                <strong style={{ fontSize: "0.95rem", color: "#fde68a", display: "block", letterSpacing: "0.3px" }}>
-                  HEADMASTER SETUP NOTICE: CHANGE YOUR SCHOOL LOGO &amp; CONFIRM EXACT SCHOOL NAME
-                </strong>
-                <span style={{ fontSize: "0.82rem", color: "#fef3c7", display: "block", marginTop: "2px" }}>
-                  Please upload your official school logo/crest and type the <strong>EXACT name of your school</strong> (currently <strong>{reportSchoolName || getActiveSchoolName(currentUser)}</strong>) in the <strong>Change School Name &amp; Upload Logo</strong> section so it reflects on all staff, teacher, student, parent, and accountant dashboards and every official document.
-                </span>
-              </div>
-            </div>
-            <button
-              type="button"
-              onClick={handleOpenBrandingSetup}
-              style={{
-                background: "linear-gradient(135deg, #f59e0b, #d97706)",
-                color: "#020617",
-                border: "none",
-                borderRadius: "8px",
-                padding: "9px 16px",
-                fontWeight: 900,
-                fontSize: "0.82rem",
-                cursor: "pointer",
-                boxShadow: "0 2px 10px rgba(245, 158, 11, 0.45)"
-              }}
-            >
-              ✏️ Change School Name &amp; Upload Logo
-            </button>
-          </div>
-        )}
-
-        {/* Main Content */}
-        <main className="role-main">
-          {/* Hero Banner with Clear Daytime Real-Life Campus Photo */}
-          <section className="role-hero-banner">
-            <div className="role-hero-text">
-              <span className="role-portal-badge" style={{ color: "#38bdf8" }}>
-                INSTITUTIONAL GOVERNANCE • {(reportSchoolName || getActiveSchoolName(currentUser)).toUpperCase()}
-              </span>
-              <h1>{(reportSchoolName || getActiveSchoolName(currentUser)).toUpperCase()} — HEADMASTER COMMAND CENTER</h1>
-              <p className="role-hero-sub">
-                Oversee school operations, inspect drop-list user registration counts, verify faculty and student
-                credentials, govern academic schedules, process admissions, and locate guardians in emergencies.
-              </p>
-
-              <div className="role-kpi-row">
-                <div
-                  className="role-kpi-box"
-                  onClick={() => setActiveTab("admissions")}
-                  style={{ cursor: "pointer", transition: "transform 0.15s", border: "1.5px solid rgba(16, 185, 129, 0.55)", background: "rgba(16, 185, 129, 0.1)" }}
-                  aria-label="Click to inspect admitted students & admissions roster"
-                >
-                  <span className="role-kpi-icon">🎓</span>
-                  <div className="role-kpi-data">
-                    <span className="role-kpi-title" style={{ color: "#6ee7b7", fontWeight: 800 }}>Students Admitted ↗</span>
-                    <strong className="role-kpi-num" style={{ color: "#34d399" }}>
-                      {enrolledStudents.length + applications.filter((a) => (a.stage === "APPROVED" || a.status === "APPROVED")).length} Admitted
-                    </strong>
-                  </div>
-                </div>
-                <div
-                  className="role-kpi-box"
-                  onClick={() => setActiveTab("busTransport")}
-                  style={{ cursor: "pointer", transition: "transform 0.15s", border: "1.5px solid rgba(56, 189, 248, 0.55)", background: "rgba(56, 189, 248, 0.1)" }}
-                  aria-label="Click to inspect students boarding school buses & routes"
-                >
-                  <span className="role-kpi-icon">🚌</span>
-                  <div className="role-kpi-data">
-                    <span className="role-kpi-title" style={{ color: "#7dd3fc", fontWeight: 800 }}>Students Boarding Bus ↗</span>
-                    <strong className="role-kpi-num" style={{ color: "#38bdf8" }}>
-                      {busAssignments.length} Boarding
-                    </strong>
-                  </div>
-                </div>
-                <div
-                  className="role-kpi-box"
-                  onClick={() => setActiveTab("academics")}
-                  style={{ cursor: "pointer", transition: "transform 0.15s" }}
-                  aria-label="Click to manage institution classes and level tiers"
-                >
-                  <span className="role-kpi-icon">🏛️</span>
-                  <div className="role-kpi-data">
-                    <span className="role-kpi-title">Active Classes ↗</span>
-                    <strong className="role-kpi-num">{classes.length} Tiers</strong>
-                  </div>
-                </div>
-                <div
-                  className="role-kpi-box"
-                  onClick={() => setActiveTab("admissions")}
-                  style={{ cursor: "pointer", transition: "transform 0.15s" }}
-                  aria-label="Click to inspect admissions applications intake pipeline"
-                >
-                  <span className="role-kpi-icon">📂</span>
-                  <div className="role-kpi-data">
-                    <span className="role-kpi-title">Admissions Intake ↗</span>
-                    <strong className="role-kpi-num">{applications.length} In Pipeline</strong>
-                  </div>
-                </div>
-                <div
-                  className="role-kpi-box"
-                  onClick={() => setActiveTab("feeApprovals")}
-                  style={{ cursor: "pointer", transition: "transform 0.15s" }}
-                  aria-label="Click to inspect billing and student fee ledger"
-                >
-                  <span className="role-kpi-icon">💳</span>
-                  <div className="role-kpi-data">
-                    <span className="role-kpi-title">Invoices Billed ↗</span>
-                    <strong className="role-kpi-num">{invoices.length} Active</strong>
-                  </div>
-                </div>
-                <div
-                  className="role-kpi-box"
-                  onClick={() => setActiveTab("cctv")}
-                  style={{ cursor: "pointer", transition: "transform 0.15s", border: "1.5px solid rgba(239, 68, 68, 0.55)", background: "rgba(239, 68, 68, 0.1)" }}
-                  aria-label="Click to open Headmaster Exclusive Inbuilt Campus CCTV & Mobile Link"
-                >
-                  <span className="role-kpi-icon">📹</span>
-                  <div className="role-kpi-data">
-                    <span className="role-kpi-title" style={{ color: "#fca5a5", fontWeight: 800 }}>Inbuilt Campus CCTV ↗</span>
-                    <strong className="role-kpi-num" style={{ color: "#f87171" }}>6 LIVE • MOBILE</strong>
-                  </div>
-                </div>
-              </div>
-            </div>
-
-            {/* Clear Daytime Real-Life Photograph */}
-            <div className="role-hero-photo-frame">
-              <img
-                src="/images/admin_login_bg.jpg"
-                alt="School Governance Campus Center"
+            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(190px, 1fr))", gap: "10px", marginBottom: "10px" }}>
+              <input
+                type="date"
+                required
+                value={reinterviewForm.interviewDate}
+                onChange={(e) => setReinterviewForm((p) => ({ ...p, interviewDate: e.target.value }))}
+                aria-label="Re-interview date"
               />
-              <div className="photo-live-pill">
-                <span className="ticker-dot"></span>
-                <span>AUTHENTIC INTERNATIONAL ACADEMY COMPLEX</span>
-              </div>
-              <div className="photo-caption-tag">
-                <strong>Headmaster & Direction Pavilion</strong>
-                <span>Executive Governance Headquarters</span>
-              </div>
+              <input
+                type="time"
+                required
+                value={reinterviewForm.interviewTime}
+                onChange={(e) => setReinterviewForm((p) => ({ ...p, interviewTime: e.target.value }))}
+                aria-label="Re-interview time"
+              />
+              <input
+                type="text"
+                required
+                placeholder="Venue / Video Room"
+                value={reinterviewForm.venue}
+                onChange={(e) => setReinterviewForm((p) => ({ ...p, venue: e.target.value }))}
+                aria-label="Re-interview venue"
+              />
             </div>
-          </section>
+            <div style={{ display: "flex", gap: "10px", flexWrap: "wrap", alignItems: "center" }}>
+              <input
+                type="text"
+                placeholder="Instructions for applicant (e.g. bring original teaching certificate)..."
+                value={reinterviewForm.notes}
+                onChange={(e) => setReinterviewForm((p) => ({ ...p, notes: e.target.value }))}
+                style={{ flex: "1 1 280px" }}
+                aria-label="Re-interview notes"
+              />
+              <button
+                type="submit"
+                disabled={loading}
+                style={{
+                  background: "#4A0404",
+                  color: "#FFFFFF",
+                  border: "1.5px solid #D4AF37",
+                  borderRadius: "8px",
+                  padding: "9px 16px",
+                  fontSize: "0.82rem",
+                  fontWeight: 900,
+                  cursor: "pointer"
+                }}
+              >
+                📞 Confirm Call to Re-interview
+              </button>
+            </div>
+          </form>
+        )}
+
+        {activeList.length === 0 ? (
+          <div style={{ textAlign: "center", padding: "1.4rem", background: "#F8FAFC", borderRadius: "10px", border: "1px dashed #CBD5E1", color: "#475569", fontSize: "0.86rem" }}>
+            No staff applications currently in the <strong>{staffQueueSubTab.replace(/_/g, " ")}</strong> tab.
+          </div>
+        ) : (
+          <div className="gbs-bp-table-wrap">
+            <table className="role-table">
+              <thead>
+                <tr>
+                  <th>Applicant</th>
+                  <th>Role &amp; Dept</th>
+                  <th>Qualification &amp; Notes</th>
+                  <th>Contact</th>
+                  <th>Status</th>
+                  <th>Headmaster Actions</th>
+                </tr>
+              </thead>
+              <tbody>
+                {activeList.map((staff) => (
+                  <tr key={`${staff.id}-${staff.email}`}>
+                    <td>
+                      <strong style={{ color: "#161925" }}>
+                        {staff.firstName} {staff.lastName}
+                      </strong>
+                      {staff.isReRegistration && (
+                        <span style={{ display: "inline-block", marginLeft: "6px", background: "#FEF3C7", color: "#92400E", border: "1px solid #D4AF37", borderRadius: "999px", padding: "1px 7px", fontSize: "0.68rem", fontWeight: 800 }}>
+                          RE-REGISTERED
+                        </span>
+                      )}
+                      <span style={{ display: "block", fontSize: "0.74rem", color: "#475569", fontFamily: "monospace" }}>
+                        {staff.id}
+                      </span>
+                    </td>
+                    <td>
+                      <span className="gbs-bp-badge maroon">{staff.role}</span>
+                      <div style={{ fontSize: "0.78rem", color: "#475569", marginTop: "3px" }}>
+                        {staff.department || "General Faculty / Admin"}
+                      </div>
+                    </td>
+                    <td style={{ fontSize: "0.8rem", color: "#161925" }}>
+                      <strong>{staff.highestQualification || "Submitted Credential"}</strong>
+                      {staff.verificationNotes && (
+                        <div style={{ fontSize: "0.74rem", color: "#475569", marginTop: "2px" }}>
+                          {staff.verificationNotes}
+                        </div>
+                      )}
+                    </td>
+                    <td style={{ fontSize: "0.8rem", color: "#161925" }}>
+                      <div>{staff.phone || "On File"}</div>
+                      <div style={{ color: "#475569", fontSize: "0.75rem" }}>{staff.email}</div>
+                    </td>
+                    <td>
+                      <span
+                        className={`gbs-bp-badge ${
+                          staffQueueSubTab === "APPROVED"
+                            ? "approved"
+                            : staffQueueSubTab === "REJECTED"
+                              ? "rejected"
+                              : "pending"
+                        }`}
+                      >
+                        {staffQueueSubTab.replace(/_/g, " ")}
+                      </span>
+                    </td>
+                    <td>
+                      <div style={{ display: "flex", gap: "6px", flexWrap: "wrap" }}>
+                        {staffQueueSubTab !== "APPROVED" && (
+                          <button
+                            type="button"
+                            onClick={() => handleApproveStaff(staff)}
+                            disabled={loading}
+                            style={{ background: "#059669", color: "#FFFFFF", border: "none", borderRadius: "7px", padding: "6px 10px", fontSize: "0.75rem", fontWeight: 800, cursor: "pointer" }}
+                          >
+                            ✅ Approve
+                          </button>
+                        )}
+                        {staffQueueSubTab !== "APPROVED" && (
+                          <button
+                            type="button"
+                            onClick={() => setReinterviewTarget(staff)}
+                            disabled={loading}
+                            style={{ background: "#D4AF37", color: "#2D0303", border: "none", borderRadius: "7px", padding: "6px 10px", fontSize: "0.75rem", fontWeight: 900, cursor: "pointer" }}
+                          >
+                            📞 Re-interview
+                          </button>
+                        )}
+                        {staffQueueSubTab !== "REJECTED" && staffQueueSubTab !== "APPROVED" && (
+                          <button
+                            type="button"
+                            onClick={() => handleRejectStaff(staff.id)}
+                            disabled={loading}
+                            style={{ background: "#B91C1C", color: "#FFFFFF", border: "none", borderRadius: "7px", padding: "6px 10px", fontSize: "0.75rem", fontWeight: 800, cursor: "pointer" }}
+                          >
+                            ❌ Reject
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => navigateToDetail(navigate, "staff", staff.id, staff, { returnTab: activeTab })}
+                          style={{ background: "#F8FAFC", color: "#4A0404", border: "1px solid #CBD5E1", borderRadius: "7px", padding: "6px 10px", fontSize: "0.75rem", fontWeight: 800, cursor: "pointer" }}
+                        >
+                          🔍 Inspect
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+    );
+  };
+
+  return (
+    <div className="role-theme-admin gbs-bp-light-surface">
+      <GBSDashboardBlueprintShell
+        role="ADMIN"
+        roleLabel={institutionProfile?.leadershipRoleTitle || "Headmaster / Principal"}
+        currentUser={currentUser}
+        schoolNameOverride={reportSchoolName || getActiveSchoolName(currentUser)}
+        schoolLogoOverride={customSchoolLogo}
+        heroSubtitle={`Executive Command Center • Currency: ${activeCurrency.code} (${activeCurrency.symbol}) • Voice & Role Security Active`}
+        kpis={headmasterKpis}
+        menuItems={headmasterMenuItems}
+        activeTab={activeTab}
+        onSelectTab={(id) => setActiveTab(id)}
+        searchPlaceholder="Search Headmaster tabs, staff, students, reports..."
+        notificationCount={staffApplicationsQueue.counts.pending + headmasterPendingFeeCount}
+        messageCount={parentInquiries.length + developerMessages.length}
+        onNotificationsClick={() => setActiveTab("staff")}
+        onMessagesClick={() => setActiveTab("communications")}
+        onOpenOperatingGuide={() => setShowAdminGuideModal(true)}
+        onOpenIdCard={() => setShowMyIdCardModal(true)}
+        onLogout={handleLogout}
+        testId="headmaster-blueprint-dashboard"
+        extraTopActions={
+          <>
+            <button
+              type="button"
+              className="gbs-bp-top-btn"
+              onClick={() => setActiveTab("cctv")}
+            >
+              📹 CCTV
+            </button>
+            <Link to="/presentation" className="gbs-bp-top-btn gold" style={{ textDecoration: "none" }}>
+              🎬 Presentation
+            </Link>
+          </>
+        }
+        topNoticeBanner={
+          <div style={{ display: "flex", flexDirection: "column", gap: "10px" }}>
+            <LiveCallLauncherAndReceiver
+              variant="GLOBAL_RECEIVER"
+              userRole="ADMIN"
+              currentUser={currentUser}
+              onFeedback={(msg, isErr) => setFeedback({ type: isErr ? "error" : "success", message: msg })}
+            />
+            {tenantLocked && (
+              <div style={{ background: "linear-gradient(90deg, #b91c1c, #991b1b)", color: "#fff", padding: "12px 18px", borderRadius: "12px", display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: "10px", border: "2px solid #ef4444" }}>
+                <div>
+                  <strong style={{ fontSize: "0.95rem", display: "block" }}>🔒 INSTITUTIONAL TENANT SUSPENDED / LOCKED BY PLATFORM DEVELOPER</strong>
+                  <span style={{ fontSize: "0.82rem", color: "#fecaca" }}>Reason: {tenantLockReason || "Developer Console Administrative Security Lock"}.</span>
+                </div>
+                <span style={{ background: "rgba(0,0,0,0.35)", padding: "5px 12px", borderRadius: "8px", fontSize: "0.78rem", fontWeight: 800 }}>TENANT STATUS: LOCKED</span>
+              </div>
+            )}
+            {(!schoolBrandingNotice?.confirmed || schoolBrandingNotice?.needsLogo || schoolBrandingNotice?.needsNameConfirmation) && (
+              <div style={{ background: "#FFFBEB", border: "2px solid #D4AF37", borderRadius: "12px", padding: "12px 18px", display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: "12px", color: "#2D0303" }}>
+                <div style={{ flex: "1 1 280px" }}>
+                  <strong style={{ fontSize: "0.9rem", color: "#4A0404", display: "block" }}>
+                    📢 HEADMASTER SETUP NOTICE: CONFIRM EXACT SCHOOL NAME &amp; UPLOAD OFFICIAL CREST
+                  </strong>
+                  <span style={{ fontSize: "0.82rem", color: "#475569" }}>
+                    Currently configured as <strong>{reportSchoolName || getActiveSchoolName(currentUser)}</strong> across all school portals and printed documents.
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleOpenBrandingSetup}
+                  style={{ background: "#4A0404", color: "#FFFFFF", border: "1.5px solid #D4AF37", borderRadius: "8px", padding: "8px 14px", fontWeight: 800, fontSize: "0.8rem", cursor: "pointer" }}
+                >
+                  ✏️ Change School Name &amp; Upload Logo
+                </button>
+              </div>
+            )}
+          </div>
+        }
+      >
+        <main className="role-main" style={{ padding: 0, maxWidth: "100%" }}>
 
           {/* Master Platform Subscription Renewal Reflection & Status Showcase */}
           <div className={`headmaster-subscription-card ${tenantSubscription.isLifetime || tenantSubscription.durationLabel?.includes("Lifetime") ? "lifetime" : ""}`}>
@@ -6170,182 +6368,7 @@ export function AdminDashboard({ initialTab } = {}) {
             </div>
           </div>
 
-          {/* Workspace Tabs Navigation */}
-          <nav className="role-tab-nav">
-            <button
-              type="button"
-              className={`role-tab-btn ${activeTab === "roster" ? "active" : ""}`}
-              onClick={() => setActiveTab("roster")}
-            >
-              👥 User Registration Roster (Drop-List Verification)
-            </button>
-            <button
-              type="button"
-              className={`role-tab-btn ${activeTab === "hr_audits" ? "active" : ""}`}
-              onClick={() => setActiveTab("hr_audits")}
-              style={{ borderLeft: "3px solid #a855f7", color: activeTab === "hr_audits" ? "#c084fc" : undefined }}
-            >
-              🛡️ HR Audit Directives & Reports ({submittedHrReports.length})
-            </button>
-            <button
-              type="button"
-              className={`role-tab-btn ${activeTab === "attendanceCrossCheck" ? "active" : ""}`}
-              onClick={() => setActiveTab("attendanceCrossCheck")}
-              style={{ borderLeft: "3px solid #10b981", color: activeTab === "attendanceCrossCheck" ? "#34d399" : undefined }}
-            >
-              📋 Weekly Attendance Cross-Check ({weeklyAttendanceReports.filter((r) => r.status === "PENDING_CROSS_CHECK").length} Pending)
-            </button>
-            <button
-              type="button"
-              className={`role-tab-btn ${activeTab === "lessonVetting" ? "active" : ""}`}
-              onClick={() => setActiveTab("lessonVetting")}
-              style={{ borderLeft: "3px solid #06b6d4", color: activeTab === "lessonVetting" ? "#22d3ee" : undefined }}
-            >
-              📑 Teacher Plans & Notes Vetting ({teacherLessonPlans.filter((p) => p.status === "PENDING_VETTING").length} Pending)
-            </button>
-            <button
-              type="button"
-              className={`role-tab-btn ${activeTab === "examVetting" ? "active" : ""}`}
-              onClick={() => setActiveTab("examVetting")}
-              style={{ borderLeft: "3px solid #f59e0b", color: activeTab === "examVetting" ? "#fbbf24" : undefined }}
-            >
-              📝 End-of-Term / Semester Exam Vetting & Confirmation
-            </button>
-            <button
-              type="button"
-              className={`role-tab-btn ${activeTab === "planner" ? "active" : ""}`}
-              onClick={() => setActiveTab("planner")}
-              style={{ borderLeft: "3px solid #38bdf8", color: activeTab === "planner" ? "#38bdf8" : undefined }}
-            >
-              🗓️ Academic Planner & Automatic Promotions
-            </button>
-            <button
-              type="button"
-              className={`role-tab-btn ${activeTab === "academics" ? "active" : ""}`}
-              onClick={() => setActiveTab("academics")}
-            >
-              📚 Academic Classes & Curriculum
-            </button>
-            <button
-              type="button"
-              className={`role-tab-btn ${activeTab === "admissions" ? "active" : ""}`}
-              onClick={() => setActiveTab("admissions")}
-            >
-              📂 Admissions Pipeline & Intake
-            </button>
-            <button
-              type="button"
-              className={`role-tab-btn ${activeTab === "communications" ? "active" : ""}`}
-              onClick={() => setActiveTab("communications")}
-              style={{ borderLeft: "3px solid #2563eb", color: activeTab === "communications" ? "#60a5fa" : "#38bdf8", fontWeight: 800 }}
-            >
-              📨 Multi-Channel Communications (SMS • WhatsApp • Email)
-            </button>
-            <button
-              type="button"
-              className={`role-tab-btn ${activeTab === "locator" ? "active" : ""}`}
-              onClick={() => setActiveTab("locator")}
-            >
-              📍 Emergency Guardian Locator
-            </button>
-            <button
-              type="button"
-              className={`role-tab-btn ${activeTab === "circulars" ? "active" : ""}`}
-              onClick={() => setActiveTab("circulars")}
-            >
-              📢 School Circulars & Announcements
-            </button>
-            <button
-              type="button"
-              className={`role-tab-btn ${activeTab === "inquiries" ? "active" : ""}`}
-              onClick={() => setActiveTab("inquiries")}
-              style={{ borderLeft: "3px solid #f59e0b", color: activeTab === "inquiries" ? "#f59e0b" : undefined }}
-            >
-              💬 Parent Inquiries & Feedback ({parentInquiries.length})
-            </button>
-            <button
-              type="button"
-              className={`role-tab-btn ${activeTab === "audits" ? "active" : ""}`}
-              onClick={() => setActiveTab("audits")}
-              style={{ borderLeft: "3px solid #10b981" }}
-            >
-              🛡️ Audit References & Compliance Ledger
-            </button>
-            <button
-              type="button"
-              className={`role-tab-btn ${activeTab === "feeApprovals" ? "active" : ""}`}
-              onClick={() => setActiveTab("feeApprovals")}
-              style={{ borderLeft: "3px solid #ec4899", color: activeTab === "feeApprovals" ? "#ec4899" : undefined }}
-            >
-              💳 Fee Increment Approvals ({accountantIncrementRequests.filter(r => r.status === "PENDING_HEADMASTER_APPROVAL").length})
-            </button>
-            <button
-              type="button"
-              className={`role-tab-btn ${activeTab === "leadership" ? "active" : ""}`}
-              onClick={() => setActiveTab("leadership")}
-              style={{ borderLeft: "3px solid #a855f7", color: activeTab === "leadership" ? "#a855f7" : undefined }}
-            >
-              👑 Leadership & Succession Dossier
-            </button>
-            <button
-              type="button"
-              className={`role-tab-btn ${activeTab === "devDirectives" ? "active" : ""}`}
-              onClick={() => setActiveTab("devDirectives")}
-              style={{ borderLeft: "3px solid #8b5cf6", color: activeTab === "devDirectives" ? "#8b5cf6" : undefined }}
-            >
-              💬 Developer Directives & Remediation ({developerMessages.length})
-            </button>
-            <button
-              type="button"
-              className={`role-tab-btn ${activeTab === "busTransport" ? "active" : ""}`}
-              onClick={() => setActiveTab("busTransport")}
-              style={{ borderLeft: "3px solid #06b6d4", color: activeTab === "busTransport" ? "#06b6d4" : undefined }}
-            >
-              🚌 Student Bus Boarding & Route Fares ({busAssignments.length})
-            </button>
-            <button
-              type="button"
-              className={`role-tab-btn ${activeTab === "cctv" ? "active" : ""}`}
-              onClick={() => setActiveTab("cctv")}
-              style={{ borderLeft: "3px solid #ef4444", color: activeTab === "cctv" ? "#f87171" : "#fca5a5", fontWeight: 800 }}
-            >
-              📹 Inbuilt Campus CCTV & Mobile Link (Headmaster Only)
-            </button>
-            <button
-              type="button"
-              className={`role-tab-btn ${activeTab === "defaulters" ? "active" : ""}`}
-              onClick={() => setActiveTab("defaulters")}
-              style={{ borderLeft: "3px solid #f59e0b", color: activeTab === "defaulters" ? "#fde68a" : "#fcd34d", fontWeight: 800 }}
-            >
-              📋 Missed Exams, Unsubmitted Assignments &amp; Absentees
-            </button>
-            <button
-              type="button"
-              className={`role-tab-btn ${activeTab === "clinic" ? "active" : ""}`}
-              onClick={() => setActiveTab("clinic")}
-              style={{ borderLeft: "3px solid #10b981", color: activeTab === "clinic" ? "#ffffff" : "#6ee7b7", fontWeight: 800 }}
-            >
-              🩺 My Health Status
-            </button>
-            <button
-              type="button"
-              data-testid="admin-stationery-tab"
-              className={`role-tab-btn ${activeTab === "stationery" ? "active" : ""}`}
-              onClick={() => setActiveTab("stationery")}
-              style={{ borderLeft: "3px solid #d4af37", color: activeTab === "stationery" ? "#f6dd84" : undefined, fontWeight: 800 }}
-            >
-              🎒 School Stationery &amp; Price Desk
-            </button>
-            <button
-              type="button"
-              data-testid="admin-staff-attendance-tab"
-              className={`role-tab-btn ${activeTab === "staffAttendance" ? "active" : ""}`}
-              onClick={() => setActiveTab("staffAttendance")}
-              style={{ borderLeft: "3px solid #d4af37", color: activeTab === "staffAttendance" ? "#f6dd84" : "#f5d061", fontWeight: 800 }}
-            >
-              ⏱️ Staff &amp; Clinic Attendance
-            </button>
-          </nav>
+          {/* Primary tab navigation is cleanly organized in the Royal Maroon Left Sidebar */}
 
           {/* HEADMASTER EXECUTIVE LIVE METRICS BAR: Students Admitted, Students Boarding Bus, Vetting Desk & Inbuilt CCTV */}
           <div className="gbs-overview-only" style={{
@@ -6502,6 +6525,13 @@ export function AdminDashboard({ initialTab } = {}) {
             </div>
           )}
 
+
+          {/* DEDICATED TAB: PENDING STAFF MEMBERSHIP APPLICATIONS (4-TAB QUEUE) */}
+          {activeTab === "staff" && (
+            <div className="role-workspace-card">
+              {renderStaffApplicationsQueueCard()}
+            </div>
+          )}
 
           {/* TAB 1: USER REGISTRATION ROSTER & DROP-LIST VERIFICATION ENGINE */}
           {activeTab === "roster" && (
@@ -6731,114 +6761,8 @@ export function AdminDashboard({ initialTab } = {}) {
                 })()}
               </div>
 
-              {/* Headmaster Notification & Approval Queue for Self-Registered Staff */}
-              <div style={{ marginTop: "2rem", background: "rgba(15, 23, 42, 0.75)", border: "1px solid rgba(59, 130, 246, 0.35)", borderRadius: "14px", padding: "1.5rem" }}>
-                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "1rem", flexWrap: "wrap", gap: "10px" }}>
-                  <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
-                    <span style={{ fontSize: "1.5rem" }}>🔔</span>
-                    <div>
-                      <h3 style={{ margin: 0, color: "#60a5fa", fontSize: "1.1rem", fontWeight: 800 }}>
-                        PENDING STAFF MEMBERSHIP APPLICATIONS (HEADMASTER APPROVAL QUEUE)
-                      </h3>
-                      <p style={{ margin: 0, fontSize: "0.8rem", color: "#94a3b8" }}>
-                        Staff who choose to register an account must be vetted and approved by the Headmaster before being admitted to the institution.
-                      </p>
-                    </div>
-                  </div>
-                  <span className="role-portal-badge" style={{ color: "#38bdf8" }}>
-                    {pendingStaff.length} Pending Approval(s)
-                  </span>
-                </div>
-
-                {pendingStaff.length === 0 ? (
-                  <div style={{ textAlign: "center", padding: "1.5rem", background: "rgba(255, 255, 255, 0.02)", borderRadius: "8px", color: "#94a3b8", fontSize: "0.85rem" }}>
-                    ✅ All faculty and staff registration requests have been reviewed and accepted. No pending approvals.
-                  </div>
-                ) : (
-                  <div className="role-table-responsive">
-                    <table className="role-table">
-                      <thead>
-                        <tr>
-                          <th>Applicant Name</th>
-                          <th>Role Requested</th>
-                          <th>Department / Specialization</th>
-                          <th>Qualifications</th>
-                          <th>Contact (Phone & Email)</th>
-                          <th>Requested</th>
-                          <th>Headmaster Action</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {pendingStaff.map((staff) => (
-                          <tr key={staff.id}>
-                            <td>
-                              <strong style={{ color: "#f8fafc" }}>{staff.firstName} {staff.lastName}</strong>
-                              <span style={{ display: "block", fontSize: "0.72rem", color: "#38bdf8", fontFamily: "monospace" }}>{staff.id}</span>
-                            </td>
-                            <td>
-                              <span className="role-portal-badge" style={{ color: staff.role === "TEACHER" ? "#34d399" : staff.role === "ACCOUNTANT" ? "#f472b6" : "#38bdf8" }}>
-                                {staff.role}
-                              </span>
-                            </td>
-                            <td style={{ fontSize: "0.82rem", color: "#cbd5e1" }}>{staff.department || "General Administration"}</td>
-                            <td style={{ fontSize: "0.82rem", color: "#f8fafc" }}>
-                              <strong>{staff.highestQualification || "Certified"}</strong>
-                              {staff.experienceYears && <span style={{ display: "block", fontSize: "0.72rem", color: "#94a3b8" }}>{staff.experienceYears} yrs experience</span>}
-                            </td>
-                            <td style={{ fontSize: "0.82rem" }}>
-                              <div style={{ color: "#38bdf8" }}>{staff.phone}</div>
-                              <div style={{ color: "#94a3b8", fontSize: "0.75rem" }}>{staff.email}</div>
-                            </td>
-                            <td style={{ fontSize: "0.78rem", color: "#94a3b8", whiteSpace: "nowrap" }}>
-                              {new Date(staff.requestedAt).toLocaleTimeString()}
-                            </td>
-                            <td>
-                              <div style={{ display: "flex", gap: "6px", flexWrap: "wrap" }}>
-                                <button
-                                  type="button"
-                                  className="btn-secondary"
-                                  style={{ padding: "6px 10px", fontSize: "0.75rem", borderColor: "#38bdf8", color: "#38bdf8", cursor: "pointer" }}
-                                  onClick={() => setSelectedTeacherForCheckup(getTeacherActiveCurriculumProfile(staff))}
-                                  aria-label="View teacher profile and active curriculum used for checkups"
-                                >
-                                  📚 Profile & Curriculum Checkup
-                                </button>
-                                <button
-                                  type="button"
-                                  className="btn-secondary"
-                                  style={{ padding: "6px 10px", fontSize: "0.78rem", borderColor: "#38bdf8", color: "#38bdf8", cursor: "pointer" }}
-                                  onClick={() => navigateToDetail(navigate, "staff", staff.id, staff, { returnTab: activeTab })}
-                                  aria-label="View staff profile on dedicated routed page"
-                                >
-                                  🔍 View
-                                </button>
-                                <button
-                                  type="button"
-                                  className="btn-primary"
-                                  style={{ padding: "6px 12px", fontSize: "0.78rem", background: "#10b981", borderColor: "#059669" }}
-                                  onClick={() => handleApproveStaff(staff)}
-                                  disabled={loading}
-                                >
-                                  ✅ Approve & Admit
-                                </button>
-                                <button
-                                  type="button"
-                                  className="btn-secondary"
-                                  style={{ padding: "6px 10px", fontSize: "0.78rem", borderColor: "#ef4444", color: "#f87171" }}
-                                  onClick={() => handleRejectStaff(staff.id)}
-                                  disabled={loading}
-                                >
-                                  ❌ Decline
-                                </button>
-                              </div>
-                            </td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                )}
-              </div>
+              {/* Headmaster 4-Tab Staff Membership Applications Queue */}
+              {renderStaffApplicationsQueueCard()}
             </div>
           )}
 
@@ -10908,16 +10832,16 @@ export function AdminDashboard({ initialTab } = {}) {
                 </div>
               </div>
 
-              {/* Live Database Fee Collections & Outstanding Summary */}
-              <FinancialReportsPanel currencySymbol="GHS" />
+              {/* Live Database Fee Collections & Outstanding Summary (Synced to School Preferred Currency) */}
+              <FinancialReportsPanel currencySymbol={activeCurrency.symbol} />
 
               {/* Authorized School Administrator Multi-Gateway Payment Monitoring & Bank Setup */}
-              <div style={{ marginBottom: "1.5rem", background: "rgba(15, 23, 42, 0.72)", border: "1px solid rgba(56, 189, 248, 0.25)", borderRadius: "14px", padding: "16px" }}>
+              <div style={{ marginBottom: "1.5rem", background: "#FFFFFF", border: "1.5px solid #E2E8F0", borderRadius: "14px", padding: "16px" }}>
                 <PaymentGatewayAdminPanel
                   tenantId={currentUser?.tenantId || 1}
-                  currencySymbol="GHS"
+                  currencySymbol={activeCurrency.symbol}
                   allowConfigEdit={true}
-                  title="Institutional Payment Gateways, Bank Settlement & Live Collections"
+                  title={`Institutional Payment Gateways, Bank Settlement & Live Collections (${activeCurrency.code})`}
                 />
               </div>
 
@@ -13991,7 +13915,7 @@ export function AdminDashboard({ initialTab } = {}) {
             onCommitVetting={handleCommitStructuredVetting}
           />
         )}
-      </div >
+      </GBSDashboardBlueprintShell>
       {/* WALK-IN / IN-PERSON STUDENT ADMISSION & INSTANT ENROLLMENT MODAL */}
       {
         showWalkInModal && (
@@ -16089,6 +16013,12 @@ export function AdminDashboard({ initialTab } = {}) {
         onClose={() => setShowAdminGuideModal(false)}
       />
 
+      <UniversalDigitalIDCardModal
+        isOpen={showMyIdCardModal}
+        onClose={() => setShowMyIdCardModal(false)}
+        currentUser={currentUser}
+      />
+
       <OfficialPaymentGatewayModal
         isOpen={showHeadmasterRenewalCheckout}
         onClose={() => setShowHeadmasterRenewalCheckout(false)}
@@ -16096,7 +16026,7 @@ export function AdminDashboard({ initialTab } = {}) {
         paymentScope="SUBSCRIPTION"
         allowPublicOnboarding={!localStorage.getItem("gbs_access_token")}
         amount={Number(subAmountDueNow || 0) || 100}
-        currency="GHS"
+        currency={activeCurrency.code || "GHS"}
         title={`Institution Subscription Renewal (${institutionName})`}
         subscriptionMetadata={{ planLabel: "Institution Continuation Renewal" }}
         onSuccess={({ transaction }) => {

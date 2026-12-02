@@ -34,4 +34,11 @@ router.get('/pull-record', restrictTo('CLINIC_DOCTOR', 'CLINIC_NURSE', 'DOCTOR',
 router.get('/inventory', restrictTo('CLINIC_DOCTOR', 'CLINIC_NURSE', 'DOCTOR', 'NURSE'), controller.listInventory);
 router.post('/inventory', restrictTo('CLINIC_DOCTOR', 'CLINIC_NURSE', 'DOCTOR', 'NURSE'), controller.upsertInventory);
 
+// External Hospital Transfers & Medical Referrals Registry (Students, Teachers, Lecturers, Staff)
+// GET: Doctors & Nurses see all institution hospital transfers; other roles see ONLY their own (or linked ward) slip read-only
+// POST/PATCH: Strictly School Doctors & Nurses ONLY
+router.get('/referrals', controller.listReferrals);
+router.post('/referrals', restrictTo('CLINIC_DOCTOR', 'CLINIC_NURSE', 'DOCTOR', 'NURSE'), controller.createReferral);
+router.patch('/referrals/:id', restrictTo('CLINIC_DOCTOR', 'CLINIC_NURSE', 'DOCTOR', 'NURSE'), controller.updateReferral);
+
 module.exports = router;

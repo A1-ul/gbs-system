@@ -148,6 +148,51 @@ async function upsertInventory(req, res, next) {
   }
 }
 
+async function listReferrals(req, res, next) {
+  try {
+    const data = await service.listHospitalReferrals(req);
+    return res.status(200).json({
+      status: 'success',
+      results: data.referrals.length,
+      data
+    });
+  } catch (err) {
+    return next(err);
+  }
+}
+
+async function createReferral(req, res, next) {
+  try {
+    if (!isClinicOperatorRole(req.user?.role)) {
+      return rejectNonClinicOperator(res);
+    }
+    const referral = await service.createHospitalReferral(req);
+    return res.status(201).json({
+      status: 'success',
+      message: `Hospital transfer logged for ${referral.patientRole} '${referral.patientName}' -> ${referral.destinationHospital} (${referral.referralCode}).`,
+      data: { referral }
+    });
+  } catch (err) {
+    return next(err);
+  }
+}
+
+async function updateReferral(req, res, next) {
+  try {
+    if (!isClinicOperatorRole(req.user?.role)) {
+      return rejectNonClinicOperator(res);
+    }
+    const referral = await service.updateHospitalReferral(req, req.params.id);
+    return res.status(200).json({
+      status: 'success',
+      message: `Hospital transfer '${referral.referralCode}' updated to ${referral.status}.`,
+      data: { referral }
+    });
+  } catch (err) {
+    return next(err);
+  }
+}
+
 module.exports = {
   getStatus,
   listProfiles,
@@ -157,5 +202,8 @@ module.exports = {
   updateVisit,
   pullMedicalDossier,
   listInventory,
-  upsertInventory
+  upsertInventory,
+  listReferrals,
+  createReferral,
+  updateReferral
 };

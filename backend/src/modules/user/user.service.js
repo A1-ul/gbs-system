@@ -299,8 +299,34 @@ const verifyUserAccount = async (userId, adminUser, notes) => {
     data: {
       isActive: true,
       isLocked: false,
+      isDeleted: false,
+      deletedAt: null,
       failedLoginAttempts: 0
     }
+  });
+
+  // Also clear any prior deletion lockout entry in persistentStore now that Headmaster explicitly verified & approved
+  writePersistentStore((curr) => {
+    const tEmail = String(targetUser.email || '').trim().toLowerCase();
+    const tIdStr = String(targetUser.id);
+    const cleanedDeletedIds = (Array.isArray(curr.permanentlyDeletedIds) ? curr.permanentlyDeletedIds : []).filter((entry) => {
+      const val = String(entry || '').trim().toLowerCase();
+      return val !== tEmail && val !== tIdStr && val !== `user:${tIdStr}`;
+    });
+    const activateEntry = (u) => {
+      if (!u) return u;
+      const uEmail = String(u.email || '').trim().toLowerCase();
+      if (String(u.id) === tIdStr || (tEmail && uEmail === tEmail)) {
+        return { ...u, isDeleted: false, isActive: true, isApproved: true, isLocked: false, status: 'ACTIVE', verificationStatus: 'VERIFIED' };
+      }
+      return u;
+    };
+    return {
+      ...curr,
+      users: (curr.users || []).map(activateEntry),
+      registeredUsers: (curr.registeredUsers || []).map(activateEntry),
+      permanentlyDeletedIds: cleanedDeletedIds
+    };
   });
 
   // Also update UserRegistrationProfile verification status if present
@@ -364,34 +390,94 @@ const updateUserStatus = async (userId, adminUser, { isActive, isLocked, reason 
 };
 
 /**
- * Admin action: Remove or delete unqualified user account
+ * Admin action: Remove or delete staff or student account.
+ * Immediately locks out the user across PostgreSQL, persistentStore, and active JWT checks
+ * until they re-register and are explicitly re-approved by the Headmaster.
  */
 const removeUserAccount = async (userId, adminUser, reason) => {
-  const targetUser = await prisma.user.findUnique({ where: { id: parseInt(userId, 10) } });
-  if (!targetUser) throw new AppError('User account not found.', 404);
+  const numericId = parseInt(userId, 10);
+  let targetUser = null;
+  if (Number.isInteger(numericId) && numericId > 0) {
+    targetUser = await prisma.user.findUnique({ where: { id: numericId } }).catch(() => null);
+  }
+  const nowIso = new Date().toISOString();
+  let deletedUser = null;
+  let targetEmail = String(targetUser?.email || '').trim().toLowerCase();
 
-  // Soft delete to protect relational integrity while removing from active counts
-  const deletedUser = await prisma.user.update({
-    where: { id: targetUser.id },
-    data: {
-      isDeleted: true,
-      isActive: false,
-      deletedAt: new Date()
+  if (targetUser) {
+    deletedUser = await prisma.user.update({
+      where: { id: targetUser.id },
+      data: {
+        isDeleted: true,
+        isActive: false,
+        isLocked: true,
+        deletedAt: new Date()
+      }
+    });
+    await prisma.userRegistrationProfile.updateMany({
+      where: { userId: targetUser.id },
+      data: {
+        verificationStatus: 'DELETED',
+        verificationNotes: reason || 'Account removed by Headmaster — re-registration and Headmaster approval required.'
+      }
+    }).catch(() => { });
+    await prisma.auditLog.create({
+      data: {
+        tenantId: targetUser.tenantId,
+        userId: adminUser.id,
+        action: 'USER_ACCOUNT_REMOVED',
+        module: 'USER_MANAGEMENT',
+        details: `Administrator ${adminUser.email} deleted ${targetUser.role} account ${targetUser.email}. Access denied until re-registration & Headmaster approval. Reason: ${reason || 'Removed by Headmaster'}`
+      }
+    }).catch(() => { });
+  }
+
+  // Persist deletion & immediate JWT lockout into persistentStore so active tokens & logins are denied instantly
+  writePersistentStore((curr) => {
+    const matchEntry = (u) =>
+      u &&
+      (String(u.id) === String(userId) ||
+        (targetEmail && String(u.email || '').trim().toLowerCase() === targetEmail));
+
+    const foundInStore = [...(curr.users || []), ...(curr.registeredUsers || [])].find(matchEntry);
+    if (!targetEmail && foundInStore?.email) {
+      targetEmail = String(foundInStore.email).trim().toLowerCase();
     }
+
+    const markDeleted = (u) =>
+      matchEntry(u)
+        ? {
+            ...u,
+            isDeleted: true,
+            isActive: false,
+            isApproved: false,
+            isLocked: true,
+            status: 'DELETED',
+            verificationStatus: 'DELETED',
+            deletedAt: nowIso,
+            deletedBy: adminUser?.email || adminUser?.id || 'ADMIN',
+            deletionReason: reason || 'Removed by Headmaster — re-registration and approval required'
+          }
+        : u;
+
+    const deletedSet = new Set(Array.isArray(curr.permanentlyDeletedIds) ? curr.permanentlyDeletedIds : []);
+    deletedSet.add(`User:${targetUser?.id || userId}`);
+    if (String(userId).startsWith('usr_')) deletedSet.add(String(userId));
+    if (targetEmail) deletedSet.add(targetEmail);
+
+    return {
+      ...curr,
+      users: (curr.users || []).map(markDeleted),
+      registeredUsers: (curr.registeredUsers || []).map(markDeleted),
+      permanentlyDeletedIds: Array.from(deletedSet)
+    };
   });
 
-  // Record audit log
-  await prisma.auditLog.create({
-    data: {
-      tenantId: targetUser.tenantId,
-      userId: adminUser.id,
-      action: 'USER_ACCOUNT_REMOVED',
-      module: 'USER_MANAGEMENT',
-      details: `Administrator ${adminUser.email} removed unqualified user account ${targetUser.email} (${targetUser.role}). Reason: ${reason || 'Failed qualification verification'}`
-    }
-  });
+  if (!targetUser && !targetEmail) {
+    throw new AppError('User account not found.', 404);
+  }
 
-  return deletedUser;
+  return deletedUser || { id: userId, email: targetEmail, isDeleted: true, isActive: false, status: 'DELETED', deletedAt: nowIso };
 };
 
 /**
@@ -768,7 +854,7 @@ const approveStaffAccount = async ({ staffId, email, name, notes }, adminUser) =
     try {
       dbUpdated = await prisma.user.update({
         where: { id: dbUser.id },
-        data: { isActive: true, isLocked: false }
+        data: { isActive: true, isLocked: false, isDeleted: false, deletedAt: null }
       });
       await prisma.userRegistrationProfile.upsert({
         where: { userId: dbUser.id },
@@ -805,6 +891,7 @@ const approveStaffAccount = async ({ staffId, email, name, notes }, adminUser) =
       if (matchFn(u)) {
         matchedStoreUser = {
           ...u,
+          isDeleted: false,
           isApproved: true,
           isActive: true,
           isLocked: false,
@@ -822,6 +909,7 @@ const approveStaffAccount = async ({ staffId, email, name, notes }, adminUser) =
       if (matchFn(u)) {
         return {
           ...u,
+          isDeleted: false,
           isApproved: true,
           isActive: true,
           isLocked: false,
@@ -833,7 +921,15 @@ const approveStaffAccount = async ({ staffId, email, name, notes }, adminUser) =
       return u;
     });
 
-    return { ...curr, registeredUsers, users };
+    const cleanedDeletedIds = (Array.isArray(curr.permanentlyDeletedIds) ? curr.permanentlyDeletedIds : []).filter((entry) => {
+      const val = String(entry || '').trim().toLowerCase();
+      if (cleanEmail && val === cleanEmail) return false;
+      if (targetId && (val === targetId.toLowerCase() || val === `user:${targetId.toLowerCase()}`)) return false;
+      if (dbUser?.id && val === `user:${String(dbUser.id).toLowerCase()}`) return false;
+      return true;
+    });
+
+    return { ...curr, registeredUsers, users, permanentlyDeletedIds: cleanedDeletedIds };
   });
 
   const finalUser = dbUpdated || matchedStoreUser;
@@ -950,6 +1046,255 @@ const rejectStaffAccount = async ({ staffId, email, reason }, adminUser) => {
   };
 };
 
+/**
+ * Headmaster / Admin calls a staff applicant for re-interview before final approval.
+ * Keeps dashboard login blocked with clear re-interview schedule details until approved.
+ */
+const reinterviewStaffAccount = async (
+  { staffId, email, interviewDate = '', interviewTime = '', venue = 'Headmaster Office / Campus Boardroom', notes = '' },
+  adminUser
+) => {
+  const cleanEmail = String(email || '').trim().toLowerCase();
+  const targetId = staffId != null ? String(staffId).trim() : '';
+  if (!targetId && !cleanEmail) {
+    throw new AppError('staffId or email is required to call an applicant for re-interview.', 400);
+  }
+
+  const nowIso = new Date().toISOString();
+  const scheduleSummary = [
+    interviewDate ? `Date: ${interviewDate}` : null,
+    interviewTime ? `Time: ${interviewTime}` : null,
+    venue ? `Venue: ${venue}` : null,
+    notes ? `Notes: ${notes}` : null
+  ]
+    .filter(Boolean)
+    .join(' | ') || 'Headmaster requested an in-person / video re-interview before final membership approval.';
+
+  try {
+    let dbUser = null;
+    if (cleanEmail) {
+      dbUser = await prisma.user.findFirst({ where: { email: cleanEmail, isDeleted: false } });
+    } else if (targetId && /^\d+$/.test(targetId)) {
+      dbUser = await prisma.user.findUnique({ where: { id: parseInt(targetId, 10) } });
+    }
+    if (dbUser) {
+      await prisma.user.update({
+        where: { id: dbUser.id },
+        data: { isActive: false }
+      });
+      await prisma.userRegistrationProfile.upsert({
+        where: { userId: dbUser.id },
+        update: {
+          verificationStatus: 'CALL_TO_REINTERVIEW',
+          verificationNotes: scheduleSummary
+        },
+        create: {
+          userId: dbUser.id,
+          role: dbUser.role || 'STAFF',
+          phone: '',
+          verificationStatus: 'CALL_TO_REINTERVIEW',
+          verificationNotes: scheduleSummary
+        }
+      });
+      await prisma.auditLog.create({
+        data: {
+          tenantId: dbUser.tenantId || adminUser?.tenantId || 1,
+          userId: adminUser?.id || 1,
+          action: 'STAFF_CALLED_FOR_REINTERVIEW',
+          module: 'USER_MANAGEMENT',
+          details: `Headmaster ${adminUser?.email || 'ADMIN'} called ${dbUser.email} (${dbUser.role}) for re-interview. ${scheduleSummary}`
+        }
+      }).catch(() => { });
+    }
+  } catch (err) {
+    console.warn('[User Service] reinterviewStaffAccount DB note:', err.message);
+  }
+
+  writePersistentStore((curr) => {
+    const matchFn = (u) =>
+      u && ((targetId && String(u.id) === targetId) || (cleanEmail && String(u.email || '').trim().toLowerCase() === cleanEmail));
+
+    const updateRec = (u) =>
+      matchFn(u)
+        ? {
+            ...u,
+            isApproved: false,
+            isActive: false,
+            status: 'CALL_TO_REINTERVIEW',
+            verificationStatus: 'CALL_TO_REINTERVIEW',
+            reinterviewRequestedAt: nowIso,
+            reinterviewDate: interviewDate || '',
+            reinterviewTime: interviewTime || '',
+            reinterviewVenue: venue || 'Headmaster Office',
+            reinterviewNotes: notes || '',
+            verificationNotes: scheduleSummary
+          }
+        : u;
+
+    return {
+      ...curr,
+      registeredUsers: (curr.registeredUsers || []).map(updateRec),
+      users: (curr.users || []).map(updateRec)
+    };
+  });
+
+  return {
+    staffId: targetId,
+    email: cleanEmail,
+    status: 'CALL_TO_REINTERVIEW',
+    verificationStatus: 'CALL_TO_REINTERVIEW',
+    isApproved: false,
+    isActive: false,
+    reinterviewDate: interviewDate || '',
+    reinterviewTime: interviewTime || '',
+    reinterviewVenue: venue || 'Headmaster Office',
+    reinterviewNotes: notes || '',
+    scheduleSummary,
+    reinterviewRequestedAt: nowIso
+  };
+};
+
+/**
+ * Full Headmaster Staff Membership Applications Queue categorized cleanly across all 4 tabs:
+ * PENDING, APPROVED, REJECTED, and CALL_TO_REINTERVIEW.
+ */
+const getStaffApplicationsQueue = async (requester, requestedTenantId = null) => {
+  const role = String(requester?.role || '').toUpperCase();
+  const isDeveloper = role === 'DEVELOPER';
+  const targetTid = await resolveTenantContext(requester, requestedTenantId);
+  const targetTCode = String(requester?.tenant?.code || '').trim();
+  const byEmail = new Map();
+
+  const normalizeBucket = (u) => {
+    const st = String(u.verificationStatus || u.status || '').toUpperCase();
+    if (st === 'CALL_TO_REINTERVIEW' || st === 'REINTERVIEW') return 'CALL_TO_REINTERVIEW';
+    if (st === 'REJECTED') return 'REJECTED';
+    if ((st === 'VERIFIED' || st === 'APPROVED' || st === 'ACTIVE') && u.isActive !== false && u.isApproved !== false) return 'APPROVED';
+    if (u.isActive === true && u.isApproved === true && !isPendingStatus(st)) return 'APPROVED';
+    return 'PENDING';
+  };
+
+  try {
+    const dbUsers = await prisma.user.findMany({
+      where: {
+        isDeleted: false,
+        role: { notIn: ['DEVELOPER', 'PARENT', 'ALUMNI'] }
+      },
+      include: {
+        tenant: { select: { id: true, name: true, code: true } },
+        registrationProfile: true
+      },
+      orderBy: { createdAt: 'desc' }
+    });
+
+    for (const u of dbUsers) {
+      if (!isDeveloper && !matchesTenant(u.tenantId, u.tenant?.code, targetTid, targetTCode)) continue;
+      const profStatus = String(u.registrationProfile?.verificationStatus || '').toUpperCase();
+      // Only include Student rows here if they are pending re-registration after deletion
+      if (String(u.role || '').toUpperCase() === 'STUDENT' && u.isActive === true && !isPendingStatus(profStatus)) continue;
+
+      const emailKey = String(u.email || u.username || u.id).toLowerCase().trim();
+      const rawItem = {
+        id: u.id,
+        firstName: u.firstName || 'Staff',
+        lastName: u.lastName || '',
+        email: u.email,
+        username: u.username,
+        role: u.role,
+        phone: u.registrationProfile?.phone || u.registrationProfile?.whatsappPhone || u.phone || '',
+        department: u.registrationProfile?.department || u.role,
+        highestQualification: u.registrationProfile?.highestQualification || 'Submitted Credential',
+        experienceYears: u.registrationProfile?.experienceYears || 0,
+        tenantId: u.tenantId || 1,
+        tenantCode: u.tenant?.code || 'GBS-MAIN',
+        tenantName: u.tenant?.name || 'Registered Institution',
+        isActive: Boolean(u.isActive),
+        isApproved: Boolean(u.isActive && profStatus !== 'REJECTED' && profStatus !== 'CALL_TO_REINTERVIEW' && !isPendingStatus(profStatus)),
+        status: profStatus || (u.isActive ? 'APPROVED' : 'PENDING_HEADMASTER_APPROVAL'),
+        verificationStatus: profStatus || (u.isActive ? 'VERIFIED' : 'PENDING_HEADMASTER_APPROVAL'),
+        verificationNotes: u.registrationProfile?.verificationNotes || '',
+        requestedAt: u.createdAt || new Date().toISOString()
+      };
+      rawItem.queueBucket = normalizeBucket(rawItem);
+      byEmail.set(emailKey, rawItem);
+    }
+  } catch (err) {
+    console.warn('[User Service] getStaffApplicationsQueue DB note:', err.message);
+  }
+
+  try {
+    const store = readPersistentStore();
+    const storeList = [
+      ...(Array.isArray(store.registeredUsers) ? store.registeredUsers : []),
+      ...(Array.isArray(store.users) ? store.users : [])
+    ];
+    for (const u of storeList) {
+      if (!u || u.isDeleted) continue;
+      const uRole = String(u.role || '').toUpperCase();
+      if (['DEVELOPER', 'PARENT', 'ALUMNI'].includes(uRole)) continue;
+      if (uRole === 'STUDENT' && u.isApproved === true && u.isActive === true) continue;
+      if (!isDeveloper && !matchesTenant(u.tenantId, u.tenantCode, targetTid, targetTCode)) continue;
+
+      const emailKey = String(u.email || u.username || u.id).toLowerCase().trim();
+      const prev = byEmail.get(emailKey) || {};
+      const merged = {
+        ...prev,
+        id: prev.id || u.id,
+        firstName: u.firstName || prev.firstName || 'Staff',
+        lastName: u.lastName || prev.lastName || '',
+        email: u.email || prev.email,
+        username: u.username || prev.username,
+        role: uRole || prev.role || 'STAFF',
+        phone: u.phone || u.whatsappPhone || prev.phone || '',
+        department: u.department || prev.department || uRole || 'Faculty',
+        highestQualification: u.highestQualification || prev.highestQualification || 'Submitted Credential',
+        experienceYears: u.experienceYears ?? prev.experienceYears ?? 0,
+        tenantId: u.tenantId || prev.tenantId || 1,
+        tenantCode: u.tenantCode || prev.tenantCode || 'GBS-MAIN',
+        tenantName: u.tenantName || prev.tenantName || 'Registered Institution',
+        isActive: u.isActive !== undefined ? Boolean(u.isActive) : Boolean(prev.isActive),
+        isApproved: u.isApproved !== undefined ? Boolean(u.isApproved) : Boolean(prev.isApproved),
+        isReRegistration: Boolean(u.isReRegistration || prev.isReRegistration),
+        status: u.status || prev.status || 'PENDING_HEADMASTER_APPROVAL',
+        verificationStatus: u.verificationStatus || prev.verificationStatus || 'PENDING_HEADMASTER_APPROVAL',
+        verificationNotes: u.verificationNotes || u.reinterviewNotes || prev.verificationNotes || '',
+        reinterviewDate: u.reinterviewDate || prev.reinterviewDate || '',
+        reinterviewTime: u.reinterviewTime || prev.reinterviewTime || '',
+        reinterviewVenue: u.reinterviewVenue || prev.reinterviewVenue || '',
+        reinterviewNotes: u.reinterviewNotes || prev.reinterviewNotes || '',
+        requestedAt: u.requestedAt || u.createdAt || prev.requestedAt || new Date().toISOString()
+      };
+      merged.queueBucket = normalizeBucket(merged);
+      byEmail.set(emailKey, merged);
+    }
+  } catch (err) {
+    console.warn('[User Service] getStaffApplicationsQueue store note:', err.message);
+  }
+
+  const all = Array.from(byEmail.values()).sort(
+    (a, b) => new Date(b.requestedAt || 0).getTime() - new Date(a.requestedAt || 0).getTime()
+  );
+  const pending = all.filter((a) => a.queueBucket === 'PENDING');
+  const approved = all.filter((a) => a.queueBucket === 'APPROVED');
+  const rejected = all.filter((a) => a.queueBucket === 'REJECTED');
+  const callToReinterview = all.filter((a) => a.queueBucket === 'CALL_TO_REINTERVIEW');
+
+  return {
+    all,
+    pending,
+    approved,
+    rejected,
+    callToReinterview,
+    counts: {
+      total: all.length,
+      pending: pending.length,
+      approved: approved.length,
+      rejected: rejected.length,
+      callToReinterview: callToReinterview.length
+    }
+  };
+};
+
 module.exports = {
   getUsers,
   getUserCountsByRole,
@@ -962,6 +1307,8 @@ module.exports = {
   initiateStaffRegistration,
   verifyAndCreateStaff,
   getPendingStaff,
+  getStaffApplicationsQueue,
   approveStaffAccount,
-  rejectStaffAccount
+  rejectStaffAccount,
+  reinterviewStaffAccount
 };

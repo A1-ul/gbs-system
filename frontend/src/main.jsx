@@ -11,6 +11,7 @@ import "./styles/theme.css";
 import "./styles/responsive.css";
 import "./styles/animations.css";
 import "./styles/glass.css";
+import "./styles/gbsBlueprintTheme.css";
 
 // Apply Global Country/Language norms & Per-Dashboard Theme (Blueprint Light OFF by default until toggled ON per dashboard)
 if (typeof window !== "undefined") {

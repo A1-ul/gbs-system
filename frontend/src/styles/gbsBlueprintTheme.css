@@ -1,0 +1,1369 @@
+/* ============================================================================
+   GBS SCHOOL MANAGEMENT SYSTEM — MASTER BLUEPRINT DESIGN SYSTEM (v3.0)
+   Exact 3-Color Institutional Palette Matched to Approved Visual Blueprint:
+     1. Deep Royal Maroon  : #4A0404 (Sidebar, Section Headers, Table Headers, Footer)
+     2. Rich Royal Gold    : #D4AF37 / #F2BE42 (Active Menu Pill, Crest, Highlights)
+     3. Pure White & Pearl : #FFFFFF / #F4F5F8 (Main Canvas, Crisp Elevated Cards)
+   Engineered for:
+     - Left-side collapsible & responsive navigation menu on all dashboards
+     - Zero screen shaking on laptops, desktops, tablets, and mobile devices
+     - Zero hidden, clipped, or low-contrast words on any screen size
+     - Strict LTR English isolation preserved on Developer Control Center
+   ============================================================================ */
+
+:root {
+  /* Core 3-Color Master Blueprint Tokens */
+  --bp-maroon-950: #290202;
+  --bp-maroon-900: #3d0404;
+  --bp-maroon-800: #4a0404;
+  --bp-maroon-700: #5e0a0a;
+  --bp-maroon-600: #751212;
+  --bp-maroon-soft: #f9eeee;
+
+  --bp-gold-600: #b88416;
+  --bp-gold-500: #d4af37;
+  --bp-gold-400: #edb944;
+  --bp-gold-300: #f8d26e;
+  --bp-gold-soft: #fdf6e2;
+
+  --bp-white: #ffffff;
+  --bp-canvas: #f4f5f8;
+  --bp-surface-alt: #f8f9fb;
+  --bp-border: #e3e6ee;
+  --bp-border-strong: #d0d5e2;
+
+  /* High-Contrast Typography Tokens */
+  --bp-ink-900: #161925;
+  --bp-ink-700: #334155;
+  --bp-ink-500: #5b6577;
+  --bp-ink-on-maroon: #ffffff;
+  --bp-ink-on-gold: #260303;
+
+  /* Semantic Status Indicators (used sparingly for badges/alerts) */
+  --bp-success: #15803d;
+  --bp-success-bg: #dcfce7;
+  --bp-warning: #b45309;
+  --bp-warning-bg: #fef3c7;
+  --bp-danger: #b91c1c;
+  --bp-danger-bg: #fee2e2;
+
+  /* Layout Dimensions & Elevations */
+  --bp-sidebar-w: 256px;
+  --bp-topbar-h: 64px;
+  --bp-radius-sm: 8px;
+  --bp-radius-md: 12px;
+  --bp-radius-lg: 16px;
+  --bp-shadow-card: 0 2px 10px rgba(22, 25, 37, 0.06), 0 1px 2px rgba(22, 25, 37, 0.04);
+  --bp-shadow-elevated: 0 10px 28px rgba(41, 2, 2, 0.14);
+  --bp-font-sans: "Plus Jakarta Sans", "Inter", "Segoe UI", system-ui, -apple-system, BlinkMacSystemFont, Roboto, sans-serif;
+}
+
+/* ============================================================================
+   1. ANTI-SHAKE VIEWPORT & TYPOGRAPHY STABILITY GUARANTEES
+   Eliminates horizontal jitter, scrollbar gutter jumps, hover-lift oscillation,
+   and fixed-background repaint shake on both laptops and mobile phones.
+   ============================================================================ */
+
+html {
+  scrollbar-gutter: stable;
+  overflow-x: clip !important;
+  scroll-behavior: auto;
+  -webkit-text-size-adjust: 100%;
+}
+
+body.gbs-blueprint-active {
+  background-color: var(--bp-canvas) !important;
+  background-image: none !important;
+  background-attachment: scroll !important;
+  color: var(--bp-ink-900) !important;
+  font-family: var(--bp-font-sans) !important;
+  overflow-x: clip !important;
+  overscroll-behavior-x: none;
+  margin: 0;
+  padding: 0;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+body.gbs-blueprint-active *,
+body.gbs-blueprint-active *::before,
+body.gbs-blueprint-active *::after {
+  font-family: var(--bp-font-sans) !important;
+  box-sizing: border-box;
+}
+
+/* Preserve monospace for code/IDs/hashes when explicitly requested */
+body.gbs-blueprint-active code,
+body.gbs-blueprint-active pre,
+body.gbs-blueprint-active .bp-mono {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace !important;
+}
+
+body.gbs-blueprint-active #root,
+body.gbs-blueprint-active .gbs-app-container {
+  background-color: var(--bp-canvas) !important;
+  background-image: none !important;
+  background-attachment: scroll !important;
+  overflow-x: clip !important;
+  min-height: 100dvh;
+}
+
+/* Kill layout-shaking hover translateY/scale animations globally inside Blueprint */
+body.gbs-blueprint-active .role-tab-btn:hover,
+body.gbs-blueprint-active .dev-tab-btn:hover,
+body.gbs-blueprint-active .btn-window-control:hover,
+body.gbs-blueprint-active .action-btn-sm:hover,
+body.gbs-blueprint-active .role-action-btn:hover,
+body.gbs-blueprint-active .btn-secondary:hover,
+body.gbs-blueprint-active .btn-primary:hover,
+body.gbs-blueprint-active .role-kpi-box:hover,
+body.gbs-blueprint-active .gbs-bp-kpi-card:hover,
+body.gbs-blueprint-active .gbs-bp-nav-item:hover {
+  transform: none !important;
+}
+
+body.gbs-blueprint-active .role-tab-btn:active,
+body.gbs-blueprint-active .dev-tab-btn:active,
+body.gbs-blueprint-active .role-kpi-box:active {
+  transform: none !important;
+}
+
+/* ============================================================================
+   2. MASTER LEFT-SIDEBAR SHELL ARCHITECTURE
+   Matches Approved Visual Blueprint:
+     [ Maroon Left Sidebar ] | [ White Topbar + Hero Banner + KPIs + Workspace + Maroon Footer ]
+   ============================================================================ */
+
+.gbs-bp-shell {
+  display: flex;
+  min-height: 100dvh;
+  width: 100%;
+  background: var(--bp-canvas);
+  color: var(--bp-ink-900);
+  position: relative;
+}
+
+/* --- LEFT MAROON SIDEBAR --- */
+.gbs-bp-sidebar {
+  width: var(--bp-sidebar-w);
+  flex: 0 0 var(--bp-sidebar-w);
+  background: linear-gradient(180deg, var(--bp-maroon-800) 0%, var(--bp-maroon-900) 58%, var(--bp-maroon-950) 100%);
+  color: var(--bp-ink-on-maroon);
+  display: flex;
+  flex-direction: column;
+  position: sticky;
+  top: 0;
+  height: 100dvh;
+  z-index: 60;
+  border-right: 2px solid rgba(212, 175, 55, 0.38);
+  box-shadow: 4px 0 22px rgba(41, 2, 2, 0.16);
+  transition: width 0.2s ease;
+  overflow: hidden;
+}
+
+.gbs-bp-sidebar.collapsed {
+  width: 76px;
+  flex: 0 0 76px;
+}
+
+.gbs-bp-brand {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  padding: 18px 14px 14px;
+  border-bottom: 1px solid rgba(212, 175, 55, 0.24);
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.gbs-bp-crest-wrap {
+  width: 60px;
+  height: 60px;
+  border-radius: 50%;
+  padding: 3px;
+  background: linear-gradient(135deg, var(--bp-gold-300), var(--bp-gold-500), var(--bp-gold-600));
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.35);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  flex-shrink: 0;
+}
+
+.gbs-bp-crest-img {
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+  object-fit: cover;
+  background: var(--bp-maroon-950);
+}
+
+.gbs-bp-brand-name {
+  font-size: 0.88rem;
+  font-weight: 800;
+  letter-spacing: 0.45px;
+  line-height: 1.25;
+  color: #ffffff;
+  text-transform: uppercase;
+  overflow-wrap: anywhere;
+}
+
+.gbs-bp-brand-motto {
+  font-size: 0.7rem;
+  font-weight: 600;
+  color: var(--bp-gold-300);
+  letter-spacing: 0.4px;
+}
+
+.gbs-bp-sidebar.collapsed .gbs-bp-brand-name,
+.gbs-bp-sidebar.collapsed .gbs-bp-brand-motto,
+.gbs-bp-sidebar.collapsed .gbs-bp-nav-search-wrap,
+.gbs-bp-sidebar.collapsed .gbs-bp-nav-group-label,
+.gbs-bp-sidebar.collapsed .gbs-bp-nav-label,
+.gbs-bp-sidebar.collapsed .gbs-bp-nav-badge,
+.gbs-bp-sidebar.collapsed .gbs-bp-sidebar-footer {
+  display: none;
+}
+
+.gbs-bp-sidebar.collapsed .gbs-bp-crest-wrap {
+  width: 44px;
+  height: 44px;
+}
+
+/* Optional Quick Menu Filter inside Sidebar */
+.gbs-bp-nav-search-wrap {
+  padding: 10px 12px 6px;
+  flex-shrink: 0;
+}
+
+.gbs-bp-nav-search {
+  width: 100%;
+  background: rgba(255, 255, 255, 0.1);
+  border: 1px solid rgba(212, 175, 55, 0.32);
+  border-radius: 8px;
+  padding: 7px 10px;
+  color: #ffffff;
+  font-size: 0.78rem;
+  outline: none;
+}
+
+.gbs-bp-nav-search::placeholder {
+  color: rgba(255, 255, 255, 0.65);
+}
+
+.gbs-bp-nav-search:focus {
+  border-color: var(--bp-gold-300);
+  background: rgba(255, 255, 255, 0.15);
+}
+
+/* Sidebar Navigation Scrollable Menu */
+.gbs-bp-nav {
+  flex: 1 1 auto;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: 8px 10px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(212, 175, 55, 0.5) transparent;
+}
+
+.gbs-bp-nav::-webkit-scrollbar {
+  width: 5px;
+}
+
+.gbs-bp-nav::-webkit-scrollbar-thumb {
+  background: rgba(212, 175, 55, 0.5);
+  border-radius: 999px;
+}
+
+.gbs-bp-nav-group-label {
+  font-size: 0.66rem;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.9px;
+  color: var(--bp-gold-300);
+  padding: 10px 10px 4px;
+  opacity: 0.85;
+}
+
+.gbs-bp-nav-item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.92);
+  font-size: 0.84rem;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+  line-height: 1.3;
+  transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+  min-height: 40px;
+}
+
+.gbs-bp-nav-item:hover {
+  background: rgba(255, 255, 255, 0.1);
+  color: #ffffff;
+}
+
+.gbs-bp-nav-item.active {
+  background: linear-gradient(90deg, var(--bp-gold-300) 0%, var(--bp-gold-400) 55%, var(--bp-gold-500) 100%);
+  color: var(--bp-ink-on-gold);
+  font-weight: 800;
+  border-color: rgba(255, 245, 200, 0.7);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.28);
+}
+
+.gbs-bp-nav-icon {
+  font-size: 1rem;
+  line-height: 1;
+  width: 22px;
+  text-align: center;
+  flex-shrink: 0;
+}
+
+.gbs-bp-nav-label {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-wrap: break-word;
+  white-space: normal;
+}
+
+.gbs-bp-nav-badge {
+  flex-shrink: 0;
+  font-size: 0.68rem;
+  font-weight: 800;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.18);
+  color: #ffffff;
+}
+
+.gbs-bp-nav-item.active .gbs-bp-nav-badge {
+  background: var(--bp-maroon-800);
+  color: var(--bp-gold-300);
+}
+
+.gbs-bp-sidebar.collapsed .gbs-bp-nav-item {
+  justify-content: center;
+  padding: 10px 6px;
+}
+
+/* Sidebar Powered-By Gold Badge */
+.gbs-bp-sidebar-footer {
+  padding: 12px 12px 14px;
+  border-top: 1px solid rgba(212, 175, 55, 0.24);
+  flex-shrink: 0;
+}
+
+.gbs-bp-powered-box {
+  border: 1.5px solid rgba(212, 175, 55, 0.58);
+  background: rgba(0, 0, 0, 0.24);
+  border-radius: 10px;
+  padding: 9px 10px;
+  text-align: center;
+  line-height: 1.3;
+}
+
+.gbs-bp-powered-top {
+  font-size: 0.68rem;
+  color: rgba(255, 255, 255, 0.85);
+  font-weight: 600;
+}
+
+.gbs-bp-powered-brand {
+  font-size: 0.74rem;
+  color: var(--bp-gold-300);
+  font-weight: 800;
+  margin-top: 2px;
+}
+
+/* Mobile Sidebar Backdrop */
+.gbs-bp-mobile-backdrop {
+  display: none;
+}
+
+/* ============================================================================
+   3. RIGHT MAIN COLUMN: WHITE TOPBAR + HERO BANNER + KPI CARDS + WORKSPACE
+   ============================================================================ */
+
+.gbs-bp-main-col {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  min-height: 100dvh;
+  background: var(--bp-canvas);
+}
+
+/* --- CRISP WHITE TOP UTILITY HEADER BAR --- */
+.gbs-bp-topbar {
+  position: sticky;
+  top: 0;
+  z-index: 45;
+  min-height: var(--bp-topbar-h);
+  background: var(--bp-white);
+  border-bottom: 1.5px solid var(--bp-border);
+  box-shadow: 0 2px 10px rgba(22, 25, 37, 0.04);
+  padding: 10px 20px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+
+.gbs-bp-topbar-left {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex: 1 1 280px;
+  min-width: 0;
+}
+
+.gbs-bp-menu-toggle {
+  width: 40px;
+  height: 40px;
+  border-radius: 10px;
+  border: 1.5px solid var(--bp-border);
+  background: var(--bp-white);
+  color: var(--bp-maroon-800);
+  font-size: 1.15rem;
+  font-weight: 800;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background-color 0.15s ease, border-color 0.15s ease;
+}
+
+.gbs-bp-menu-toggle:hover {
+  background: var(--bp-maroon-soft);
+  border-color: var(--bp-maroon-800);
+}
+
+.gbs-bp-search-wrap {
+  position: relative;
+  flex: 1 1 220px;
+  max-width: 420px;
+  min-width: 0;
+}
+
+.gbs-bp-search-input {
+  width: 100%;
+  height: 40px;
+  padding: 0 64px 0 36px;
+  border-radius: 10px;
+  border: 1.5px solid var(--bp-border);
+  background: var(--bp-surface-alt);
+  color: var(--bp-ink-900);
+  font-size: 0.85rem;
+  outline: none;
+  transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.gbs-bp-search-input:focus {
+  border-color: var(--bp-maroon-800);
+  background: var(--bp-white);
+}
+
+.gbs-bp-search-icon {
+  position: absolute;
+  left: 12px;
+  top: 50%;
+  transform: translateY(-50%);
+  color: var(--bp-ink-500);
+  font-size: 0.9rem;
+  pointer-events: none;
+}
+
+.gbs-bp-search-kbd {
+  position: absolute;
+  right: 10px;
+  top: 50%;
+  transform: translateY(-50%);
+  font-size: 0.68rem;
+  font-weight: 700;
+  color: var(--bp-ink-500);
+  background: var(--bp-white);
+  border: 1px solid var(--bp-border);
+  border-radius: 6px;
+  padding: 2px 6px;
+  pointer-events: none;
+}
+
+.gbs-bp-topbar-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+.gbs-bp-util-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 38px;
+  padding: 0 12px;
+  border-radius: 10px;
+  border: 1.5px solid var(--bp-border);
+  background: var(--bp-white);
+  color: var(--bp-ink-900);
+  font-size: 0.8rem;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+  position: relative;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.gbs-bp-util-btn:hover {
+  background: var(--bp-maroon-soft);
+  border-color: var(--bp-maroon-800);
+  color: var(--bp-maroon-800);
+}
+
+.gbs-bp-util-btn.gold {
+  background: var(--bp-gold-soft);
+  border-color: var(--bp-gold-500);
+  color: var(--bp-maroon-900);
+}
+
+.gbs-bp-util-btn.gold:hover {
+  background: var(--bp-gold-300);
+}
+
+.gbs-bp-util-btn.danger {
+  background: #fff5f5;
+  border-color: #fecaca;
+  color: var(--bp-danger);
+}
+
+.gbs-bp-util-btn.danger:hover {
+  background: var(--bp-danger);
+  border-color: var(--bp-danger);
+  color: #ffffff;
+}
+
+.gbs-bp-notif-count {
+  position: absolute;
+  top: -5px;
+  right: -5px;
+  min-width: 19px;
+  height: 19px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--bp-danger);
+  color: #ffffff;
+  font-size: 0.68rem;
+  font-weight: 800;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 2px solid #ffffff;
+}
+
+/* Profile Chip in Topbar */
+.gbs-bp-profile-chip {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 4px 10px 4px 5px;
+  border-radius: 999px;
+  border: 1.5px solid var(--bp-border);
+  background: var(--bp-surface-alt);
+  cursor: pointer;
+  max-width: 240px;
+}
+
+.gbs-bp-profile-avatar-wrap {
+  position: relative;
+  width: 34px;
+  height: 34px;
+  flex-shrink: 0;
+}
+
+.gbs-bp-profile-avatar {
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  object-fit: cover;
+  border: 2px solid var(--bp-gold-500);
+}
+
+.gbs-bp-online-dot {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: #22c55e;
+  border: 2px solid #ffffff;
+}
+
+.gbs-bp-profile-meta {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  text-align: left;
+  line-height: 1.2;
+}
+
+.gbs-bp-profile-name {
+  font-size: 0.8rem;
+  font-weight: 800;
+  color: var(--bp-ink-900);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.gbs-bp-profile-role {
+  font-size: 0.7rem;
+  font-weight: 600;
+  color: var(--bp-maroon-700);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* ============================================================================
+   4. WORKSPACE INNER CONTENT: HERO BANNER, KPI CARDS & MAROON-HEADER CARDS
+   ============================================================================ */
+
+.gbs-bp-content {
+  flex: 1 1 auto;
+  padding: 20px 22px 28px;
+  width: 100%;
+  max-width: 1520px;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  min-width: 0;
+}
+
+/* --- ROLE HERO WELCOME BANNER WITH REAL PHOTOGRAPH --- */
+.gbs-bp-hero {
+  position: relative;
+  border-radius: var(--bp-radius-lg);
+  overflow: hidden;
+  min-height: 154px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+  padding: 22px 26px;
+  background-color: var(--bp-maroon-900);
+  border: 1.5px solid rgba(212, 175, 55, 0.55);
+  box-shadow: var(--bp-shadow-elevated);
+}
+
+.gbs-bp-hero-photo {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center;
+  z-index: 0;
+  pointer-events: none;
+}
+
+.gbs-bp-hero-scrim {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  background: linear-gradient(
+    90deg,
+    rgba(41, 2, 2, 0.92) 0%,
+    rgba(74, 4, 4, 0.82) 44%,
+    rgba(41, 2, 2, 0.42) 76%,
+    rgba(41, 2, 2, 0.84) 100%
+  );
+  pointer-events: none;
+}
+
+.gbs-bp-hero-left {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-width: 680px;
+  min-width: 0;
+}
+
+.gbs-bp-hero-kicker {
+  font-size: 0.96rem;
+  font-weight: 700;
+  color: #ffffff;
+  margin: 0;
+}
+
+.gbs-bp-hero-title {
+  font-size: clamp(1.35rem, 2.2vw, 1.95rem);
+  font-weight: 900;
+  color: var(--bp-gold-300);
+  margin: 0;
+  line-height: 1.18;
+  letter-spacing: -0.3px;
+  overflow-wrap: break-word;
+}
+
+.gbs-bp-hero-subtitle {
+  font-size: 0.88rem;
+  font-weight: 500;
+  color: rgba(255, 255, 255, 0.92);
+  margin: 0;
+  line-height: 1.4;
+}
+
+.gbs-bp-hero-date-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 6px;
+  padding: 6px 14px;
+  border-radius: 10px;
+  background: linear-gradient(90deg, var(--bp-gold-300), var(--bp-gold-400));
+  color: var(--bp-ink-on-gold);
+  font-size: 0.79rem;
+  font-weight: 800;
+  width: fit-content;
+  max-width: 100%;
+  flex-wrap: wrap;
+}
+
+.gbs-bp-hero-right {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  text-align: right;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.gbs-bp-hero-motto {
+  font-size: 1.1rem;
+  font-weight: 700;
+  font-style: italic;
+  color: #ffffff;
+  line-height: 1.3;
+  max-width: 210px;
+  text-shadow: 0 2px 8px rgba(0, 0, 0, 0.55);
+}
+
+/* --- 4-COLUMN CRISP WHITE KPI STAT CARDS --- */
+.gbs-bp-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.gbs-bp-kpi-card {
+  background: var(--bp-white);
+  border: 1.5px solid var(--bp-border);
+  border-top: 3.5px solid var(--bp-maroon-800);
+  border-radius: var(--bp-radius-md);
+  padding: 15px 16px;
+  box-shadow: var(--bp-shadow-card);
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  cursor: pointer;
+  min-width: 0;
+  text-align: left;
+  transition: border-color 0.16s ease, box-shadow 0.16s ease;
+}
+
+.gbs-bp-kpi-card:nth-child(2n) {
+  border-top-color: var(--bp-gold-500);
+}
+
+.gbs-bp-kpi-card:hover {
+  border-color: var(--bp-gold-500);
+  box-shadow: 0 6px 20px rgba(74, 4, 4, 0.1);
+}
+
+.gbs-bp-kpi-icon {
+  width: 48px;
+  height: 48px;
+  border-radius: 12px;
+  background: var(--bp-maroon-soft);
+  color: var(--bp-maroon-800);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 1.4rem;
+  flex-shrink: 0;
+  border: 1px solid rgba(74, 4, 4, 0.14);
+}
+
+.gbs-bp-kpi-card:nth-child(2n) .gbs-bp-kpi-icon {
+  background: var(--bp-gold-soft);
+  color: var(--bp-maroon-900);
+  border-color: rgba(212, 175, 55, 0.45);
+}
+
+.gbs-bp-kpi-body {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.gbs-bp-kpi-value-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.gbs-bp-kpi-value {
+  font-size: clamp(1.2rem, 1.8vw, 1.55rem);
+  font-weight: 900;
+  color: var(--bp-ink-900);
+  line-height: 1.15;
+  overflow-wrap: anywhere;
+}
+
+.gbs-bp-kpi-trend {
+  font-size: 0.72rem;
+  font-weight: 800;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: var(--bp-success-bg);
+  color: var(--bp-success);
+  white-space: nowrap;
+}
+
+.gbs-bp-kpi-label {
+  font-size: 0.79rem;
+  font-weight: 600;
+  color: var(--bp-ink-500);
+  margin-top: 3px;
+  line-height: 1.3;
+  overflow-wrap: break-word;
+}
+
+/* --- MAROON-HEADER ORGANIZED CONTENT CARDS --- */
+.gbs-bp-card {
+  background: var(--bp-white);
+  border: 1.5px solid var(--bp-border);
+  border-radius: var(--bp-radius-md);
+  box-shadow: var(--bp-shadow-card);
+  overflow: hidden;
+  min-width: 0;
+}
+
+.gbs-bp-card-header {
+  background: linear-gradient(90deg, var(--bp-maroon-800) 0%, var(--bp-maroon-700) 100%);
+  color: #ffffff;
+  padding: 12px 18px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  border-bottom: 2px solid var(--bp-gold-500);
+}
+
+.gbs-bp-card-title {
+  font-size: 0.96rem;
+  font-weight: 800;
+  color: #ffffff;
+  margin: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.gbs-bp-card-body {
+  padding: 18px;
+  color: var(--bp-ink-900);
+  min-width: 0;
+}
+
+/* --- ACTIVE MODULE PAGE BREADCRUMB HEADER --- */
+.gbs-bp-section-head {
+  background: var(--bp-white);
+  border: 1.5px solid var(--bp-border);
+  border-left: 5px solid var(--bp-maroon-800);
+  border-radius: var(--bp-radius-md);
+  padding: 14px 18px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  box-shadow: var(--bp-shadow-card);
+}
+
+.gbs-bp-section-title {
+  font-size: 1.1rem;
+  font-weight: 900;
+  color: var(--bp-maroon-800);
+  margin: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.gbs-bp-section-desc {
+  font-size: 0.82rem;
+  color: var(--bp-ink-500);
+  margin: 2px 0 0;
+}
+
+/* ============================================================================
+   5. LEGACY WORKSPACE HARMONY INSIDE BLUEPRINT SHELL
+   Ensures all existing tables, forms, buttons, inputs, and cards inside every
+   dashboard render crisp dark text on clean white surfaces with zero hidden words!
+   ============================================================================ */
+
+.gbs-bp-workspace {
+  min-width: 0;
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.gbs-bp-workspace .role-workspace-card,
+.gbs-bp-workspace .dev-workspace-panel,
+.gbs-bp-workspace .admin-locator-box,
+.gbs-bp-workspace .dev-panel-card {
+  background: var(--bp-white) !important;
+  color: var(--bp-ink-900) !important;
+  border: 1.5px solid var(--bp-border) !important;
+  border-top: 4px solid var(--bp-maroon-800) !important;
+  border-left: 1.5px solid var(--bp-border) !important;
+  border-radius: var(--bp-radius-md) !important;
+  padding: 20px !important;
+  box-shadow: var(--bp-shadow-card) !important;
+  backdrop-filter: none !important;
+  overflow-x: auto;
+}
+
+.gbs-bp-workspace .role-workspace-card h1,
+.gbs-bp-workspace .role-workspace-card h2,
+.gbs-bp-workspace .role-workspace-card h3,
+.gbs-bp-workspace .role-workspace-card h4,
+.gbs-bp-workspace .dev-workspace-panel h1,
+.gbs-bp-workspace .dev-workspace-panel h2,
+.gbs-bp-workspace .dev-workspace-panel h3,
+.gbs-bp-workspace .dev-workspace-panel h4 {
+  color: var(--bp-maroon-800);
+  overflow-wrap: break-word;
+}
+
+/* Tables inside Blueprint Workspace: Maroon headers, Gold bottom line, High-contrast rows */
+.gbs-bp-workspace table {
+  width: 100%;
+  border-collapse: collapse;
+  background: var(--bp-white);
+  color: var(--bp-ink-900);
+  font-size: 0.86rem;
+}
+
+.gbs-bp-workspace table thead th {
+  background: var(--bp-maroon-800) !important;
+  color: #ffffff !important;
+  border-bottom: 2.5px solid var(--bp-gold-500) !important;
+  padding: 11px 12px !important;
+  font-weight: 800 !important;
+  font-size: 0.76rem !important;
+  text-align: left;
+  white-space: nowrap;
+}
+
+.gbs-bp-workspace table tbody td {
+  padding: 11px 12px !important;
+  border-bottom: 1px solid var(--bp-border) !important;
+  color: var(--bp-ink-900);
+  vertical-align: middle;
+  overflow-wrap: break-word;
+}
+
+.gbs-bp-workspace table tbody tr:nth-child(even) {
+  background: #fafbfc;
+}
+
+.gbs-bp-workspace table tbody tr:hover {
+  background: var(--bp-gold-soft);
+}
+
+/* Form Inputs & Selects inside Blueprint Workspace */
+.gbs-bp-workspace input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]),
+.gbs-bp-workspace select,
+.gbs-bp-workspace textarea {
+  background: var(--bp-white);
+  color: var(--bp-ink-900);
+  border: 1.5px solid var(--bp-border-strong);
+  border-radius: 8px;
+  padding: 9px 12px;
+  font-size: 0.87rem;
+  line-height: 1.4;
+}
+
+.gbs-bp-workspace input:not([type="checkbox"]):not([type="radio"]):focus,
+.gbs-bp-workspace select:focus,
+.gbs-bp-workspace textarea:focus {
+  border-color: var(--bp-maroon-800) !important;
+  box-shadow: 0 0 0 3px rgba(74, 4, 4, 0.14) !important;
+  outline: none;
+}
+
+/* Zero-Hidden-Text Contrast Safeguard:
+   Prevents legacy light-on-dark inline text (#f8fafc, #e2e8f0, #cbd5e1, #94a3b8)
+   from becoming invisible when rendered directly on crisp White Blueprint cards, while
+   strictly preserving crisp white/gold text inside dark panels, Maroon headers, buttons & hero banners. */
+.gbs-bp-light-surface,
+.gbs-bp-card-body {
+  color: var(--bp-ink-900);
+}
+
+.gbs-bp-light-surface > :is(p, span, div, label, li, strong, small, h1, h2, h3, h4, h5, h6)[style*="color: rgb(248, 250, 252)"]:not([style*="background"]),
+.gbs-bp-light-surface > :is(p, span, div, label, li, strong, small, h1, h2, h3, h4, h5, h6)[style*="color: rgb(226, 232, 240)"]:not([style*="background"]),
+.gbs-bp-light-surface > :is(p, span, div, label, li, strong, small, h1, h2, h3, h4, h5, h6)[style*="color: rgb(203, 213, 225)"]:not([style*="background"]),
+.gbs-bp-light-surface .role-workspace-card > :is(p, span, div, h1, h2, h3, h4) [style*="color: rgb(248, 250, 252)"]:not([style*="background"]):not(button):not(a),
+.gbs-bp-light-surface .role-workspace-card .workspace-title-row :is(p, span, h2, h3, h4) {
+  color: var(--bp-ink-900);
+}
+
+.gbs-bp-light-surface .role-workspace-card .workspace-title-row h2 {
+  color: var(--bp-maroon-800) !important;
+}
+
+.gbs-bp-light-surface .role-workspace-card .workspace-title-row p {
+  color: var(--bp-ink-700) !important;
+}
+
+.gbs-bp-workspace .role-table td,
+.gbs-bp-workspace .role-table td strong,
+.gbs-bp-workspace .role-table td span {
+  color: var(--bp-ink-900);
+}
+
+.gbs-bp-dark-surface,
+.gbs-bp-card-header,
+.gbs-bp-hero,
+.gbs-bp-sidebar,
+.gbs-bp-footer {
+  color: #ffffff;
+}
+
+/* Organized Multi-Column Dashboard Card Grids (Matches Blueprint Middle & Lower Rows) */
+.gbs-bp-grid-2 {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+
+.gbs-bp-grid-3 {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 16px;
+}
+
+.gbs-bp-grid-main-side {
+  display: grid;
+  grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr);
+  gap: 16px;
+}
+
+@media (max-width: 1024px) {
+  .gbs-bp-grid-3,
+  .gbs-bp-grid-main-side {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 768px) {
+  .gbs-bp-grid-2 {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* Responsive Scrollable Table Wrapper (Never Squeezes Words Vertically on Mobile) */
+.gbs-bp-table-wrap {
+  width: 100%;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  border: 1px solid var(--bp-border);
+  border-radius: var(--bp-radius-sm);
+  background: var(--bp-white);
+}
+
+.gbs-bp-table-wrap table {
+  min-width: 620px;
+}
+
+/* Clean Status Pills */
+.gbs-bp-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-size: 0.74rem;
+  font-weight: 800;
+  white-space: nowrap;
+}
+
+.gbs-bp-badge.approved {
+  background: var(--bp-success-bg);
+  color: var(--bp-success);
+}
+
+.gbs-bp-badge.rejected {
+  background: var(--bp-danger-bg);
+  color: var(--bp-danger);
+}
+
+.gbs-bp-badge.pending,
+.gbs-bp-badge.reinterview {
+  background: var(--bp-warning-bg);
+  color: var(--bp-warning);
+}
+
+.gbs-bp-badge.maroon {
+  background: var(--bp-maroon-soft);
+  color: var(--bp-maroon-800);
+}
+
+.gbs-bp-badge.gold {
+  background: var(--bp-gold-soft);
+  color: var(--bp-maroon-900);
+  border: 1px solid rgba(212, 175, 55, 0.55);
+}
+
+/* Standard Blueprint Primary & Secondary Buttons */
+.gbs-bp-btn-primary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  padding: 9px 16px;
+  border-radius: 9px;
+  border: 1.5px solid var(--bp-maroon-800);
+  background: var(--bp-maroon-800);
+  color: #ffffff;
+  font-size: 0.84rem;
+  font-weight: 700;
+  cursor: pointer;
+  min-height: 38px;
+  transition: background-color 0.15s ease;
+}
+
+.gbs-bp-btn-primary:hover {
+  background: var(--bp-maroon-700);
+}
+
+.gbs-bp-btn-gold {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  padding: 9px 16px;
+  border-radius: 9px;
+  border: 1.5px solid var(--bp-gold-600);
+  background: linear-gradient(90deg, var(--bp-gold-300), var(--bp-gold-500));
+  color: var(--bp-ink-on-gold);
+  font-size: 0.84rem;
+  font-weight: 800;
+  cursor: pointer;
+  min-height: 38px;
+}
+
+.gbs-bp-btn-outline {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  padding: 9px 16px;
+  border-radius: 9px;
+  border: 1.5px solid var(--bp-border-strong);
+  background: var(--bp-white);
+  color: var(--bp-ink-900);
+  font-size: 0.84rem;
+  font-weight: 700;
+  cursor: pointer;
+  min-height: 38px;
+}
+
+.gbs-bp-btn-outline:hover {
+  border-color: var(--bp-maroon-800);
+  color: var(--bp-maroon-800);
+  background: var(--bp-maroon-soft);
+}
+
+/* ============================================================================
+   6. MAROON & GOLD FOOTER BAR (Matched to Blueprint Bottom Strip)
+   ============================================================================ */
+
+.gbs-bp-footer {
+  margin-top: auto;
+  background: linear-gradient(90deg, var(--bp-maroon-950) 0%, var(--bp-maroon-800) 50%, var(--bp-maroon-950) 100%);
+  border-top: 3px solid var(--bp-gold-500);
+  color: rgba(255, 255, 255, 0.9);
+  padding: 12px 22px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  font-size: 0.78rem;
+}
+
+.gbs-bp-footer-motto {
+  color: var(--bp-gold-300);
+  font-style: italic;
+  font-weight: 700;
+  font-size: 0.84rem;
+}
+
+.gbs-bp-footer-links {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+
+/* ============================================================================
+   7. RESPONSIVE BREAKPOINTS (LAPTOP, TABLET & MOBILE — ZERO OVERFLOW/CLIPPING)
+   ============================================================================ */
+
+@media (max-width: 1200px) {
+  .gbs-bp-kpi-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 960px) {
+  /* Convert left sidebar cleanly to slide-out mobile drawer */
+  .gbs-bp-sidebar {
+    position: fixed;
+    top: 0;
+    left: 0;
+    bottom: 0;
+    width: min(280px, 84vw) !important;
+    flex: none !important;
+    transform: translate3d(-105%, 0, 0);
+    transition: transform 0.22s ease;
+    z-index: 1200;
+  }
+
+  .gbs-bp-sidebar.mobile-open {
+    transform: translate3d(0, 0, 0);
+  }
+
+  .gbs-bp-sidebar.collapsed .gbs-bp-brand-name,
+  .gbs-bp-sidebar.collapsed .gbs-bp-brand-motto,
+  .gbs-bp-sidebar.collapsed .gbs-bp-nav-search-wrap,
+  .gbs-bp-sidebar.collapsed .gbs-bp-nav-group-label,
+  .gbs-bp-sidebar.collapsed .gbs-bp-nav-label,
+  .gbs-bp-sidebar.collapsed .gbs-bp-nav-badge,
+  .gbs-bp-sidebar.collapsed .gbs-bp-sidebar-footer {
+    display: revert;
+  }
+
+  .gbs-bp-mobile-backdrop.open {
+    display: block;
+    position: fixed;
+    inset: 0;
+    background: rgba(22, 25, 37, 0.56);
+    z-index: 1190;
+  }
+
+  .gbs-bp-content {
+    padding: 14px 12px 24px;
+  }
+
+  .gbs-bp-hero {
+    flex-direction: column;
+    align-items: flex-start;
+    padding: 18px 16px;
+  }
+
+  .gbs-bp-hero-right {
+    align-items: flex-start;
+    text-align: left;
+  }
+}
+
+@media (max-width: 640px) {
+  .gbs-bp-topbar {
+    padding: 8px 10px;
+    gap: 8px;
+  }
+
+  .gbs-bp-search-wrap {
+    order: 3;
+    flex: 1 1 100%;
+    max-width: 100%;
+  }
+
+  .gbs-bp-search-kbd {
+    display: none;
+  }
+
+  .gbs-bp-kpi-grid {
+    grid-template-columns: 1fr;
+    gap: 10px;
+  }
+
+  .gbs-bp-profile-meta {
+    display: none;
+  }
+
+  .gbs-bp-profile-chip {
+    padding: 3px;
+  }
+
+  .gbs-bp-workspace .role-workspace-card,
+  .gbs-bp-workspace .dev-workspace-panel {
+    padding: 14px 12px !important;
+  }
+
+  .gbs-bp-footer {
+    flex-direction: column;
+    align-items: flex-start;
+    padding: 12px 14px;
+  }
+}
+
+/* ============================================================================
+   8. PRINT & STRICT DEVELOPER LTR ISOLATION
+   ============================================================================ */
+
+[data-gbs-developer-portal="true"] {
+  direction: ltr !important;
+  unicode-bidi: isolate;
+}
+
+@media print {
+  .gbs-bp-sidebar,
+  .gbs-bp-topbar,
+  .gbs-bp-footer,
+  .gbs-bp-mobile-backdrop {
+    display: none !important;
+  }
+
+  .gbs-bp-content {
+    padding: 0 !important;
+    max-width: 100% !important;
+  }
+}

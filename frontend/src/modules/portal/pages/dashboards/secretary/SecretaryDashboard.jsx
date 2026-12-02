@@ -15,10 +15,36 @@ import { getDashboardTheme } from "../../../../../utils/dashboardTheme";
 import { getActiveSchoolName, getActiveSchoolLogo } from "../../../../../utils/schoolBranding";
 import { getUserAvatar, rotateUserAvatar, getLocalFallbackAvatar } from "../../../../../utils/userAvatars";
 import { clearAuthStorage } from "../../../../../utils/tokenStorage";
+import GBSDashboardBlueprintShell from "../../../../../components/common/GBSDashboardBlueprintShell";
+import UniversalRoleGuideModal from "../../../../../components/common/UniversalRoleGuideModal";
+import UniversalDigitalIDCardModal from "../../../../../components/common/UniversalDigitalIDCardModal";
+import { getActiveCurrency, syncTenantCurrencyFromServer } from "../../../../../utils/currencyEngine";
 import "../staff/StaffDashboard.css";
 
 export default function SecretaryDashboard() {
   const navigate = useNavigate();
+  const [showGuideModal, setShowGuideModal] = useState(false);
+  const [showMyIdCardModal, setShowMyIdCardModal] = useState(false);
+  const [activeCurrency, setActiveCurrency] = useState(() => getActiveCurrency());
+
+  useEffect(() => {
+    let mounted = true;
+    syncTenantCurrencyFromServer().then((c) => {
+      if (mounted && c) {
+        setActiveCurrency({
+          ...c,
+          code: c.currencyCode || c.code || "GHS",
+          symbol: c.currencySymbol || c.symbol || "GH₵"
+        });
+      }
+    }).catch(() => { });
+    const onCur = () => setActiveCurrency(getActiveCurrency());
+    window.addEventListener("gbs_currency_changed", onCur);
+    return () => {
+      mounted = false;
+      window.removeEventListener("gbs_currency_changed", onCur);
+    };
+  }, []);
   const currentUser = useMemo(() => {
     try {
       const saved = JSON.parse(localStorage.getItem("gbs_user") || "null");
@@ -256,203 +282,94 @@ export default function SecretaryDashboard() {
   const visitorRecords = records.filter((r) => r.recordType === "VISITOR_LOG");
   const letterRecords = records.filter((r) => ["OFFICIAL_LETTER", "CIRCULAR", "MINUTES"].includes(r.recordType));
   const appointmentRecords = records.filter((r) => r.recordType === "APPOINTMENT");
+  const pendingFollowupsCount = defaulterFollowups.filter((f) => f.status === "PENDING_SECRETARY_CALL").length;
+
+  const secretaryMenuItems = [
+    { id: "visitors", label: "Visitor Front-Desk Log", icon: "🪪", group: "Front Office & Correspondence", badge: visitorRecords.length || null, description: "Campus visitor sign-in, badge pass & check-out register" },
+    { id: "letters", label: "Letters, Circulars & Minutes", icon: "✉️", group: "Front Office & Correspondence", badge: letterRecords.length || null, description: "Official institutional correspondence & parent circulars" },
+    { id: "appointments", label: "Headmaster Appointments", icon: "📅", group: "Front Office & Correspondence", badge: appointmentRecords.length || null, description: "Executive calendar bookings & stakeholder visits" },
+
+    { id: "defaultersFollowup", label: "Defaulters Call Checkups", icon: "📞", group: "Headmaster Directives & Supplies", badge: pendingFollowupsCount || null, description: "Parent/student phone follow-ups & checkup feedback to Headmaster" },
+    { id: "stationery", label: "Stationery Price List", icon: "🎒", group: "Headmaster Directives & Supplies", badge: overview.stationeryItemsCount || null, description: `Approved school stationery & uniform prices (${activeCurrency.code} ${activeCurrency.symbol})` },
+
+    { id: "calls", label: "Video / Voice Calls & SMS", icon: "🎙️", group: "Communication & Welfare", description: "Office intercom, live two-way calls, SMS & voice notes" },
+    { id: "clinic", label: "My Health Status", icon: "🩺", group: "Communication & Welfare", description: "Confidential personal health record & referral notice" }
+  ];
+
+  const secretaryKpis = [
+    {
+      label: "Active Visitors",
+      value: `${overview.activeVisitors}`,
+      meta: `${visitorRecords.length} logged on front desk`,
+      icon: "🪪",
+      onClick: () => setActiveTab("visitors")
+    },
+    {
+      label: "Letters & Circulars",
+      value: `${overview.totalLettersAndCirculars}`,
+      meta: "Official school correspondence",
+      icon: "✉️",
+      onClick: () => setActiveTab("letters")
+    },
+    {
+      label: "Appointments",
+      value: `${overview.upcomingAppointments}`,
+      meta: "Headmaster office calendar",
+      icon: "📅",
+      onClick: () => setActiveTab("appointments")
+    },
+    {
+      label: "Pending Call Checkups",
+      value: `${pendingFollowupsCount}`,
+      meta: `${overview.stationeryItemsCount} stationery items synced`,
+      icon: "📞",
+      onClick: () => setActiveTab("defaultersFollowup")
+    }
+  ];
 
   return (
     <div
-      className={`role-dashboard-wrapper staff-theme ${isNavyMode ? "theme-navy" : ""}`}
+      className="staff-theme gbs-bp-light-surface"
       data-testid="secretary-dashboard-root"
     >
-      {/* Authentic Real-Life Secretarial Office & Document Desk Ambient Backdrop */}
-      <div
-        className="role-dashboard-bg"
-        style={{ backgroundImage: "url('/assets/real/secretary_office_desk.jpg')" }}
-      />
-      <div className="role-dashboard-overlay" />
-
-      <div className="role-dashboard-content">
-        <TopCenterSystemBanner roleTitle="School Secretary & Front Office" />
-        <LiveCallLauncherAndReceiver
-          variant="GLOBAL_RECEIVER"
-          userRole="SECRETARY"
-          currentUser={currentUser}
-          onFeedback={(msg, isErr) => setFeedback({ type: isErr ? "error" : "success", message: msg })}
-        />
-
-        <header className="role-header">
-          <div className="role-header-brand">
-            <img
-              src={schoolLogo || "/assets/gbs_crest_badge.jpg"}
-              alt="School Crest"
-              className="role-crest"
-              onError={(e) => { e.target.src = "/assets/gbs_crest_badge.jpg"; }}
-            />
-            <div className="role-brand-text">
-              <span className="role-brand-title">{String(schoolName || "OFFICIAL INSTITUTION").toUpperCase()}</span>
-              <span className="role-portal-badge" style={{ color: "#38bdf8" }}>
-                🗂️ SCHOOL SECRETARY &amp; FRONT OFFICE PORTAL
-              </span>
-            </div>
-          </div>
-
-          <div className="role-status-ticker">
-            <span className="ticker-dot" />
-            <span>FRONT DESK • OFFICIAL CORRESPONDENCE • APPOINTMENTS</span>
-          </div>
-
-          <div className="role-header-actions">
-            <button
-              type="button"
-              className="role-action-btn"
-              onClick={() => setActiveTab("visitors")}
-            >
-              🪪 Visitor Log
-            </button>
-            <button
-              type="button"
-              className="role-action-btn"
-              onClick={() => setActiveTab("letters")}
-            >
-              ✉️ Letters &amp; Circulars
-            </button>
-            <button
-              type="button"
-              className="role-action-btn logout"
-              onClick={handleLogout}
-            >
-              🚪 Sign Out
-            </button>
-          </div>
-        </header>
-
-        <main className="role-main">
-          <WindowControlsBar
-            title="School Secretary & Front Office Portal"
+      <GBSDashboardBlueprintShell
+        role="SECRETARY"
+        roleLabel="School Secretary"
+        currentUser={currentUser}
+        schoolNameOverride={schoolName}
+        schoolLogoOverride={schoolLogo}
+        heroSubtitle={`Front Office & Secretariat Desk • Visitors, Official Correspondence, Headmaster Appointments, Defaulters Checkups (${activeCurrency.code}) & Staff ID`}
+        kpis={secretaryKpis}
+        menuItems={secretaryMenuItems}
+        activeTab={activeTab}
+        onSelectTab={(id) => setActiveTab(id)}
+        searchPlaceholder="Search visitors, circulars, appointments, call checkups, stationery..."
+        notificationCount={pendingFollowupsCount}
+        onNotificationsClick={() => setActiveTab("defaultersFollowup")}
+        onMessagesClick={() => setActiveTab("calls")}
+        onOpenOperatingGuide={() => setShowGuideModal(true)}
+        onOpenIdCard={() => setShowMyIdCardModal(true)}
+        onLogout={handleLogout}
+        testId="secretary-blueprint-dashboard"
+        extraTopActions={
+          <button
+            type="button"
+            className="gbs-bp-top-btn maroon"
+            onClick={() => setActiveTab("visitors")}
+          >
+            🪪 Visitor Check-In
+          </button>
+        }
+        topNoticeBanner={
+          <LiveCallLauncherAndReceiver
+            variant="GLOBAL_RECEIVER"
+            userRole="SECRETARY"
+            currentUser={currentUser}
+            onFeedback={(msg, isErr) => setFeedback({ type: isErr ? "error" : "success", message: msg })}
           />
-
-          {/* Blueprint 2-Column Hero Showcase — Real-Life Secretarial Office & Documents Filling the Hero Frame */}
-          <section className="role-hero-banner" data-testid="secretary-hero-banner">
-            <div className="role-hero-text">
-              <div style={{ display: "flex", alignItems: "center", gap: "14px", marginBottom: "10px", flexWrap: "wrap" }}>
-                <img
-                  src={avatarUrl}
-                  alt="School Secretary"
-                  onClick={() => setAvatarUrl(rotateUserAvatar("SECRETARY"))}
-                  onError={(e) => {
-                    e.target.onerror = null;
-                    e.target.src = getLocalFallbackAvatar("SECRETARY");
-                  }}
-                  style={{
-                    width: "68px",
-                    height: "68px",
-                    borderRadius: "50%",
-                    objectFit: "cover",
-                    border: "2.5px solid #d4af37",
-                    boxShadow: "0 0 18px rgba(212, 175, 55, 0.45)",
-                    cursor: "pointer"
-                  }}
-                />
-                <div>
-                  <span style={{ display: "inline-block", fontSize: "0.72rem", fontWeight: 800, color: "#f6dd84", letterSpacing: "1px", textTransform: "uppercase", background: "rgba(212, 175, 55, 0.18)", border: "1px solid rgba(212, 175, 55, 0.55)", padding: "3px 10px", borderRadius: "999px" }}>
-                    🗂️ FRONT OFFICE &amp; SECRETARIAT DESK
-                  </span>
-                  <h1 style={{ margin: "6px 0 2px" }}>
-                    Welcome, {currentUser?.firstName || "School"} {currentUser?.lastName || "Secretary"}!
-                  </h1>
-                </div>
-              </div>
-              <p className="role-hero-sub">
-                Coordinate Campus Visitors, Official School Letters &amp; Circulars, Headmaster Appointments, Communications, and View Official Headmaster Stationery Prices.
-              </p>
-
-              <div className="role-kpi-row">
-                <div
-                  className="role-kpi-box"
-                  onClick={() => setActiveTab("visitors")}
-                  style={{ cursor: "pointer" }}
-                  role="button"
-                  tabIndex={0}
-                  onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") setActiveTab("visitors"); }}
-                  aria-label="Open Visitor Front-Desk Log"
-                >
-                  <span className="role-kpi-icon">🪪</span>
-                  <div className="role-kpi-data">
-                    <span className="role-kpi-title">Active Visitors</span>
-                    <strong className="role-kpi-num">{overview.activeVisitors}</strong>
-                  </div>
-                </div>
-
-                <div
-                  className="role-kpi-box"
-                  onClick={() => setActiveTab("letters")}
-                  style={{ cursor: "pointer" }}
-                  role="button"
-                  tabIndex={0}
-                  onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") setActiveTab("letters"); }}
-                  aria-label="Open Letters and Circulars"
-                >
-                  <span className="role-kpi-icon">✉️</span>
-                  <div className="role-kpi-data">
-                    <span className="role-kpi-title">Letters &amp; Circulars</span>
-                    <strong className="role-kpi-num">{overview.totalLettersAndCirculars}</strong>
-                  </div>
-                </div>
-
-                <div
-                  className="role-kpi-box"
-                  onClick={() => setActiveTab("appointments")}
-                  style={{ cursor: "pointer" }}
-                  role="button"
-                  tabIndex={0}
-                  onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") setActiveTab("appointments"); }}
-                  aria-label="Open Headmaster Appointments"
-                >
-                  <span className="role-kpi-icon">📅</span>
-                  <div className="role-kpi-data">
-                    <span className="role-kpi-title">Appointments</span>
-                    <strong className="role-kpi-num">{overview.upcomingAppointments}</strong>
-                  </div>
-                </div>
-
-                <div
-                  className="role-kpi-box"
-                  onClick={() => setActiveTab("stationery")}
-                  style={{ cursor: "pointer" }}
-                  role="button"
-                  tabIndex={0}
-                  onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") setActiveTab("stationery"); }}
-                  aria-label="Open School Stationery Price List"
-                >
-                  <span className="role-kpi-icon">🎒</span>
-                  <div className="role-kpi-data">
-                    <span className="role-kpi-title">Stationery Prices</span>
-                    <strong className="role-kpi-num">{overview.stationeryItemsCount} Items</strong>
-                  </div>
-                </div>
-              </div>
-            </div>
-
-            {/* Full-Bleed Real-Life Secretarial Office & Official Documents Showcase Image */}
-            <div
-              className="role-hero-photo-frame"
-              data-testid="secretary-real-office-image-frame"
-              style={{ minHeight: "340px", height: "100%", width: "100%", border: "2px solid rgba(212, 175, 55, 0.58)" }}
-            >
-              <img
-                src="/assets/real/secretary_office_desk.jpg"
-                alt="School Secretary at Executive Secretarial Office Desk with Official School Documents"
-                data-testid="secretary-real-office-img"
-                style={{ width: "100%", height: "100%", minHeight: "340px", objectFit: "cover", objectPosition: "center", display: "block" }}
-              />
-              <div className="photo-live-pill">
-                <span className="ticker-dot" />
-                <span>SECRETARIAT LIVE OFFICE</span>
-              </div>
-              <div className="photo-caption-tag">
-                <strong>Executive Secretariat &amp; Document Desk</strong>
-                <span>Official Files • Circulars • Front Office</span>
-              </div>
-            </div>
-          </section>
+        }
+      >
+        <main className="role-main" style={{ padding: 0, maxWidth: "100%" }}>
 
           {feedback && (
             <div
@@ -524,63 +441,7 @@ export default function SecretaryDashboard() {
             onFeedback={(msg, isErr) => setFeedback({ type: isErr ? "error" : "success", message: msg })}
           />
 
-          {/* Workspace Tabs Navigation */}
-          <nav className="role-tab-nav">
-            <button
-              type="button"
-              className={`role-tab-btn ${activeTab === "visitors" ? "active" : ""}`}
-              onClick={() => setActiveTab("visitors")}
-            >
-              🪪 Visitor Log ({visitorRecords.length})
-            </button>
-            <button
-              type="button"
-              className={`role-tab-btn ${activeTab === "letters" ? "active" : ""}`}
-              onClick={() => setActiveTab("letters")}
-            >
-              ✉️ Letters, Circulars &amp; Minutes ({letterRecords.length})
-            </button>
-            <button
-              type="button"
-              className={`role-tab-btn ${activeTab === "appointments" ? "active" : ""}`}
-              onClick={() => setActiveTab("appointments")}
-            >
-              📅 Headmaster Appointments ({appointmentRecords.length})
-            </button>
-            <button
-              type="button"
-              data-testid="secretary-stationery-tab"
-              className={`role-tab-btn ${activeTab === "stationery" ? "active" : ""}`}
-              onClick={() => setActiveTab("stationery")}
-              style={{ borderLeft: "3px solid #d4af37" }}
-            >
-              🎒 Stationery Price List
-            </button>
-            <button
-              type="button"
-              data-testid="secretary-defaulters-tab"
-              className={`role-tab-btn ${activeTab === "defaultersFollowup" ? "active" : ""}`}
-              onClick={() => setActiveTab("defaultersFollowup")}
-              style={{ borderLeft: "3px solid #f59e0b" }}
-            >
-              📞 Defaulters Call Checkups ({defaulterFollowups.filter((f) => f.status === "PENDING_SECRETARY_CALL").length} Pending)
-            </button>
-            <button
-              type="button"
-              className={`role-tab-btn ${activeTab === "calls" ? "active" : ""}`}
-              onClick={() => setActiveTab("calls")}
-            >
-              📞 Video / Voice Calls &amp; SMS
-            </button>
-            <button
-              type="button"
-              className={`role-tab-btn ${activeTab === "clinic" ? "active" : ""}`}
-              onClick={() => setActiveTab("clinic")}
-              style={{ borderLeft: "3px solid #10b981" }}
-            >
-              🩺 My Health Status
-            </button>
-          </nav>
+          {/* Workspace Tabs managed cleanly via Left-Side Blueprint Sidebar */}
 
           {/* TAB 1: VISITOR FRONT-DESK LOG */}
           {activeTab === "visitors" && (
@@ -1064,7 +925,19 @@ export default function SecretaryDashboard() {
             </div>
           )}
         </main>
-      </div>
+      </GBSDashboardBlueprintShell>
+
+      <UniversalRoleGuideModal
+        role="SECRETARY"
+        isOpen={showGuideModal}
+        onClose={() => setShowGuideModal(false)}
+      />
+
+      <UniversalDigitalIDCardModal
+        isOpen={showMyIdCardModal}
+        onClose={() => setShowMyIdCardModal(false)}
+        currentUser={currentUser}
+      />
     </div>
   );
 }

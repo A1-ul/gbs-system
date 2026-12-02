@@ -1,8 +1,9 @@
 import React, { useState, useEffect, useCallback, useMemo } from "react";
 import { useNavigate } from "react-router-dom";
 import apiClient from "../../../../../api/client/apiClient";
-import TopCenterSystemBanner from "../../../../../components/common/TopCenterSystemBanner";
-import WindowControlsBar from "../../../../../components/common/WindowControlsBar";
+import GBSDashboardBlueprintShell from "../../../../../components/common/GBSDashboardBlueprintShell";
+import UniversalRoleGuideModal from "../../../../../components/common/UniversalRoleGuideModal";
+import UniversalDigitalIDCardModal from "../../../../../components/common/UniversalDigitalIDCardModal";
 import StaffAttendanceClockWidget from "../../../../../components/common/StaffAttendanceClockWidget";
 import SchoolClinicHubPanel from "../../../../../components/common/SchoolClinicHubPanel";
 import SchoolStationeryHubPanel from "../../../../../components/common/SchoolStationeryHubPanel";
@@ -10,9 +11,7 @@ import LiveCallLauncherAndReceiver from "../../../../../components/common/LiveCa
 import DirectSMSInboxPanel from "../../../../../components/common/DirectSMSInboxPanel";
 import VoiceNoteRecorder from "../../../../../components/common/VoiceNoteRecorder";
 import { useDashboardTabSync } from "../../../../../hooks/useDashboardTabSync";
-import { getDashboardTheme } from "../../../../../utils/dashboardTheme";
 import { getActiveSchoolName, getActiveSchoolLogo } from "../../../../../utils/schoolBranding";
-import { getUserAvatar, rotateUserAvatar, getLocalFallbackAvatar } from "../../../../../utils/userAvatars";
 import { clearAuthStorage } from "../../../../../utils/tokenStorage";
 import "../teacher/TeacherDashboard.css";
 
@@ -21,11 +20,14 @@ const CLINIC_TAB_TO_SECTION = {
   treat: "TREAT_ADMIT",
   registrations: "REGISTRATIONS",
   visits: "VISITS",
+  referrals: "HOSPITAL_REFERRALS",
   pharmacy: "INVENTORY"
 };
 
 export default function ClinicDashboard() {
   const navigate = useNavigate();
+  const [showClinicGuideModal, setShowClinicGuideModal] = useState(false);
+  const [showMyIdCardModal, setShowMyIdCardModal] = useState(false);
 
   const currentUser = useMemo(() => {
     try {
@@ -43,11 +45,10 @@ export default function ClinicDashboard() {
 
   const normalizedRole = String(currentUser?.role || "CLINIC_DOCTOR").toUpperCase();
   const isNurse = normalizedRole === "CLINIC_NURSE" || normalizedRole === "NURSE";
+  const clinicianRole = isNurse ? "CLINIC_NURSE" : "CLINIC_DOCTOR";
   const clinicianTitle = isNurse ? "School Clinic Nurse" : "School Clinic Doctor";
 
   const { activeTab, setActiveTab } = useDashboardTabSync("directory", "gbs_clinic_active_tab");
-  const [avatarUrl, setAvatarUrl] = useState(() => getUserAvatar(isNurse ? "CLINIC_NURSE" : "CLINIC_DOCTOR"));
-  const [isNavyMode, setIsNavyMode] = useState(() => getDashboardTheme() === "navy");
   const [schoolName, setSchoolName] = useState(() => getActiveSchoolName({ isDeveloperContext: false }));
   const [schoolLogo, setSchoolLogo] = useState(() => getActiveSchoolLogo({ isDeveloperContext: false }));
   const [feedback, setFeedback] = useState(null);
@@ -57,11 +58,12 @@ export default function ClinicDashboard() {
     teacherAndStaffMedicalProfiles: 0,
     totalClinicVisits: 0,
     activeSickbayCount: 0,
-    lowStockItemsCount: 0
+    lowStockItemsCount: 0,
+    totalReferrals: 0,
+    activeReferrals: 0
   });
 
   useEffect(() => {
-    const syncTheme = () => setIsNavyMode(getDashboardTheme() === "navy");
     const syncBranding = () => {
       setSchoolName(getActiveSchoolName({ isDeveloperContext: false }));
       setSchoolLogo(getActiveSchoolLogo({ isDeveloperContext: false }));
@@ -69,34 +71,39 @@ export default function ClinicDashboard() {
     const tabHandler = (e) => {
       if (e?.detail?.tab) setActiveTab(e.detail.tab);
     };
-    window.addEventListener("gbs_theme_changed", syncTheme);
-    window.addEventListener("gbs_ui_theme_changed", syncTheme);
     window.addEventListener("gbs_school_branding_updated", syncBranding);
+    window.addEventListener("gbs_school_name_updated", syncBranding);
+    window.addEventListener("gbs_school_logo_updated", syncBranding);
     window.addEventListener("gbs_open_dashboard_tab", tabHandler);
     return () => {
-      window.removeEventListener("gbs_theme_changed", syncTheme);
-      window.removeEventListener("gbs_ui_theme_changed", syncTheme);
       window.removeEventListener("gbs_school_branding_updated", syncBranding);
+      window.removeEventListener("gbs_school_name_updated", syncBranding);
+      window.removeEventListener("gbs_school_logo_updated", syncBranding);
       window.removeEventListener("gbs_open_dashboard_tab", tabHandler);
     };
   }, [setActiveTab]);
 
   const loadClinicOverview = useCallback(async () => {
     try {
-      const [profRes, visRes] = await Promise.all([
+      const [profRes, visRes, refRes] = await Promise.all([
         apiClient.get("/clinic/profiles").catch(() => null),
-        apiClient.get("/clinic/visits").catch(() => null)
+        apiClient.get("/clinic/visits").catch(() => null),
+        apiClient.get("/clinic/referrals").catch(() => null)
       ]);
       const sum = visRes?.data?.data?.summary;
       const profs = profRes?.data?.data?.profiles || [];
       const vis = visRes?.data?.data?.visits || [];
+      const refs = refRes?.data?.data?.referrals || [];
+      const refSum = refRes?.data?.data?.summary;
       setClinicKpis({
         totalRegisteredProfiles: sum?.totalRegisteredProfiles ?? profs.length,
         studentMedicalProfiles: sum?.studentMedicalProfiles ?? profs.filter((p) => String(p.personRole || "").toUpperCase() === "STUDENT").length,
         teacherAndStaffMedicalProfiles: sum?.teacherAndStaffMedicalProfiles ?? profs.filter((p) => String(p.personRole || "").toUpperCase() !== "STUDENT").length,
         totalClinicVisits: sum?.totalClinicVisits ?? vis.length,
         activeSickbayCount: sum?.activeSickbayCount ?? vis.filter((v) => v.disposition === "ADMITTED_TO_SICKBAY" && !v.dischargedAt).length,
-        lowStockItemsCount: sum?.lowStockItemsCount ?? 0
+        lowStockItemsCount: sum?.lowStockItemsCount ?? 0,
+        totalReferrals: refSum?.totalReferrals ?? refs.length,
+        activeReferrals: refSum?.activeTransfers ?? refs.filter((r) => r.status !== "DISCHARGED_RETURNED_TO_CAMPUS").length
       });
     } catch { }
   }, []);
@@ -115,324 +122,188 @@ export default function ClinicDashboard() {
 
   const activeClinicSection = CLINIC_TAB_TO_SECTION[activeTab] || "DIRECTORY_PROFILES";
 
-  return (
-    <div
-      className={`role-dashboard-wrapper clinic-theme ${isNavyMode ? "theme-navy" : ""}`}
-      data-testid="clinic-dashboard-root"
-    >
-      <div
-        className="role-dashboard-bg"
-        style={{ backgroundImage: "url('/assets/real/school_clinic_medical.jpg')" }}
-      />
-      <div className="role-dashboard-overlay" />
+  const clinicMenuItems = [
+    { id: "treat", label: "Admit / Treat Patient", icon: "🩺", group: "Clinical Operations", description: "Record vitals, triage diagnosis, first aid & sickbay admissions" },
+    { id: "referrals", label: "Hospital Transfers & Referrals", icon: "🚑", group: "Clinical Operations", badge: clinicKpis.activeReferrals || clinicKpis.totalReferrals || null, description: "Track students, teachers & lecturers transferred to external hospitals" },
+    { id: "visits", label: "Sickbay & Visit Log", icon: "🏥", group: "Clinical Operations", badge: clinicKpis.totalClinicVisits || null, description: "Complete campus consultation history & sickbay discharge desk" },
+    { id: "directory", label: "All Patient Profiles", icon: "👥", group: "Clinical Operations", badge: clinicKpis.totalRegisteredProfiles || null, description: "Campus medical profiles, blood groups, allergies & emergency contacts" },
+    { id: "registrations", label: "Register Medical Profile", icon: "📋", group: "Clinical Operations", description: "Create or update baseline admission medical screenings" },
 
-      <div className="role-dashboard-content">
-        <TopCenterSystemBanner roleTitle={`School Clinic & Sickbay (${clinicianTitle})`} />
-        <LiveCallLauncherAndReceiver
-          variant="GLOBAL_RECEIVER"
-          userRole={isNurse ? "CLINIC_NURSE" : "CLINIC_DOCTOR"}
+    { id: "pharmacy", label: "Clinic Pharmacy Stock", icon: "💊", group: "Pharmacy & Supplies", badge: clinicKpis.lowStockItemsCount || null, description: "Monitor medicine stock levels, dispensing & low-stock alerts" },
+
+    { id: "calls", label: "Emergency Calls & SMS", icon: "📞", group: "Emergency Comms", description: "Direct voice/video calls, SMS & voice notes to guardians and Headmaster" },
+    { id: "stationery", label: "Stationery Price List", icon: "🎒", group: "Emergency Comms", description: "Read-only campus stationery reference desk" }
+  ];
+
+  const kpiCards = [
+    {
+      label: "Medical Profiles",
+      value: `${clinicKpis.totalRegisteredProfiles}`,
+      meta: `Students: ${clinicKpis.studentMedicalProfiles} • Staff: ${clinicKpis.teacherAndStaffMedicalProfiles}`,
+      icon: "👥",
+      onClick: () => setActiveTab("directory")
+    },
+    {
+      label: "Hospital Transfers",
+      value: `${clinicKpis.totalReferrals}`,
+      meta: `${clinicKpis.activeReferrals} active external hospital case(s)`,
+      icon: "🚑",
+      onClick: () => setActiveTab("referrals")
+    },
+    {
+      label: "Active Sickbay",
+      value: `${clinicKpis.activeSickbayCount}`,
+      meta: `${clinicKpis.totalClinicVisits} total clinic visits`,
+      icon: "🛏️",
+      onClick: () => setActiveTab("visits")
+    },
+    {
+      label: "Pharmacy Alerts",
+      value: `${clinicKpis.lowStockItemsCount}`,
+      meta: "Low-stock items monitored",
+      icon: "💊",
+      onClick: () => setActiveTab("pharmacy")
+    }
+  ];
+
+  return (
+    <div className="clinic-theme gbs-bp-light-surface" data-testid="clinic-dashboard-root">
+      <GBSDashboardBlueprintShell
+        role={clinicianRole}
+        roleLabel={clinicianTitle}
+        currentUser={currentUser}
+        schoolNameOverride={schoolName}
+        schoolLogoOverride={schoolLogo}
+        heroPhotoOverride="/assets/real/school_clinic_medical.jpg"
+        heroSubtitle="Dedicated Institutional Medical Command • Strict Confidentiality (Doctors & Nurses Only) • Clinical Care, Sickbay, Pharmacy & External Hospital Transfers"
+        kpis={kpiCards}
+        menuItems={clinicMenuItems}
+        activeTab={activeTab}
+        onSelectTab={(id) => setActiveTab(id)}
+        searchPlaceholder="Search patients, hospital transfers, visits, medicines..."
+        notificationCount={clinicKpis.activeReferrals + clinicKpis.activeSickbayCount}
+        onNotificationsClick={() => setActiveTab("referrals")}
+        onMessagesClick={() => setActiveTab("calls")}
+        onOpenOperatingGuide={() => setShowClinicGuideModal(true)}
+        onOpenIdCard={() => setShowMyIdCardModal(true)}
+        onLogout={handleLogout}
+        testId="clinic-blueprint-dashboard"
+        extraTopActions={
+          <>
+            <button
+              type="button"
+              data-testid="clinic-quick-referral-btn"
+              className="gbs-bp-top-btn maroon"
+              onClick={() => setActiveTab("referrals")}
+            >
+              🚑 Hospital Transfer
+            </button>
+            <button
+              type="button"
+              className="gbs-bp-top-btn gold"
+              onClick={() => setActiveTab("treat")}
+            >
+              🩺 Admit / Treat
+            </button>
+          </>
+        }
+        topNoticeBanner={
+          <div style={{ display: "flex", flexDirection: "column", gap: "10px" }}>
+            <LiveCallLauncherAndReceiver
+              variant="GLOBAL_RECEIVER"
+              userRole={clinicianRole}
+              currentUser={currentUser}
+              onFeedback={(msg, isErr) => setFeedback({ type: isErr ? "error" : "success", message: msg })}
+            />
+            {feedback && (
+              <div
+                style={{
+                  padding: "12px 16px",
+                  borderRadius: "10px",
+                  fontSize: "0.88rem",
+                  fontWeight: 800,
+                  backgroundColor: feedback.type === "error" ? "#FEF2F2" : "#ECFDF5",
+                  border: `1.5px solid ${feedback.type === "error" ? "#DC2626" : "#059669"}`,
+                  color: feedback.type === "error" ? "#991B1B" : "#065F46"
+                }}
+              >
+                {feedback.type === "error" ? "⚠️ " : "✅ "}
+                {feedback.message}
+              </div>
+            )}
+          </div>
+        }
+      >
+        {/* Clinic Doctor & Nurse Duty Clock-In / Clock-Out */}
+        <StaffAttendanceClockWidget
+          isClinicDesk={true}
+          roleOverride={clinicianRole}
           currentUser={currentUser}
           onFeedback={(msg, isErr) => setFeedback({ type: isErr ? "error" : "success", message: msg })}
         />
 
-        <header className="role-header">
-          <div className="role-header-brand">
-            <img
-              src={schoolLogo || "/assets/gbs_crest_badge.jpg"}
-              alt="School Crest"
-              className="role-crest"
-              onError={(e) => { e.target.src = "/assets/gbs_crest_badge.jpg"; }}
-            />
-            <div className="role-brand-text">
-              <span className="role-brand-title">{String(schoolName || "OFFICIAL SCHOOL").toUpperCase()}</span>
-              <span className="role-portal-badge" style={{ color: "#34d399" }}>
-                🏥 SCHOOL CLINIC &amp; MEDICAL COMMAND ({clinicianTitle.toUpperCase()})
-              </span>
-            </div>
-          </div>
-
-          <div className="role-status-ticker">
-            <span className="ticker-dot" />
-            <span>STRICT MEDICAL CONFIDENTIALITY • DOCTORS &amp; NURSES ONLY</span>
-          </div>
-
-          <div className="role-header-actions">
-            <button
-              type="button"
-              className="role-action-btn"
-              onClick={() => setActiveTab("treat")}
-            >
-              🩺 Admit / Treat Patient
-            </button>
-            <button
-              type="button"
-              className="role-action-btn"
-              onClick={() => setActiveTab("pharmacy")}
-            >
-              💊 Pharmacy Stock
-            </button>
-            <button
-              type="button"
-              className="role-action-btn logout"
-              onClick={handleLogout}
-            >
-              🚪 Sign Out
-            </button>
-          </div>
-        </header>
-
-        <main className="role-main">
-          <WindowControlsBar title="School Clinic & Medical Portal" />
-
-          {/* Hero Showcase Banner — Authentic Real-Life School Clinic & Doctors/Nurses */}
-          <section className="role-hero-banner" data-testid="clinic-hero-banner">
-            <div className="role-hero-text">
-              <div style={{ display: "flex", alignItems: "center", gap: "14px", marginBottom: "10px", flexWrap: "wrap" }}>
-                <img
-                  src={avatarUrl}
-                  alt={clinicianTitle}
-                  onClick={() => setAvatarUrl(rotateUserAvatar(isNurse ? "CLINIC_NURSE" : "CLINIC_DOCTOR"))}
-                  onError={(e) => {
-                    e.target.onerror = null;
-                    e.target.src = getLocalFallbackAvatar("CLINIC_DOCTOR");
-                  }}
-                  style={{
-                    width: "66px",
-                    height: "66px",
-                    borderRadius: "50%",
-                    objectFit: "cover",
-                    border: "2.5px solid #34d399",
-                    boxShadow: "0 0 16px rgba(52, 211, 153, 0.45)",
-                    cursor: "pointer"
-                  }}
-                />
-                <div>
-                  <span style={{ display: "inline-block", fontSize: "0.72rem", fontWeight: 800, color: "#6ee7b7", letterSpacing: "1px", textTransform: "uppercase", background: "rgba(16, 185, 129, 0.16)", border: "1px solid rgba(52, 211, 153, 0.45)", padding: "3px 10px", borderRadius: "999px" }}>
-                    🏥 DEDICATED INSTITUTIONAL SCHOOL CLINIC PORTAL
-                  </span>
-                  <h1 style={{ margin: "6px 0 2px" }}>
-                    Welcome, {currentUser?.firstName || "Clinic"} {currentUser?.lastName || "Officer"}!
-                  </h1>
-                </div>
-              </div>
-              <p className="role-hero-sub">
-                Operated exclusively by authorized School Doctors &amp; Nurses. Manage student &amp; staff medical dossiers, clinical consultations, sickbay admissions, pharmacy stock, and emergency alerts while enforcing read-only medical privacy for other staff.
-              </p>
-
-              <div className="role-kpi-row">
-                <div
-                  className="role-kpi-box"
-                  onClick={() => setActiveTab("directory")}
-                  style={{ cursor: "pointer" }}
-                  role="button"
-                  tabIndex={0}
-                  onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") setActiveTab("directory"); }}
-                >
-                  <span className="role-kpi-icon">👥</span>
-                  <div className="role-kpi-data">
-                    <span className="role-kpi-title">Medical Profiles</span>
-                    <strong className="role-kpi-num">{clinicKpis.totalRegisteredProfiles}</strong>
-                  </div>
-                </div>
-
-                <div
-                  className="role-kpi-box"
-                  onClick={() => setActiveTab("visits")}
-                  style={{ cursor: "pointer" }}
-                  role="button"
-                  tabIndex={0}
-                  onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") setActiveTab("visits"); }}
-                >
-                  <span className="role-kpi-icon">🛏️</span>
-                  <div className="role-kpi-data">
-                    <span className="role-kpi-title">Active Sickbay</span>
-                    <strong className="role-kpi-num" style={{ color: clinicKpis.activeSickbayCount > 0 ? "#fb7185" : "#34d399" }}>
-                      {clinicKpis.activeSickbayCount}
-                    </strong>
-                  </div>
-                </div>
-
-                <div
-                  className="role-kpi-box"
-                  onClick={() => setActiveTab("treat")}
-                  style={{ cursor: "pointer" }}
-                  role="button"
-                  tabIndex={0}
-                  onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") setActiveTab("treat"); }}
-                >
-                  <span className="role-kpi-icon">🩺</span>
-                  <div className="role-kpi-data">
-                    <span className="role-kpi-title">Clinic Visits</span>
-                    <strong className="role-kpi-num">{clinicKpis.totalClinicVisits}</strong>
-                  </div>
-                </div>
-
-                <div
-                  className="role-kpi-box"
-                  onClick={() => setActiveTab("pharmacy")}
-                  style={{ cursor: "pointer" }}
-                  role="button"
-                  tabIndex={0}
-                  onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") setActiveTab("pharmacy"); }}
-                >
-                  <span className="role-kpi-icon">💊</span>
-                  <div className="role-kpi-data">
-                    <span className="role-kpi-title">Low Stock Alerts</span>
-                    <strong className="role-kpi-num" style={{ color: clinicKpis.lowStockItemsCount > 0 ? "#fbbf24" : "#34d399" }}>
-                      {clinicKpis.lowStockItemsCount}
-                    </strong>
-                  </div>
-                </div>
-              </div>
-            </div>
-
-            <div className="role-hero-photo-frame" style={{ minHeight: "340px" }}>
-              <img
-                src="/assets/real/school_clinic_medical.jpg"
-                alt="School Clinic Doctors and Nurses Medical Office"
-                style={{ width: "100%", height: "100%", objectFit: "cover", objectPosition: "center" }}
-              />
-              <div className="photo-live-pill">
-                <span className="ticker-dot" />
-                <span>SCHOOL CLINIC LIVE DUTY</span>
-              </div>
-              <div className="photo-caption-tag">
-                <strong>School Medical Office &amp; Sickbay</strong>
-                <span>Doctors &amp; Nurses Clinical Operations</span>
-              </div>
-            </div>
-          </section>
-
-          {feedback && (
-            <div
-              style={{
-                padding: "12px 18px",
-                borderRadius: "10px",
-                marginBottom: "1.25rem",
-                fontSize: "0.9rem",
-                fontWeight: "700",
-                backgroundColor: feedback.type === "error" ? "rgba(239, 68, 68, 0.16)" : "rgba(16, 185, 129, 0.16)",
-                border: `1px solid ${feedback.type === "error" ? "#ef4444" : "#10b981"}`,
-                color: feedback.type === "error" ? "#fca5a5" : "#6ee7b7"
-              }}
-            >
-              {feedback.type === "error" ? "⚠️ " : "✅ "}
-              {feedback.message}
-            </div>
-          )}
-
-          {/* Clinic Doctor & Nurse Duty Clock-In / Auto-Clock-Out */}
-          <StaffAttendanceClockWidget
-            isClinicDesk={true}
-            roleOverride={isNurse ? "CLINIC_NURSE" : "CLINIC_DOCTOR"}
+        {/* Clinical Operational Tabs including External Hospital Transfers & Referrals */}
+        {["directory", "treat", "visits", "registrations", "referrals", "pharmacy"].includes(activeTab) && (
+          <SchoolClinicHubPanel
+            mode={clinicianRole}
             currentUser={currentUser}
-            onFeedback={(msg, isErr) => setFeedback({ type: isErr ? "error" : "success", message: msg })}
+            forcedSubTab={activeClinicSection}
+            hideInternalClockWidget={true}
+            onSubTabChange={(nextSub) => {
+              const mapBack = {
+                DIRECTORY_PROFILES: "directory",
+                TREAT_ADMIT: "treat",
+                REGISTRATIONS: "registrations",
+                VISITS: "visits",
+                HOSPITAL_REFERRALS: "referrals",
+                INVENTORY: "pharmacy"
+              };
+              if (mapBack[nextSub]) setActiveTab(mapBack[nextSub]);
+            }}
+            onFeedback={(msg) => {
+              setFeedback({ type: "success", message: msg });
+              loadClinicOverview();
+            }}
           />
+        )}
 
-          {/* Primary Dashboard Module Navigation */}
-          <nav className="role-tab-nav">
-            <button
-              type="button"
-              className={`role-tab-btn ${activeTab === "directory" ? "active" : ""}`}
-              onClick={() => setActiveTab("directory")}
-            >
-              👥 All Patient Profiles ({clinicKpis.totalRegisteredProfiles})
-            </button>
-            <button
-              type="button"
-              className={`role-tab-btn ${activeTab === "treat" ? "active" : ""}`}
-              onClick={() => setActiveTab("treat")}
-            >
-              🩺 Admit / Treat Patient
-            </button>
-            <button
-              type="button"
-              className={`role-tab-btn ${activeTab === "visits" ? "active" : ""}`}
-              onClick={() => setActiveTab("visits")}
-            >
-              🏥 Sickbay &amp; Visit Log ({clinicKpis.totalClinicVisits})
-            </button>
-            <button
-              type="button"
-              className={`role-tab-btn ${activeTab === "registrations" ? "active" : ""}`}
-              onClick={() => setActiveTab("registrations")}
-            >
-              📋 Register / Update Medical Profile
-            </button>
-            <button
-              type="button"
-              className={`role-tab-btn ${activeTab === "pharmacy" ? "active" : ""}`}
-              onClick={() => setActiveTab("pharmacy")}
-            >
-              💊 Clinic Pharmacy Stock
-            </button>
-            <button
-              type="button"
-              className={`role-tab-btn ${activeTab === "calls" ? "active" : ""}`}
-              onClick={() => setActiveTab("calls")}
-            >
-              📞 Emergency Calls &amp; Direct SMS
-            </button>
-            <button
-              type="button"
-              className={`role-tab-btn ${activeTab === "stationery" ? "active" : ""}`}
-              onClick={() => setActiveTab("stationery")}
-              style={{ borderLeft: "3px solid #d4af37" }}
-            >
-              🎒 Stationery Price List
-            </button>
-          </nav>
-
-          {/* Clinical Operational Tabs */}
-          {["directory", "treat", "visits", "registrations", "pharmacy"].includes(activeTab) && (
-            <SchoolClinicHubPanel
-              mode={isNurse ? "CLINIC_NURSE" : "CLINIC_DOCTOR"}
+        {/* Clinic Emergency Voice/Video Calls & SMS */}
+        {activeTab === "calls" && (
+          <div className="role-workspace-card" style={{ display: "flex", flexDirection: "column", gap: "18px" }}>
+            <LiveCallLauncherAndReceiver
+              variant="FULL_STUDIO"
+              userRole={clinicianRole}
               currentUser={currentUser}
-              forcedSubTab={activeClinicSection}
-              hideInternalClockWidget={true}
-              onSubTabChange={(nextSub) => {
-                const mapBack = {
-                  DIRECTORY_PROFILES: "directory",
-                  TREAT_ADMIT: "treat",
-                  REGISTRATIONS: "registrations",
-                  VISITS: "visits",
-                  INVENTORY: "pharmacy"
-                };
-                if (mapBack[nextSub]) setActiveTab(mapBack[nextSub]);
-              }}
-              onFeedback={(msg) => {
-                setFeedback({ type: "success", message: msg });
-                loadClinicOverview();
-              }}
+              onFeedback={(msg, isErr) => setFeedback({ type: isErr ? "error" : "success", message: msg })}
             />
-          )}
+            <DirectSMSInboxPanel currentUser={currentUser} />
+            <VoiceNoteRecorder currentUser={currentUser} />
+          </div>
+        )}
 
-          {/* Clinic Emergency Voice/Video Calls & SMS */}
-          {activeTab === "calls" && (
-            <div className="role-workspace-card" style={{ display: "flex", flexDirection: "column", gap: "18px" }}>
-              <LiveCallLauncherAndReceiver
-                variant="FULL_STUDIO"
-                userRole={isNurse ? "CLINIC_NURSE" : "CLINIC_DOCTOR"}
-                currentUser={currentUser}
-                onFeedback={(msg, isErr) => setFeedback({ type: isErr ? "error" : "success", message: msg })}
-              />
-              <DirectSMSInboxPanel currentUser={currentUser} />
-              <VoiceNoteRecorder currentUser={currentUser} />
-            </div>
-          )}
+        {/* Read-Only Stationery Price List */}
+        {activeTab === "stationery" && (
+          <div className="role-workspace-card">
+            <SchoolStationeryHubPanel
+              currentUser={currentUser}
+              mode="CLINIC_DOCTOR"
+              isDark={false}
+            />
+          </div>
+        )}
+      </GBSDashboardBlueprintShell>
 
-          {/* Read-Only Stationery Price List (Headmaster Sets Prices) */}
-          {activeTab === "stationery" && (
-            <div className="role-workspace-card">
-              <SchoolStationeryHubPanel
-                currentUser={currentUser}
-                mode="CLINIC_DOCTOR"
-                isDark={isNavyMode}
-              />
-            </div>
-          )}
-        </main>
-      </div>
+      <UniversalRoleGuideModal
+        role="CLINIC"
+        isOpen={showClinicGuideModal}
+        onClose={() => setShowClinicGuideModal(false)}
+      />
+
+      <UniversalDigitalIDCardModal
+        isOpen={showMyIdCardModal}
+        onClose={() => setShowMyIdCardModal(false)}
+        currentUser={currentUser}
+      />
     </div>
   );
 }

@@ -18,11 +18,35 @@ import SchoolStationeryHubPanel from "../../../../../components/common/SchoolSta
 import LiveCallLauncherAndReceiver from "../../../../../components/common/LiveCallLauncherAndReceiver";
 import GBSLiveMapMobileTracker from "../../../../../components/common/GBSLiveMapMobileTracker";
 import { useDashboardTabSync } from "../../../../../hooks/useDashboardTabSync";
+import GBSDashboardBlueprintShell from "../../../../../components/common/GBSDashboardBlueprintShell";
+import UniversalDigitalIDCardModal from "../../../../../components/common/UniversalDigitalIDCardModal";
+import { getActiveCurrency, syncTenantCurrencyFromServer } from "../../../../../utils/currencyEngine";
 import "./ParentDashboard.css";
 
 export default function ParentDashboard() {
   const navigate = useNavigate();
   const [showParentGuideModal, setShowParentGuideModal] = useState(false);
+  const [showMyIdCardModal, setShowMyIdCardModal] = useState(false);
+  const [activeCurrency, setActiveCurrency] = useState(() => getActiveCurrency());
+
+  useEffect(() => {
+    let mounted = true;
+    syncTenantCurrencyFromServer().then((c) => {
+      if (mounted && c) {
+        setActiveCurrency({
+          ...c,
+          code: c.currencyCode || c.code || "GHS",
+          symbol: c.currencySymbol || c.symbol || "GH₵"
+        });
+      }
+    }).catch(() => { });
+    const onCur = () => setActiveCurrency(getActiveCurrency());
+    window.addEventListener("gbs_currency_changed", onCur);
+    return () => {
+      mounted = false;
+      window.removeEventListener("gbs_currency_changed", onCur);
+    };
+  }, []);
   const [parentAvatar, setParentAvatar] = useState(() => getUserAvatar("PARENT"));
   const [parentCommMode, setParentCommMode] = useState("TEXT");
   const [universalVoiceNotes, setUniversalVoiceNotes] = useState(() => {
@@ -146,7 +170,8 @@ export default function ParentDashboard() {
     notes: ""
   });
   const [transcriptSubmitting, setTranscriptSubmitting] = useState(false);
-  const currencySymbol = localStorage.getItem("gbs_currency_symbol") || "$";
+  const currencySymbol = activeCurrency?.symbol || "GH₵";
+  const currencyCode = activeCurrency?.code || "GHS";
 
   // Direct Communication with Educators (Real Dynamic Faculty from API)
   const [selectedTeacherId, setSelectedTeacherId] = useState("");
@@ -775,7 +800,7 @@ export default function ParentDashboard() {
       const totalAmt = activeInvoiceToPay.amount || ((activeInvoiceToPay.paidAmount || 0) + activeInvoiceToPay.balanceDue);
       const newPaid = (activeInvoiceToPay.paidAmount || 0) + numericPay;
       const newBal = Math.max(0, totalAmt - newPaid);
-      const statusLabel = newBal === 0 ? `PAID: GHS ${newPaid.toLocaleString()}` : `PARTIAL: GHS ${newPaid.toLocaleString()} (Bal: GHS ${newBal.toLocaleString()})`;
+      const statusLabel = newBal === 0 ? `PAID: ${currencyCode} ${newPaid.toLocaleString()}` : `PARTIAL: ${currencyCode} ${newPaid.toLocaleString()} (Bal: ${currencyCode} ${newBal.toLocaleString()})`;
 
       const updatedInvoices = childInvoices.map((inv) => {
         if (inv.id === activeInvoiceToPay.id) {
@@ -931,182 +956,100 @@ export default function ParentDashboard() {
     navigate("/login/parent");
   };
 
+  const totalDueSum = (childInvoices || []).reduce(
+    (acc, inv) => acc + Math.max(0, Number(inv.balanceDue ?? (Number(inv.netAmount || inv.amount || 0) - Number(inv.paidAmount || 0)))),
+    0
+  );
+  const attendancePctLabel = childAttendance.length > 0
+    ? `${Math.round((childAttendance.filter((a) => String(a.status || "").toUpperCase() === "PRESENT").length / childAttendance.length) * 1000) / 10}%`
+    : "Ready";
+
+  const parentMenuItems = [
+    { id: "children", label: "Child Profile & Overview", icon: "👨‍👩‍👧", group: "Ward Academics & Care", badge: children.length || null, description: "Switch wards & inspect overall scholar standing" },
+    { id: "attendance", label: "Attendance & Punctuality", icon: "📋", group: "Ward Academics & Care", description: "Daily gate & classroom attendance logs" },
+    { id: "grades", label: "Grades & Report Cards", icon: "📄", group: "Ward Academics & Care", description: "Verified scores, transcripts & printable report cards" },
+    { id: "clinic", label: "Child Health & Clinic Alerts", icon: "🏥", group: "Ward Academics & Care", description: "Ward sickbay visits & hospital referral notices" },
+
+    { id: "fees", label: "School Fees & Billing", icon: "💳", group: "Fees, Admissions & Campus", description: `Pay ward fees & download receipts (${currencyCode} ${currencySymbol})` },
+    { id: "admissions", label: "Admissions & Enquiries", icon: "📝", group: "Fees, Admissions & Campus", badge: parentApplications.length || null, description: "Submit sibling applications & download admission letters" },
+    { id: "locator", label: "Live Bus & GPS Locator", icon: "📍", group: "Fees, Admissions & Campus", description: "Bus route tracking & emergency pickup GPS" },
+    { id: "stationery", label: "School Stationery & Prices", icon: "🎒", group: "Fees, Admissions & Campus", description: "Approved textbooks, uniforms & supplies" },
+
+    { id: "communications", label: "Teacher Direct Chat", icon: "💬", group: "School Communication", description: "Direct messages & teacher voice notes" },
+    { id: "meetings", label: "Parent-Teacher Meetings", icon: "💻", group: "School Communication", badge: meetings.length || null, description: "Scheduled PTA conferences & two-way video/voice calls" }
+  ];
+
+  const parentKpis = [
+    {
+      label: "Linked Children",
+      value: `${children.length} Linked`,
+      meta: selectedChild ? `Active: ${selectedChild.firstName || "Ward"}` : "Family ward switcher",
+      icon: "👨‍👩‍👧",
+      onClick: () => setActiveTab("children")
+    },
+    {
+      label: "Term Attendance",
+      value: attendancePctLabel,
+      meta: "Verified roll-call & campus gate",
+      icon: "📊",
+      onClick: () => setActiveTab("attendance")
+    },
+    {
+      label: `Tuition Balance (${currencyCode})`,
+      value: `${currencySymbol} ${totalDueSum.toLocaleString()}`,
+      meta: totalDueSum > 0 ? "Settle via MoMo / Card" : "Fees fully cleared",
+      icon: "💳",
+      onClick: () => setActiveTab("fees")
+    },
+    {
+      label: "Child Academic GPA",
+      value: `${selectedChild?.gpa || "3.88"} / 4.0`,
+      meta: "View verified report card",
+      icon: "⭐",
+      onClick: () => setActiveTab("grades")
+    }
+  ];
+
   return (
-    <div className="role-dashboard-wrapper role-theme-parent">
-      <div
-        className="role-dashboard-bg"
-        style={{ backgroundImage: `url('/assets/parent-dashboard-bg.jpg')` }}
-      ></div>
-      <div className="role-dashboard-overlay"></div>
-
-      <div className="role-dashboard-content">
-        {/* Header */}
-        <header className="role-header">
-          <div className="role-header-brand" style={{ display: "flex", alignItems: "center", gap: "16px" }}>
-            <img
-              src={customSchoolLogo || "/assets/gbs_crest_badge.jpg"}
-              alt="School Crest"
-              style={{
-                width: "58px",
-                height: "58px",
-                borderRadius: "14px",
-                border: "2.5px solid #f59e0b",
-                objectFit: "contain",
-                background: "rgba(15, 23, 42, 0.85)",
-                boxShadow: "0 0 20px rgba(245, 158, 11, 0.45)",
-                padding: "3px"
-              }}
-            />
-            <div className="role-brand-text">
-              <span className="role-portal-badge" style={{ color: "#f59e0b", fontSize: "0.95rem", fontWeight: "900", letterSpacing: "0.8px" }}>
-                👨‍👩‍👧 PARENT & GUARDIAN PORTAL • OFFICIAL TENANT
-              </span>
-            </div>
-          </div>
-
-          <div className="role-status-ticker">
-            <span className="ticker-dot"></span>
-            <span>Guardian: <strong>{currentUser.firstName} {currentUser.lastName}</strong></span>
-            <span>Linked Children: <strong>{children.length}</strong></span>
-            <span>Billing: <strong>ACTIVE</strong></span>
-          </div>
-
-          <div className="role-header-actions">
-            <button type="button" className="role-action-btn" onClick={() => navigate(-1)}>
-              ← Return / Back
-            </button>
-            <Link to="/portal/parent/dashboard" className="role-action-btn">
-              🏠 Parent Hub
-            </Link>
-            <button
-              type="button"
-              className="role-action-btn"
-              onClick={() => setShowParentGuideModal(true)}
-              style={{
-                background: "linear-gradient(135deg, #10b981 0%, #059669 100%)",
-                border: "1.5px solid rgba(52, 211, 153, 0.6)",
-                color: "#ffffff",
-                boxShadow: "0 4px 14px rgba(16, 185, 129, 0.35)",
-                display: "inline-flex",
-                alignItems: "center",
-                gap: "6px"
-              }}
-            >
-              📖 Operating Guide
-            </button>
-            <button type="button" className="role-action-btn logout" onClick={handleLogout}>
-              🚪 Sign Out
-            </button>
-          </div>
-        </header>
-
-        {/* Universal Window & Navigation Controls Bar */}
-        <div style={{ maxWidth: "1400px", margin: "0 auto", padding: "0 1.5rem" }}>
-          <WindowControlsBar />
-          {/* Prominent Top Center System Branding */}
-          <TopCenterSystemBanner roleTitle="Guardian & Parent Portal" />
+    <div className="role-theme-parent gbs-bp-light-surface">
+      <GBSDashboardBlueprintShell
+        role="PARENT"
+        roleLabel="Parent / Guardian"
+        currentUser={currentUser}
+        schoolNameOverride={reportSchoolName || getActiveSchoolName()}
+        schoolLogoOverride={customSchoolLogo}
+        heroSubtitle={`Official Guardian Hub • Linked Wards: ${children.length} • Attendance, Report Cards, Fees (${currencyCode}), Bus GPS & Guardian ID`}
+        kpis={parentKpis}
+        menuItems={parentMenuItems}
+        activeTab={activeTab}
+        onSelectTab={(id) => setActiveTab(id)}
+        searchPlaceholder="Search children, attendance, grades, fees, bus GPS, teachers..."
+        notificationCount={admissionStatusNotice ? 1 : 0}
+        onNotificationsClick={() => setActiveTab("admissions")}
+        onMessagesClick={() => setActiveTab("communications")}
+        onOpenOperatingGuide={() => setShowParentGuideModal(true)}
+        onOpenIdCard={() => setShowMyIdCardModal(true)}
+        onLogout={handleLogout}
+        testId="parent-blueprint-dashboard"
+        extraTopActions={
+          <button
+            type="button"
+            className="gbs-bp-top-btn maroon"
+            onClick={() => setActiveTab("fees")}
+          >
+            💳 Pay School Fees
+          </button>
+        }
+        topNoticeBanner={
           <LiveCallLauncherAndReceiver
             variant="GLOBAL_RECEIVER"
             userRole="PARENT"
+            currentUser={currentUser}
             onFeedback={(msg, isErr) => setFeedback({ type: isErr ? "error" : "success", message: msg })}
           />
-        </div>
-
-        {/* Main Content */}
-        <main className="role-main">
-          {/* Hero Banner with Clear Daytime Real-Life Campus Photo */}
-          <section className="role-hero-banner">
-            <div className="role-hero-text">
-              <span className="role-portal-badge" style={{ color: "#f59e0b" }}>
-                GUARDIAN PORTAL • SECTION 5 MASTER BLUEPRINT
-              </span>
-              <h1>PARENT & GUARDIAN PORTAL</h1>
-              <p className="role-hero-sub">
-                Track your children's daily attendance records, monitor academic grades and verified report cards,
-                settle school fee invoices, and communicate directly with educators.
-              </p>
-
-              <div className="role-kpi-row">
-                <div
-                  className="role-kpi-box"
-                  onClick={() => setActiveTab("children")}
-                  style={{ cursor: "pointer", transition: "transform 0.15s, border-color 0.15s" }}
-                  onMouseEnter={(e) => { e.currentTarget.style.transform = "translateY(-3px)"; e.currentTarget.style.borderColor = "#38bdf8"; }}
-                  onMouseLeave={(e) => { e.currentTarget.style.transform = "none"; e.currentTarget.style.borderColor = ""; }}
-                >
-                  <span className="role-kpi-icon">👨‍👩‍👧</span>
-                  <div className="role-kpi-data">
-                    <span className="role-kpi-title">Children</span>
-                    <strong className="role-kpi-num">{children.length} Linked</strong>
-                  </div>
-                </div>
-                <div
-                  className="role-kpi-box"
-                  onClick={() => setActiveTab("attendance")}
-                  style={{ cursor: "pointer", transition: "transform 0.15s, border-color 0.15s" }}
-                  onMouseEnter={(e) => { e.currentTarget.style.transform = "translateY(-3px)"; e.currentTarget.style.borderColor = "#38bdf8"; }}
-                  onMouseLeave={(e) => { e.currentTarget.style.transform = "none"; e.currentTarget.style.borderColor = ""; }}
-                >
-                  <span className="role-kpi-icon">📊</span>
-                  <div className="role-kpi-data">
-                    <span className="role-kpi-title">Term Attendance</span>
-                    <strong className="role-kpi-num">
-                      {childAttendance.length > 0
-                        ? `${Math.round((childAttendance.filter((a) => String(a.status || "").toUpperCase() === "PRESENT").length / childAttendance.length) * 1000) / 10}% Present`
-                        : "Ready"}
-                    </strong>
-                  </div>
-                </div>
-                <div
-                  className="role-kpi-box"
-                  onClick={() => setActiveTab("fees")}
-                  style={{ cursor: "pointer", transition: "transform 0.15s, border-color 0.15s" }}
-                  onMouseEnter={(e) => { e.currentTarget.style.transform = "translateY(-3px)"; e.currentTarget.style.borderColor = "#38bdf8"; }}
-                  onMouseLeave={(e) => { e.currentTarget.style.transform = "none"; e.currentTarget.style.borderColor = ""; }}
-                >
-                  <span className="role-kpi-icon">💳</span>
-                  <div className="role-kpi-data">
-                    <span className="role-kpi-title">Tuition Balance</span>
-                    <strong className="role-kpi-num">
-                      {(() => {
-                        const dueSum = (childInvoices || []).reduce((acc, inv) => acc + Math.max(0, Number(inv.balanceDue ?? (Number(inv.netAmount || inv.amount || 0) - Number(inv.paidAmount || 0)))), 0);
-                        return dueSum > 0 ? `${currencySymbol}${dueSum.toLocaleString()} Due` : `${currencySymbol}0 Due`;
-                      })()}
-                    </strong>
-                  </div>
-                </div>
-                <div
-                  className="role-kpi-box"
-                  onClick={() => setActiveTab("grades")}
-                  style={{ cursor: "pointer", transition: "transform 0.15s, border-color 0.15s" }}
-                  onMouseEnter={(e) => { e.currentTarget.style.transform = "translateY(-3px)"; e.currentTarget.style.borderColor = "#38bdf8"; }}
-                  onMouseLeave={(e) => { e.currentTarget.style.transform = "none"; e.currentTarget.style.borderColor = ""; }}
-                >
-                  <span className="role-kpi-icon">⭐</span>
-                  <div className="role-kpi-data">
-                    <span className="role-kpi-title">Child GPA</span>
-                    <strong className="role-kpi-num">{selectedChild?.gpa || "3.88"} / 4.0</strong>
-                  </div>
-                </div>
-              </div>
-            </div>
-
-            {/* Clear Daytime Real-Life Photograph */}
-            <div className="role-hero-photo-frame">
-              <img
-                src="/assets/parent-dashboard-bg.jpg"
-                alt="Parent Guardian Campus Life"
-              />
-              <div className="photo-live-pill">
-                <span className="ticker-dot"></span>
-                <span>AUTHENTIC GUARDIAN CAMPUS VISITATION</span>
-              </div>
-              <div className="photo-caption-tag">
-                <strong>Parent & Family Reception</strong>
-                <span>Daylight Campus Welcome Center</span>
-              </div>
-            </div>
-          </section>
+        }
+      >
+        <main className="role-main" style={{ padding: 0, maxWidth: "100%" }}>
 
           {/* Feedback Alert */}
           {feedback && (
@@ -1233,84 +1176,7 @@ export default function ParentDashboard() {
             })}
           </div>
 
-          {/* Workspace Tabs Navigation */}
-          <nav className="role-tab-nav">
-            <button
-              type="button"
-              className={`role-tab-btn ${activeTab === "admissions" ? "active" : ""}`}
-              onClick={() => setActiveTab("admissions")}
-              style={{ borderLeft: "3px solid #f59e0b" }}
-            >
-              📝 Admissions & Enquiries
-            </button>
-            <button
-              type="button"
-              className={`role-tab-btn ${activeTab === "locator" ? "active" : ""}`}
-              onClick={() => setActiveTab("locator")}
-              style={{ borderLeft: "3px solid #38bdf8" }}
-            >
-              📍 Live Google Map Locator
-            </button>
-            <button
-              type="button"
-              className={`role-tab-btn ${activeTab === "children" ? "active" : ""}`}
-              onClick={() => setActiveTab("children")}
-            >
-              👨‍👩‍👧 Child Profile & Overview
-            </button>
-            <button
-              type="button"
-              className={`role-tab-btn ${activeTab === "attendance" ? "active" : ""}`}
-              onClick={() => setActiveTab("attendance")}
-            >
-              📋 Attendance & Punctuality
-            </button>
-            <button
-              type="button"
-              className={`role-tab-btn ${activeTab === "grades" ? "active" : ""}`}
-              onClick={() => setActiveTab("grades")}
-            >
-              📄 Academic Grades & Report Cards
-            </button>
-            <button
-              type="button"
-              className={`role-tab-btn ${activeTab === "fees" ? "active" : ""}`}
-              onClick={() => setActiveTab("fees")}
-            >
-              💳 School Fees & Billing Portal
-            </button>
-            <button
-              type="button"
-              className={`role-tab-btn ${activeTab === "communications" ? "active" : ""}`}
-              onClick={() => setActiveTab("communications")}
-            >
-              💬 Teacher Direct Chat
-            </button>
-            <button
-              type="button"
-              className={`role-tab-btn ${activeTab === "meetings" ? "active" : ""}`}
-              onClick={() => setActiveTab("meetings")}
-            >
-              💻 Parent-Teacher Meetings
-            </button>
-            <button
-              type="button"
-              data-testid="parent-stationery-tab"
-              className={`role-tab-btn ${activeTab === "stationery" ? "active" : ""}`}
-              onClick={() => setActiveTab("stationery")}
-              style={{ borderLeft: "3px solid #d4af37", fontWeight: 800 }}
-            >
-              🎒 School Stationery &amp; Prices
-            </button>
-            <button
-              type="button"
-              className={`role-tab-btn ${activeTab === "clinic" ? "active" : ""}`}
-              onClick={() => setActiveTab("clinic")}
-              style={{ borderLeft: "3px solid #10b981", color: activeTab === "clinic" ? "#ffffff" : "#6ee7b7", fontWeight: 800 }}
-            >
-              🏥 Child Health &amp; School Clinic Alerts
-            </button>
-          </nav>
+          {/* Workspace Tabs managed cleanly via Left-Side Blueprint Sidebar */}
 
           {/* ======================================================== */}
           {/* TAB: ADMISSIONS FORMS, APPLICATIONS & ENQUIRIES           */}
@@ -2432,7 +2298,7 @@ export default function ParentDashboard() {
                             </td>
                             <td style={{ fontSize: "0.78rem", color: "#fbbf24", fontWeight: 700 }}>{tx.payeeReference || "—"}</td>
                             <td style={{ fontSize: "0.76rem", color: "#a7f3d0" }}>{tx.destinationAccountSummary || "Official School Account"}</td>
-                            <td style={{ color: "#34d399", fontWeight: 900 }}>{tx.currency || "GHS"} {Number(tx.amountPaid || 0).toFixed(2)}</td>
+                            <td style={{ color: "#34d399", fontWeight: 900 }}>{tx.currency || currencyCode} {Number(tx.amountPaid || 0).toFixed(2)}</td>
                             <td>
                               <span className={`badge-status ${tx.gatewayStatus === "SUCCESSFUL" ? "badge-present" : "badge-absent"}`}>
                                 {tx.gatewayStatus === "SUCCESSFUL" ? "✓ Confirmed" : tx.gatewayStatus}
@@ -2936,7 +2802,7 @@ export default function ParentDashboard() {
             />
           )}
         </main>
-      </div>
+      </GBSDashboardBlueprintShell>
 
       {/* Pay Invoice Modal */}
       {activeInvoiceToPay && (
@@ -3188,19 +3054,19 @@ export default function ParentDashboard() {
         isOpen={Boolean(gatewayPaymentTarget)}
         onClose={() => setGatewayPaymentTarget(null)}
         tenantId={currentUser?.tenantId || 1}
-        studentId={selectedChild?.id || selectedChild?.studentId || "3"}
-        studentIdentifier={String(selectedChild?.studentCode || selectedChild?.id || "3")}
+        studentId={selectedChild?.id || selectedChild?.studentId || children[0]?.id || ""}
+        studentIdentifier={String(selectedChild?.studentCode || selectedChild?.id || children[0]?.id || "")}
         studentName={selectedChild ? `${selectedChild.firstName || ""} ${selectedChild.lastName || ""}`.trim() : "Ward"}
         invoiceId={/^\d+$/.test(String(gatewayPaymentTarget?.id || "")) ? Number(gatewayPaymentTarget.id) : null}
         amount={gatewayPaymentTarget?.balanceDue || null}
-        currency={/^[A-Z]{3}$/.test(String(currencySymbol || "").toUpperCase()) ? String(currencySymbol).toUpperCase() : "GHS"}
+        currency={currencyCode}
         title={gatewayPaymentTarget?.title || "School Tuition & Fee Settlement"}
         onSuccess={({ transaction, receipt }) => {
-          const sid = selectedChild?.id || selectedChild?.studentId || "3";
-          loadChildDetails(sid);
+          const sid = selectedChild?.id || selectedChild?.studentId || children[0]?.id;
+          if (sid) loadChildDetails(sid);
           setFeedback({
             type: "success",
-            message: `Verified payment confirmed & reflected on Accountant Ledger! Receipt ${receipt?.receiptNumber || transaction?.receiptNumber} (${transaction?.payeeReference || "Parent Payment"}). Remaining balance: ${receipt?.currency || "GHS"} ${Number(receipt?.balanceAfter ?? 0).toFixed(2)}.`
+            message: `Verified payment confirmed & reflected on Accountant Ledger! Receipt ${receipt?.receiptNumber || transaction?.receiptNumber} (${transaction?.payeeReference || "Parent Payment"}). Remaining balance: ${receipt?.currency || currencyCode} ${Number(receipt?.balanceAfter ?? 0).toFixed(2)}.`
           });
         }}
       />
@@ -3759,6 +3625,13 @@ export default function ParentDashboard() {
         role="PARENT"
         isOpen={showParentGuideModal}
         onClose={() => setShowParentGuideModal(false)}
+      />
+
+      {/* Official Digital Guardian ID Card Modal */}
+      <UniversalDigitalIDCardModal
+        isOpen={showMyIdCardModal}
+        onClose={() => setShowMyIdCardModal(false)}
+        currentUser={currentUser}
       />
     </div>
   );

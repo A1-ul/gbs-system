@@ -1,45 +1,66 @@
-import React, { useState, useEffect } from "react";
-import { Link, useNavigate, useLocation } from "react-router-dom";
+import React, { useState, useEffect, useMemo } from "react";
+import { useNavigate } from "react-router-dom";
 import apiClient from "../../../../../api/client/apiClient";
-import WindowControlsBar from "../../../../../components/common/WindowControlsBar";
-import TopCenterSystemBanner from "../../../../../components/common/TopCenterSystemBanner";
-import { getUserAvatar } from "../../../../../utils/userAvatars";
 import UniversalRoleGuideModal from "../../../../../components/common/UniversalRoleGuideModal";
+import UniversalDigitalIDCardModal from "../../../../../components/common/UniversalDigitalIDCardModal";
+import GBSDashboardBlueprintShell from "../../../../../components/common/GBSDashboardBlueprintShell";
 import { navigateToDetail } from "../../../../../utils/universalNavigation";
 import { getActiveSchoolName, getActiveSchoolLogo } from "../../../../../utils/schoolBranding";
 import { isDemoSandboxMode, clearAuthStorage } from "../../../../../utils/tokenStorage";
 import { checkDemoEntryLimit, trackDemoEntryCreated } from "../../../../../utils/demoLimitGuard";
 import { useDashboardTabSync } from "../../../../../hooks/useDashboardTabSync";
-import { performSmartBack } from "../../../../../utils/globalNavigationScrollManager";
+import { getActiveCurrency, syncTenantCurrencyFromServer } from "../../../../../utils/currencyEngine";
 import SchoolClinicHubPanel from "../../../../../components/common/SchoolClinicHubPanel";
 import StaffAttendanceClockWidget from "../../../../../components/common/StaffAttendanceClockWidget";
 import LiveCallLauncherAndReceiver from "../../../../../components/common/LiveCallLauncherAndReceiver";
 import "../teacher/TeacherDashboard.css";
 
+const MAROON = "#4A0404";
+const MAROON_DARK = "#2D0303";
+const GOLD = "#D4AF37";
+const INK = "#161925";
+const MUTED = "#475569";
+
 export default function HRDashboard() {
   const navigate = useNavigate();
-  const location = useLocation();
   const [showHRGuideModal, setShowHRGuideModal] = useState(false);
-  const [hrAvatar, setHrAvatar] = useState(() => getUserAvatar("HR"));
+  const [showMyIdCardModal, setShowMyIdCardModal] = useState(false);
+  const [staffSearch, setStaffSearch] = useState("");
+  const [departmentFilter, setDepartmentFilter] = useState("ALL");
 
-  useEffect(() => {
-    const handleAvatarChange = (e) => {
-      if (e.detail?.role === "HR") {
-        setHrAvatar(e.detail.avatar);
-      }
-    };
-    const onVoiceTab = (e) => { if (e?.detail?.tab) setActiveTab(e.detail.tab); };
-    window.addEventListener("gbs_user_avatar_changed", handleAvatarChange);
-    window.addEventListener("gbs_open_dashboard_tab", onVoiceTab);
-    return () => {
-      window.removeEventListener("gbs_user_avatar_changed", handleAvatarChange);
-      window.removeEventListener("gbs_open_dashboard_tab", onVoiceTab);
-    };
+  const currentUser = useMemo(() => {
+    try {
+      const parsed = JSON.parse(localStorage.getItem("gbs_user") || "{}");
+      if (parsed && (parsed.email || parsed.firstName)) return parsed;
+    } catch { }
+    return { id: "usr_hr_1", firstName: "Grace", lastName: "HR Officer", email: "hr@gbs.com", role: "HR" };
   }, []);
 
   // Tab & Full-Page Display Preservation
   const { activeTab, setActiveTab } = useDashboardTabSync("staff_roster", "gbs_hr_active_tab");
   const isDemoMode = isDemoSandboxMode();
+
+  // Live School-Wide Currency Synced from Accountant / Server
+  const [activeCurrency, setActiveCurrency] = useState(() => getActiveCurrency());
+  const currencySymbol = activeCurrency?.symbol || "GH₵";
+
+  useEffect(() => {
+    let mounted = true;
+    syncTenantCurrencyFromServer().then((c) => {
+      if (mounted && c) {
+        setActiveCurrency({ ...c, code: c.currencyCode || c.code || "GHS", symbol: c.currencySymbol || c.symbol || "GH₵" });
+      }
+    }).catch(() => { });
+    const onCur = () => setActiveCurrency(getActiveCurrency());
+    const onVoiceTab = (e) => { if (e?.detail?.tab) setActiveTab(e.detail.tab); };
+    window.addEventListener("gbs_currency_changed", onCur);
+    window.addEventListener("gbs_open_dashboard_tab", onVoiceTab);
+    return () => {
+      mounted = false;
+      window.removeEventListener("gbs_currency_changed", onCur);
+      window.removeEventListener("gbs_open_dashboard_tab", onVoiceTab);
+    };
+  }, [setActiveTab]);
 
   // Toast Notification System
   const [notification, setNotification] = useState(null);
@@ -125,11 +146,10 @@ export default function HRDashboard() {
           setEmployees(normalized);
           localStorage.setItem("gbs_hr_employees", JSON.stringify(normalized));
         } else if (isDemoMode && employees.length === 0) {
-          const demoStaff = [
+          setEmployees([
             { id: "EMP-1001", name: "Dr. Robert Vance", role: "Head of Academics", department: "Academic Directorate", email: "robert.vance@gbs.edu", phone: "+233 24 100 1001", salary: 5200, status: "ACTIVE", compliance: "100%", hireDate: "2024-09-01" },
             { id: "EMP-1002", name: "Prof. Eleanor Sterling", role: "Senior Science Teacher", department: "Science Faculty", email: "eleanor.s@gbs.edu", phone: "+233 24 100 1002", salary: 3900, status: "ACTIVE", compliance: "100%", hireDate: "2025-01-12" }
-          ];
-          setEmployees(demoStaff);
+          ]);
         }
 
         const backendLeaves = leaveRes?.data?.data?.records || leaveRes?.data?.data || [];
@@ -223,7 +243,7 @@ export default function HRDashboard() {
       trackDemoEntryCreated("users");
       setShowAddStaffModal(false);
       setNewStaff({ name: "", role: "Subject Teacher", department: "Academic Faculty", email: "", phone: "", salary: "3000" });
-      showToast("success", "Staff Member Activated", `Successfully onboarded and committed ${finalRecord.name} (${finalRecord.role}) to system ledger.`);
+      showToast("success", "Staff Member Activated", `Successfully onboarded and committed ${finalRecord.name} (${finalRecord.role}) to the system ledger.`);
     } catch (err) {
       const errCode = err.response?.data?.code;
       if (!isDemoMode || err.response?.status === 403 || errCode === "DEMO_TRIAL_LIMIT_REACHED") {
@@ -240,529 +260,401 @@ export default function HRDashboard() {
     }
   };
 
-  // Handle Leave Approval
-  const handleApproveLeave = async (id) => {
+  // Handle Leave Approval / Decline
+  const handleUpdateLeaveStatus = async (id, nextStatus) => {
     try {
-      await apiClient.patch(`/hr/leaves/${encodeURIComponent(id)}/status`, { status: "APPROVED" });
-      const updated = leaveRequests.map(l => l.id === id ? { ...l, status: "APPROVED" } : l);
+      await apiClient.patch(`/hr/leaves/${encodeURIComponent(id)}/status`, { status: nextStatus });
+      const updated = leaveRequests.map((l) => (l.id === id ? { ...l, status: nextStatus } : l));
       setLeaveRequests(updated);
       localStorage.setItem("gbs_hr_leave_requests", JSON.stringify(updated));
-      showToast("success", "Leave Request Approved", `Leave request ${id} has been approved in the institutional HR ledger.`);
+      showToast("success", `Leave ${nextStatus}`, `Leave request ${id} has been marked ${nextStatus} in the institutional HR ledger.`);
     } catch (err) {
       if (!isDemoMode) {
-        showToast("error", "Leave Approval Error", err.response?.data?.message || "Could not approve leave request on server.");
+        showToast("error", "Leave Status Error", err.response?.data?.message || "Could not update leave request on server.");
         return;
       }
-      const updated = leaveRequests.map(l => l.id === id ? { ...l, status: "APPROVED" } : l);
+      const updated = leaveRequests.map((l) => (l.id === id ? { ...l, status: nextStatus } : l));
       setLeaveRequests(updated);
       localStorage.setItem("gbs_hr_leave_requests", JSON.stringify(updated));
-      showToast("success", "Leave Request Approved (Demo)", `Leave request ${id} has been granted in Demo Sandbox.`);
+      showToast("success", `Leave ${nextStatus} (Demo)`, `Leave request ${id} marked ${nextStatus} in Demo Sandbox.`);
     }
   };
 
   // Compile & Send Official HR Audit Report to Headmaster
   const handleCompileAndSendAudit = (requestId) => {
-    const activeStaff = employees.filter(e => e.status === "ACTIVE").length;
+    const activeStaff = employees.filter((e) => e.status === "ACTIVE").length;
     const totalPayroll = employees.reduce((acc, e) => acc + (parseFloat(e.salary) || 0), 0);
-    const avgCompliance = "98.4%";
 
     const auditReport = {
       id: `HR-REPORT-${Date.now()}`,
-      requestId: requestId,
+      requestId,
       compiledBy: "Director of Human Resources & Institutional Compliance",
       compiledAt: new Date().toISOString(),
-      schoolName: schoolName,
+      schoolName,
+      currencyCode: activeCurrency.code,
+      currencySymbol,
       period: "January 1, 2026 to December 31, 2026",
       metrics: {
         totalEmployees: employees.length,
         activeEmployees: activeStaff,
-        academicFacultyCount: employees.filter(e => e.department.toLowerCase().includes("academic") || e.department.toLowerCase().includes("science")).length,
-        administrativeStaffCount: employees.filter(e => !e.department.toLowerCase().includes("academic") && !e.department.toLowerCase().includes("science")).length,
+        academicFacultyCount: employees.filter((e) => e.department.toLowerCase().includes("academic") || e.department.toLowerCase().includes("science")).length,
+        administrativeStaffCount: employees.filter((e) => !e.department.toLowerCase().includes("academic") && !e.department.toLowerCase().includes("science")).length,
         totalMonthlyPayrollBudget: totalPayroll,
         annualizedPayrollCommitment: totalPayroll * 12,
-        overallStaffComplianceRate: avgCompliance,
-        totalLeaveDaysUtilized: leaveRequests.filter(l => l.status === "APPROVED").reduce((acc, l) => acc + l.days, 0),
-        pendingLeaveRequests: leaveRequests.filter(l => l.status === "PENDING").length
+        overallStaffComplianceRate: "98.4%",
+        totalLeaveDaysUtilized: leaveRequests.filter((l) => l.status === "APPROVED").reduce((acc, l) => acc + l.days, 0),
+        pendingLeaveRequests: leaveRequests.filter((l) => l.status === "PENDING").length
       },
-      findings: "All faculty academic qualifications, police background checks, and professional teaching council registrations have been verified. No ghost names detected on the institutional payroll ledger. Attendance rate is 97.2% across basic, junior high, and senior departments.",
-      cryptographicSeal: `SHA256: ${Math.random().toString(36).substring(2, 15)}${Math.random().toString(36).substring(2, 15).toUpperCase()}•HR•AUDIT•VERIFIED`,
+      findings: "All faculty academic qualifications, background checks, and professional registrations have been verified. Attendance and salary tiers are aligned with the Accountant ledger.",
+      cryptographicSeal: `SHA256:${Date.now().toString(36).toUpperCase()}•HR•AUDIT•VERIFIED`,
       status: "SUBMITTED_TO_HEADMASTER"
     };
 
-    // Save to gbs_hr_audit_reports
     const existingReports = JSON.parse(localStorage.getItem("gbs_hr_audit_reports") || "[]");
     localStorage.setItem("gbs_hr_audit_reports", JSON.stringify([auditReport, ...existingReports]));
 
-    // Update status in requests
-    const updatedRequests = hrAuditRequests.map(r => r.id === requestId ? { ...r, status: "AUDIT_SUBMITTED", auditReportId: auditReport.id } : r);
+    const updatedRequests = hrAuditRequests.map((r) => (r.id === requestId ? { ...r, status: "AUDIT_SUBMITTED", auditReportId: auditReport.id } : r));
     setHrAuditRequests(updatedRequests);
     localStorage.setItem("gbs_hr_audit_requests", JSON.stringify(updatedRequests));
 
-    // Dispatch event to Headmaster
     window.dispatchEvent(new CustomEvent("gbs_hr_audit_submitted", { detail: { auditReport } }));
     window.dispatchEvent(new Event("storage"));
 
-    showToast("success", "Audit Report Dispatched to Headmaster", `HR Audit Report "${auditReport.id}" successfully compiled, cryptographically sealed, and delivered to the Headmaster.`);
+    showToast("success", "Audit Report Dispatched to Headmaster", `HR Audit Report "${auditReport.id}" compiled, sealed, and delivered to the Headmaster.`);
   };
 
+  const totalMonthlyPayroll = employees.reduce((acc, e) => acc + (parseFloat(e.salary) || 0), 0);
+  const pendingAuditsCount = hrAuditRequests.filter((r) => r.status === "PENDING_HR_SUBMISSION").length;
+  const pendingLeavesCount = leaveRequests.filter((l) => l.status === "PENDING").length;
+
+  const uniqueDepartments = useMemo(() => {
+    const set = new Set(employees.map((e) => e.department).filter(Boolean));
+    return ["ALL", ...Array.from(set)];
+  }, [employees]);
+
+  const filteredEmployees = useMemo(() => {
+    const q = staffSearch.trim().toLowerCase();
+    return employees.filter((e) => {
+      const deptOk = departmentFilter === "ALL" || e.department === departmentFilter;
+      const qOk =
+        !q ||
+        `${e.name} ${e.role} ${e.department} ${e.email} ${e.id}`.toLowerCase().includes(q);
+      return deptOk && qOk;
+    });
+  }, [employees, staffSearch, departmentFilter]);
+
+  const hrMenuItems = [
+    { id: "staff_roster", label: "Staff & Faculty Directory", icon: "👥", group: "Personnel Management", badge: employees.length || null, description: "Organized directory of teaching faculty, administrative officers & campus staff" },
+    { id: "leaves", label: "Leave & Absence Desk", icon: "🏖️", group: "Personnel Management", badge: pendingLeavesCount || null, description: "Approve or decline staff annual, medical, maternity & study leave requests" },
+    { id: "hr_audits", label: "Headmaster Audit Directives", icon: "⚖️", group: "Governance & Payroll", badge: pendingAuditsCount || null, description: "Compile and submit verified HR compliance audits to the Headmaster" },
+    { id: "payroll_structure", label: "Payroll & Salary Tiers", icon: "💰", group: "Governance & Payroll", description: `Configure staff grade tiers in ${activeCurrency.code} (${currencySymbol}) synced to Accountant` },
+    { id: "calls", label: "Live Interviews & Calls", icon: "🎥", group: "Comms & Welfare", description: "Two-way video and voice interviews with applicants, Headmaster & staff" },
+    { id: "clinic", label: "My Health Status", icon: "🩺", group: "Comms & Welfare", description: "Read-only personal health summary and hospital referral notice" }
+  ];
+
+  const hrKpis = [
+    {
+      label: "Total Personnel",
+      value: `${employees.length} Staff`,
+      meta: `${employees.filter((e) => e.status === "ACTIVE").length} active across campus`,
+      icon: "👥",
+      onClick: () => setActiveTab("staff_roster")
+    },
+    {
+      label: "Audit Directives",
+      value: `${pendingAuditsCount} Pending`,
+      meta: `${hrAuditRequests.length} total directives`,
+      icon: "⚖️",
+      onClick: () => setActiveTab("hr_audits")
+    },
+    {
+      label: "Leave Applications",
+      value: `${pendingLeavesCount} Pending`,
+      meta: `${leaveRequests.length} leave records`,
+      icon: "🏖️",
+      onClick: () => setActiveTab("leaves")
+    },
+    {
+      label: `Monthly Payroll (${activeCurrency.code})`,
+      value: `${currencySymbol}${totalMonthlyPayroll.toLocaleString()}`,
+      meta: "Synced with Accountant",
+      icon: "💰",
+      onClick: () => setActiveTab("payroll_structure")
+    }
+  ];
+
   return (
-    <div className="role-dashboard-wrapper role-theme-hr">
-      <div
-        className="role-dashboard-bg"
-        style={{ backgroundImage: `url('/assets/hr-bg.jpg')` }}
-      />
-      <div className="role-dashboard-overlay" />
-      <div className="role-dashboard-content" style={{ color: "#f8fafc", fontFamily: "'Inter', sans-serif" }}>
-        {/* Toast Notification Popup */}
-        {notification && (
-          <div style={{
-            position: "fixed",
-            top: "20px",
-            right: "20px",
-            zIndex: 99999,
-            background: notification.type === "success" ? "rgba(6, 78, 59, 0.95)" : "rgba(127, 29, 29, 0.95)",
-            border: `1px solid ${notification.type === "success" ? "#34d399" : "#f87171"}`,
-            borderRadius: "12px",
-            padding: "14px 20px",
-            boxShadow: "0 20px 40px rgba(0,0,0,0.5)",
-            display: "flex",
-            alignItems: "center",
-            gap: "12px",
-            maxWidth: "450px",
-            animation: "slideIn 0.3s ease-out"
-          }}>
-            <span style={{ fontSize: "1.5rem" }}>{notification.type === "success" ? "✅" : "❌"}</span>
-            <div>
-              <div style={{ fontWeight: "800", color: "#ffffff", fontSize: "0.9rem" }}>{notification.title}</div>
-              <div style={{ color: "#e2e8f0", fontSize: "0.8rem", marginTop: "2px" }}>{notification.message}</div>
-              <div style={{ color: "rgba(255,255,255,0.6)", fontSize: "0.68rem", marginTop: "4px" }}>{notification.timestamp}</div>
-            </div>
-          </div>
-        )}
-
-        {/* Header Bar */}
-        <header className="role-header" style={{
-          padding: "1rem 2rem",
-          display: "flex",
-          justifyContent: "space-between",
-          alignItems: "center",
-          flexWrap: "wrap",
-          gap: "1rem"
-        }}>
-          <div style={{ display: "flex", alignItems: "center", gap: "14px" }}>
-            <button
-              type="button"
-              onClick={() => performSmartBack(navigate, location)}
-              style={{
-                background: "rgba(255,255,255,0.08)",
-                border: "1px solid rgba(255,255,255,0.2)",
-                color: "#f8fafc",
-                padding: "6px 12px",
-                borderRadius: "8px",
-                cursor: "pointer",
-                fontSize: "0.82rem",
-                fontWeight: "700"
-              }}
-            >
-              ← Back
-            </button>
-            <img
-              src={customSchoolLogo || "/assets/gbs_crest_badge.jpg"}
-              alt="School Crest"
-              style={{ width: "58px", height: "58px", borderRadius: "14px", objectFit: "contain", background: "rgba(15, 23, 42, 0.85)", border: "2.5px solid #a855f7", boxShadow: "0 0 20px rgba(168, 85, 247, 0.45)", padding: "3px" }}
+    <div className="role-theme-hr gbs-bp-light-surface">
+      <GBSDashboardBlueprintShell
+        role="HR"
+        roleLabel="Director of Human Resources"
+        currentUser={currentUser}
+        schoolNameOverride={schoolName}
+        schoolLogoOverride={customSchoolLogo}
+        heroSubtitle={`Workforce & Personnel Operations • ${employees.length} Active Personnel • Currency: ${activeCurrency.code} (${currencySymbol})`}
+        kpis={hrKpis}
+        menuItems={hrMenuItems}
+        activeTab={activeTab}
+        onSelectTab={(id) => setActiveTab(id)}
+        searchPlaceholder="Search staff, departments, leave requests, salary tiers..."
+        notificationCount={pendingAuditsCount + pendingLeavesCount}
+        onNotificationsClick={() => setActiveTab("leaves")}
+        onMessagesClick={() => setActiveTab("calls")}
+        onOpenOperatingGuide={() => setShowHRGuideModal(true)}
+        onOpenIdCard={() => setShowMyIdCardModal(true)}
+        onLogout={() => {
+          clearAuthStorage();
+          navigate("/login/hr");
+        }}
+        testId="hr-blueprint-dashboard"
+        extraTopActions={
+          <button
+            type="button"
+            data-testid="hr-onboard-staff-btn"
+            className="gbs-bp-top-btn maroon"
+            onClick={() => setShowAddStaffModal(true)}
+          >
+            ➕ Onboard Staff
+          </button>
+        }
+        topNoticeBanner={
+          <div style={{ display: "flex", flexDirection: "column", gap: "10px" }}>
+            <LiveCallLauncherAndReceiver
+              variant="GLOBAL_RECEIVER"
+              userRole="HR"
+              currentUser={currentUser}
+              onFeedback={(msg, isErr) => showToast(isErr ? "error" : "success", "Live Conference", msg)}
             />
-            <div>
-              <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
-                <span style={{ fontSize: "0.85rem", fontWeight: "900", color: "#c084fc", letterSpacing: "1px", textTransform: "uppercase" }}>
-                  👔 Directorate of Human Resources & Institutional Operations
-                </span>
-                <span style={{ background: "rgba(168, 85, 247, 0.2)", color: "#c084fc", fontSize: "0.7rem", padding: "2px 8px", borderRadius: "20px", fontWeight: "700" }}>
-                  AUTONOMOUS HR CONTROL
-                </span>
-              </div>
-            </div>
-          </div>
-
-          <div style={{ display: "flex", alignItems: "center", gap: "12px" }}>
-            <div style={{ display: "flex", alignItems: "center", gap: "8px", background: "rgba(255,255,255,0.06)", padding: "4px 12px", borderRadius: "999px", border: "1px solid rgba(139, 92, 246, 0.4)" }}>
-              <span style={{ fontSize: "0.82rem", color: "#e2e8f0", fontWeight: "700" }}>HR Director Active</span>
-            </div>
-
-            <button
-              type="button"
-              onClick={() => setShowAddStaffModal(true)}
-              style={{
-                background: "linear-gradient(135deg, #8b5cf6, #6d28d9)",
-                border: "none",
-                color: "#ffffff",
-                padding: "8px 16px",
-                borderRadius: "8px",
-                cursor: "pointer",
-                fontWeight: "800",
-                fontSize: "0.82rem",
-                boxShadow: "0 4px 12px rgba(139, 92, 246, 0.4)"
-              }}
-            >
-              ➕ Onboard New Staff Member
-            </button>
-            <button
-              type="button"
-              onClick={() => setShowHRGuideModal(true)}
-              style={{
-                background: "linear-gradient(135deg, #10b981 0%, #059669 100%)",
-                border: "1.5px solid rgba(52, 211, 153, 0.6)",
-                color: "#ffffff",
-                padding: "8px 16px",
-                borderRadius: "8px",
-                cursor: "pointer",
-                fontWeight: "800",
-                fontSize: "0.82rem",
-                boxShadow: "0 4px 12px rgba(16, 185, 129, 0.35)",
-                display: "inline-flex",
-                alignItems: "center",
-                gap: "6px"
-              }}
-            >
-              📖 Operating Guide
-            </button>
-            <button
-              type="button"
-              className="role-action-btn logout"
-              onClick={() => {
-                clearAuthStorage();
-                navigate("/login/hr");
-              }}
-              style={{
-                background: "linear-gradient(135deg, #ef4444 0%, #b91c1c 100%)",
-                border: "1.5px solid rgba(254, 202, 202, 0.6)",
-                color: "#ffffff",
-                padding: "9px 18px",
-                borderRadius: "9px",
-                cursor: "pointer",
-                fontSize: "0.85rem",
-                fontWeight: "800",
-                boxShadow: "0 4px 14px rgba(239, 68, 68, 0.45)",
-                display: "inline-flex",
-                alignItems: "center",
-                gap: "6px"
-              }}
-            >
-              🚪 Sign Out
-            </button>
-          </div>
-        </header>
-
-        {/* Main Workspace Container */}
-        <main style={{ maxWidth: "1400px", margin: "0 auto", padding: "1.5rem 2rem" }}>
-
-          {/* Universal Window & Navigation Controls Bar */}
-          <WindowControlsBar />
-
-          {/* Prominent Top Center System Branding */}
-          <TopCenterSystemBanner roleTitle="Human Resources & Faculty Affairs" />
-          <LiveCallLauncherAndReceiver
-            variant="GLOBAL_RECEIVER"
-            userRole="HR"
-            onFeedback={(msg, isErr) => showToast(isErr ? "error" : "success", "Live Conference", msg)}
-          />
-
-          {/* Interactive KPI Inscription Cards */}
-          <div className="gbs-kpi-summary-strip" style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: "1rem", marginBottom: "1.5rem" }}>
-            <div
-              onClick={() => setActiveTab("staff_roster")}
-              style={{
-                background: "rgba(15, 23, 42, 0.7)",
-                border: "1px solid rgba(139, 92, 246, 0.3)",
-                borderRadius: "12px",
-                padding: "1rem 1.25rem",
-                cursor: "pointer",
-                transition: "transform 0.15s, border-color 0.15s",
-                display: "flex",
-                alignItems: "center",
-                gap: "1rem"
-              }}
-              aria-label="Click to view Staff & Faculty Directory"
-              onMouseEnter={(e) => { e.currentTarget.style.transform = "translateY(-3px)"; e.currentTarget.style.borderColor = "#c084fc"; }}
-              onMouseLeave={(e) => { e.currentTarget.style.transform = "none"; e.currentTarget.style.borderColor = "rgba(139, 92, 246, 0.3)"; }}
-            >
-              <span style={{ fontSize: "2rem" }}>👥</span>
-              <div>
-                <div style={{ fontSize: "0.75rem", color: "#94a3b8", textTransform: "uppercase", fontWeight: "700" }}>Total Personnel</div>
-                <strong style={{ fontSize: "1.3rem", color: "#f8fafc" }}>{employees.length} Staff</strong>
-              </div>
-            </div>
-
-            <div
-              onClick={() => setActiveTab("hr_audits")}
-              style={{
-                background: "rgba(15, 23, 42, 0.7)",
-                border: "1px solid rgba(139, 92, 246, 0.3)",
-                borderRadius: "12px",
-                padding: "1rem 1.25rem",
-                cursor: "pointer",
-                transition: "transform 0.15s, border-color 0.15s",
-                display: "flex",
-                alignItems: "center",
-                gap: "1rem"
-              }}
-              aria-label="Click to view Headmaster Audit Directives"
-              onMouseEnter={(e) => { e.currentTarget.style.transform = "translateY(-3px)"; e.currentTarget.style.borderColor = "#c084fc"; }}
-              onMouseLeave={(e) => { e.currentTarget.style.transform = "none"; e.currentTarget.style.borderColor = "rgba(139, 92, 246, 0.3)"; }}
-            >
-              <span style={{ fontSize: "2rem" }}>📋</span>
-              <div>
-                <div style={{ fontSize: "0.75rem", color: "#94a3b8", textTransform: "uppercase", fontWeight: "700" }}>Audit Directives</div>
-                <strong style={{ fontSize: "1.3rem", color: "#f59e0b" }}>{hrAuditRequests.filter(r => r.status === "PENDING_HR_SUBMISSION").length} Pending</strong>
-              </div>
-            </div>
-
-            <div
-              onClick={() => setActiveTab("leaves")}
-              style={{
-                background: "rgba(15, 23, 42, 0.7)",
-                border: "1px solid rgba(139, 92, 246, 0.3)",
-                borderRadius: "12px",
-                padding: "1rem 1.25rem",
-                cursor: "pointer",
-                transition: "transform 0.15s, border-color 0.15s",
-                display: "flex",
-                alignItems: "center",
-                gap: "1rem"
-              }}
-              aria-label="Click to view Leave & Absence Management"
-              onMouseEnter={(e) => { e.currentTarget.style.transform = "translateY(-3px)"; e.currentTarget.style.borderColor = "#c084fc"; }}
-              onMouseLeave={(e) => { e.currentTarget.style.transform = "none"; e.currentTarget.style.borderColor = "rgba(139, 92, 246, 0.3)"; }}
-            >
-              <span style={{ fontSize: "2rem" }}>🏖️</span>
-              <div>
-                <div style={{ fontSize: "0.75rem", color: "#94a3b8", textTransform: "uppercase", fontWeight: "700" }}>Leave Requests</div>
-                <strong style={{ fontSize: "1.3rem", color: "#38bdf8" }}>{leaveRequests.filter(l => l.status === "PENDING").length} Pending</strong>
-              </div>
-            </div>
-
-            <div
-              onClick={() => setActiveTab("payroll_structure")}
-              style={{
-                background: "rgba(15, 23, 42, 0.7)",
-                border: "1px solid rgba(139, 92, 246, 0.3)",
-                borderRadius: "12px",
-                padding: "1rem 1.25rem",
-                cursor: "pointer",
-                transition: "transform 0.15s, border-color 0.15s",
-                display: "flex",
-                alignItems: "center",
-                gap: "1rem"
-              }}
-              aria-label="Click to view Payroll & Salary Tiers"
-              onMouseEnter={(e) => { e.currentTarget.style.transform = "translateY(-3px)"; e.currentTarget.style.borderColor = "#c084fc"; }}
-              onMouseLeave={(e) => { e.currentTarget.style.transform = "none"; e.currentTarget.style.borderColor = "rgba(139, 92, 246, 0.3)"; }}
-            >
-              <span style={{ fontSize: "2rem" }}>💳</span>
-              <div>
-                <div style={{ fontSize: "0.75rem", color: "#94a3b8", textTransform: "uppercase", fontWeight: "700" }}>Monthly Payroll</div>
-                <strong style={{ fontSize: "1.3rem", color: "#34d399" }}>${employees.reduce((acc, e) => acc + (parseFloat(e.salary) || 0), 0).toLocaleString()}</strong>
-              </div>
-            </div>
-          </div>
-
-          {/* Global Staff Welcome Prompt & Duty Clock-In / Clock-Out Desk (Greets HR Immediately Upon Login) */}
-          <StaffAttendanceClockWidget
-            roleOverride="HR"
-            onFeedback={(msg, isErr) => showToast(isErr ? "error" : "success", "STAFF CLOCK-IN DESK", msg)}
-          />
-
-          {/* Navigation Tabs */}
-          <nav className="role-tab-nav">
-            {[
-              { id: "staff_roster", label: "👥 Staff & Faculty Directory", icon: "👨‍🏫", count: employees.length },
-              { id: "hr_audits", label: "⚖️ Headmaster Audit Directives", icon: "📋", count: hrAuditRequests.filter(r => r.status === "PENDING_HR_SUBMISSION").length, highlight: true },
-              { id: "leaves", label: "🏖️ Leave & Absence Management", icon: "📅", count: leaveRequests.filter(l => l.status === "PENDING").length },
-              { id: "payroll_structure", label: "💳 Payroll & Salary Tiers", icon: "📊" },
-              { id: "calls", label: "🎥 Live Video & Voice Calls", icon: "📹" },
-              { id: "clinic", label: "🩺 My Health Status", icon: "🩺" }
-            ].map(tab => (
-              <button
-                key={tab.id}
-                type="button"
-                className={`role-tab-btn ${activeTab === tab.id ? "active" : ""}`}
-                onClick={() => setActiveTab(tab.id)}
+            {notification && (
+              <div
+                style={{
+                  background: notification.type === "success" ? "#ECFDF5" : "#FEF2F2",
+                  border: `1.5px solid ${notification.type === "success" ? "#059669" : "#DC2626"}`,
+                  borderRadius: "12px",
+                  padding: "12px 16px",
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  gap: "12px",
+                  color: INK
+                }}
               >
-                <span>{tab.icon}</span>
-                <span>{tab.label}</span>
-                {tab.count !== undefined && tab.count > 0 && (
-                  <span style={{
-                    background: tab.highlight ? "#ef4444" : "#a855f7",
-                    color: "#ffffff",
-                    fontSize: "0.7rem",
-                    padding: "2px 6px",
-                    borderRadius: "10px",
-                    fontWeight: "800"
-                  }}>
-                    {tab.count}
-                  </span>
-                )}
-              </button>
-            ))}
-          </nav>
-
-          {/* TAB 1: STAFF DIRECTORY */}
-          {activeTab === "staff_roster" && (
-            <div>
-              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "1rem" }}>
                 <div>
-                  <h3 style={{ margin: 0, fontSize: "1.15rem", fontWeight: "800", color: "#f8fafc" }}>
-                    INSTITUTIONAL STAFF & FACULTY LEDGER ({employees.length} Personnel)
-                  </h3>
-                  <p style={{ margin: "4px 0 0", color: "#94a3b8", fontSize: "0.82rem" }}>
-                    Complete registry of all certified teaching faculty, administrative directors, and operational staff.
-                  </p>
+                  <strong style={{ color: notification.type === "success" ? "#065F46" : "#991B1B", display: "block", fontSize: "0.88rem" }}>
+                    {notification.type === "success" ? "✅" : "⚠️"} {notification.title}
+                  </strong>
+                  <span style={{ fontSize: "0.82rem", color: MUTED }}>{notification.message}</span>
                 </div>
+                <span style={{ fontSize: "0.72rem", color: MUTED, flexShrink: 0 }}>{notification.timestamp}</span>
               </div>
+            )}
+          </div>
+        }
+      >
+        {/* Daily HR Officer Workplace Clock-In Widget */}
+        <StaffAttendanceClockWidget
+          roleOverride="HR"
+          currentUser={currentUser}
+          onFeedback={(msg, isErr) => showToast(isErr ? "error" : "success", "STAFF CLOCK-IN DESK", msg)}
+        />
 
-              <div className="role-table-responsive" style={{ background: "rgba(15, 23, 42, 0.7)", border: "1px solid rgba(255,255,255,0.08)", borderRadius: "12px", overflowX: "auto" }}>
-                <table style={{ width: "100%", borderCollapse: "collapse", fontSize: "0.85rem", textAlign: "left" }}>
-                  <thead>
-                    <tr style={{ background: "rgba(255,255,255,0.04)", color: "#94a3b8", borderBottom: "1px solid rgba(255,255,255,0.08)" }}>
-                      <th style={{ padding: "12px 16px" }}>Staff ID</th>
-                      <th style={{ padding: "12px 16px" }}>Full Name & Role</th>
-                      <th style={{ padding: "12px 16px" }}>Department</th>
-                      <th style={{ padding: "12px 16px" }}>Contact Information</th>
-                      <th style={{ padding: "12px 16px" }}>Monthly Salary</th>
-                      <th style={{ padding: "12px 16px" }}>Compliance</th>
-                      <th style={{ padding: "12px 16px" }}>Status</th>
-                      <th style={{ padding: "12px 16px" }}>Action</th>
+        {/* TAB 1: CLEANLY ORGANIZED STAFF & FACULTY DIRECTORY */}
+        {activeTab === "staff_roster" && (
+          <div className="role-workspace-card">
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "12px", marginBottom: "14px" }}>
+              <div>
+                <h3 style={{ margin: 0, fontSize: "1.1rem", fontWeight: 900, color: MAROON }}>
+                  👥 INSTITUTIONAL STAFF &amp; FACULTY DIRECTORY ({filteredEmployees.length} of {employees.length})
+                </h3>
+                <p style={{ margin: "3px 0 0", color: MUTED, fontSize: "0.83rem" }}>
+                  Cleanly organized registry of all teaching faculty, administrators, and operational personnel.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowAddStaffModal(true)}
+                style={{
+                  background: MAROON,
+                  color: "#FFFFFF",
+                  border: `1.5px solid ${GOLD}`,
+                  borderRadius: "9px",
+                  padding: "9px 15px",
+                  fontSize: "0.82rem",
+                  fontWeight: 800,
+                  cursor: "pointer"
+                }}
+              >
+                ➕ Onboard New Staff Member
+              </button>
+            </div>
+
+            {/* Search & Department Filter Bar */}
+            <div style={{ display: "flex", flexWrap: "wrap", gap: "10px", alignItems: "center", marginBottom: "14px" }}>
+              <input
+                type="text"
+                value={staffSearch}
+                onChange={(e) => setStaffSearch(e.target.value)}
+                placeholder="Search by name, role, email, or staff ID..."
+                aria-label="Search staff directory"
+                style={{ flex: "1 1 240px", maxWidth: "360px" }}
+              />
+              <div style={{ display: "flex", gap: "6px", flexWrap: "wrap" }}>
+                {uniqueDepartments.slice(0, 6).map((dept) => {
+                  const act = departmentFilter === dept;
+                  return (
+                    <button
+                      key={dept}
+                      type="button"
+                      onClick={() => setDepartmentFilter(dept)}
+                      style={{
+                        background: act ? MAROON : "#F8FAFC",
+                        color: act ? "#FFFFFF" : INK,
+                        border: act ? `1.5px solid ${GOLD}` : "1px solid #CBD5E1",
+                        borderRadius: "8px",
+                        padding: "6px 11px",
+                        fontSize: "0.76rem",
+                        fontWeight: 800,
+                        cursor: "pointer"
+                      }}
+                    >
+                      {dept}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="gbs-bp-table-wrap">
+              <table className="role-table">
+                <thead>
+                  <tr>
+                    <th>Staff ID</th>
+                    <th>Full Name &amp; Role</th>
+                    <th>Department</th>
+                    <th>Contact</th>
+                    <th>Monthly Salary ({activeCurrency.code})</th>
+                    <th>Compliance</th>
+                    <th>Status</th>
+                    <th>Action</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {filteredEmployees.length === 0 ? (
+                    <tr>
+                      <td colSpan={8} style={{ padding: "28px 16px", textAlign: "center", color: MUTED }}>
+                        No staff members match this filter. Click <strong>➕ Onboard New Staff Member</strong> to add certified faculty and staff.
+                      </td>
                     </tr>
-                  </thead>
-                  <tbody>
-                    {employees.length === 0 ? (
-                      <tr>
-                        <td colSpan="8" style={{ padding: "32px 16px", textAlign: "center", color: "#94a3b8" }}>
-                          No staff members onboarded yet. Click "➕ Onboard New Staff Member" to add certified faculty and personnel to your institution.
+                  ) : (
+                    filteredEmployees.map((emp) => (
+                      <tr key={emp.id}>
+                        <td style={{ fontFamily: "monospace", fontWeight: 800, color: MAROON }}>{emp.id}</td>
+                        <td>
+                          <strong style={{ color: INK, display: "block" }}>{emp.name}</strong>
+                          <span style={{ fontSize: "0.76rem", color: MUTED }}>{emp.role}</span>
                         </td>
-                      </tr>
-                    ) : employees.map((emp) => (
-                      <tr key={emp.id} style={{ borderBottom: "1px solid rgba(255,255,255,0.04)" }}>
-                        <td style={{ padding: "12px 16px", color: "#38bdf8", fontWeight: "700" }}>{emp.id}</td>
-                        <td style={{ padding: "12px 16px" }}>
-                          <strong style={{ color: "#f8fafc", display: "block" }}>{emp.name}</strong>
-                          <span style={{ fontSize: "0.75rem", color: "#c084fc" }}>{emp.role}</span>
+                        <td>{emp.department}</td>
+                        <td style={{ fontSize: "0.8rem" }}>
+                          <div>{emp.email || "—"}</div>
+                          <div style={{ color: MUTED }}>{emp.phone || "On File"}</div>
                         </td>
-                        <td style={{ padding: "12px 16px", color: "#cbd5e1" }}>{emp.department}</td>
-                        <td style={{ padding: "12px 16px", fontSize: "0.8rem", color: "#94a3b8" }}>
-                          <div>{emp.email}</div>
-                          <div>{emp.phone}</div>
+                        <td style={{ fontWeight: 800, color: "#047857" }}>
+                          {currencySymbol}{Number(emp.salary || 0).toLocaleString()}
                         </td>
-                        <td style={{ padding: "12px 16px", fontWeight: "700", color: "#34d399" }}>
-                          ${emp.salary.toLocaleString()}
+                        <td>
+                          <span className="gbs-bp-badge approved">✓ {emp.compliance} Vetted</span>
                         </td>
-                        <td style={{ padding: "12px 16px" }}>
-                          <span style={{ background: "rgba(16, 185, 129, 0.15)", color: "#34d399", padding: "2px 8px", borderRadius: "12px", fontSize: "0.75rem", fontWeight: "700" }}>
-                            ✓ {emp.compliance} Vetted
-                          </span>
-                        </td>
-                        <td style={{ padding: "12px 16px" }}>
-                          <span style={{ background: "rgba(59, 130, 246, 0.15)", color: "#60a5fa", padding: "2px 8px", borderRadius: "12px", fontSize: "0.75rem", fontWeight: "700" }}>
+                        <td>
+                          <span className={`gbs-bp-badge ${emp.status === "ACTIVE" ? "approved" : "pending"}`}>
                             {emp.status}
                           </span>
                         </td>
-                        <td style={{ padding: "12px 16px" }}>
+                        <td>
                           <button
                             type="button"
                             onClick={() => navigateToDetail(navigate, "staff", emp.id, emp, { returnTab: activeTab })}
                             style={{
-                              background: "rgba(56, 189, 248, 0.15)",
-                              border: "1px solid #38bdf8",
-                              color: "#38bdf8",
+                              background: "#F8FAFC",
+                              border: `1px solid ${MAROON}`,
+                              color: MAROON,
                               borderRadius: "8px",
-                              padding: "5px 10px",
-                              fontSize: "0.75rem",
-                              fontWeight: "700",
+                              padding: "6px 11px",
+                              fontSize: "0.76rem",
+                              fontWeight: 800,
                               cursor: "pointer"
                             }}
-                            aria-label="View full staff profile on dedicated page"
+                            aria-label="View full staff profile"
                           >
-                            🔍 View Profile
+                            🔍 Profile
                           </button>
                         </td>
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
+                    ))
+                  )}
+                </tbody>
+              </table>
             </div>
-          )}
+          </div>
+        )}
 
-          {/* TAB 2: HEADMASTER AUDIT DIRECTIVES & COMPILATION */}
-          {activeTab === "hr_audits" && (
-            <div>
-              <div style={{ marginBottom: "1.25rem" }}>
-                <h3 style={{ margin: 0, fontSize: "1.15rem", fontWeight: "800", color: "#f8fafc" }}>
-                  HEADMASTER HR AUDIT DIRECTIVES & CERTIFIED REPORTS
-                </h3>
-                <p style={{ margin: "4px 0 0", color: "#94a3b8", fontSize: "0.82rem" }}>
-                  Receive official audit requests from the Headmaster, aggregate live staff metrics with cryptographic SHA-256 seal, and submit for executive sign-off.
-                </p>
-              </div>
+        {/* TAB 2: HEADMASTER AUDIT DIRECTIVES & COMPILATION */}
+        {activeTab === "hr_audits" && (
+          <div className="role-workspace-card">
+            <div style={{ marginBottom: "1rem" }}>
+              <h3 style={{ margin: 0, fontSize: "1.1rem", fontWeight: 900, color: MAROON }}>
+                ⚖️ HEADMASTER HR AUDIT DIRECTIVES &amp; CERTIFIED REPORTS
+              </h3>
+              <p style={{ margin: "3px 0 0", color: MUTED, fontSize: "0.83rem" }}>
+                Receive official audit requests from the Headmaster, aggregate live workforce &amp; payroll metrics, and submit verified reports.
+              </p>
+            </div>
 
-              <div style={{ display: "flex", flexDirection: "column", gap: "1.25rem" }}>
-                {hrAuditRequests.length === 0 ? (
-                  <div style={{ padding: "32px", textAlign: "center", color: "#94a3b8", background: "rgba(15, 23, 42, 0.5)", borderRadius: "12px", border: "1px dashed rgba(255,255,255,0.1)" }}>
-                    📋 No pending HR audit directives from the Headmaster. When the Headmaster issues an executive audit inquiry, it will arrive here securely in real time.
-                  </div>
-                ) : hrAuditRequests.map((req) => (
+            <div style={{ display: "flex", flexDirection: "column", gap: "14px" }}>
+              {hrAuditRequests.length === 0 ? (
+                <div style={{ padding: "28px", textAlign: "center", color: MUTED, background: "#F8FAFC", borderRadius: "12px", border: "1px dashed #CBD5E1" }}>
+                  📋 No pending HR audit directives from the Headmaster. Executive audit inquiries appear here in real time.
+                </div>
+              ) : (
+                hrAuditRequests.map((req) => (
                   <div
                     key={req.id}
                     style={{
-                      background: req.status === "PENDING_HR_SUBMISSION" ? "rgba(139, 92, 246, 0.1)" : "rgba(15, 23, 42, 0.7)",
-                      border: req.status === "PENDING_HR_SUBMISSION" ? "1.5px solid #a855f7" : "1px solid rgba(255,255,255,0.08)",
-                      borderRadius: "14px",
-                      padding: "1.5rem"
+                      background: "#FFFFFF",
+                      border: req.status === "PENDING_HR_SUBMISSION" ? `2px solid ${GOLD}` : "1px solid #E2E8F0",
+                      borderLeft: `5px solid ${MAROON}`,
+                      borderRadius: "12px",
+                      padding: "16px"
                     }}
                   >
-                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", marginBottom: "10px" }}>
+                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", flexWrap: "wrap", gap: "10px", marginBottom: "10px" }}>
                       <div>
-                        <span style={{ fontSize: "0.75rem", color: "#c084fc", fontWeight: "800" }}>
-                          DIRECTIVE: {req.id}
-                        </span>
-                        <h4 style={{ margin: "4px 0 0", fontSize: "1.15rem", color: "#f8fafc", fontWeight: "800" }}>
-                          {req.title}
-                        </h4>
-                        <div style={{ fontSize: "0.8rem", color: "#94a3b8", marginTop: "4px" }}>
-                          Directive Issued By: <strong style={{ color: "#38bdf8" }}>{req.requestedBy}</strong> • Audit Period: <strong>{req.period}</strong>
+                        <span style={{ fontSize: "0.72rem", color: MAROON, fontWeight: 900 }}>DIRECTIVE: {req.id}</span>
+                        <h4 style={{ margin: "3px 0 0", fontSize: "1.02rem", color: INK, fontWeight: 900 }}>{req.title}</h4>
+                        <div style={{ fontSize: "0.8rem", color: MUTED, marginTop: "3px" }}>
+                          Requested by <strong>{req.requestedBy}</strong> • Period: <strong>{req.period}</strong>
                         </div>
                       </div>
-
-                      <span style={{
-                        background: req.status === "PENDING_HR_SUBMISSION" ? "rgba(245, 158, 11, 0.2)" : "rgba(16, 185, 129, 0.2)",
-                        color: req.status === "PENDING_HR_SUBMISSION" ? "#fbbf24" : "#34d399",
-                        padding: "4px 10px",
-                        borderRadius: "6px",
-                        fontSize: "0.75rem",
-                        fontWeight: "800"
-                      }}>
-                        {req.status === "PENDING_HR_SUBMISSION" ? "⏳ ACTION REQUIRED: COMPILE AUDIT" : "✓ SUBMITTED TO HEADMASTER"}
+                      <span className={`gbs-bp-badge ${req.status === "PENDING_HR_SUBMISSION" ? "pending" : "approved"}`}>
+                        {req.status === "PENDING_HR_SUBMISSION" ? "⏳ ACTION REQUIRED" : "✓ SUBMITTED"}
                       </span>
                     </div>
 
-                    <p style={{ margin: "0 0 1rem", fontSize: "0.82rem", color: "#cbd5e1", lineHeight: "1.5" }}>
-                      <strong>Audit Directive Scope:</strong> {req.scope}
+                    <p style={{ margin: "0 0 12px", fontSize: "0.84rem", color: INK, lineHeight: 1.5 }}>
+                      <strong>Scope:</strong> {req.scope}
                     </p>
 
-                    {/* Summary Metric Snapshot */}
-                    <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))", gap: "10px", marginBottom: "1.25rem" }}>
-                      <div style={{ background: "rgba(2, 6, 23, 0.6)", padding: "10px", borderRadius: "8px" }}>
-                        <span style={{ fontSize: "0.72rem", color: "#94a3b8" }}>Total Active Staff</span>
-                        <div style={{ fontSize: "1.1rem", fontWeight: "800", color: "#38bdf8" }}>{employees.length} Personnel</div>
+                    <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(175px, 1fr))", gap: "10px", marginBottom: "14px" }}>
+                      <div style={{ background: "#F8FAFC", border: "1px solid #E2E8F0", padding: "10px 12px", borderRadius: "8px" }}>
+                        <span style={{ fontSize: "0.72rem", color: MUTED, display: "block" }}>Total Active Staff</span>
+                        <strong style={{ fontSize: "1.05rem", color: MAROON }}>{employees.length} Personnel</strong>
                       </div>
-                      <div style={{ background: "rgba(2, 6, 23, 0.6)", padding: "10px", borderRadius: "8px" }}>
-                        <span style={{ fontSize: "0.72rem", color: "#94a3b8" }}>Monthly Payroll</span>
-                        <div style={{ fontSize: "1.1rem", fontWeight: "800", color: "#34d399" }}>
-                          ${employees.reduce((acc, e) => acc + (parseFloat(e.salary) || 0), 0).toLocaleString()}
-                        </div>
+                      <div style={{ background: "#F8FAFC", border: "1px solid #E2E8F0", padding: "10px 12px", borderRadius: "8px" }}>
+                        <span style={{ fontSize: "0.72rem", color: MUTED, display: "block" }}>Monthly Payroll ({activeCurrency.code})</span>
+                        <strong style={{ fontSize: "1.05rem", color: "#047857" }}>{currencySymbol}{totalMonthlyPayroll.toLocaleString()}</strong>
                       </div>
-                      <div style={{ background: "rgba(2, 6, 23, 0.6)", padding: "10px", borderRadius: "8px" }}>
-                        <span style={{ fontSize: "0.72rem", color: "#94a3b8" }}>Compliance Verification</span>
-                        <div style={{ fontSize: "1.1rem", fontWeight: "800", color: "#a855f7" }}>98.4% Certified</div>
+                      <div style={{ background: "#F8FAFC", border: "1px solid #E2E8F0", padding: "10px 12px", borderRadius: "8px" }}>
+                        <span style={{ fontSize: "0.72rem", color: MUTED, display: "block" }}>Compliance Rating</span>
+                        <strong style={{ fontSize: "1.05rem", color: INK }}>98.4% Certified</strong>
                       </div>
                     </div>
 
@@ -771,268 +663,338 @@ export default function HRDashboard() {
                         type="button"
                         onClick={() => handleCompileAndSendAudit(req.id)}
                         style={{
-                          background: "linear-gradient(135deg, #10b981, #059669)",
-                          border: "none",
-                          color: "#ffffff",
-                          padding: "10px 20px",
-                          borderRadius: "8px",
-                          fontWeight: "800",
-                          fontSize: "0.85rem",
-                          cursor: "pointer",
-                          boxShadow: "0 4px 14px rgba(16, 185, 129, 0.4)",
-                          display: "flex",
-                          alignItems: "center",
-                          gap: "8px"
+                          background: MAROON,
+                          border: `1.5px solid ${GOLD}`,
+                          color: "#FFFFFF",
+                          padding: "9px 16px",
+                          borderRadius: "9px",
+                          fontWeight: 800,
+                          fontSize: "0.82rem",
+                          cursor: "pointer"
                         }}
                       >
-                        ⚖️ Compile & Submit Official HR Audit to Headmaster
+                        ⚖️ Compile &amp; Submit Official HR Audit to Headmaster
                       </button>
                     ) : (
-                      <div style={{ color: "#34d399", fontSize: "0.82rem", fontWeight: "700" }}>
-                        ✓ Audit Report has been cryptographically sealed and delivered to Headmaster. Awaiting certification.
+                      <div style={{ color: "#047857", fontSize: "0.82rem", fontWeight: 800 }}>
+                        ✓ Audit Report sealed and delivered to Headmaster for executive certification.
                       </div>
                     )}
                   </div>
-                ))}
-              </div>
-            </div>
-          )}
-
-          {/* TAB 3: LEAVE MANAGEMENT */}
-          {activeTab === "leaves" && (
-            <div>
-              <div style={{ marginBottom: "1rem" }}>
-                <h3 style={{ margin: 0, fontSize: "1.15rem", fontWeight: "800", color: "#f8fafc" }}>
-                  STAFF LEAVE & ABSENCE APPLICATIONS
-                </h3>
-              </div>
-
-              <div className="role-table-responsive" style={{ background: "rgba(15, 23, 42, 0.7)", border: "1px solid rgba(255,255,255,0.08)", borderRadius: "12px", overflowX: "auto" }}>
-                <table style={{ width: "100%", borderCollapse: "collapse", fontSize: "0.85rem" }}>
-                  <thead>
-                    <tr style={{ background: "rgba(255,255,255,0.04)", color: "#94a3b8", textAlign: "left" }}>
-                      <th style={{ padding: "12px 16px" }}>Leave ID</th>
-                      <th style={{ padding: "12px 16px" }}>Staff Member</th>
-                      <th style={{ padding: "12px 16px" }}>Leave Type</th>
-                      <th style={{ padding: "12px 16px" }}>Duration & Dates</th>
-                      <th style={{ padding: "12px 16px" }}>Status</th>
-                      <th style={{ padding: "12px 16px" }}>Action</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {leaveRequests.length === 0 ? (
-                      <tr>
-                        <td colSpan="6" style={{ padding: "32px 16px", textAlign: "center", color: "#94a3b8" }}>
-                          No staff leave requests submitted. When faculty or personnel apply for leave, requests will display here for review and approval.
-                        </td>
-                      </tr>
-                    ) : leaveRequests.map(lv => (
-                      <tr key={lv.id} style={{ borderBottom: "1px solid rgba(255,255,255,0.04)" }}>
-                        <td style={{ padding: "12px 16px", color: "#38bdf8", fontWeight: "700" }}>{lv.id}</td>
-                        <td style={{ padding: "12px 16px", fontWeight: "700" }}>{lv.employeeName}</td>
-                        <td style={{ padding: "12px 16px" }}>{lv.type}</td>
-                        <td style={{ padding: "12px 16px", color: "#cbd5e1" }}>{lv.days} Days ({lv.from} to {lv.to})</td>
-                        <td style={{ padding: "12px 16px" }}>
-                          <span style={{
-                            background: lv.status === "APPROVED" ? "rgba(16, 185, 129, 0.2)" : "rgba(245, 158, 11, 0.2)",
-                            color: lv.status === "APPROVED" ? "#34d399" : "#fbbf24",
-                            padding: "2px 8px",
-                            borderRadius: "10px",
-                            fontWeight: "700",
-                            fontSize: "0.75rem"
-                          }}>
-                            {lv.status}
-                          </span>
-                        </td>
-                        <td style={{ padding: "12px 16px" }}>
-                          {lv.status === "PENDING" && (
-                            <button
-                              type="button"
-                              onClick={() => handleApproveLeave(lv.id)}
-                              style={{ background: "#10b981", border: "none", color: "#ffffff", padding: "4px 10px", borderRadius: "6px", cursor: "pointer", fontWeight: "700", fontSize: "0.75rem" }}
-                            >
-                              ✓ Approve
-                            </button>
-                          )}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </div>
-          )}
-
-          {/* TAB 4: PAYROLL STRUCTURE */}
-          {activeTab === "payroll_structure" && (
-            <div>
-              <div style={{ marginBottom: "1rem" }}>
-                <h3 style={{ margin: 0, fontSize: "1.15rem", fontWeight: "800", color: "#f8fafc" }}>
-                  INSTITUTIONAL SALARY & PAYROLL STRUCTURING
-                </h3>
-              </div>
-              <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(280px, 1fr))", gap: "1rem" }}>
-                {[
-                  {
-                    tier: "Tier 1: Executive & Directorate",
-                    base: "$4,500+",
-                    count: `${employees.filter((e) => Number(e.salary) >= 4500).length} Active Staff`,
-                    allowance: "+15% Medical & Transit"
-                  },
-                  {
-                    tier: "Tier 2: Senior Faculty Educators",
-                    base: "$3,500 - $4,499",
-                    count: `${employees.filter((e) => Number(e.salary) >= 3500 && Number(e.salary) < 4500).length} Active Staff`,
-                    allowance: "+10% STEM Research"
-                  },
-                  {
-                    tier: "Tier 3: Form Masters & Teachers",
-                    base: "$2,800 - $3,499",
-                    count: `${employees.filter((e) => Number(e.salary) >= 2800 && Number(e.salary) < 3500).length} Active Staff`,
-                    allowance: "+8% Academic Bonus"
-                  },
-                  {
-                    tier: "Tier 4: Administrative & Logistics",
-                    base: "Under $2,800",
-                    count: `${employees.filter((e) => Number(e.salary) < 2800).length} Active Staff`,
-                    allowance: "+5% Transport"
-                  }
-                ].map((tier, idx) => (
-                  <div key={idx} style={{ background: "rgba(15, 23, 42, 0.7)", border: "1px solid rgba(255,255,255,0.08)", borderRadius: "12px", padding: "1.25rem" }}>
-                    <h4 style={{ margin: "0 0 6px", color: "#c084fc", fontSize: "0.95rem" }}>{tier.tier}</h4>
-                    <div style={{ fontSize: "1.15rem", fontWeight: "800", color: "#34d399", margin: "4px 0" }}>{tier.base}</div>
-                    <div style={{ fontSize: "0.8rem", color: "#cbd5e1" }}>Active Staff in Tier: <strong>{tier.count}</strong></div>
-                    <div style={{ fontSize: "0.75rem", color: "#94a3b8", marginTop: "4px" }}>Benefits: {tier.allowance}</div>
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
-
-          {activeTab === "calls" && (
-            <div className="role-workspace-card">
-              <LiveCallLauncherAndReceiver
-                variant="FULL_STUDIO"
-                userRole="HR"
-                onFeedback={(msg, isErr) => showToast(isErr ? "error" : "success", "LIVE VIDEO & VOICE CALLS", msg)}
-              />
-            </div>
-          )}
-
-          {activeTab === "clinic" && (
-            <SchoolClinicHubPanel
-              mode="HR"
-              onFeedback={(msg) => showToast("success", "SCHOOL CLINIC", msg)}
-            />
-          )}
-        </main>
-
-        {/* MODAL: ONBOARD NEW STAFF */}
-        {showAddStaffModal && (
-          <div style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,0.85)", display: "flex", alignItems: "center", justifyContent: "center", zIndex: 9999, padding: "20px" }}>
-            <div style={{ background: "#0f172a", border: "1px solid rgba(139, 92, 246, 0.4)", borderRadius: "16px", padding: "2rem", maxWidth: "480px", width: "100%" }}>
-              <h3 style={{ margin: "0 0 1rem", color: "#f8fafc", fontSize: "1.15rem", fontWeight: "800" }}>
-                ➕ ONBOARD & ACTIVATE NEW STAFF MEMBER
-              </h3>
-              <form onSubmit={handleCreateStaff}>
-                <div style={{ marginBottom: "12px" }}>
-                  <label style={{ display: "block", fontSize: "0.78rem", color: "#cbd5e1", marginBottom: "4px" }}>Full Name *</label>
-                  <input
-                    type="text"
-                    required
-                    placeholder="e.g. Dr. Ernest K. Asante"
-                    value={newStaff.name}
-                    onChange={e => setNewStaff({ ...newStaff, name: e.target.value })}
-                    style={{ width: "100%", padding: "10px", background: "rgba(2, 6, 23, 0.6)", border: "1px solid rgba(255,255,255,0.15)", borderRadius: "8px", color: "#ffffff" }}
-                  />
-                </div>
-                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "10px", marginBottom: "12px" }}>
-                  <div>
-                    <label style={{ display: "block", fontSize: "0.78rem", color: "#cbd5e1", marginBottom: "4px" }}>Job Role *</label>
-                    <input
-                      type="text"
-                      required
-                      placeholder="e.g. Senior Physics Teacher"
-                      value={newStaff.role}
-                      onChange={e => setNewStaff({ ...newStaff, role: e.target.value })}
-                      style={{ width: "100%", padding: "10px", background: "rgba(2, 6, 23, 0.6)", border: "1px solid rgba(255,255,255,0.15)", borderRadius: "8px", color: "#ffffff" }}
-                    />
-                  </div>
-                  <div>
-                    <label style={{ display: "block", fontSize: "0.78rem", color: "#cbd5e1", marginBottom: "4px" }}>Department *</label>
-                    <input
-                      type="text"
-                      required
-                      placeholder="e.g. Science Faculty"
-                      value={newStaff.department}
-                      onChange={e => setNewStaff({ ...newStaff, department: e.target.value })}
-                      style={{ width: "100%", padding: "10px", background: "rgba(2, 6, 23, 0.6)", border: "1px solid rgba(255,255,255,0.15)", borderRadius: "8px", color: "#ffffff" }}
-                    />
-                  </div>
-                </div>
-                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "10px", marginBottom: "12px" }}>
-                  <div>
-                    <label style={{ display: "block", fontSize: "0.78rem", color: "#cbd5e1", marginBottom: "4px" }}>Email *</label>
-                    <input
-                      type="email"
-                      required
-                      placeholder="e.asante@gbs.edu"
-                      value={newStaff.email}
-                      onChange={e => setNewStaff({ ...newStaff, email: e.target.value })}
-                      style={{ width: "100%", padding: "10px", background: "rgba(2, 6, 23, 0.6)", border: "1px solid rgba(255,255,255,0.15)", borderRadius: "8px", color: "#ffffff" }}
-                    />
-                  </div>
-                  <div>
-                    <label style={{ display: "block", fontSize: "0.78rem", color: "#cbd5e1", marginBottom: "4px" }}>Phone *</label>
-                    <input
-                      type="text"
-                      required
-                      placeholder="+233 24 000 0000"
-                      value={newStaff.phone}
-                      onChange={e => setNewStaff({ ...newStaff, phone: e.target.value })}
-                      style={{ width: "100%", padding: "10px", background: "rgba(2, 6, 23, 0.6)", border: "1px solid rgba(255,255,255,0.15)", borderRadius: "8px", color: "#ffffff" }}
-                    />
-                  </div>
-                </div>
-                <div style={{ marginBottom: "1.5rem" }}>
-                  <label style={{ display: "block", fontSize: "0.78rem", color: "#cbd5e1", marginBottom: "4px" }}>Monthly Salary (USD) *</label>
-                  <input
-                    type="number"
-                    required
-                    placeholder="3200"
-                    value={newStaff.salary}
-                    onChange={e => setNewStaff({ ...newStaff, salary: e.target.value })}
-                    style={{ width: "100%", padding: "10px", background: "rgba(2, 6, 23, 0.6)", border: "1px solid rgba(255,255,255,0.15)", borderRadius: "8px", color: "#ffffff", fontWeight: "700" }}
-                  />
-                </div>
-
-                <div style={{ display: "flex", gap: "10px", justifyContent: "flex-end" }}>
-                  <button
-                    type="button"
-                    onClick={() => setShowAddStaffModal(false)}
-                    style={{ background: "transparent", border: "1px solid rgba(255,255,255,0.2)", color: "#cbd5e1", padding: "10px 16px", borderRadius: "8px", cursor: "pointer", fontWeight: "700" }}
-                  >
-                    Cancel
-                  </button>
-                  <button
-                    type="submit"
-                    style={{ background: "#8b5cf6", border: "none", color: "#ffffff", padding: "10px 20px", borderRadius: "8px", cursor: "pointer", fontWeight: "800" }}
-                  >
-                    Confirm & Activate
-                  </button>
-                </div>
-              </form>
+                ))
+              )}
             </div>
           </div>
         )}
 
-        {/* Universal Role Operating Guide Modal */}
-        <UniversalRoleGuideModal
-          role="HR"
-          isOpen={showHRGuideModal}
-          onClose={() => setShowHRGuideModal(false)}
-        />
-      </div>
+        {/* TAB 3: LEAVE & ABSENCE MANAGEMENT */}
+        {activeTab === "leaves" && (
+          <div className="role-workspace-card">
+            <div style={{ marginBottom: "1rem" }}>
+              <h3 style={{ margin: 0, fontSize: "1.1rem", fontWeight: 900, color: MAROON }}>
+                🏖️ STAFF LEAVE &amp; ABSENCE APPLICATIONS ({leaveRequests.length})
+              </h3>
+              <p style={{ margin: "3px 0 0", color: MUTED, fontSize: "0.83rem" }}>
+                Adjudicate Annual, Medical, Maternity, and Research leave requests across faculty and campus staff.
+              </p>
+            </div>
+
+            <div className="gbs-bp-table-wrap">
+              <table className="role-table">
+                <thead>
+                  <tr>
+                    <th>Leave ID</th>
+                    <th>Staff Member</th>
+                    <th>Leave Type</th>
+                    <th>Duration &amp; Dates</th>
+                    <th>Status</th>
+                    <th>HR Decision</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {leaveRequests.length === 0 ? (
+                    <tr>
+                      <td colSpan={6} style={{ padding: "28px 16px", textAlign: "center", color: MUTED }}>
+                        No staff leave requests submitted yet.
+                      </td>
+                    </tr>
+                  ) : (
+                    leaveRequests.map((lv) => (
+                      <tr key={lv.id}>
+                        <td style={{ fontFamily: "monospace", fontWeight: 800, color: MAROON }}>{lv.id}</td>
+                        <td style={{ fontWeight: 800, color: INK }}>{lv.employeeName}</td>
+                        <td>{lv.type}</td>
+                        <td>{lv.days} Days ({lv.from} to {lv.to})</td>
+                        <td>
+                          <span className={`gbs-bp-badge ${lv.status === "APPROVED" ? "approved" : lv.status === "REJECTED" ? "rejected" : "pending"}`}>
+                            {lv.status}
+                          </span>
+                        </td>
+                        <td>
+                          {lv.status === "PENDING" ? (
+                            <div style={{ display: "flex", gap: "6px", flexWrap: "wrap" }}>
+                              <button
+                                type="button"
+                                onClick={() => handleUpdateLeaveStatus(lv.id, "APPROVED")}
+                                style={{ background: "#059669", border: "none", color: "#FFFFFF", padding: "5px 11px", borderRadius: "7px", cursor: "pointer", fontWeight: 800, fontSize: "0.75rem" }}
+                              >
+                                ✓ Approve
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleUpdateLeaveStatus(lv.id, "REJECTED")}
+                                style={{ background: "#B91C1C", border: "none", color: "#FFFFFF", padding: "5px 11px", borderRadius: "7px", cursor: "pointer", fontWeight: 800, fontSize: "0.75rem" }}
+                              >
+                                ✕ Decline
+                              </button>
+                            </div>
+                          ) : (
+                            <span style={{ fontSize: "0.78rem", color: MUTED, fontWeight: 700 }}>Processed</span>
+                          )}
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )}
+
+        {/* TAB 4: PAYROLL STRUCTURE & SALARY TIERS */}
+        {activeTab === "payroll_structure" && (
+          <div className="role-workspace-card">
+            <div style={{ marginBottom: "1rem" }}>
+              <h3 style={{ margin: 0, fontSize: "1.1rem", fontWeight: 900, color: MAROON }}>
+                💰 INSTITUTIONAL SALARY TIERS &amp; PAYROLL GROUPING ({activeCurrency.code} {currencySymbol})
+              </h3>
+              <p style={{ margin: "3px 0 0", color: MUTED, fontSize: "0.83rem" }}>
+                Automatically synced with the school&apos;s official currency and Accountant Payroll disbursement desk.
+              </p>
+            </div>
+            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(240px, 1fr))", gap: "14px" }}>
+              {[
+                {
+                  tier: "Tier 1: Executive & Directorate",
+                  base: `${currencySymbol}4,500+`,
+                  count: `${employees.filter((e) => Number(e.salary) >= 4500).length} Active Staff`,
+                  allowance: "+15% Medical & Transit Allowance"
+                },
+                {
+                  tier: "Tier 2: Senior Faculty Educators",
+                  base: `${currencySymbol}3,500 – ${currencySymbol}4,499`,
+                  count: `${employees.filter((e) => Number(e.salary) >= 3500 && Number(e.salary) < 4500).length} Active Staff`,
+                  allowance: "+10% Academic & STEM Research"
+                },
+                {
+                  tier: "Tier 3: Form Masters & Teachers",
+                  base: `${currencySymbol}2,800 – ${currencySymbol}3,499`,
+                  count: `${employees.filter((e) => Number(e.salary) >= 2800 && Number(e.salary) < 3500).length} Active Staff`,
+                  allowance: "+8% Classroom Responsibility Bonus"
+                },
+                {
+                  tier: "Tier 4: Administrative & Operations",
+                  base: `Under ${currencySymbol}2,800`,
+                  count: `${employees.filter((e) => Number(e.salary) < 2800).length} Active Staff`,
+                  allowance: "+5% Transport & Duty Stipend"
+                }
+              ].map((tier, idx) => (
+                <div
+                  key={idx}
+                  style={{
+                    background: "#FFFFFF",
+                    border: "1.5px solid #E2E8F0",
+                    borderTop: `4px solid ${idx % 2 === 0 ? MAROON : GOLD}`,
+                    borderRadius: "12px",
+                    padding: "16px"
+                  }}
+                >
+                  <h4 style={{ margin: "0 0 6px", color: MAROON, fontSize: "0.94rem", fontWeight: 900 }}>{tier.tier}</h4>
+                  <div style={{ fontSize: "1.18rem", fontWeight: 900, color: "#047857", margin: "4px 0" }}>{tier.base}</div>
+                  <div style={{ fontSize: "0.82rem", color: INK }}>
+                    Staff in Tier: <strong>{tier.count}</strong>
+                  </div>
+                  <div style={{ fontSize: "0.76rem", color: MUTED, marginTop: "4px" }}>Benefits: {tier.allowance}</div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {activeTab === "calls" && (
+          <div className="role-workspace-card">
+            <LiveCallLauncherAndReceiver
+              variant="FULL_STUDIO"
+              userRole="HR"
+              currentUser={currentUser}
+              onFeedback={(msg, isErr) => showToast(isErr ? "error" : "success", "LIVE VIDEO & VOICE CALLS", msg)}
+            />
+          </div>
+        )}
+
+        {activeTab === "clinic" && (
+          <SchoolClinicHubPanel
+            mode="HR"
+            currentUser={currentUser}
+            onFeedback={(msg) => showToast("success", "SCHOOL CLINIC", msg)}
+          />
+        )}
+      </GBSDashboardBlueprintShell>
+
+      {/* CLEAN MAROON / GOLD / WHITE MODAL: ONBOARD NEW STAFF */}
+      {showAddStaffModal && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Onboard New Staff Member"
+          onClick={() => setShowAddStaffModal(false)}
+          style={{
+            position: "fixed",
+            inset: 0,
+            background: "rgba(22, 25, 37, 0.72)",
+            backdropFilter: "blur(6px)",
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            zIndex: 99999,
+            padding: "14px"
+          }}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            style={{
+              background: "#FFFFFF",
+              border: `2px solid ${GOLD}`,
+              borderRadius: "16px",
+              overflow: "hidden",
+              maxWidth: "520px",
+              width: "100%",
+              boxShadow: "0 24px 60px rgba(45, 3, 3, 0.35)",
+              color: INK
+            }}
+          >
+            <div style={{ background: `linear-gradient(135deg, ${MAROON}, ${MAROON_DARK})`, color: "#FFFFFF", padding: "14px 18px", borderBottom: `3px solid ${GOLD}`, display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+              <h3 style={{ margin: 0, fontSize: "1.02rem", fontWeight: 900, color: "#FFFFFF" }}>
+                ➕ ONBOARD &amp; REGISTER NEW STAFF MEMBER
+              </h3>
+              <button
+                type="button"
+                aria-label="Close staff onboarding modal"
+                onClick={() => setShowAddStaffModal(false)}
+                style={{ background: "rgba(255,255,255,0.15)", border: "none", color: "#FFFFFF", borderRadius: "8px", width: "30px", height: "30px", fontWeight: 900, cursor: "pointer" }}
+              >
+                ✕
+              </button>
+            </div>
+
+            <form onSubmit={handleCreateStaff} style={{ padding: "18px", display: "grid", gap: "12px" }}>
+              <div>
+                <label style={{ display: "block", fontSize: "0.78rem", fontWeight: 800, color: MAROON, marginBottom: "4px" }}>Full Name *</label>
+                <input
+                  type="text"
+                  required
+                  placeholder="e.g. Dr. Ernest K. Asante"
+                  value={newStaff.name}
+                  onChange={(e) => setNewStaff({ ...newStaff, name: e.target.value })}
+                  style={{ width: "100%", padding: "10px", background: "#FFFFFF", border: "1.5px solid #CBD5E1", borderRadius: "8px", color: INK, boxSizing: "border-box" }}
+                />
+              </div>
+
+              <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(190px, 1fr))", gap: "10px" }}>
+                <div>
+                  <label style={{ display: "block", fontSize: "0.78rem", fontWeight: 800, color: MAROON, marginBottom: "4px" }}>Job Role *</label>
+                  <input
+                    type="text"
+                    required
+                    placeholder="e.g. Senior Physics Teacher"
+                    value={newStaff.role}
+                    onChange={(e) => setNewStaff({ ...newStaff, role: e.target.value })}
+                    style={{ width: "100%", padding: "10px", background: "#FFFFFF", border: "1.5px solid #CBD5E1", borderRadius: "8px", color: INK, boxSizing: "border-box" }}
+                  />
+                </div>
+                <div>
+                  <label style={{ display: "block", fontSize: "0.78rem", fontWeight: 800, color: MAROON, marginBottom: "4px" }}>Department *</label>
+                  <input
+                    type="text"
+                    required
+                    placeholder="e.g. Science Faculty"
+                    value={newStaff.department}
+                    onChange={(e) => setNewStaff({ ...newStaff, department: e.target.value })}
+                    style={{ width: "100%", padding: "10px", background: "#FFFFFF", border: "1.5px solid #CBD5E1", borderRadius: "8px", color: INK, boxSizing: "border-box" }}
+                  />
+                </div>
+              </div>
+
+              <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(190px, 1fr))", gap: "10px" }}>
+                <div>
+                  <label style={{ display: "block", fontSize: "0.78rem", fontWeight: 800, color: MAROON, marginBottom: "4px" }}>Email *</label>
+                  <input
+                    type="email"
+                    required
+                    placeholder="e.asante@school.edu"
+                    value={newStaff.email}
+                    onChange={(e) => setNewStaff({ ...newStaff, email: e.target.value })}
+                    style={{ width: "100%", padding: "10px", background: "#FFFFFF", border: "1.5px solid #CBD5E1", borderRadius: "8px", color: INK, boxSizing: "border-box" }}
+                  />
+                </div>
+                <div>
+                  <label style={{ display: "block", fontSize: "0.78rem", fontWeight: 800, color: MAROON, marginBottom: "4px" }}>Phone *</label>
+                  <input
+                    type="text"
+                    required
+                    placeholder="+233 24 000 0000"
+                    value={newStaff.phone}
+                    onChange={(e) => setNewStaff({ ...newStaff, phone: e.target.value })}
+                    style={{ width: "100%", padding: "10px", background: "#FFFFFF", border: "1.5px solid #CBD5E1", borderRadius: "8px", color: INK, boxSizing: "border-box" }}
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label style={{ display: "block", fontSize: "0.78rem", fontWeight: 800, color: MAROON, marginBottom: "4px" }}>
+                  Monthly Salary ({activeCurrency.code} {currencySymbol}) *
+                </label>
+                <input
+                  type="number"
+                  required
+                  placeholder="3200"
+                  value={newStaff.salary}
+                  onChange={(e) => setNewStaff({ ...newStaff, salary: e.target.value })}
+                  style={{ width: "100%", padding: "10px", background: "#FFFFFF", border: "1.5px solid #CBD5E1", borderRadius: "8px", color: INK, fontWeight: 800, boxSizing: "border-box" }}
+                />
+              </div>
+
+              <div style={{ display: "flex", gap: "10px", justifyContent: "flex-end", marginTop: "6px" }}>
+                <button
+                  type="button"
+                  onClick={() => setShowAddStaffModal(false)}
+                  style={{ background: "#F8FAFC", border: "1px solid #CBD5E1", color: INK, padding: "9px 16px", borderRadius: "8px", cursor: "pointer", fontWeight: 800 }}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  style={{ background: MAROON, border: `1.5px solid ${GOLD}`, color: "#FFFFFF", padding: "9px 18px", borderRadius: "8px", cursor: "pointer", fontWeight: 900 }}
+                >
+                  ✅ Confirm &amp; Activate
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      <UniversalRoleGuideModal
+        role="HR"
+        isOpen={showHRGuideModal}
+        onClose={() => setShowHRGuideModal(false)}
+      />
+
+      <UniversalDigitalIDCardModal
+        isOpen={showMyIdCardModal}
+        onClose={() => setShowMyIdCardModal(false)}
+        currentUser={currentUser}
+      />
     </div>
   );
 }

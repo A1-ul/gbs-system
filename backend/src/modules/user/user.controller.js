@@ -219,15 +219,60 @@ const verifyStaffRegistration = async (req, res, next) => {
 /**
  * GET /api/v1/users/pending-staff
  * Retrieve pending staff & role registrations awaiting Headmaster approval
+ * plus full categorized queue (PENDING, APPROVED, REJECTED, CALL_TO_REINTERVIEW)
  */
 const getPendingStaff = async (req, res, next) => {
   try {
     const requestedTenantId = req.query.tenantId || req.tenantId || req.user?.tenantId;
-    const pending = await userService.getPendingStaff(req.user, requestedTenantId);
+    const [pending, queue] = await Promise.all([
+      userService.getPendingStaff(req.user, requestedTenantId),
+      userService.getStaffApplicationsQueue(req.user, requestedTenantId)
+    ]);
     res.status(200).json({
       status: 'success',
       results: pending.length,
-      data: { pendingStaff: pending }
+      data: {
+        pendingStaff: pending,
+        applications: queue,
+        counts: queue.counts
+      }
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+/**
+ * GET /api/v1/users/staff-applications
+ * Dedicated Headmaster Staff Membership Applications Queue (Pending, Approved, Rejected, Call to Re-interview)
+ */
+const getStaffApplicationsQueue = async (req, res, next) => {
+  try {
+    const requestedTenantId = req.query.tenantId || req.tenantId || req.user?.tenantId;
+    const queue = await userService.getStaffApplicationsQueue(req.user, requestedTenantId);
+    res.status(200).json({
+      success: true,
+      status: 'success',
+      data: queue
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+/**
+ * POST /api/v1/users/reinterview-staff
+ * Headmaster calls a staff applicant for re-interview before final approval
+ */
+const reinterviewStaff = async (req, res, next) => {
+  try {
+    const result = await userService.reinterviewStaffAccount(req.body || {}, req.user);
+    res.status(200).json({
+      success: true,
+      status: 'success',
+      code: 'STAFF_CALLED_FOR_REINTERVIEW',
+      message: `Applicant ${result.email || result.staffId} has been moved to Call to Re-interview. ${result.scheduleSummary}`,
+      data: result
     });
   } catch (error) {
     next(error);
@@ -307,6 +352,223 @@ const updateLocalePreferences = async (req, res) => {
   });
 };
 
+const crypto = require('crypto');
+const { readPersistentStore, writePersistentStore } = require('../../core/database/persistentStore');
+
+function buildOfficialIdCardPayload(targetUser = {}, tenantInfo = {}, savedPhoto = null) {
+  const roleUpper = String(targetUser.role || 'MEMBER').trim().toUpperCase();
+  const isStudent = roleUpper === 'STUDENT';
+  const isParent = roleUpper === 'PARENT';
+  const isAlumni = roleUpper === 'ALUMNI';
+
+  const cardType = isStudent
+    ? 'OFFICIAL STUDENT ID CARD'
+    : isParent
+      ? 'OFFICIAL GUARDIAN MEMBERSHIP CARD'
+      : isAlumni
+        ? 'OFFICIAL ALUMNI MEMBERSHIP CARD'
+        : 'OFFICIAL STAFF ID CARD';
+
+  const roleLabels = {
+    ADMIN: 'Headmaster / Principal',
+    SUPER_ADMIN: 'Executive Headmaster / Director',
+    HEADMASTER: 'Headmaster / Principal',
+    PRINCIPAL: 'Principal',
+    TEACHER: 'Academic Faculty / Teacher',
+    LECTURER: 'Faculty Lecturer',
+    SECRETARY: 'School Secretary',
+    ACCOUNTANT: 'Accountant / Bursar',
+    HR: 'Human Resources Officer',
+    STAFF: 'Campus Operations Staff',
+    CLINIC_DOCTOR: 'School Clinic Doctor',
+    CLINIC_NURSE: 'School Clinic Nurse',
+    STUDENT: 'Enrolled Student Scholar',
+    PARENT: 'Verified Parent / Guardian',
+    ALUMNI: 'Graduated Alumni Member'
+  };
+
+  const tid = parseInt(targetUser.tenantId || tenantInfo.id || 1, 10) || 1;
+  const year = new Date().getFullYear();
+  const idPrefix = isStudent ? 'STU' : isParent ? 'GRD' : isAlumni ? 'ALM' : 'STF';
+  const rawSerial = String(targetUser.admissionNumber || targetUser.staffId || targetUser.employeeId || targetUser.id || '0001')
+    .replace(/[^A-Za-z0-9-]/g, '')
+    .toUpperCase();
+  const memberIdCode = rawSerial.includes('-') ? rawSerial : `${idPrefix}-${year}-${String(rawSerial).padStart(4, '0')}`;
+  const fullName = `${targetUser.firstName || ''} ${targetUser.lastName || ''}`.trim() || targetUser.name || targetUser.email || 'Institutional Member';
+  const schoolName = tenantInfo.name || targetUser.tenant?.name || 'Official Registered Institution';
+  const schoolCode = tenantInfo.code || targetUser.tenant?.code || `SCH-${tid}`;
+  const departmentOrClass =
+    targetUser.className ||
+    targetUser.department ||
+    targetUser.gradeLevel ||
+    (isStudent ? 'Registered Active Class' : isParent ? 'Parent & Guardian Association' : isAlumni ? 'Convocation Alumni Registry' : `${roleLabels[roleUpper] || roleUpper} Department`);
+
+  const verificationHash = crypto
+    .createHash('sha256')
+    .update(`${tid}|${memberIdCode}|${String(targetUser.email || '').toLowerCase()}|${roleUpper}`)
+    .digest('hex')
+    .slice(0, 16)
+    .toUpperCase();
+
+  const issuedAt = targetUser.createdAt ? new Date(targetUser.createdAt).toISOString().split('T')[0] : new Date().toISOString().split('T')[0];
+  const validUntil = `${year + 1}-09-30`;
+
+  return {
+    cardType,
+    memberIdCode,
+    fullName,
+    role: roleUpper,
+    positionTitle: roleLabels[roleUpper] || roleUpper,
+    departmentOrClass,
+    email: targetUser.email || '',
+    phone: targetUser.phone || targetUser.phoneNumber || 'Registered on File',
+    bloodGroup: targetUser.bloodGroup || null,
+    tenantId: tid,
+    schoolName,
+    schoolCode,
+    issuedAt,
+    validUntil,
+    status: targetUser.isActive === false || targetUser.isLocked ? 'INACTIVE' : 'ACTIVE_VERIFIED',
+    photoUrl: savedPhoto || targetUser.avatarUrl || targetUser.profilePhoto || null,
+    verificationCode: `GBS-${schoolCode}-${verificationHash}`,
+    qrPayload: `GBS-ID|${schoolCode}|${memberIdCode}|${roleUpper}|${verificationHash}`
+  };
+}
+
+/**
+ * GET /api/v1/users/me/id-card (or GET /api/v1/users/:id/id-card for Headmaster)
+ * Generates Official Institutional Membership ID Card (Student ID / Staff ID / etc.)
+ * STRICTLY EXCLUDES DEVELOPER ROLE.
+ */
+const getOfficialIdCard = async (req, res, next) => {
+  try {
+    const requesterRole = String(req.user?.role || '').trim().toUpperCase();
+    const requestedTargetId = req.params?.id ? String(req.params.id).trim() : null;
+
+    if (!requestedTargetId && requesterRole === 'DEVELOPER') {
+      return res.status(403).json({
+        success: false,
+        status: 'fail',
+        code: 'ID_CARD_EXCLUDED_FOR_DEVELOPER',
+        message: 'Institutional Membership ID Cards apply to school members only and are strictly excluded for the System Developer.'
+      });
+    }
+
+    const prismaClient = require('../../core/database/prisma.client');
+    const tid = parseInt(req.tenantId || req.user?.tenantId || 1, 10) || 1;
+    let targetUser = req.user;
+
+    if (requestedTargetId && requestedTargetId !== 'me') {
+      const canInspectOthers = ['ADMIN', 'SUPER_ADMIN', 'HEADMASTER', 'PRINCIPAL', 'HR'].includes(requesterRole);
+      if (!canInspectOthers) {
+        return res.status(403).json({
+          success: false,
+          status: 'fail',
+          message: 'You can only view your own Official Institutional ID Card.'
+        });
+      }
+      const numericId = Number(requestedTargetId);
+      const found = Number.isInteger(numericId) && numericId > 0
+        ? await prismaClient.user.findFirst({ where: { id: numericId, tenantId: tid }, include: { tenant: true } }).catch(() => null)
+        : null;
+      if (!found) {
+        return res.status(404).json({ success: false, status: 'fail', message: 'Member account not found in your school.' });
+      }
+      if (String(found.role || '').toUpperCase() === 'DEVELOPER') {
+        return res.status(403).json({
+          success: false,
+          status: 'fail',
+          code: 'ID_CARD_EXCLUDED_FOR_DEVELOPER',
+          message: 'Institutional ID Cards are strictly excluded for the System Developer.'
+        });
+      }
+      targetUser = found;
+    }
+
+    const tenantInfo = targetUser.tenant || (await prismaClient.tenant.findUnique({ where: { id: tid } }).catch(() => null)) || { id: tid };
+    const store = readPersistentStore();
+    const photoMap = store.userIdCardPhotos && typeof store.userIdCardPhotos === 'object' ? store.userIdCardPhotos : {};
+    const photoKey = `${tid}_${String(targetUser.email || targetUser.id || '').trim().toLowerCase()}`;
+    const savedPhoto = photoMap[photoKey]?.photoDataUrl || null;
+
+    const card = buildOfficialIdCardPayload(targetUser, tenantInfo, savedPhoto);
+    return res.status(200).json({
+      success: true,
+      status: 'success',
+      code: 'ID_CARD_GENERATED',
+      data: { idCard: card }
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+/**
+ * PUT /api/v1/users/me/id-card/photo
+ * Saves the authenticated user's real passport photo for their Official Digital Membership ID Card.
+ * STRICTLY EXCLUDES DEVELOPER ROLE.
+ */
+const updateOfficialIdCardPhoto = async (req, res, next) => {
+  try {
+    const requesterRole = String(req.user?.role || '').trim().toUpperCase();
+    if (requesterRole === 'DEVELOPER') {
+      return res.status(403).json({
+        success: false,
+        status: 'fail',
+        code: 'ID_CARD_EXCLUDED_FOR_DEVELOPER',
+        message: 'Institutional Membership ID Cards are strictly excluded for the System Developer.'
+      });
+    }
+
+    const photoDataUrl = String(req.body?.photoDataUrl || '').trim();
+    if (!photoDataUrl || !/^data:image\/(jpeg|jpg|png|webp);base64,/i.test(photoDataUrl)) {
+      return res.status(400).json({
+        success: false,
+        status: 'fail',
+        message: 'Please provide a valid JPEG, PNG, or WebP passport photograph.'
+      });
+    }
+    if (photoDataUrl.length > 2.5 * 1024 * 1024) {
+      return res.status(400).json({
+        success: false,
+        status: 'fail',
+        message: 'Passport photo is too large. Please upload an image under 1.8MB.'
+      });
+    }
+
+    const tid = parseInt(req.tenantId || req.user?.tenantId || 1, 10) || 1;
+    const photoKey = `${tid}_${String(req.user?.email || req.user?.id || '').trim().toLowerCase()}`;
+    const nowIso = new Date().toISOString();
+
+    writePersistentStore((curr) => {
+      const existing = curr.userIdCardPhotos && typeof curr.userIdCardPhotos === 'object' ? { ...curr.userIdCardPhotos } : {};
+      existing[photoKey] = {
+        tenantId: tid,
+        userId: req.user?.id,
+        email: req.user?.email || null,
+        role: requesterRole,
+        photoDataUrl,
+        updatedAt: nowIso
+      };
+      return {
+        ...curr,
+        userIdCardPhotos: existing
+      };
+    });
+
+    const card = buildOfficialIdCardPayload(req.user, req.user?.tenant || { id: tid }, photoDataUrl);
+    return res.status(200).json({
+      success: true,
+      status: 'success',
+      code: 'ID_CARD_PHOTO_UPDATED',
+      message: 'Your passport photo has been saved to your Official Institutional Membership ID Card.',
+      data: { idCard: card }
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
 module.exports = {
   getUsers,
   getUserCounts,
@@ -319,8 +581,12 @@ module.exports = {
   initiateStaffRegistration,
   verifyStaffRegistration,
   getPendingStaff,
+  getStaffApplicationsQueue,
   approveStaff,
   rejectStaff,
+  reinterviewStaff,
   getLocalePreferences,
-  updateLocalePreferences
+  updateLocalePreferences,
+  getOfficialIdCard,
+  updateOfficialIdCardPhoto
 };

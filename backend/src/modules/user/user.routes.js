@@ -25,6 +25,23 @@ router.get(
   userController.getPendingStaff
 );
 
+router.get(
+  '/staff-applications',
+  restrictTo('SUPER_ADMIN', 'ADMIN', 'DEVELOPER'),
+  userController.getStaffApplicationsQueue
+);
+
+router.post(
+  '/reinterview-staff',
+  restrictTo('SUPER_ADMIN', 'ADMIN', 'DEVELOPER'),
+  userController.reinterviewStaff
+);
+
+// 2c. Official Institutional Membership ID Card Generator (ALL school roles, strictly EXCLUDING Developer)
+router.get('/me/id-card', userController.getOfficialIdCard);
+router.put('/me/id-card/photo', userController.updateOfficialIdCardPhoto);
+router.get('/:id/id-card', userController.getOfficialIdCard);
+
 // 3. User profile verification & qualification inspection
 router.get('/:id/profile-verification', userController.getProfileVerification);
 
@@ -161,7 +178,15 @@ router.post(
             ...users
           ];
         }
-        return { ...curr, registeredUsers, users };
+        const cleanedDeletedIds = (Array.isArray(curr.permanentlyDeletedIds) ? curr.permanentlyDeletedIds : []).filter((entry) => {
+          const val = String(entry || '').trim().toLowerCase();
+          if (cleanEmail && val === cleanEmail) return false;
+          if (targetId && (val === String(targetId).toLowerCase() || val === `user:${String(targetId).toLowerCase()}`)) return false;
+          if (dbUpdated?.id && val === `user:${String(dbUpdated.id).toLowerCase()}`) return false;
+          return true;
+        });
+
+        return { ...curr, registeredUsers, users, permanentlyDeletedIds: cleanedDeletedIds };
       });
 
       return res.status(200).json({
@@ -190,7 +215,7 @@ router.post(
 
 router.post(
   '/register-staff-direct',
-  restrictTo('SUPER_ADMIN', 'ADMIN', 'DEVELOPER'),
+  restrictTo('SUPER_ADMIN', 'ADMIN', 'HR', 'DEVELOPER'),
   userController.createUser
 );
 

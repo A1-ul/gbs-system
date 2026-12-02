@@ -1,0 +1,598 @@
+import React, { useState, useEffect, useRef, useMemo } from "react";
+import { getActiveSchoolName, getActiveSchoolLogo } from "../../utils/schoolBranding";
+import { getUserProfilePhoto, getRoleHeroBanner, getLocalFallbackAvatar } from "../../utils/userAvatars";
+import GlobalLocaleSelector from "./GlobalLocaleSelector";
+
+/**
+ * GBSDashboardBlueprintShell — Unified 3-Color Left-Sidebar Blueprint Shell (v3.0)
+ *
+ * Implements the approved visual blueprint across ALL GBS dashboards:
+ *  - Deep Royal Maroon (#4A0404) Left Navigation Sidebar with Gold Active Tab Pill
+ *  - Crisp Pure White (#FFFFFF) Top Utility Header (Search Ctrl+K, ID Card, Guide, Alerts, Messages, Profile, Sign Out)
+ *  - Role Hero Welcome Banner with verified local real-life role photography & Gold Date/Time Pill
+ *  - 4-Column Crisp White KPI Stat Cards Row
+ *  - Organized Active Section Workspace with Zero-Hidden-Text contrast protection & Zero-Shake stability
+ *  - Deep Maroon & Royal Gold Footer Bar with Language Selector (Developer strictly locked to English LTR)
+ *
+ * Rules honored:
+ *  - Zero native HTML tooltip attributes (strictly accessible aria-label only)
+ *  - Official Digital Membership ID Card button strictly hidden on Developer Dashboard
+ *  - Developer Control Center preserves data-gbs-developer-portal="true" & Standard English LTR
+ */
+export default function GBSDashboardBlueprintShell({
+  role = "ADMIN",
+  roleLabel = "Headmaster / Principal",
+  isDeveloper = false,
+  currentUser = null,
+  schoolNameOverride = null,
+  schoolLogoOverride = null,
+  brandSubtitle = "Smart • Secure • Reliable",
+  heroSubtitle = null,
+  heroMotto = "Together for a Brighter Future",
+  heroPhotoOverride = null,
+  heroRightSlot = null,
+  showHero = true,
+  kpis = [],
+  menuItems = [],
+  activeTab = "",
+  onSelectTab = null,
+  searchPlaceholder = "Search menus, students, staff, reports...",
+  searchValue = "",
+  onSearchChange = null,
+  notificationCount = 0,
+  messageCount = 0,
+  onNotificationsClick = null,
+  onMessagesClick = null,
+  onOpenOperatingGuide = null,
+  onOpenIdCard = null,
+  onProfileClick = null,
+  onLogout = null,
+  topNoticeBanner = null,
+  extraTopActions = null,
+  extraHeaderBanner = null,
+  sectionActions = null,
+  showSectionHeader = true,
+  testId = "gbs-blueprint-dashboard",
+  children
+}) {
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
+  const [menuFilter, setMenuFilter] = useState("");
+  const [localSearch, setLocalSearch] = useState(searchValue || "");
+  const [nowDate, setNowDate] = useState(() => new Date());
+  const [liveSchoolName, setLiveSchoolName] = useState(() =>
+    isDeveloper
+      ? "GBS SCHOOL MANAGEMENT SYSTEM"
+      : schoolNameOverride || getActiveSchoolName({ isDeveloperContext: false })
+  );
+  const [liveSchoolLogo, setLiveSchoolLogo] = useState(() =>
+    schoolLogoOverride || getActiveSchoolLogo({ isDeveloperContext: isDeveloper }) || "/assets/gbs_crest_badge.jpg"
+  );
+  const [avatarSrc, setAvatarSrc] = useState(() => getUserProfilePhoto(currentUser, role));
+  const searchInputRef = useRef(null);
+
+  // Activate Blueprint Anti-Shake & 3-Color Canvas on body while mounted
+  useEffect(() => {
+    if (typeof document === "undefined") return undefined;
+    document.body.classList.add("gbs-blueprint-active");
+    return () => {
+      document.body.classList.remove("gbs-blueprint-active");
+    };
+  }, []);
+
+  // Keep live date/time pill accurate every 30s (zero-jitter, no per-second layout churn)
+  useEffect(() => {
+    const timer = setInterval(() => setNowDate(new Date()), 30000);
+    return () => clearInterval(timer);
+  }, []);
+
+  // Keep school branding & user real photo synchronized across tabs/updates
+  useEffect(() => {
+    const syncBranding = () => {
+      if (isDeveloper) {
+        setLiveSchoolName("GBS SCHOOL MANAGEMENT SYSTEM");
+      } else {
+        setLiveSchoolName(schoolNameOverride || getActiveSchoolName({ isDeveloperContext: false }));
+      }
+      setLiveSchoolLogo(
+        schoolLogoOverride || getActiveSchoolLogo({ isDeveloperContext: isDeveloper }) || "/assets/gbs_crest_badge.jpg"
+      );
+      setAvatarSrc(getUserProfilePhoto(currentUser, role));
+    };
+    syncBranding();
+    window.addEventListener("gbs_school_branding_updated", syncBranding);
+    window.addEventListener("gbs_school_name_updated", syncBranding);
+    window.addEventListener("gbs_school_logo_updated", syncBranding);
+    window.addEventListener("gbs_user_avatar_changed", syncBranding);
+    window.addEventListener("gbs_avatar_rotated", syncBranding);
+    window.addEventListener("storage", syncBranding);
+    return () => {
+      window.removeEventListener("gbs_school_branding_updated", syncBranding);
+      window.removeEventListener("gbs_school_name_updated", syncBranding);
+      window.removeEventListener("gbs_school_logo_updated", syncBranding);
+      window.removeEventListener("gbs_user_avatar_changed", syncBranding);
+      window.removeEventListener("gbs_avatar_rotated", syncBranding);
+      window.removeEventListener("storage", syncBranding);
+    };
+  }, [isDeveloper, schoolNameOverride, schoolLogoOverride, currentUser, role]);
+
+  // Ctrl+K / Cmd+K quick search shortcut
+  useEffect(() => {
+    const onKeyDown = (e) => {
+      if ((e.ctrlKey || e.metaKey) && String(e.key || "").toLowerCase() === "k") {
+        e.preventDefault();
+        searchInputRef.current?.focus();
+      } else if (e.key === "Escape" && mobileDrawerOpen) {
+        setMobileDrawerOpen(false);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [mobileDrawerOpen]);
+
+  // Allow Operating Guide AI Voice Assistant to switch tabs live while narrating
+  useEffect(() => {
+    const handleGuideTabSwitch = (e) => {
+      const targetTab = e?.detail?.tab || e?.detail?.tabId;
+      if (targetTab && typeof onSelectTab === "function") {
+        const exists = menuItems.some((item) => item.id === targetTab);
+        if (exists) {
+          onSelectTab(targetTab);
+          setMobileDrawerOpen(false);
+        }
+      }
+    };
+    window.addEventListener("gbs_guide_switch_tab", handleGuideTabSwitch);
+    return () => window.removeEventListener("gbs_guide_switch_tab", handleGuideTabSwitch);
+  }, [menuItems, onSelectTab]);
+
+  useEffect(() => {
+    if (typeof searchValue === "string" && searchValue !== localSearch) {
+      setLocalSearch(searchValue);
+    }
+  }, [searchValue]);
+
+  const resolvedUserName = useMemo(() => {
+    if (isDeveloper) {
+      const full = `${currentUser?.firstName || ""} ${currentUser?.lastName || ""}`.trim();
+      return full || "Mr. Gabriel Osei-Appiah";
+    }
+    const full =
+      `${currentUser?.firstName || ""} ${currentUser?.lastName || ""}`.trim() ||
+      currentUser?.fullName ||
+      currentUser?.name ||
+      "";
+    return full || roleLabel;
+  }, [currentUser, isDeveloper, roleLabel]);
+
+  const formattedDate = useMemo(() => {
+    try {
+      return nowDate.toLocaleDateString("en-GB", {
+        weekday: "long",
+        day: "numeric",
+        month: "long",
+        year: "numeric"
+      });
+    } catch {
+      return nowDate.toDateString();
+    }
+  }, [nowDate]);
+
+  const formattedTime = useMemo(() => {
+    try {
+      return nowDate.toLocaleTimeString("en-US", {
+        hour: "2-digit",
+        minute: "2-digit"
+      });
+    } catch {
+      return "";
+    }
+  }, [nowDate]);
+
+  const filteredMenuItems = useMemo(() => {
+    const q = String(menuFilter || "").trim().toLowerCase();
+    if (!q) return menuItems;
+    return menuItems.filter((item) => {
+      const text = `${item.label || ""} ${item.group || ""} ${item.description || ""} ${item.id || ""}`.toLowerCase();
+      return text.includes(q);
+    });
+  }, [menuItems, menuFilter]);
+
+  // Group sidebar menu items neatly if groups are provided
+  const groupedMenu = useMemo(() => {
+    const groups = [];
+    const seen = new Map();
+    for (const item of filteredMenuItems) {
+      const grpName = item.group || "";
+      if (!seen.has(grpName)) {
+        const entry = { name: grpName, items: [] };
+        seen.set(grpName, entry);
+        groups.push(entry);
+      }
+      seen.get(grpName).items.push(item);
+    }
+    return groups;
+  }, [filteredMenuItems]);
+
+  const activeItem = useMemo(
+    () => menuItems.find((item) => item.id === activeTab) || menuItems[0] || null,
+    [menuItems, activeTab]
+  );
+
+  const heroBannerSrc = heroPhotoOverride || getRoleHeroBanner(role);
+  const fallbackAvatar = getLocalFallbackAvatar(role);
+
+  const handleMenuToggle = () => {
+    if (typeof window !== "undefined" && window.innerWidth <= 960) {
+      setMobileDrawerOpen((prev) => !prev);
+    } else {
+      setSidebarCollapsed((prev) => !prev);
+    }
+  };
+
+  const handleTabSelect = (tabId) => {
+    if (typeof onSelectTab === "function") {
+      onSelectTab(tabId);
+    }
+    setMobileDrawerOpen(false);
+  };
+
+  const handleSearchInput = (e) => {
+    const val = e.target.value;
+    setLocalSearch(val);
+    if (typeof onSearchChange === "function") {
+      onSearchChange(val);
+    } else {
+      setMenuFilter(val);
+    }
+  };
+
+  const handleSearchKeyDown = (e) => {
+    if (e.key === "Enter" && filteredMenuItems.length > 0 && !onSearchChange) {
+      handleTabSelect(filteredMenuItems[0].id);
+    }
+  };
+
+  return (
+    <div
+      className="gbs-bp-shell"
+      data-testid={testId}
+      data-gbs-developer-portal={isDeveloper ? "true" : undefined}
+      data-gbs-no-translate={isDeveloper ? "true" : undefined}
+      dir={isDeveloper ? "ltr" : undefined}
+    >
+      {/* Mobile Drawer Backdrop */}
+      <div
+        className={`gbs-bp-mobile-backdrop ${mobileDrawerOpen ? "open" : ""}`}
+        onClick={() => setMobileDrawerOpen(false)}
+        aria-hidden="true"
+      />
+
+      {/* LEFT DEEP ROYAL MAROON NAVIGATION SIDEBAR */}
+      <aside
+        className={`gbs-bp-sidebar ${sidebarCollapsed ? "collapsed" : ""} ${mobileDrawerOpen ? "mobile-open" : ""}`}
+        aria-label={`${roleLabel} navigation menu`}
+      >
+        <div className="gbs-bp-brand">
+          <div className="gbs-bp-crest-wrap">
+            <img
+              src={liveSchoolLogo}
+              alt="Institution Crest"
+              className="gbs-bp-crest-img"
+              data-no-preview="true"
+              onError={(e) => {
+                e.currentTarget.src = "/assets/gbs_crest_badge.jpg";
+              }}
+            />
+          </div>
+          <div className="gbs-bp-brand-name">{liveSchoolName}</div>
+          <div className="gbs-bp-brand-motto">{brandSubtitle}</div>
+        </div>
+
+        {menuItems.length > 8 && (
+          <div className="gbs-bp-nav-search-wrap">
+            <input
+              type="search"
+              className="gbs-bp-nav-search"
+              placeholder="Filter menu sections..."
+              aria-label="Filter menu sections"
+              value={menuFilter}
+              onChange={(e) => setMenuFilter(e.target.value)}
+            />
+          </div>
+        )}
+
+        <nav className="gbs-bp-nav" aria-label="Dashboard sections">
+          {groupedMenu.map((group) => (
+            <React.Fragment key={group.name || "_default"}>
+              {group.name && <div className="gbs-bp-nav-group-label">{group.name}</div>}
+              {group.items.map((item) => {
+                const isActive = item.id === activeTab;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    data-bp-tab-id={item.id}
+                    className={`gbs-bp-nav-item ${isActive ? "active" : ""}`}
+                    onClick={() => handleTabSelect(item.id)}
+                    aria-current={isActive ? "page" : undefined}
+                  >
+                    <span className="gbs-bp-nav-icon" aria-hidden="true">
+                      {item.icon || "•"}
+                    </span>
+                    <span className="gbs-bp-nav-label">{item.label}</span>
+                    {item.badge !== undefined && item.badge !== null && item.badge !== "" && Number(item.badge) !== 0 && (
+                      <span className="gbs-bp-nav-badge">{item.badge}</span>
+                    )}
+                  </button>
+                );
+              })}
+            </React.Fragment>
+          ))}
+          {filteredMenuItems.length === 0 && (
+            <div style={{ padding: "14px 10px", fontSize: "0.8rem", color: "rgba(255,255,255,0.75)", textAlign: "center" }}>
+              No matching section found.
+            </div>
+          )}
+        </nav>
+
+        <div className="gbs-bp-sidebar-footer">
+          <div className="gbs-bp-powered-box">
+            <div className="gbs-bp-powered-top">Powered by</div>
+            <div className="gbs-bp-powered-brand">GBS Company of Management System</div>
+          </div>
+        </div>
+      </aside>
+
+      {/* RIGHT MAIN WORKSPACE COLUMN */}
+      <div className="gbs-bp-main-col">
+        {/* Optional System Walkthrough / Live Class Alert Strip */}
+        {extraHeaderBanner}
+
+        {/* CRISP WHITE TOP UTILITY HEADER BAR */}
+        <header className="gbs-bp-topbar">
+          <div className="gbs-bp-topbar-left">
+            <button
+              type="button"
+              className="gbs-bp-menu-toggle"
+              onClick={handleMenuToggle}
+              aria-label="Toggle navigation menu"
+            >
+              ☰
+            </button>
+
+            <div className="gbs-bp-search-wrap">
+              <span className="gbs-bp-search-icon" aria-hidden="true">🔍</span>
+              <input
+                ref={searchInputRef}
+                type="search"
+                className="gbs-bp-search-input"
+                placeholder={searchPlaceholder}
+                aria-label={searchPlaceholder}
+                value={localSearch}
+                onChange={handleSearchInput}
+                onKeyDown={handleSearchKeyDown}
+              />
+              <span className="gbs-bp-search-kbd">Ctrl + K</span>
+            </div>
+          </div>
+
+          <div className="gbs-bp-topbar-right">
+            {extraTopActions}
+
+            {!isDeveloper && typeof onOpenIdCard === "function" && (
+              <button
+                type="button"
+                className="gbs-bp-util-btn gold"
+                onClick={onOpenIdCard}
+                aria-label="Open Official Digital ID Card"
+              >
+                <span aria-hidden="true">🪪</span>
+                <span>My ID Card</span>
+              </button>
+            )}
+
+            {typeof onOpenOperatingGuide === "function" && (
+              <button
+                type="button"
+                className="gbs-bp-util-btn"
+                onClick={onOpenOperatingGuide}
+                aria-label="Open Interactive Operating Guide"
+              >
+                <span aria-hidden="true">📖</span>
+                <span>Operating Guide</span>
+              </button>
+            )}
+
+            {typeof onNotificationsClick === "function" && (
+              <button
+                type="button"
+                className="gbs-bp-util-btn"
+                onClick={onNotificationsClick}
+                aria-label="View Notifications"
+              >
+                <span aria-hidden="true">🔔</span>
+                {Number(notificationCount) > 0 && (
+                  <span className="gbs-bp-notif-count">
+                    {notificationCount > 99 ? "99+" : notificationCount}
+                  </span>
+                )}
+              </button>
+            )}
+
+            {typeof onMessagesClick === "function" && (
+              <button
+                type="button"
+                className="gbs-bp-util-btn"
+                onClick={onMessagesClick}
+                aria-label="Open Messages and Calls"
+              >
+                <span aria-hidden="true">✉️</span>
+                {Number(messageCount) > 0 && (
+                  <span className="gbs-bp-notif-count">
+                    {messageCount > 99 ? "99+" : messageCount}
+                  </span>
+                )}
+              </button>
+            )}
+
+            <button
+              type="button"
+              className="gbs-bp-profile-chip"
+              onClick={() => {
+                if (typeof onProfileClick === "function") onProfileClick();
+              }}
+              aria-label={`Signed in as ${resolvedUserName}, ${roleLabel}`}
+            >
+              <span className="gbs-bp-profile-avatar-wrap">
+                <img
+                  src={avatarSrc}
+                  alt={resolvedUserName}
+                  className="gbs-bp-profile-avatar"
+                  data-no-preview="true"
+                  onError={(e) => {
+                    e.currentTarget.src = fallbackAvatar;
+                  }}
+                />
+                <span className="gbs-bp-online-dot" aria-hidden="true" />
+              </span>
+              <span className="gbs-bp-profile-meta">
+                <span className="gbs-bp-profile-name">{resolvedUserName}</span>
+                <span className="gbs-bp-profile-role">{roleLabel}</span>
+              </span>
+            </button>
+
+            {typeof onLogout === "function" && (
+              <button
+                type="button"
+                className="gbs-bp-util-btn danger"
+                onClick={onLogout}
+                aria-label="Sign Out"
+              >
+                <span aria-hidden="true">🚪</span>
+                <span>Sign Out</span>
+              </button>
+            )}
+          </div>
+        </header>
+
+        {/* MAIN SCROLLING CONTENT AREA */}
+        <main className="gbs-bp-content">
+          {/* Live Ongoing Alerts / Important Notices Slot (e.g., Headmaster Ongoing Online Class Alert) */}
+          {topNoticeBanner}
+
+          {/* ROLE HERO WELCOME BANNER WITH VERIFIED REAL PHOTOGRAPH */}
+          {showHero && (
+            <section className="gbs-bp-hero" aria-label="Dashboard welcome overview">
+              <img
+                src={heroBannerSrc}
+                alt={`${roleLabel} campus view`}
+                className="gbs-bp-hero-photo"
+                data-no-preview="true"
+                onError={(e) => {
+                  e.currentTarget.src = fallbackAvatar;
+                }}
+              />
+              <div className="gbs-bp-hero-scrim" aria-hidden="true" />
+
+              <div className="gbs-bp-hero-left">
+                <p className="gbs-bp-hero-kicker">Welcome Back,</p>
+                <h1 className="gbs-bp-hero-title">{resolvedUserName}!</h1>
+                <p className="gbs-bp-hero-subtitle">
+                  {heroSubtitle || `${liveSchoolName} — ${roleLabel}`}
+                </p>
+                <div className="gbs-bp-hero-date-pill">
+                  <span>📅 {formattedDate}</span>
+                  {formattedTime && (
+                    <>
+                      <span>|</span>
+                      <span>🕒 {formattedTime}</span>
+                    </>
+                  )}
+                </div>
+              </div>
+
+              <div className="gbs-bp-hero-right">
+                <div className="gbs-bp-hero-motto">{heroMotto}</div>
+                {heroRightSlot}
+              </div>
+            </section>
+          )}
+
+          {/* 4-COLUMN CRISP WHITE KPI STAT CARDS */}
+          {Array.isArray(kpis) && kpis.length > 0 && (
+            <section className="gbs-bp-kpi-grid" aria-label="Key metrics">
+              {kpis.map((kpi, idx) => (
+                <button
+                  key={kpi.id || `${kpi.label}_${idx}`}
+                  type="button"
+                  className="gbs-bp-kpi-card"
+                  onClick={() => {
+                    if (typeof kpi.onClick === "function") {
+                      kpi.onClick();
+                    } else if (kpi.targetTab) {
+                      handleTabSelect(kpi.targetTab);
+                    }
+                  }}
+                >
+                  <div className="gbs-bp-kpi-icon" aria-hidden="true">
+                    {kpi.icon || "📊"}
+                  </div>
+                  <div className="gbs-bp-kpi-body">
+                    <div className="gbs-bp-kpi-value-row">
+                      <span className="gbs-bp-kpi-value">{kpi.value ?? 0}</span>
+                      {kpi.trend && <span className="gbs-bp-kpi-trend">{kpi.trend}</span>}
+                    </div>
+                    <div className="gbs-bp-kpi-label">{kpi.label}</div>
+                  </div>
+                </button>
+              ))}
+            </section>
+          )}
+
+          {/* ACTIVE SECTION HEADER */}
+          {showSectionHeader && activeItem && (
+            <div className="gbs-bp-section-head">
+              <div>
+                <h2 className="gbs-bp-section-title">
+                  <span aria-hidden="true">{activeItem.icon || "📌"}</span>
+                  <span>{activeItem.label}</span>
+                </h2>
+                {activeItem.description && (
+                  <p className="gbs-bp-section-desc">{activeItem.description}</p>
+                )}
+              </div>
+              {sectionActions && (
+                <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+                  {sectionActions}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* ACTIVE TAB WORKSPACE CONTENT */}
+          <div className="gbs-bp-workspace gbs-bp-light-surface">
+            {children}
+          </div>
+        </main>
+
+        {/* MAROON & ROYAL GOLD FOOTER BAR */}
+        <footer className="gbs-bp-footer">
+          <div>
+            <strong>{isDeveloper ? "GBS School Management System" : liveSchoolName}</strong>
+            {" | "}v3.0.0
+          </div>
+          <div className="gbs-bp-footer-motto">Educate • Empower • Transform</div>
+          <div className="gbs-bp-footer-links">
+            <span>Privacy</span>
+            <span>•</span>
+            <span>Terms</span>
+            <span>•</span>
+            <span>Support</span>
+            <GlobalLocaleSelector compact lockedDeveloperEnglish={isDeveloper} />
+          </div>
+        </footer>
+      </div>
+    </div>
+  );
+}

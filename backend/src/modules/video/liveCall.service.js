@@ -572,6 +572,19 @@ async function initiateCall(req) {
     status: session.status,
     startedAt: session.startedAt
   });
+  if (session.callScope === 'CLASS_CONFERENCE') {
+    socketServer.emitToTenant(targetTid, 'live_class_started', {
+      callId: session.id,
+      roomCode: session.roomCode,
+      tenantId: targetTid,
+      teacherName: session.initiatorName,
+      teacherEmail: session.initiatorEmail,
+      className: session.className || 'Assigned Class',
+      subject: session.subject || session.title,
+      title: session.title,
+      startedAt: session.startedAt
+    });
+  }
   emitCallStreamEvent(session.id, session.roomCode, 'call_initiated', { session });
 
   return session;

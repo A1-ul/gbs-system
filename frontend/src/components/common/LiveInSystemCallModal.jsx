@@ -40,9 +40,9 @@ function getImmediateIceConfig() {
 }
 
 function resolveParticipantKey(p = {}) {
-  const email = String(p?.peerKey || p?.email || p?.senderEmail || "").trim().toLowerCase();
-  if (email) return email;
-  const uid = String(p?.userId || p?.id || p?.senderId || "").trim().toLowerCase();
+  const emailOrPeer = String(p?.peerKey || p?.senderKey || p?.email || p?.senderEmail || "").trim().toLowerCase();
+  if (emailOrPeer) return emailOrPeer;
+  const uid = String(p?.userId || p?.senderId || p?.id || "").trim().toLowerCase();
   return uid || "";
 }
 
@@ -161,7 +161,15 @@ function RemoteParticipantVideoTile({
 
     const vEl = videoRef.current;
     if (vEl) {
-      if (vEl.srcObject !== stream) vEl.srcObject = stream;
+      const currentTracks = vEl.srcObject && typeof vEl.srcObject.getTracks === "function" ? vEl.srcObject.getTracks() : [];
+      const targetTracks = stream.getTracks();
+      const tracksDiffer =
+        vEl.srcObject !== stream ||
+        currentTracks.length !== targetTracks.length ||
+        targetTracks.some((t) => !currentTracks.includes(t));
+      if (tracksDiffer) {
+        vEl.srcObject = new MediaStream(targetTracks);
+      }
       vEl.playsInline = true;
       vEl.autoplay = true;
       vEl.playbackRate = 1.0;
@@ -181,8 +189,19 @@ function RemoteParticipantVideoTile({
   useEffect(() => {
     bindMedia();
     const raf = requestAnimationFrame(bindMedia);
-    return () => cancelAnimationFrame(raf);
-  }, [bindMedia, streamVersion, audioUnlockTrigger]);
+    const onTrackChange = () => bindMedia();
+    if (stream && typeof stream.addEventListener === "function") {
+      stream.addEventListener("addtrack", onTrackChange);
+      stream.addEventListener("removetrack", onTrackChange);
+    }
+    return () => {
+      cancelAnimationFrame(raf);
+      if (stream && typeof stream.removeEventListener === "function") {
+        stream.removeEventListener("addtrack", onTrackChange);
+        stream.removeEventListener("removetrack", onTrackChange);
+      }
+    };
+  }, [bindMedia, stream, streamVersion, audioUnlockTrigger]);
 
   const iceState = peerState?.iceState || "connecting";
   const isConnected = Boolean(peerState?.connected || iceState === "connected" || iceState === "completed" || hasPlayingVideo);
@@ -711,42 +730,47 @@ export default function LiveInSystemCallModal({
     }
 
     pc.ontrack = (evt) => {
-      let rStream = remoteStreamsRef.current.get(remotePeerKey);
-      if (!rStream) {
-        rStream = new MediaStream();
-        remoteStreamsRef.current.set(remotePeerKey, rStream);
-      }
+      const prevStream = remoteStreamsRef.current.get(remotePeerKey);
+      const nextTracks = prevStream ? [...prevStream.getTracks()] : [];
       const incomingTracks = evt.streams?.[0]?.getTracks?.() || (evt.track ? [evt.track] : []);
       for (const track of incomingTracks) {
         if (!track) continue;
-        rStream.getTracks().forEach((old) => {
-          if (old.kind === track.kind && old.id !== track.id) {
-            try { rStream.removeTrack(old); } catch { }
+        // Replace any older track of the same kind so fresh video/audio tracks bind cleanly
+        for (let i = nextTracks.length - 1; i >= 0; i--) {
+          if (nextTracks[i].kind === track.kind && nextTracks[i].id !== track.id) {
+            nextTracks.splice(i, 1);
           }
-        });
-        if (!rStream.getTracks().some((t) => t.id === track.id)) {
-          rStream.addTrack(track);
+        }
+        if (!nextTracks.some((t) => t.id === track.id)) {
+          nextTracks.push(track);
         }
         track.onunmute = () => {
+          const latest = remoteStreamsRef.current.get(remotePeerKey);
+          const refreshed = new MediaStream(latest ? latest.getTracks() : nextTracks);
+          remoteStreamsRef.current.set(remotePeerKey, refreshed);
           updatePeerState(remotePeerKey, (cur) => ({
             ...cur,
             connected: true,
-            hasVideo: rStream.getVideoTracks().some((t) => t.readyState === "live"),
+            hasVideo: refreshed.getVideoTracks().some((t) => t.readyState === "live"),
             streamVersion: (cur.streamVersion || 0) + 1
           }));
         };
         track.onended = () => {
+          const latest = remoteStreamsRef.current.get(remotePeerKey);
           updatePeerState(remotePeerKey, (cur) => ({
             ...cur,
-            hasVideo: rStream.getVideoTracks().some((t) => t.readyState === "live"),
+            hasVideo: Boolean(latest && latest.getVideoTracks().some((t) => t.readyState === "live")),
             streamVersion: (cur.streamVersion || 0) + 1
           }));
         };
       }
+      // Always publish a brand-new MediaStream reference so <video> rebinds immediately when video arrives after audio
+      const freshStream = new MediaStream(nextTracks);
+      remoteStreamsRef.current.set(remotePeerKey, freshStream);
       updatePeerState(remotePeerKey, (cur) => ({
         ...cur,
         connected: true,
-        hasVideo: rStream.getVideoTracks().some((t) => t.readyState === "live"),
+        hasVideo: freshStream.getVideoTracks().some((t) => t.readyState === "live"),
         streamVersion: (cur.streamVersion || 0) + 1
       }));
     };
@@ -1230,6 +1254,44 @@ export default function LiveInSystemCallModal({
       // Connect immediately to everyone already in the room
       meshHandlersRef.current.syncMeshWithParticipants(liveParticipantsRef.current);
 
+      // Ensure any peer connection created before camera finished acquiring immediately gets our live tracks
+      if (localStreamRef.current) {
+        const liveVid = localStreamRef.current.getVideoTracks().find((t) => t.readyState === "live");
+        const liveAud = localStreamRef.current.getAudioTracks().find((t) => t.readyState === "live");
+        for (const [rKey, pc] of peerConnsRef.current.entries()) {
+          if (!pc || pc.signalingState === "closed") continue;
+          let needsOffer = false;
+          try {
+            if (liveAud) {
+              const aSender = findAudioSenderOnPc(pc);
+              if (aSender) {
+                const tr = pc.getTransceivers?.().find((t) => t.sender === aSender);
+                if (tr && tr.direction === "recvonly") { tr.direction = "sendrecv"; needsOffer = true; }
+                await aSender.replaceTrack(liveAud);
+              } else {
+                pc.addTrack(liveAud, localStreamRef.current);
+                needsOffer = true;
+              }
+            }
+            if (liveVid && activeMediaModeRef.current === "VIDEO") {
+              const vSender = findVideoSenderOnPc(pc);
+              if (vSender) {
+                const tr = pc.getTransceivers?.().find((t) => t.sender === vSender);
+                if (tr && tr.direction === "recvonly") { tr.direction = "sendrecv"; needsOffer = true; }
+                await vSender.replaceTrack(liveVid);
+              } else {
+                pc.addTrack(liveVid, localStreamRef.current);
+                preferFastHardwareCodecs(pc);
+                needsOffer = true;
+              }
+            }
+            if (needsOffer && myPeerKey.localeCompare(rKey) < 0) {
+              await meshHandlersRef.current.sendOfferToPeer(rKey, pc);
+            }
+          } catch { }
+        }
+      }
+
       // Drain any OFFERs/ICE that arrived while camera was initializing
       if (pendingSignalsRef.current.length > 0) {
         const backlog = [...pendingSignalsRef.current];
@@ -1240,11 +1302,27 @@ export default function LiveInSystemCallModal({
       }
 
       // Announce readiness to all peers so any existing offerer sends an instant targeted OFFER
-      meshHandlersRef.current.sendSignal("PEER_READY", {
-        peerKey: myPeerKey,
-        mediaMode: activeMediaModeRef.current,
-        hasVideo: Boolean(localStreamRef.current?.getVideoTracks?.().length)
-      }).catch(() => { });
+      const broadcastReady = () => {
+        if (!active) return;
+        meshHandlersRef.current.sendSignal("PEER_READY", {
+          peerKey: myPeerKey,
+          mediaMode: activeMediaModeRef.current,
+          hasVideo: Boolean(localStreamRef.current?.getVideoTracks?.().length)
+        }).catch(() => { });
+      };
+      broadcastReady();
+      // Resilient retry if remote video handshake takes >1.6s or >4s across mobile/NAT networks
+      setTimeout(() => {
+        if (active && Array.from(peerConnsRef.current.values()).some((pc) => pc.iceConnectionState !== "connected" && pc.iceConnectionState !== "completed")) {
+          broadcastReady();
+          meshHandlersRef.current.syncMeshWithParticipants(liveParticipantsRef.current);
+        }
+      }, 1600);
+      setTimeout(() => {
+        if (active && Array.from(peerConnsRef.current.values()).some((pc) => pc.iceConnectionState !== "connected" && pc.iceConnectionState !== "completed")) {
+          broadcastReady();
+        }
+      }, 4200);
     };
 
     startCameraAndMesh();
@@ -1640,19 +1718,30 @@ export default function LiveInSystemCallModal({
             {isMultiConference && !isMeInitiator && (
               <button
                 type="button"
+                data-testid="exit-live-class-keep-running-btn"
                 onClick={handleLeaveConference}
-                style={{ background: "#475569", color: "#fff", border: "1px solid #94a3b8", borderRadius: "9px", padding: "8px 14px", fontWeight: 800, cursor: "pointer" }}
+                style={{
+                  background: "linear-gradient(90deg, #f8d26e, #d4af37)",
+                  color: "#260303",
+                  border: "1.5px solid #b88416",
+                  borderRadius: "9px",
+                  padding: "8px 15px",
+                  fontWeight: 900,
+                  cursor: "pointer"
+                }}
               >
-                🚪 Leave Room
+                {isLiveClass ? "🚪 Exit Online Class (Keep Class Running)" : "🚪 Exit Room"}
               </button>
             )}
-            <button
-              type="button"
-              onClick={handleEndCall}
-              style={{ background: "#b91c1c", color: "#fff", border: "1px solid #f87171", borderRadius: "9px", padding: "8px 14px", fontWeight: 800, cursor: "pointer" }}
-            >
-              {isMultiConference ? "⏹️ End for All" : "⏹️ End Call"}
-            </button>
+            {(!isMultiConference || isMeInitiator) && (
+              <button
+                type="button"
+                onClick={handleEndCall}
+                style={{ background: "#b91c1c", color: "#fff", border: "1px solid #f87171", borderRadius: "9px", padding: "8px 14px", fontWeight: 800, cursor: "pointer" }}
+              >
+                {isMultiConference ? "⏹️ End for All" : "⏹️ End Call"}
+              </button>
+            )}
           </div>
         </div>
 
