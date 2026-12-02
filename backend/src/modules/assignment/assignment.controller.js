@@ -119,7 +119,18 @@ const gradeSubmission = async (req, res, next) => {
 
 const getStudentAssignments = async (req, res, next) => {
   try {
-    const data = await assignmentService.getStudentAssignments(req.tenantId, req.params.studentId, req.query);
+    const role = String(req.user?.role || '').toUpperCase();
+    const rawParam = String(req.params.studentId || '').trim();
+    const resolvedStudentId = rawParam === 'me' ? req.user?.id : rawParam;
+    if (role === 'STUDENT' && String(resolvedStudentId) !== String(req.user?.id)) {
+      return res.status(403).json({
+        success: false,
+        status: 'fail',
+        code: 'AUTH_FORBIDDEN',
+        message: 'Access denied: Students can only view their own assignment records.'
+      });
+    }
+    const data = await assignmentService.getStudentAssignments(req.tenantId, resolvedStudentId, req.query);
     res.status(200).json({
       status: 'success',
       data

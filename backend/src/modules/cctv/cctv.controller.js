@@ -1,49 +1,60 @@
 const cctvService = require('./cctv.service');
 
+function resolveTenant(req) {
+  const isDev = String(req.user?.role || '').toUpperCase() === 'DEVELOPER';
+  if (isDev && (req.query?.tenantId || req.body?.tenantId)) {
+    return parseInt(req.query?.tenantId || req.body?.tenantId, 10) || 1;
+  }
+  return parseInt(req.tenantId || req.user?.tenantId || 1, 10) || 1;
+}
+
 class CCTVController {
-  async getStreams(req, res) {
+  async getStreams(req, res, next) {
     try {
-      const tenantId = req.user?.tenantId || parseInt(req.query.tenantId) || 1;
+      const tenantId = resolveTenant(req);
       const streams = await cctvService.getStreams(tenantId);
       res.status(200).json({ success: true, count: streams.length, data: streams });
     } catch (err) {
-      res.status(500).json({ success: false, message: err.message });
+      next(err);
     }
   }
 
-  async getStreamById(req, res) {
+  async getStreamById(req, res, next) {
     try {
-      const tenantId = req.user?.tenantId || parseInt(req.query.tenantId) || 1;
+      const tenantId = resolveTenant(req);
       const stream = await cctvService.getStreamById(req.params.id, tenantId);
       res.status(200).json({ success: true, data: stream });
     } catch (err) {
-      res.status(404).json({ success: false, message: err.message });
+      if (!err.statusCode) err.statusCode = 404;
+      next(err);
     }
   }
 
-  async createStream(req, res) {
+  async createStream(req, res, next) {
     try {
-      const tenantId = req.user?.tenantId || parseInt(req.body.tenantId) || 1;
+      const tenantId = resolveTenant(req);
       const stream = await cctvService.createStream(tenantId, req.body);
       res.status(201).json({ success: true, message: 'CCTV stream registered.', data: stream });
     } catch (err) {
-      res.status(400).json({ success: false, message: err.message });
+      if (!err.statusCode) err.statusCode = 400;
+      next(err);
     }
   }
 
-  async updateStreamStatus(req, res) {
+  async updateStreamStatus(req, res, next) {
     try {
-      const tenantId = req.user?.tenantId || parseInt(req.body.tenantId) || 1;
+      const tenantId = resolveTenant(req);
       const stream = await cctvService.updateStreamStatus(req.params.id, tenantId, req.body.status);
       res.status(200).json({ success: true, message: 'Camera status updated.', data: stream });
     } catch (err) {
-      res.status(400).json({ success: false, message: err.message });
+      if (!err.statusCode) err.statusCode = 400;
+      next(err);
     }
   }
 
-  async getGateEvents(req, res) {
+  async getGateEvents(req, res, next) {
     try {
-      const tenantId = req.user?.tenantId || parseInt(req.query.tenantId) || 1;
+      const tenantId = resolveTenant(req);
       const filters = {
         eventType: req.query.eventType,
         isFlagged: req.query.isFlagged
@@ -51,37 +62,39 @@ class CCTVController {
       const events = await cctvService.getGateEvents(tenantId, filters);
       res.status(200).json({ success: true, count: events.length, data: events });
     } catch (err) {
-      res.status(500).json({ success: false, message: err.message });
+      next(err);
     }
   }
 
-  async recordGateEvent(req, res) {
+  async recordGateEvent(req, res, next) {
     try {
-      const tenantId = req.user?.tenantId || parseInt(req.body.tenantId) || 1;
+      const tenantId = resolveTenant(req);
       const event = await cctvService.recordGateEvent(tenantId, req.body);
       res.status(201).json({ success: true, message: 'Gate security event recorded.', data: event });
     } catch (err) {
-      res.status(400).json({ success: false, message: err.message });
+      if (!err.statusCode) err.statusCode = 400;
+      next(err);
     }
   }
 
-  async toggleFlagEvent(req, res) {
+  async toggleFlagEvent(req, res, next) {
     try {
-      const tenantId = req.user?.tenantId || parseInt(req.body.tenantId) || 1;
+      const tenantId = resolveTenant(req);
       const event = await cctvService.toggleFlagEvent(req.params.id, tenantId);
       res.status(200).json({ success: true, message: 'Flag status toggled.', data: event });
     } catch (err) {
-      res.status(400).json({ success: false, message: err.message });
+      if (!err.statusCode) err.statusCode = 400;
+      next(err);
     }
   }
 
-  async getStats(req, res) {
+  async getStats(req, res, next) {
     try {
-      const tenantId = req.user?.tenantId || parseInt(req.query.tenantId) || 1;
+      const tenantId = resolveTenant(req);
       const stats = await cctvService.getStats(tenantId);
       res.status(200).json({ success: true, data: stats });
     } catch (err) {
-      res.status(500).json({ success: false, message: err.message });
+      next(err);
     }
   }
 }

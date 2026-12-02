@@ -67,7 +67,18 @@ const getClassAttendance = async (req, res, next) => {
 
 const getStudentAttendance = async (req, res, next) => {
   try {
-    const data = await attendanceService.getStudentAttendance(req.tenantId, req.params.studentId, req.query);
+    const role = String(req.user?.role || '').toUpperCase();
+    const rawParam = String(req.params.studentId || '').trim();
+    const resolvedStudentId = rawParam === 'me' ? req.user?.id : rawParam;
+    if (role === 'STUDENT' && String(resolvedStudentId) !== String(req.user?.id)) {
+      return res.status(403).json({
+        success: false,
+        status: 'fail',
+        code: 'AUTH_FORBIDDEN',
+        message: 'Access denied: Students can only view their own attendance history.'
+      });
+    }
+    const data = await attendanceService.getStudentAttendance(req.tenantId, resolvedStudentId, req.query);
     res.status(200).json({
       status: 'success',
       data

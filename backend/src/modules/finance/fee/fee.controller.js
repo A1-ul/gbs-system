@@ -1,170 +1,69 @@
 "use strict";
 
-const feeService =
-    require("./fee.service");
+const feeService = require("./fee.service");
 
-async function getStatus(
-    req,
-    res
-) {
+function resolveErrStatus(error) {
+    const code = Number(error?.statusCode || error?.status);
+    return Number.isInteger(code) && code >= 400 && code < 600 ? code : 500;
+}
 
+async function getStatus(req, res, next) {
     try {
-
-        const result =
-            await feeService.getStatus();
-
-        return res
-            .status(200)
-            .json(result);
-
+        const result = await feeService.getStatus();
+        return res.status(200).json(result);
     } catch (error) {
-
-        return res.status(500).json({
-            success: false,
-            message:
-                error.message
-        });
+        if (typeof next === "function") return next(error);
+        return res.status(resolveErrStatus(error)).json({ success: false, message: error.message });
     }
 }
 
-async function getAllFees(
-    req,
-    res
-) {
-
+async function getAllFees(req, res, next) {
     try {
-
-        const result =
-            await feeService.getAllFees();
-
-        return res
-            .status(200)
-            .json(result);
-
+        const result = await feeService.getAllFees();
+        return res.status(200).json(result);
     } catch (error) {
-
-        return res.status(500).json({
-            success: false,
-            message:
-                error.message
-        });
+        if (typeof next === "function") return next(error);
+        return res.status(resolveErrStatus(error)).json({ success: false, message: error.message });
     }
 }
 
-async function getFeeById(
-    req,
-    res
-) {
-
+async function getFeeById(req, res, next) {
     try {
-
-        const result =
-            await feeService.getFeeById(
-                req.params.id
-            );
-
-        return res
-            .status(
-                result.success
-                    ? 200
-                    : 404
-            )
-            .json(result);
-
+        const result = await feeService.getFeeById(req.params.id);
+        return res.status(result.success ? 200 : 404).json(result);
     } catch (error) {
-
-        return res.status(500).json({
-            success: false,
-            message:
-                error.message
-        });
+        if (typeof next === "function") return next(error);
+        return res.status(resolveErrStatus(error)).json({ success: false, message: error.message });
     }
 }
 
-async function createFee(
-    req,
-    res
-) {
-
+async function createFee(req, res, next) {
     try {
-
-        const result =
-            await feeService.createFee(
-                req.body
-            );
-
-        return res
-            .status(201)
-            .json(result);
-
+        const result = await feeService.createFee(req.body);
+        return res.status(201).json(result);
     } catch (error) {
-
-        return res.status(500).json({
-            success: false,
-            message:
-                error.message
-        });
+        if (typeof next === "function") return next(error);
+        return res.status(resolveErrStatus(error)).json({ success: false, message: error.message });
     }
 }
 
-async function updateFee(
-    req,
-    res
-) {
-
+async function updateFee(req, res, next) {
     try {
-
-        const result =
-            await feeService.updateFee(
-                req.params.id,
-                req.body
-            );
-
-        return res
-            .status(
-                result.success
-                    ? 200
-                    : 404
-            )
-            .json(result);
-
+        const result = await feeService.updateFee(req.params.id, req.body);
+        return res.status(result.success ? 200 : 404).json(result);
     } catch (error) {
-
-        return res.status(500).json({
-            success: false,
-            message:
-                error.message
-        });
+        if (typeof next === "function") return next(error);
+        return res.status(resolveErrStatus(error)).json({ success: false, message: error.message });
     }
 }
 
-async function deleteFee(
-    req,
-    res
-) {
-
+async function deleteFee(req, res, next) {
     try {
-
-        const result =
-            await feeService.deleteFee(
-                req.params.id
-            );
-
-        return res
-            .status(
-                result.success
-                    ? 200
-                    : 404
-            )
-            .json(result);
-
+        const result = await feeService.deleteFee(req.params.id);
+        return res.status(result.success ? 200 : 404).json(result);
     } catch (error) {
-
-        return res.status(500).json({
-            success: false,
-            message:
-                error.message
-        });
+        if (typeof next === "function") return next(error);
+        return res.status(resolveErrStatus(error)).json({ success: false, message: error.message });
     }
 }
 

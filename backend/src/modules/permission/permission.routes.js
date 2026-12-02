@@ -19,6 +19,9 @@ const controller =
 
 const asyncHandler =
     require("../../middlewares/asyncHandler.middleware");
+const { protect } = require("../../middleware/auth.middleware");
+
+router.use(protect);
 
 /*
 =========================================

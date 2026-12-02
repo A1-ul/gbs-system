@@ -37,9 +37,10 @@ const createExam = async (req, res, next) => {
 const submitAnswerSheet = async (req, res, next) => {
   try {
     const tenantId = resolveTenantId(req, 1);
+    const isStudent = String(req.user?.role || '').toUpperCase() === 'STUDENT';
     const payload = {
       ...req.body,
-      studentId: req.body?.studentId || req.user?.id
+      studentId: isStudent ? req.user?.id : (req.body?.studentId || req.user?.id)
     };
     const result = await aiExamService.submitAnswerSheet(payload, tenantId);
     res.status(201).json({
@@ -54,7 +55,17 @@ const submitAnswerSheet = async (req, res, next) => {
 const getAnswerSheets = async (req, res, next) => {
   try {
     const tenantId = resolveTenantId(req, 1);
-    const sheets = await aiExamService.getAnswerSheets(req.query.examId, tenantId);
+    const allSheets = await aiExamService.getAnswerSheets(req.query.examId, tenantId);
+    const isStudent = String(req.user?.role || '').toUpperCase() === 'STUDENT';
+    const myId = String(req.user?.id || '');
+    const myEmail = String(req.user?.email || '').trim().toLowerCase();
+    const sheets = isStudent
+      ? (Array.isArray(allSheets) ? allSheets : []).filter((s) => {
+          const sid = String(s?.studentId ?? s?.student?.id ?? '');
+          const semail = String(s?.studentEmail || s?.student?.email || '').trim().toLowerCase();
+          return (myId && sid === myId) || (myEmail && semail === myEmail);
+        })
+      : allSheets;
     res.status(200).json({
       status: 'success',
       results: sheets.length,

@@ -24,20 +24,21 @@ function rcceCentralErrorHandler(err, req, res, next) {
   let userFacingMessage = rawMessage;
 
   const isPrismaErr = lowerMsg.includes('prisma') || (err.name && err.name.includes('Prisma'));
+  const errCodeStr = String(err.code || '').toUpperCase();
 
-  // 1. Specific Prisma Error Codes (honest 404 / 409 / 400 / 503 mapping)
-  if (isPrismaErr && err.code === 'P2025') {
+  // 1. Specific Prisma & PostgreSQL Error Codes (honest 404 / 409 / 400 / 503 mapping)
+  if (errCodeStr === 'P2025') {
     derivedStatus = derivedStatus || 404;
     code = 'RECORD_NOT_FOUND';
     userFacingMessage = 'The requested record could not be found.';
-  } else if (isPrismaErr && err.code === 'P2002') {
+  } else if (errCodeStr === 'P2002' || errCodeStr === '23505') {
     derivedStatus = derivedStatus || 409;
     code = 'RECORD_ALREADY_EXISTS';
     userFacingMessage = 'A record with this unique value already exists.';
-  } else if (isPrismaErr && (err.code === 'P2003' || err.code === 'P2000')) {
+  } else if (errCodeStr === 'P2003' || errCodeStr === 'P2000' || errCodeStr === '23503' || errCodeStr === '22P02') {
     derivedStatus = derivedStatus || 400;
     code = 'VALIDATION_MISSING_REQUIRED';
-    userFacingMessage = 'Invalid reference or field length supplied for this operation.';
+    userFacingMessage = 'Invalid reference or field value supplied for this operation.';
   } else if (isPrismaErr || lowerMsg.includes('econnrefused') || lowerMsg.includes('cant reach database') || lowerMsg.includes("can't reach database")) {
     derivedStatus = derivedStatus || 503;
     code = code || 'SYSTEM_DATABASE_UNAVAILABLE';

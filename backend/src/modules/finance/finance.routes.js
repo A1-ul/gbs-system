@@ -37,11 +37,11 @@ router.get('/expenses', restrictTo('SUPER_ADMIN', 'ADMIN', 'ACCOUNTANT', 'DEVELO
 router.post('/expenses', restrictTo('SUPER_ADMIN', 'ADMIN', 'ACCOUNTANT', 'DEVELOPER'), financeController.createExpense);
 
 // 7. HR Salary Grading & Loans
-router.get('/salary-grades', restrictTo('SUPER_ADMIN', 'ADMIN', 'ACCOUNTANT', 'DEVELOPER'), financeController.getSalaryGrades);
-router.post('/salary-grades', restrictTo('SUPER_ADMIN', 'ADMIN', 'ACCOUNTANT', 'DEVELOPER'), financeController.createSalaryGrade);
-router.get('/salary-profiles', restrictTo('SUPER_ADMIN', 'ADMIN', 'ACCOUNTANT', 'DEVELOPER'), financeController.getEmployeeSalaryProfiles);
-router.get('/loans', financeController.getLoanApplications);
-router.post('/loans', financeController.createLoanApplication);
+router.get('/salary-grades', restrictTo('SUPER_ADMIN', 'ADMIN', 'HEADMASTER', 'PRINCIPAL', 'ACCOUNTANT', 'HR', 'DEVELOPER'), financeController.getSalaryGrades);
+router.post('/salary-grades', restrictTo('SUPER_ADMIN', 'ADMIN', 'HEADMASTER', 'PRINCIPAL', 'ACCOUNTANT', 'DEVELOPER'), financeController.createSalaryGrade);
+router.get('/salary-profiles', restrictTo('SUPER_ADMIN', 'ADMIN', 'HEADMASTER', 'PRINCIPAL', 'ACCOUNTANT', 'HR', 'DEVELOPER'), financeController.getEmployeeSalaryProfiles);
+router.get('/loans', restrictTo('SUPER_ADMIN', 'ADMIN', 'HEADMASTER', 'PRINCIPAL', 'ACCOUNTANT', 'HR', 'TEACHER', 'STAFF', 'SECRETARY', 'CLINIC_DOCTOR', 'CLINIC_NURSE', 'DEVELOPER'), financeController.getLoanApplications);
+router.post('/loans', restrictTo('SUPER_ADMIN', 'ADMIN', 'HEADMASTER', 'PRINCIPAL', 'ACCOUNTANT', 'HR', 'TEACHER', 'STAFF', 'SECRETARY', 'CLINIC_DOCTOR', 'CLINIC_NURSE', 'DEVELOPER'), financeController.createLoanApplication);
 
 // 8. Class Fee Collection Matrix & Increments (Requirement 8)
 router.get('/class-fee-matrix', financeController.getClassFeeMatrix);

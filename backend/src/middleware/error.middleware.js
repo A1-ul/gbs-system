@@ -14,24 +14,27 @@ const errorHandler = (err, req, res, next) => {
   const rawMessage = String(err.message || 'Something went wrong on the server');
   const lower = rawMessage.toLowerCase();
   const isPrismaErr = lower.includes('prisma') || (err.name && err.name.includes('Prisma'));
+  const errCodeStr = String(err.code || '').toUpperCase();
 
-  let resolvedStatus = err.statusCode && err.statusCode >= 400 && err.statusCode < 600 ? err.statusCode : 500;
+  const rawCode = Number(err.statusCode || err.status);
+  let resolvedStatus = Number.isInteger(rawCode) && rawCode >= 400 && rawCode < 600 ? rawCode : 500;
   let cleanMessage = rawMessage;
 
-  if (isPrismaErr) {
-    if (err.code === 'P2025') {
-      resolvedStatus = 404;
-      cleanMessage = 'Requested database record was not found.';
-    } else if (err.code === 'P2002') {
-      resolvedStatus = 409;
-      cleanMessage = 'A record with these unique details already exists.';
-    } else if (err.code === 'P2003' || err.code === 'P2000') {
-      resolvedStatus = 400;
-      cleanMessage = 'Invalid reference or field value supplied for database operation.';
-    } else {
-      resolvedStatus = 503;
-      cleanMessage = 'Database service is currently unavailable. Please retry shortly.';
-    }
+  if (err.type === 'entity.parse.failed') {
+    resolvedStatus = 400;
+    cleanMessage = 'The request JSON payload is malformed. Please check your data and try again.';
+  } else if (errCodeStr === 'P2025') {
+    resolvedStatus = 404;
+    cleanMessage = 'Requested database record was not found.';
+  } else if (errCodeStr === 'P2002' || errCodeStr === '23505') {
+    resolvedStatus = 409;
+    cleanMessage = 'A record with these unique details already exists.';
+  } else if (errCodeStr === 'P2003' || errCodeStr === 'P2000' || errCodeStr === '23503' || errCodeStr === '22P02') {
+    resolvedStatus = 400;
+    cleanMessage = 'Invalid reference or field value supplied for database operation.';
+  } else if (isPrismaErr) {
+    resolvedStatus = 503;
+    cleanMessage = 'Database service is currently unavailable. Please retry shortly.';
   }
 
   const statusLabel = resolvedStatus >= 500 ? 'error' : 'fail';

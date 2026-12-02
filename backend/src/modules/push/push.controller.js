@@ -2,34 +2,39 @@
 
 const pushService = require("./push.service");
 
-async function getStatus(req, res) {
+async function getStatus(req, res, next) {
   try {
     const data = await pushService.getStatus();
     return res.status(200).json({ status: "success", data });
   } catch (error) {
-    return res.status(500).json({ status: "error", message: error.message });
+    return next(error);
   }
 }
 
-async function registerDevice(req, res) {
+async function registerDevice(req, res, next) {
   try {
-    const { userId, userRole, devicePlatform, subscription } = req.body;
-    const result = await pushService.registerDeviceSubscription({ userId, userRole, devicePlatform, subscription });
+    const { userId, userRole, devicePlatform, subscription } = req.body || {};
+    const result = await pushService.registerDeviceSubscription({
+      userId: userId || req.user?.id,
+      userRole: userRole || req.user?.role,
+      devicePlatform,
+      subscription
+    });
     return res.status(201).json({
       status: "success",
       message: "Device registered for instant lock screen push notifications.",
       data: result
     });
   } catch (error) {
-    return res.status(500).json({ status: "error", message: error.message });
+    return next(error);
   }
 }
 
-async function dispatchNotification(req, res) {
+async function dispatchNotification(req, res, next) {
   try {
-    const { title, body, category, targetRole, targetUserId, url, icon, badge } = req.body;
+    const { title, body, category, targetRole, targetUserId, url, icon, badge } = req.body || {};
     if (!title || !body) {
-      return res.status(400).json({ status: "error", message: "title and body are required for lock screen push dispatch." });
+      return res.status(400).json({ status: "fail", message: "title and body are required for lock screen push dispatch." });
     }
     const result = await pushService.dispatchPushNotification({ title, body, category, targetRole, targetUserId, url, icon, badge });
     return res.status(200).json({
@@ -38,16 +43,16 @@ async function dispatchNotification(req, res) {
       data: result
     });
   } catch (error) {
-    return res.status(500).json({ status: "error", message: error.message });
+    return next(error);
   }
 }
 
-async function getLogs(req, res) {
+async function getLogs(req, res, next) {
   try {
     const logs = await pushService.getLogs();
     return res.status(200).json({ status: "success", count: logs.length, data: logs });
   } catch (error) {
-    return res.status(500).json({ status: "error", message: error.message });
+    return next(error);
   }
 }
 

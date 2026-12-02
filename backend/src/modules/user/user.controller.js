@@ -96,7 +96,7 @@ const getUsersByRole = async (req, res, next) => {
  */
 const getProfileVerification = async (req, res, next) => {
   try {
-    const user = await userService.getUserProfileVerification(req.params.id);
+    const user = await userService.getUserProfileVerification(req.params.id, req.user);
     res.status(200).json({
       status: 'success',
       data: { user }
@@ -184,7 +184,7 @@ const createUser = async (req, res, next) => {
 const initiateStaffRegistration = async (req, res, next) => {
   try {
     const tenantId = req.tenantId || req.user?.tenantId || 1;
-    const result = await userService.initiateStaffRegistration(req.body, tenantId, req.user);
+    const result = await userService.initiateStaffRegistration(req.body, req.user, tenantId);
     res.status(200).json({
       status: 'success',
       message: result.message,
@@ -315,41 +315,49 @@ const rejectStaff = async (req, res, next) => {
 
 const localeService = require('../locale/locale.service');
 
-const getLocalePreferences = async (req, res) => {
-  const tenantId = req.tenantId || req.user?.tenantId || 1;
-  const userKey = localeService.normalizeUserKey(req.user || {}, tenantId);
-  const role = String(req.user?.role || '').toUpperCase();
-  const resolved = localeService.resolveEffectiveLocaleForUser({ tenantId, userKey, role });
-  res.status(200).json({
-    status: 'success',
-    data: {
-      ...resolved,
-      preferences: resolved
-    }
-  });
+const getLocalePreferences = async (req, res, next) => {
+  try {
+    const tenantId = req.tenantId || req.user?.tenantId || 1;
+    const userKey = localeService.normalizeUserKey(req.user || {}, tenantId);
+    const role = String(req.user?.role || '').toUpperCase();
+    const resolved = localeService.resolveEffectiveLocaleForUser({ tenantId, userKey, role });
+    res.status(200).json({
+      status: 'success',
+      data: {
+        ...resolved,
+        preferences: resolved
+      }
+    });
+  } catch (error) {
+    next(error);
+  }
 };
 
-const updateLocalePreferences = async (req, res) => {
-  const tenantId = req.tenantId || req.user?.tenantId || 1;
-  const userKey = localeService.normalizeUserKey(req.user || {}, tenantId);
-  const role = String(req.user?.role || '').toUpperCase();
-  const resolved = localeService.updateUserLocalePreference({
-    tenantId,
-    userKey,
-    countryCode: req.body?.countryCode || req.body?.country || null,
-    languageCode: req.body?.languageCode || req.body?.language || null,
-    actor: req.user || { role }
-  });
+const updateLocalePreferences = async (req, res, next) => {
+  try {
+    const tenantId = req.tenantId || req.user?.tenantId || 1;
+    const userKey = localeService.normalizeUserKey(req.user || {}, tenantId);
+    const role = String(req.user?.role || '').toUpperCase();
+    const resolved = localeService.updateUserLocalePreference({
+      tenantId,
+      userKey,
+      countryCode: req.body?.countryCode || req.body?.country || null,
+      languageCode: req.body?.languageCode || req.body?.language || null,
+      actor: req.user || { role }
+    });
 
-  res.status(200).json({
-    status: 'success',
-    message: resolved.lockedDeveloperEnglish
-      ? 'Developer Control Center remains locked to Standard English.'
-      : localeService.HEADMASTER_ROLES.has(role)
-        ? `Institution-wide language updated to ${resolved.language.nativeName} (${resolved.country.flag} ${resolved.country.name}) across all staff, student, parent & bursar portals.`
-        : `Personal portal language updated to ${resolved.language.nativeName} (${resolved.country.flag} ${resolved.country.name}).`,
-    data: { ...resolved, preferences: resolved }
-  });
+    res.status(200).json({
+      status: 'success',
+      message: resolved.lockedDeveloperEnglish
+        ? 'Developer Control Center remains locked to Standard English.'
+        : localeService.HEADMASTER_ROLES.has(role)
+          ? `Institution-wide language updated to ${resolved.language.nativeName} (${resolved.country.flag} ${resolved.country.name}) across all staff, student, parent & bursar portals.`
+          : `Personal portal language updated to ${resolved.language.nativeName} (${resolved.country.flag} ${resolved.country.name}).`,
+      data: { ...resolved, preferences: resolved }
+    });
+  } catch (error) {
+    next(error);
+  }
 };
 
 const crypto = require('crypto');

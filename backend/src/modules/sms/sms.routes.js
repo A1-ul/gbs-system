@@ -5,6 +5,7 @@ const router = express.Router();
 const controller = require("./sms.controller");
 const { protect } = require('../../middleware/auth.middleware');
 const { restrictTo } = require('../../middleware/rbac.middleware');
+const { tenantStatusGuard, tenantIsolationGuard } = require('../../middleware/tenant.middleware');
 
 const SMS_LOG_ROLES = [
   'ADMIN', 'SUPER_ADMIN', 'HEADMASTER', 'PRINCIPAL',
@@ -19,13 +20,17 @@ router.post("/send-otp", controller.sendOTP);
 router.post("/verify-otp", controller.verifyOTP);
 
 // Authenticated SMS dispatch, logs & personal inbox
-router.post("/send", protect, controller.sendSMS);
-router.post("/send-school-sms", protect, restrictTo(...SMS_LOG_ROLES), controller.sendSchoolSMS);
-router.post("/direct-send", protect, controller.sendDirectSMS);
-router.post("/direct", protect, controller.sendDirectSMS);
-router.get("/direct-logs", protect, restrictTo(...SMS_LOG_ROLES), controller.getLogs);
-router.get("/logs", protect, restrictTo(...SMS_LOG_ROLES), controller.getLogs);
-router.get('/inbox', protect, controller.getInbox);
-router.patch('/inbox/:id/read', protect, controller.markInboxRead);
+router.use(protect);
+router.use(tenantStatusGuard);
+router.use(tenantIsolationGuard);
+
+router.post("/send", controller.sendSMS);
+router.post("/send-school-sms", restrictTo(...SMS_LOG_ROLES), controller.sendSchoolSMS);
+router.post("/direct-send", controller.sendDirectSMS);
+router.post("/direct", controller.sendDirectSMS);
+router.get("/direct-logs", restrictTo(...SMS_LOG_ROLES), controller.getLogs);
+router.get("/logs", restrictTo(...SMS_LOG_ROLES), controller.getLogs);
+router.get('/inbox', controller.getInbox);
+router.patch('/inbox/:id/read', controller.markInboxRead);
 
 module.exports = router;

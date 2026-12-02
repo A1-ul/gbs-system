@@ -438,15 +438,14 @@ async function handleServerTranslation(req, res) {
       }
     });
   } catch (err) {
-    return res.status(200).json({
-      status: 'fallback',
-      data: {
-        originalText: String(req.body?.text || req.query?.text || ''),
-        translatedText: '',
-        verified: false,
-        provider: 'error',
-        meaning: {}
-      }
+    const statusCode = Number(err?.statusCode || err?.status);
+    const resolvedStatus = Number.isInteger(statusCode) && statusCode >= 400 && statusCode < 600 ? statusCode : 502;
+    return res.status(resolvedStatus).json({
+      success: false,
+      status: resolvedStatus >= 500 ? 'error' : 'fail',
+      code: err?.code || 'TRANSLATION_SERVICE_ERROR',
+      message: err?.message || 'Translation service could not complete this request right now.',
+      data: null
     });
   }
 }
@@ -456,6 +455,14 @@ router.get('/', handleServerTranslation);
 
 router.post('/batch', async (req, res) => {
   try {
+    if (req.body?.texts !== undefined && !Array.isArray(req.body.texts)) {
+      return res.status(400).json({
+        success: false,
+        status: 'fail',
+        code: 'VALIDATION_INVALID_TEXTS',
+        message: 'texts must be an array of strings to translate.'
+      });
+    }
     const texts = Array.isArray(req.body?.texts) ? req.body.texts : [];
     const rawLang = String(req.body?.targetLang || req.body?.languageCode || req.body?.tl || 'en').trim();
     const upperLang = rawLang.toUpperCase();
@@ -470,9 +477,14 @@ router.post('/batch', async (req, res) => {
       }
     });
   } catch (err) {
-    return res.status(200).json({
-      status: 'fallback',
-      data: { translations: {}, cachedCount: 0, translatedCount: 0 }
+    const statusCode = Number(err?.statusCode || err?.status);
+    const resolvedStatus = Number.isInteger(statusCode) && statusCode >= 400 && statusCode < 600 ? statusCode : 502;
+    return res.status(resolvedStatus).json({
+      success: false,
+      status: resolvedStatus >= 500 ? 'error' : 'fail',
+      code: err?.code || 'TRANSLATION_BATCH_ERROR',
+      message: err?.message || 'Batch translation service failed to complete.',
+      data: null
     });
   }
 });
@@ -542,13 +554,16 @@ router.post('/send-message', protect, tenantStatusGuard, async (req, res) => {
       }
     } catch { }
 
-    return res.status(200).json({
+    return res.status(201).json({
+      success: true,
       status: 'success',
       message: `Translated message in ${record.languageName} delivered to ${record.receiverName} (${record.receiverRoleLabel}).`,
       data: record
     });
   } catch (err) {
-    return res.status(500).json({ status: 'error', message: err.message });
+    const code = Number(err?.statusCode || err?.status);
+    const status = Number.isInteger(code) && code >= 400 && code < 600 ? code : 500;
+    return res.status(status).json({ success: false, status: status >= 500 ? 'error' : 'fail', message: err.message });
   }
 });
 
@@ -581,7 +596,9 @@ router.get('/messages', protect, tenantStatusGuard, (req, res) => {
       data: { messages: sliced, unreadCount }
     });
   } catch (err) {
-    return res.status(500).json({ status: 'error', message: err.message });
+    const code = Number(err?.statusCode || err?.status);
+    const status = Number.isInteger(code) && code >= 400 && code < 600 ? code : 500;
+    return res.status(status).json({ success: false, status: status >= 500 ? 'error' : 'fail', message: err.message });
   }
 });
 
@@ -614,7 +631,9 @@ router.patch('/messages/:id/read', protect, tenantStatusGuard, (req, res) => {
       data: { message: updatedMsg }
     });
   } catch (err) {
-    return res.status(500).json({ status: 'error', message: err.message });
+    const code = Number(err?.statusCode || err?.status);
+    const status = Number.isInteger(code) && code >= 400 && code < 600 ? code : 500;
+    return res.status(status).json({ success: false, status: status >= 500 ? 'error' : 'fail', message: err.message });
   }
 });
 
@@ -731,9 +750,11 @@ router.post('/camera-ocr', async (req, res) => {
       }
     });
   } catch (err) {
-    return res.status(500).json({
+    const code = Number(err?.statusCode || err?.status);
+    const status = Number.isInteger(code) && code >= 400 && code < 600 ? code : 500;
+    return res.status(status).json({
       success: false,
-      status: 'error',
+      status: status >= 500 ? 'error' : 'fail',
       message: err?.message || 'Camera text interpretation failed.'
     });
   }

@@ -20,6 +20,16 @@ router.get('/catalog', (req, res) => {
   });
 });
 
+router.all('/catalog', (req, res) => {
+  res.setHeader('Allow', 'GET');
+  res.status(405).json({
+    success: false,
+    status: 'fail',
+    code: 'HTTP_METHOD_NOT_ALLOWED',
+    message: `HTTP method ${req.method} is not allowed on /api/v1/currency/catalog. Allowed: GET`
+  });
+});
+
 // All operational currency endpoints require valid authentication
 router.use(protect);
 

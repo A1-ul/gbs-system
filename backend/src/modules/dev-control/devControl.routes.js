@@ -186,7 +186,8 @@ const {
 const prisma = require('../../core/database/prisma.client');
 
 // 21. GBS Production & Development Environment Management & Live Provenance (Developer Only)
-router.get('/environment', ...requireDev, async (req, res) => {
+router.get('/environment', ...requireDev, async (req, res, next) => {
+  try {
   const store = readPersistentStore();
   const pgStatus = typeof prisma.getPostgresLiveStatus === 'function'
     ? await prisma.getPostgresLiveStatus()
@@ -249,6 +250,9 @@ router.get('/environment', ...requireDev, async (req, res) => {
       timestamp: new Date().toISOString()
     }
   });
+  } catch (err) {
+    return next(err);
+  }
 });
 
 router.post('/environment/set', ...requireDev, (req, res) => {
@@ -534,7 +538,8 @@ router.post('/sync-to-cloud', ...requireDevOrHeadmaster, async (req, res, next) 
   }
 });
 
-router.get('/cloud-sync-status', ...requireDev, async (req, res) => {
+router.get('/cloud-sync-status', ...requireDev, async (req, res, next) => {
+  try {
   const pgStatus = typeof prisma.getPostgresLiveStatus === 'function'
     ? await prisma.getPostgresLiveStatus()
     : { active: await checkPostgresReachable(2000), ...getPostgresTargetInfo() };
@@ -560,6 +565,9 @@ router.get('/cloud-sync-status', ...requireDev, async (req, res) => {
       dataProtectionActive: true
     }
   });
+  } catch (err) {
+    return next(err);
+  }
 });
 
 // 23. Developer Maintenance — Purge Any Residual Synthetic / Test Onboarding, Alert, or Intrusion Records

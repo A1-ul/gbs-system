@@ -20,10 +20,10 @@ router.get('/my-notifications', controller.getMyNotifications);
 router.patch('/my-notifications/:id/read', controller.markNotificationRead);
 
 // Dispatch Queue Management & Telemetry
-router.get('/telemetry', restrictTo('SUPER_ADMIN', 'ADMIN', 'DEVELOPER'), controller.getTelemetry);
-router.get('/queue', restrictTo('SUPER_ADMIN', 'ADMIN', 'DEVELOPER', 'STAFF'), controller.getQueueItems);
-router.post('/queue', restrictTo('SUPER_ADMIN', 'ADMIN', 'DEVELOPER', 'TEACHER', 'STAFF'), controller.queueNotification);
-router.post('/process-queue', restrictTo('SUPER_ADMIN', 'ADMIN', 'DEVELOPER'), controller.processQueue);
+router.get('/telemetry', restrictTo('SUPER_ADMIN', 'ADMIN', 'HEADMASTER', 'PRINCIPAL', 'DEVELOPER'), controller.getTelemetry);
+router.get('/queue', restrictTo('SUPER_ADMIN', 'ADMIN', 'HEADMASTER', 'PRINCIPAL', 'SECRETARY', 'DEVELOPER', 'STAFF'), controller.getQueueItems);
+router.post('/queue', restrictTo('SUPER_ADMIN', 'ADMIN', 'HEADMASTER', 'PRINCIPAL', 'SECRETARY', 'DEVELOPER', 'TEACHER', 'STAFF'), controller.queueNotification);
+router.post('/process-queue', restrictTo('SUPER_ADMIN', 'ADMIN', 'HEADMASTER', 'PRINCIPAL', 'DEVELOPER'), controller.processQueue);
 
 // Templates
 router.get('/templates', controller.getTemplates);

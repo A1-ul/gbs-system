@@ -34,82 +34,44 @@ function serviceAvailable() {
     );
 }
 
-async function status(
-    req,
-    res
-) {
-
+async function status(req, res, next) {
     try {
-
         if (!serviceAvailable()) {
-
-            return res.status(500).json({
-
+            return res.status(503).json({
                 success: false,
-                message:
-                    "Dashboard service unavailable"
+                message: "Dashboard service unavailable"
             });
         }
-
-        const result =
-            await dashboardService.getStatus();
-
-        return res.status(200).json(
-            result
-        );
-
+        const result = await dashboardService.getStatus();
+        return res.status(200).json(result);
     } catch (error) {
-
-        console.error(
-            "[DASHBOARD STATUS ERROR]",
-            error
-        );
-
-        return res.status(500).json({
-
+        console.error("[DASHBOARD STATUS ERROR]", error);
+        if (typeof next === "function") return next(error);
+        const code = Number(error?.statusCode || error?.status);
+        return res.status(Number.isInteger(code) && code >= 400 && code < 600 ? code : 500).json({
             success: false,
-            message:
-                "Dashboard status failed"
+            message: error.message || "Dashboard status failed"
         });
     }
 }
 
-async function dashboard(
-    req,
-    res
-) {
-
+async function dashboard(req, res, next) {
     try {
-
         if (!serviceAvailable()) {
-
-            return res.status(500).json({
-
+            return res.status(503).json({
                 success: false,
-                message:
-                    "Dashboard service unavailable"
+                message: "Dashboard service unavailable"
             });
         }
-
-        const result =
-            await dashboardService.getDashboard();
-
-        return res.status(200).json(
-            result
-        );
-
+        const result = await dashboardService.getDashboard();
+        return res.status(200).json(result);
     } catch (error) {
-
-        console.error(
-            "[DASHBOARD ERROR]",
-            error
-        );
-
-        return res.status(500).json({
-
+        console.error("[DASHBOARD ERROR]", error);
+        if (typeof next === "function") return next(error);
+        const code = Number(error?.statusCode || error?.status);
+        return res.status(Number.isInteger(code) && code >= 400 && code < 600 ? code : 500).json({
             success: false,
-            message:
-                "Dashboard retrieval failed"
+            message: error.message || "Dashboard retrieval failed"
         });
     }
 }

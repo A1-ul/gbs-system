@@ -18,24 +18,36 @@ router.use(protect);
 router.use(tenantStatusGuard);
 router.use(tenantIsolationGuard);
 
-// 2. Applications Pipeline Query & Analytics
-router.get('/analytics', controller.getAnalytics);
-router.get('/', controller.getApplications);
+const ADMISSIONS_VIEW_ROLES = [
+  'ADMIN', 'SUPER_ADMIN', 'HEADMASTER', 'PRINCIPAL',
+  'SECRETARY', 'HR', 'ACCOUNTANT', 'DEVELOPER'
+];
+const ADMISSIONS_MANAGE_ROLES = [
+  'ADMIN', 'SUPER_ADMIN', 'HEADMASTER', 'PRINCIPAL',
+  'SECRETARY', 'DEVELOPER'
+];
+const ADMISSIONS_DECISION_ROLES = [
+  'ADMIN', 'SUPER_ADMIN', 'HEADMASTER', 'PRINCIPAL', 'DEVELOPER'
+];
 
-router.post('/batch-delete', restrictTo('ADMIN', 'DEVELOPER'), controller.batchDeleteApplications);
+// 2. Applications Pipeline Query & Analytics
+router.get('/analytics', restrictTo(...ADMISSIONS_VIEW_ROLES), controller.getAnalytics);
+router.get('/', restrictTo(...ADMISSIONS_VIEW_ROLES), controller.getApplications);
+
+router.post('/batch-delete', restrictTo(...ADMISSIONS_DECISION_ROLES), controller.batchDeleteApplications);
 
 // 3. Application Lifecycle Actions
 router.route('/:id')
-  .get(controller.getApplicationById)
-  .patch(restrictTo('ADMIN', 'DEVELOPER'), controller.updateApplication)
-  .put(restrictTo('ADMIN', 'DEVELOPER'), controller.updateApplication);
+  .get(restrictTo(...ADMISSIONS_VIEW_ROLES), controller.getApplicationById)
+  .patch(restrictTo(...ADMISSIONS_MANAGE_ROLES), controller.updateApplication)
+  .put(restrictTo(...ADMISSIONS_MANAGE_ROLES), controller.updateApplication);
 
-router.post('/:id/apply', controller.submitApplication);
-router.post('/:id/documents', controller.uploadDocument);
-router.patch('/documents/:documentId/verify', restrictTo('ADMIN', 'DEVELOPER'), controller.verifyDocument);
-router.post('/:id/schedule-interview', restrictTo('ADMIN', 'DEVELOPER'), controller.scheduleInterview);
-router.post('/:id/approve', restrictTo('ADMIN', 'DEVELOPER'), controller.approveApplication);
-router.post('/:id/reject', restrictTo('ADMIN', 'DEVELOPER'), controller.rejectApplication);
-router.delete('/:id', restrictTo('ADMIN', 'DEVELOPER'), controller.deleteApplication);
+router.post('/:id/apply', restrictTo(...ADMISSIONS_MANAGE_ROLES), controller.submitApplication);
+router.post('/:id/documents', restrictTo(...ADMISSIONS_MANAGE_ROLES), controller.uploadDocument);
+router.patch('/documents/:documentId/verify', restrictTo(...ADMISSIONS_MANAGE_ROLES), controller.verifyDocument);
+router.post('/:id/schedule-interview', restrictTo(...ADMISSIONS_MANAGE_ROLES), controller.scheduleInterview);
+router.post('/:id/approve', restrictTo(...ADMISSIONS_DECISION_ROLES), controller.approveApplication);
+router.post('/:id/reject', restrictTo(...ADMISSIONS_DECISION_ROLES), controller.rejectApplication);
+router.delete('/:id', restrictTo(...ADMISSIONS_DECISION_ROLES), controller.deleteApplication);
 
 module.exports = router;

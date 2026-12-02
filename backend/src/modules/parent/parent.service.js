@@ -240,11 +240,22 @@ async function getChildOverview(tenantId, parentId, studentId, actorUser = null)
   const pid = parseInt(parentId, 10);
   const sid = parseInt(studentId, 10);
 
+  if (!Number.isInteger(sid) || sid <= 0) {
+    throw new AppError('Valid numeric studentId is required.', 400);
+  }
+
+  const actorRole = String(actorUser?.role || '').trim().toUpperCase();
+  if (actorRole === 'ALUMNI') {
+    throw new AppError('Access denied: Alumni cannot inspect student parent overview records.', 403);
+  }
+  if (actorRole === 'STUDENT' && sid !== Number(actorUser?.id)) {
+    throw new AppError('Access denied: Students can only view their own overview record.', 403);
+  }
+
   // Strict Parent Privacy Check: A PARENT may ONLY inspect students officially linked to them
   const link = await prisma.parentStudentLink.findFirst({
     where: { tenantId: tid, parentId: pid, studentId: sid }
   });
-  const actorRole = String(actorUser?.role || '').trim().toUpperCase();
   if (actorRole === 'PARENT' && !link) {
     throw new AppError('Access denied: You can only view records for your own linked children.', 403);
   }

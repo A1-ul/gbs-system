@@ -5,9 +5,9 @@ const voiceMatchService = require("./voice-match.service");
 const logger = require("../../utils/logger");
 
 class VoiceAuthController {
-  async processVoiceAuthentication(req, res) {
+  async processVoiceAuthentication(req, res, next) {
     try {
-      const { userId, audioBase64, passphrase } = req.body;
+      const { userId, audioBase64, passphrase } = req.body || {};
 
       if (!userId || !audioBase64) {
         return res.status(400).json({
@@ -45,7 +45,7 @@ class VoiceAuthController {
       });
     } catch (err) {
       logger.error("VOICE_AUTH_ERROR", { message: err.message });
-      return res.status(500).json({ success: false, error: err.message });
+      return next(err);
     }
   }
 }

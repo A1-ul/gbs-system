@@ -225,12 +225,34 @@ const getUsersByRole = async (tenantId, role) => {
   }
 };
 
+const assertSameTenantOrGlobalAdmin = (targetTenantId, actorUser) => {
+  const role = String(actorUser?.role || '').toUpperCase();
+  if (role === 'DEVELOPER' || role === 'SUPER_ADMIN') return;
+  const actorTid = parseInt(actorUser?.tenantId || 0, 10);
+  const targetTid = parseInt(targetTenantId || 0, 10);
+  if (actorTid > 0 && targetTid > 0 && actorTid !== targetTid) {
+    throw new AppError('Access denied: You can only view or modify user accounts belonging to your own school.', 403);
+  }
+};
+
+const sanitizeUserRecord = (u) => {
+  if (!u || typeof u !== 'object') return u;
+  const clean = { ...u };
+  delete clean.password;
+  delete clean.passwordHash;
+  return clean;
+};
+
 /**
  * Reveal full user profile for administrator inspection and qualification verification
  */
-const getUserProfileVerification = async (userId) => {
+const getUserProfileVerification = async (userId, actorUser = null) => {
+  const numericId = parseInt(userId, 10);
+  if (!Number.isInteger(numericId) || numericId <= 0) {
+    throw new AppError('Valid numeric user ID is required.', 400);
+  }
   const user = await prisma.user.findUnique({
-    where: { id: parseInt(userId, 10) },
+    where: { id: numericId },
     select: {
       id: true,
       tenantId: true,
@@ -284,6 +306,10 @@ const getUserProfileVerification = async (userId) => {
     throw new AppError('User account not found.', 404);
   }
 
+  if (actorUser) {
+    assertSameTenantOrGlobalAdmin(user.tenantId, actorUser);
+  }
+
   return user;
 };
 
@@ -291,8 +317,13 @@ const getUserProfileVerification = async (userId) => {
  * Admin action: Verify & Approve user qualification
  */
 const verifyUserAccount = async (userId, adminUser, notes) => {
-  const targetUser = await prisma.user.findUnique({ where: { id: parseInt(userId, 10) } });
+  const numericId = parseInt(userId, 10);
+  if (!Number.isInteger(numericId) || numericId <= 0) {
+    throw new AppError('Valid numeric user ID is required.', 400);
+  }
+  const targetUser = await prisma.user.findUnique({ where: { id: numericId } });
   if (!targetUser) throw new AppError('User account not found.', 404);
+  assertSameTenantOrGlobalAdmin(targetUser.tenantId, adminUser);
 
   const updatedUser = await prisma.user.update({
     where: { id: targetUser.id },
@@ -355,7 +386,7 @@ const verifyUserAccount = async (userId, adminUser, notes) => {
     }
   });
 
-  return updatedUser;
+  return sanitizeUserRecord(updatedUser);
 };
 
 
@@ -363,8 +394,13 @@ const verifyUserAccount = async (userId, adminUser, notes) => {
  * Admin action: Toggle user active/inactive status or lock/unlock
  */
 const updateUserStatus = async (userId, adminUser, { isActive, isLocked, reason }) => {
-  const targetUser = await prisma.user.findUnique({ where: { id: parseInt(userId, 10) } });
+  const numericId = parseInt(userId, 10);
+  if (!Number.isInteger(numericId) || numericId <= 0) {
+    throw new AppError('Valid numeric user ID is required.', 400);
+  }
+  const targetUser = await prisma.user.findUnique({ where: { id: numericId } });
   if (!targetUser) throw new AppError('User account not found.', 404);
+  assertSameTenantOrGlobalAdmin(targetUser.tenantId, adminUser);
 
   const updateData = {};
   if (typeof isActive === 'boolean') updateData.isActive = isActive;
@@ -386,7 +422,7 @@ const updateUserStatus = async (userId, adminUser, { isActive, isLocked, reason 
     }
   });
 
-  return updatedUser;
+  return sanitizeUserRecord(updatedUser);
 };
 
 /**
@@ -399,6 +435,9 @@ const removeUserAccount = async (userId, adminUser, reason) => {
   let targetUser = null;
   if (Number.isInteger(numericId) && numericId > 0) {
     targetUser = await prisma.user.findUnique({ where: { id: numericId } }).catch(() => null);
+  }
+  if (targetUser) {
+    assertSameTenantOrGlobalAdmin(targetUser.tenantId, adminUser);
   }
   const nowIso = new Date().toISOString();
   let deletedUser = null;
@@ -477,25 +516,35 @@ const removeUserAccount = async (userId, adminUser, reason) => {
     throw new AppError('User account not found.', 404);
   }
 
-  return deletedUser || { id: userId, email: targetEmail, isDeleted: true, isActive: false, status: 'DELETED', deletedAt: nowIso };
+  return sanitizeUserRecord(deletedUser) || { id: userId, email: targetEmail, isDeleted: true, isActive: false, status: 'DELETED', deletedAt: nowIso };
 };
 
 /**
  * Create user (administrative creation)
  */
 const createUser = async (data, currentTenantId) => {
+  const cleanEmail = String(data?.email || '').trim().toLowerCase();
+  const cleanFirstName = String(data?.firstName || (data?.fullName ? String(data.fullName).split(' ')[0] : '')).trim();
+  const cleanLastName = String(data?.lastName || (data?.fullName ? String(data.fullName).split(' ').slice(1).join(' ') : '') || 'Member').trim();
+  if (!cleanEmail || !cleanEmail.includes('@')) {
+    throw new AppError('A valid email address is required to create a user account.', 400);
+  }
+  if (!cleanFirstName) {
+    throw new AppError('First name is required to create a user account.', 400);
+  }
+
   const hashedPassword = await bcrypt.hash(data.password || 'GbsPassword123!', 10);
-  const tenantId = data.tenantId ? parseInt(data.tenantId, 10) : currentTenantId;
+  const tenantId = data.tenantId ? parseInt(data.tenantId, 10) : parseInt(currentTenantId, 10) || 1;
 
   return await prisma.user.create({
     data: {
       tenantId,
-      firstName: data.firstName,
-      lastName: data.lastName,
-      username: data.username || data.email.split('@')[0],
-      email: data.email.toLowerCase(),
+      firstName: cleanFirstName,
+      lastName: cleanLastName,
+      username: String(data.username || cleanEmail.split('@')[0]).trim(),
+      email: cleanEmail,
       password: hashedPassword,
-      role: data.role || 'STUDENT',
+      role: String(data.role || 'STUDENT').trim().toUpperCase(),
       permissions: data.permissions || []
     },
     select: {
@@ -519,15 +568,15 @@ const pendingStaffRegistrations = new Map();
  * Headmaster registers new staff with SMS OTP sent to staff mobile referencing Headmaster registration phone
  */
 const initiateStaffRegistration = async (data, adminUser, currentTenantId) => {
-  const { email, role, phone, department, highestQualification, password } = data;
-  const firstName = data.firstName || (data.fullName ? String(data.fullName).split(' ')[0] : 'Staff');
-  const lastName = data.lastName || (data.fullName ? String(data.fullName).split(' ').slice(1).join(' ') || 'Member' : 'Member');
+  const { email, role, phone, department, highestQualification, password } = data || {};
+  const firstName = data?.firstName || (data?.fullName ? String(data.fullName).split(' ')[0] : 'Staff');
+  const lastName = data?.lastName || (data?.fullName ? String(data.fullName).split(' ').slice(1).join(' ') || 'Member' : 'Member');
 
   if (!email || !phone) {
     throw new AppError('Staff Email and Mobile Phone Number are required.', 400);
   }
 
-  const validRoles = ['TEACHER', 'SECRETARY', 'ACCOUNTANT', 'STAFF', 'ADMIN', 'HR', 'ALUMNI'];
+  const validRoles = ['TEACHER', 'SECRETARY', 'ACCOUNTANT', 'STAFF', 'ADMIN', 'HR', 'ALUMNI', 'CLINIC_DOCTOR', 'CLINIC_NURSE'];
   const staffRole = (role || 'TEACHER').toUpperCase();
   if (!validRoles.includes(staffRole)) {
     throw new AppError(`Invalid staff role '${role}'. Allowed roles: ${validRoles.join(', ')}`, 400);
@@ -541,7 +590,7 @@ const initiateStaffRegistration = async (data, adminUser, currentTenantId) => {
     }
   });
 
-  const headmasterPhone = tenant?.institutionRegistrations?.[0]?.adminPhone || adminUser?.phone || '+1-555-019-8877';
+  const headmasterPhone = tenant?.institutionRegistrations?.[0]?.adminPhone || adminUser?.phone || 'Registered School Office';
   const schoolName = tenant?.name || 'Registered School Institution';
 
   const generatedOtp = String(Math.floor(100000 + Math.random() * 900000));

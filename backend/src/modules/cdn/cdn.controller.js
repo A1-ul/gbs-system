@@ -2,31 +2,31 @@
 
 const cdnService = require("./cdn.service");
 
-async function getStatus(req, res) {
+async function getStatus(req, res, next) {
   try {
     const data = await cdnService.getCDNStatus();
     return res.status(200).json({ status: "success", data });
   } catch (error) {
-    return res.status(500).json({ status: "error", message: error.message });
+    return next(error);
   }
 }
 
-async function getAssets(req, res) {
+async function getAssets(req, res, next) {
   try {
     const { category, tenantCode } = req.query;
     const resolvedTenant = tenantCode || req.headers["x-tenant-code"] || null;
     const assets = await cdnService.getAssets(category, resolvedTenant);
     return res.status(200).json({ status: "success", count: assets.length, data: assets });
   } catch (error) {
-    return res.status(500).json({ status: "error", message: error.message });
+    return next(error);
   }
 }
 
-async function uploadAsset(req, res) {
+async function uploadAsset(req, res, next) {
   try {
-    const { fileName, category, tenantCode, tenantId, mimeType, fileData } = req.body;
+    const { fileName, category, tenantCode, tenantId, mimeType, fileData } = req.body || {};
     if (!fileName) {
-      return res.status(400).json({ status: "error", message: "fileName is required for CDN ingestion." });
+      return res.status(400).json({ status: "fail", message: "fileName is required for CDN ingestion." });
     }
     const asset = await cdnService.uploadAsset({
       fileName,
@@ -44,18 +44,21 @@ async function uploadAsset(req, res) {
       data: asset
     });
   } catch (error) {
-    return res.status(500).json({ status: "error", message: error.message });
+    return next(error);
   }
 }
 
-async function generatePresignedUrl(req, res) {
+async function generatePresignedUrl(req, res, next) {
   try {
-    const { assetId, expiresInSeconds, tenantCode } = req.body;
+    const { assetId, expiresInSeconds, tenantCode } = req.body || {};
+    if (!assetId) {
+      return res.status(400).json({ status: "fail", message: "assetId is required to generate a presigned URL." });
+    }
     const resolvedTenant = tenantCode || req.headers["x-tenant-code"] || null;
     const result = await cdnService.generatePresignedUrl({ assetId, expiresInSeconds, tenantCode: resolvedTenant });
     return res.status(200).json({ status: "success", data: result });
   } catch (error) {
-    return res.status(error.statusCode || 500).json({ status: "error", message: error.message });
+    return next(error);
   }
 }
 

@@ -13,7 +13,10 @@ async function getStatus(req, res, next) {
 
 async function sendOTP(req, res, next) {
   try {
-    const { recipientPhone, recipientName, sender, senderPhone, otp, content, type, tenantId } = req.body;
+    const { recipientPhone, recipientName, sender, senderPhone, otp, content, type, tenantId } = req.body || {};
+    if (!String(recipientPhone || '').trim()) {
+      return res.status(400).json({ status: "fail", message: "recipientPhone is required to send an OTP." });
+    }
     const finalOtp = otp || String(Math.floor(100000 + Math.random() * 900000));
     const result = await service.sendOTPMessage({
       recipientPhone,
@@ -38,7 +41,10 @@ async function sendOTP(req, res, next) {
 
 async function verifyOTP(req, res, next) {
   try {
-    const { phoneNumber, otp } = req.body;
+    const { phoneNumber, otp } = req.body || {};
+    if (!String(phoneNumber || '').trim() || !String(otp || '').trim()) {
+      return res.status(400).json({ status: "fail", message: "phoneNumber and otp are required." });
+    }
     const result = service.verifyMobileOTP(phoneNumber, otp);
     if (!result.valid) {
       return res.status(400).json({
@@ -59,7 +65,11 @@ async function verifyOTP(req, res, next) {
 
 async function getLogs(req, res, next) {
   try {
-    const logs = await service.getSMSLogs(req.query || {});
+    const isDev = String(req.user?.role || '').toUpperCase() === 'DEVELOPER';
+    const scopedTenantId = isDev
+      ? (req.query?.tenantId || undefined)
+      : (req.tenantId || req.user?.tenantId || 1);
+    const logs = await service.getSMSLogs({ ...(req.query || {}), ...(scopedTenantId ? { tenantId: scopedTenantId } : {}) });
     return res.status(200).json({
       status: "success",
       results: logs.length,
@@ -182,9 +192,11 @@ module.exports = {
         data: { sms: data, messageRecord: data }
       });
     } catch (error) {
-      return res.status(400).json({
+      const code = Number(error?.statusCode || error?.status);
+      const status = Number.isInteger(code) && code >= 400 && code < 600 ? code : 400;
+      return res.status(status).json({
         success: false,
-        status: 'fail',
+        status: status >= 500 ? 'error' : 'fail',
         message: error.message || 'Failed to dispatch SMS message.'
       });
     }
@@ -192,11 +204,12 @@ module.exports = {
   getInbox: (req, res) => {
     try {
       const q = req.query || {};
+      const isDev = String(req.user?.role || '').toUpperCase() === 'DEVELOPER';
       const phone = q.phone || req.user?.phone || null;
       const email = q.email || req.user?.email || null;
-      const userId = q.userId || req.user?.id || null;
-      const role = q.role || req.user?.role || null;
-      const tenantId = q.tenantId || req.tenantId || req.user?.tenantId || null;
+      const userId = isDev ? (q.userId || req.user?.id || null) : (req.user?.id || null);
+      const role = isDev ? (q.role || req.user?.role || null) : (req.user?.role || null);
+      const tenantId = isDev ? (q.tenantId || req.tenantId || req.user?.tenantId || null) : (req.tenantId || req.user?.tenantId || 1);
       const messages = service.getInboxMessages({
         phone,
         email,
@@ -214,9 +227,11 @@ module.exports = {
         data: { messages, unreadCount }
       });
     } catch (error) {
-      return res.status(400).json({
+      const code = Number(error?.statusCode || error?.status);
+      const status = Number.isInteger(code) && code >= 400 && code < 600 ? code : 500;
+      return res.status(status).json({
         success: false,
-        status: 'fail',
+        status: status >= 500 ? 'error' : 'fail',
         message: error.message || 'Failed to load SMS inbox.'
       });
     }
@@ -237,9 +252,11 @@ module.exports = {
         data: { message: updated }
       });
     } catch (error) {
-      return res.status(400).json({
+      const code = Number(error?.statusCode || error?.status);
+      const status = Number.isInteger(code) && code >= 400 && code < 600 ? code : 500;
+      return res.status(status).json({
         success: false,
-        status: 'fail',
+        status: status >= 500 ? 'error' : 'fail',
         message: error.message
       });
     }

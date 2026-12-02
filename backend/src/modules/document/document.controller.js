@@ -39,112 +39,55 @@ function serviceAvailable() {
     );
 }
 
-async function status(
-    req,
-    res
-) {
+function resolveErrStatus(error) {
+    const code = Number(error?.statusCode || error?.status);
+    return Number.isInteger(code) && code >= 400 && code < 600 ? code : 500;
+}
 
+async function status(req, res, next) {
     try {
-
         if (!serviceAvailable()) {
-
-            return res.status(500).json({
-
+            return res.status(503).json({
                 success: false,
-
-                message:
-                    "Document service unavailable"
+                message: "Document service unavailable"
             });
         }
-
-        const result =
-            await documentService.getStatus();
-
-        return res.status(200).json(
-            result
-        );
-
+        const result = await documentService.getStatus();
+        return res.status(200).json(result);
     } catch (error) {
-
-        console.error(
-            "[DOCUMENT STATUS ERROR]",
-            error
-        );
-
-        return res.status(500).json({
-
+        console.error("[DOCUMENT STATUS ERROR]", error);
+        if (typeof next === "function") return next(error);
+        return res.status(resolveErrStatus(error)).json({
             success: false,
-
-            message:
-                "Document status failed"
+            message: error.message || "Document status failed"
         });
     }
 }
 
-async function getAll(
-    req,
-    res
-) {
-
+async function getAll(req, res, next) {
     try {
-
-        const result =
-            await documentService.getDocuments();
-
-        return res.status(200).json(
-            result
-        );
-
+        const result = await documentService.getDocuments();
+        return res.status(200).json(result);
     } catch (error) {
-
-        console.error(
-            "[DOCUMENT GETALL ERROR]",
-            error
-        );
-
-        return res.status(500).json({
-
+        console.error("[DOCUMENT GETALL ERROR]", error);
+        if (typeof next === "function") return next(error);
+        return res.status(resolveErrStatus(error)).json({
             success: false,
-
-            message:
-                "Failed to retrieve documents"
+            message: error.message || "Failed to retrieve documents"
         });
     }
 }
 
-async function getById(
-    req,
-    res
-) {
-
+async function getById(req, res, next) {
     try {
-
-        const result =
-            await documentService.getDocumentById(
-                req.params.id
-            );
-
-        return res
-            .status(
-                result.success
-                    ? 200
-                    : 404
-            )
-            .json(result);
-
+        const result = await documentService.getDocumentById(req.params.id);
+        return res.status(result.success ? 200 : 404).json(result);
     } catch (error) {
-
-        console.error(
-            "[DOCUMENT GETBYID ERROR]",
-            error
-        );
-
-        return res.status(500).json({
-
+        console.error("[DOCUMENT GETBYID ERROR]", error);
+        if (typeof next === "function") return next(error);
+        return res.status(resolveErrStatus(error)).json({
             success: false,
-
-            message:
-                "Failed to retrieve document"
+            message: error.message || "Failed to retrieve document"
         });
     }
 }

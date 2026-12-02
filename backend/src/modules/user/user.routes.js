@@ -43,7 +43,11 @@ router.put('/me/id-card/photo', userController.updateOfficialIdCardPhoto);
 router.get('/:id/id-card', userController.getOfficialIdCard);
 
 // 3. User profile verification & qualification inspection
-router.get('/:id/profile-verification', userController.getProfileVerification);
+router.get(
+  '/:id/profile-verification',
+  restrictTo('SUPER_ADMIN', 'ADMIN', 'HR', 'DEVELOPER'),
+  userController.getProfileVerification
+);
 
 // 7. General user listing
 router.get('/', userController.getUsers);
@@ -104,6 +108,9 @@ router.post(
       const prisma = require('../../core/database/prisma.client');
       const { writePersistentStore } = require('../../core/database/persistentStore');
       const nowIso = new Date().toISOString();
+      const requesterRole = String(req.user?.role || '').toUpperCase();
+      const isGlobalAdmin = requesterRole === 'DEVELOPER' || requesterRole === 'SUPER_ADMIN';
+      const requesterTid = parseInt(req.tenantId || req.user?.tenantId || 1, 10) || 1;
       let dbUpdated = null;
 
       try {
@@ -118,6 +125,14 @@ router.post(
         if (whereClause) {
           const found = await prisma.user.findFirst({ where: whereClause });
           if (found) {
+            if (!isGlobalAdmin && Number(found.tenantId) !== requesterTid) {
+              return res.status(403).json({
+                success: false,
+                status: 'fail',
+                code: 'TENANT_CROSS_ACCESS_FORBIDDEN',
+                message: 'Access denied: You can only approve staff belonging to your own school.'
+              });
+            }
             dbUpdated = await prisma.user.update({
               where: { id: found.id },
               data: { isActive: true, isLocked: false, isDeleted: false }
@@ -136,11 +151,17 @@ router.post(
       } catch (_) { }
 
       let matchedStoreRecord = false;
+      let crossTenantBlocked = false;
       writePersistentStore((curr) => {
         const approveMatch = (u) => {
           const matchById = targetId && String(u.id) === String(targetId);
           const matchByEmail = cleanEmail && String(u.email || '').toLowerCase() === cleanEmail;
           if (matchById || matchByEmail) {
+            const entryTid = parseInt(u.tenantId || 1, 10) || 1;
+            if (!isGlobalAdmin && entryTid !== requesterTid) {
+              crossTenantBlocked = true;
+              return u;
+            }
             matchedStoreRecord = true;
             return {
               ...u,
@@ -158,36 +179,37 @@ router.post(
         };
 
         const registeredUsers = (curr.registeredUsers || []).map(approveMatch);
-        let users = (curr.users || []).map(approveMatch);
-        if (!matchedStoreRecord && !dbUpdated) {
-          users = [
-            {
-              id: targetId || `usr_staff_${Date.now()}`,
-              tenantId: req.tenantId || req.user?.tenantId || 1,
-              email: cleanEmail || '',
-              firstName: name || 'Staff Member',
-              role: 'STAFF',
-              isApproved: true,
-              isActive: true,
-              isLocked: false,
-              status: 'ACTIVE',
-              verificationStatus: 'VERIFIED',
-              approvedAt: nowIso,
-              approvedBy: req.user?.email || 'ADMIN'
-            },
-            ...users
-          ];
-        }
-        const cleanedDeletedIds = (Array.isArray(curr.permanentlyDeletedIds) ? curr.permanentlyDeletedIds : []).filter((entry) => {
-          const val = String(entry || '').trim().toLowerCase();
-          if (cleanEmail && val === cleanEmail) return false;
-          if (targetId && (val === String(targetId).toLowerCase() || val === `user:${String(targetId).toLowerCase()}`)) return false;
-          if (dbUpdated?.id && val === `user:${String(dbUpdated.id).toLowerCase()}`) return false;
-          return true;
-        });
+        const users = (curr.users || []).map(approveMatch);
+        const cleanedDeletedIds = (matchedStoreRecord || dbUpdated)
+          ? (Array.isArray(curr.permanentlyDeletedIds) ? curr.permanentlyDeletedIds : []).filter((entry) => {
+              const val = String(entry || '').trim().toLowerCase();
+              if (cleanEmail && val === cleanEmail) return false;
+              if (targetId && (val === String(targetId).toLowerCase() || val === `user:${String(targetId).toLowerCase()}`)) return false;
+              if (dbUpdated?.id && val === `user:${String(dbUpdated.id).toLowerCase()}`) return false;
+              return true;
+            })
+          : (Array.isArray(curr.permanentlyDeletedIds) ? curr.permanentlyDeletedIds : []);
 
         return { ...curr, registeredUsers, users, permanentlyDeletedIds: cleanedDeletedIds };
       });
+
+      if (crossTenantBlocked && !dbUpdated && !matchedStoreRecord) {
+        return res.status(403).json({
+          success: false,
+          status: 'fail',
+          code: 'TENANT_CROSS_ACCESS_FORBIDDEN',
+          message: 'Access denied: You can only approve staff belonging to your own school.'
+        });
+      }
+
+      if (!dbUpdated && !matchedStoreRecord) {
+        return res.status(404).json({
+          success: false,
+          status: 'fail',
+          code: 'RECORD_NOT_FOUND',
+          message: `No pending or registered staff account found matching '${email || targetId}' in your school.`
+        });
+      }
 
       return res.status(200).json({
         status: 'success',

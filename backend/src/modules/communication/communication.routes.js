@@ -18,7 +18,7 @@ router.use(tenantIsolationGuard);
 
 // 2. Channels
 router.get('/channels', communicationController.getChannels);
-router.post('/channels', restrictTo('SUPER_ADMIN', 'ADMIN', 'TEACHER', 'STAFF', 'DEVELOPER'), communicationController.createChannel);
+router.post('/channels', restrictTo('SUPER_ADMIN', 'ADMIN', 'HEADMASTER', 'PRINCIPAL', 'SECRETARY', 'TEACHER', 'STAFF', 'DEVELOPER'), communicationController.createChannel);
 router.get('/channels/:id', communicationController.getChannelById);
 
 // 3. Messages
@@ -260,8 +260,8 @@ router.post('/voice-notes', (req, res) => {
 
 // 5. Broadcast Announcements
 router.get('/announcements', communicationController.getAnnouncements);
-router.post('/announcements', restrictTo('SUPER_ADMIN', 'ADMIN', 'STAFF', 'DEVELOPER'), communicationController.publishAnnouncement);
-router.put('/announcements/:id/archive', restrictTo('SUPER_ADMIN', 'ADMIN', 'STAFF', 'DEVELOPER'), communicationController.archiveAnnouncement);
-router.delete('/announcements/:id', restrictTo('SUPER_ADMIN', 'ADMIN', 'STAFF', 'DEVELOPER'), communicationController.archiveAnnouncement);
+router.post('/announcements', restrictTo('SUPER_ADMIN', 'ADMIN', 'HEADMASTER', 'PRINCIPAL', 'SECRETARY', 'STAFF', 'DEVELOPER'), communicationController.publishAnnouncement);
+router.put('/announcements/:id/archive', restrictTo('SUPER_ADMIN', 'ADMIN', 'HEADMASTER', 'PRINCIPAL', 'SECRETARY', 'STAFF', 'DEVELOPER'), communicationController.archiveAnnouncement);
+router.delete('/announcements/:id', restrictTo('SUPER_ADMIN', 'ADMIN', 'HEADMASTER', 'PRINCIPAL', 'SECRETARY', 'STAFF', 'DEVELOPER'), communicationController.archiveAnnouncement);
 
 module.exports = router;

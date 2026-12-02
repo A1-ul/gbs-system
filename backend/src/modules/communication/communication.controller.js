@@ -3,12 +3,16 @@
 const communicationService = require('./communication.service');
 
 // 1. Status
-const getStatus = async (req, res) => {
-  const status = await communicationService.getStatus();
-  return res.status(200).json({
-    status: 'success',
-    data: status
-  });
+const getStatus = async (req, res, next) => {
+  try {
+    const status = await communicationService.getStatus();
+    return res.status(200).json({
+      status: 'success',
+      data: status
+    });
+  } catch (err) {
+    return next(err);
+  }
 };
 
 // 2. Channels
