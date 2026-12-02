@@ -93,22 +93,76 @@ export default function UniversalDigitalIDCardModal({
   const [feedback, setFeedback] = useState(null);
   const [showBackSide, setShowBackSide] = useState(false);
   const [cameraOpen, setCameraOpen] = useState(false);
+  const [cameraFacing, setCameraFacing] = useState("user");
 
   const videoRef = useRef(null);
   const streamRef = useRef(null);
+  const currentUserRef = useRef(currentUser);
+  currentUserRef.current = currentUser;
+
   const schoolName = getActiveSchoolName({ isDeveloperContext: false });
   const schoolLogo = getActiveSchoolLogo({ isDeveloperContext: false }) || "/assets/gbs_crest_badge.jpg";
+  const currentUserId = currentUser?.id ?? currentUser?.userId ?? "";
+  const currentUserEmail = currentUser?.email ?? "";
 
-  const stopCamera = () => {
-    if (streamRef.current) {
-      try { streamRef.current.getTracks().forEach((t) => t.stop()); } catch { }
-      streamRef.current = null;
-    }
-    if (videoRef.current) {
-      try { videoRef.current.srcObject = null; } catch { }
-    }
+  const stopCamera = useCallback(() => {
+    stopMediaStream(streamRef.current, videoRef.current);
+    streamRef.current = null;
     setCameraOpen(false);
-  };
+  }, []);
+
+  const bindPassportVideo = useCallback((el) => {
+    videoRef.current = el;
+    if (el && streamRef.current) {
+      attachStreamToVideo(el, streamRef.current, { muted: true });
+    }
+  }, []);
+
+  useEffect(() => {
+    if (cameraOpen && videoRef.current && streamRef.current) {
+      attachStreamToVideo(videoRef.current, streamRef.current, { muted: true });
+    }
+  }, [cameraOpen, cameraFacing]);
+
+  const buildLocalFallbackCard = useCallback((userObj) => {
+    const u = userObj || {};
+    const fallbackName = `${u?.firstName || ""} ${u?.lastName || ""}`.trim() || u?.name || u?.email || "Institutional Member";
+    const isStu = resolvedRole === "STUDENT";
+    const isParent = resolvedRole === "PARENT";
+    const isAlumni = resolvedRole === "ALUMNI";
+    const idPrefix = isStu ? "STU" : isParent ? "GRD" : isAlumni ? "ALM" : "STF";
+    const cardType = isStu
+      ? "OFFICIAL STUDENT ID CARD"
+      : isParent
+        ? "OFFICIAL GUARDIAN MEMBERSHIP CARD"
+        : isAlumni
+          ? "OFFICIAL ALUMNI MEMBERSHIP CARD"
+          : "OFFICIAL STAFF ID CARD";
+    const rawSerial = String(u?.admissionNumber || u?.staffId || u?.employeeId || u?.id || "0001")
+      .replace(/[^A-Za-z0-9-]/g, "")
+      .toUpperCase();
+    const memberIdCode = rawSerial.includes("-")
+      ? rawSerial
+      : `${idPrefix}-${new Date().getFullYear()}-${String(rawSerial).padStart(4, "0")}`;
+    return {
+      cardType,
+      memberIdCode,
+      fullName: fallbackName,
+      role: resolvedRole || "MEMBER",
+      positionTitle: isStu ? "Enrolled Student Scholar" : resolvedRole || "Staff Member",
+      departmentOrClass: u?.className || u?.department || "Active Institutional Member",
+      email: u?.email || "",
+      phone: u?.phone || "Registered on File",
+      schoolName,
+      schoolCode: u?.tenant?.code || "GBS-SCH",
+      issuedAt: new Date().toISOString().split("T")[0],
+      validUntil: `${new Date().getFullYear() + 1}-09-30`,
+      status: "ACTIVE_VERIFIED",
+      photoUrl: getUserProfilePhoto(u, resolvedRole),
+      verificationCode: `GBS-VERIFIED-${String(u?.id || "0001")}`,
+      qrPayload: `GBS-ID|${resolvedRole}|${u?.email || u?.id || "MEMBER"}`
+    };
+  }, [resolvedRole, schoolName]);
 
   useEffect(() => {
     if (!isOpen || isDeveloper) {
@@ -123,33 +177,13 @@ export default function UniversalDigitalIDCardModal({
       try {
         const endpoint = targetUserId ? `/users/${encodeURIComponent(targetUserId)}/id-card` : "/users/me/id-card";
         const res = await apiClient.get(endpoint);
-        const card = res?.data?.data?.idCard;
-        if (!cancelled && card) {
-          setIdCard(card);
+        const card = res?.data?.data?.idCard || res?.data?.idCard || null;
+        if (!cancelled) {
+          setIdCard(card || buildLocalFallbackCard(currentUserRef.current));
         }
       } catch (err) {
         if (!cancelled) {
-          // Graceful local view if offline while preserving accurate user data
-          const fallbackName = `${currentUser?.firstName || ""} ${currentUser?.lastName || ""}`.trim() || currentUser?.name || "Institutional Member";
-          const isStu = resolvedRole === "STUDENT";
-          setIdCard({
-            cardType: isStu ? "OFFICIAL STUDENT ID CARD" : "OFFICIAL STAFF ID CARD",
-            memberIdCode: currentUser?.admissionNumber || `${isStu ? "STU" : "STF"}-${new Date().getFullYear()}-${String(currentUser?.id || "0001").padStart(4, "0")}`,
-            fullName: fallbackName,
-            role: resolvedRole || "MEMBER",
-            positionTitle: isStu ? "Enrolled Student Scholar" : resolvedRole || "Staff Member",
-            departmentOrClass: currentUser?.className || currentUser?.department || "Active Institutional Member",
-            email: currentUser?.email || "",
-            phone: currentUser?.phone || "Registered on File",
-            schoolName,
-            schoolCode: currentUser?.tenant?.code || "GBS-SCH",
-            issuedAt: new Date().toISOString().split("T")[0],
-            validUntil: `${new Date().getFullYear() + 1}-09-30`,
-            status: "ACTIVE_VERIFIED",
-            photoUrl: getUserProfilePhoto(currentUser, resolvedRole),
-            verificationCode: `GBS-VERIFIED-${String(currentUser?.id || "0001")}`,
-            qrPayload: `GBS-ID|${resolvedRole}|${currentUser?.email || currentUser?.id || "MEMBER"}`
-          });
+          setIdCard(buildLocalFallbackCard(currentUserRef.current));
           if (err?.response?.status === 403) {
             setFeedback({ type: "error", text: err?.response?.data?.message || "ID card access restricted." });
           }
@@ -164,7 +198,7 @@ export default function UniversalDigitalIDCardModal({
       cancelled = true;
       stopCamera();
     };
-  }, [isOpen, isDeveloper, targetUserId, resolvedRole, currentUser, schoolName]);
+  }, [isOpen, isDeveloper, targetUserId, resolvedRole, currentUserId, currentUserEmail, schoolName, stopCamera, buildLocalFallbackCard]);
 
   if (!isOpen || isDeveloper) return null;
 
@@ -223,21 +257,6 @@ export default function UniversalDigitalIDCardModal({
     reader.readAsDataURL(file);
     e.target.value = "";
   };
-
-  const [cameraFacing, setCameraFacing] = useState("user");
-
-  const bindPassportVideo = useCallback((el) => {
-    videoRef.current = el;
-    if (el && streamRef.current) {
-      attachStreamToVideo(el, streamRef.current, { muted: true });
-    }
-  }, []);
-
-  useEffect(() => {
-    if (cameraOpen && videoRef.current && streamRef.current) {
-      attachStreamToVideo(videoRef.current, streamRef.current, { muted: true });
-    }
-  }, [cameraOpen, cameraFacing]);
 
   const handleStartPassportCamera = async (facingOverride = cameraFacing) => {
     setFeedback(null);
@@ -376,7 +395,8 @@ export default function UniversalDigitalIDCardModal({
           border: "2px solid #4a0404",
           borderRadius: "16px",
           boxShadow: "0 20px 55px rgba(41, 2, 2, 0.35)",
-          color: "#161925"
+          color: "#000000",
+          fontFamily: "'Times New Roman', Times, Georgia, serif"
         }}
       >
         {/* Modal Header */}
@@ -505,7 +525,11 @@ export default function UniversalDigitalIDCardModal({
                         }}
                         onError={(e) => { e.currentTarget.src = getLocalFallbackAvatar(idCard.role); }}
                       />
-                      <span className="bp-mono" style={{ fontSize: "0.72rem", fontWeight: 900, color: "#4a0404", background: "#fdf6e2", border: "1px solid #d4af37", padding: "2px 8px", borderRadius: "6px" }}>
+                      <span
+                        className="bp-mono"
+                        data-testid="digital-id-card-member-code"
+                        style={{ fontSize: "0.78rem", fontWeight: 900, color: "#000000", background: "#fdf6e2", border: "1.5px solid #d4af37", padding: "3px 10px", borderRadius: "6px" }}
+                      >
                         {idCard.memberIdCode}
                       </span>
                     </div>
@@ -514,25 +538,33 @@ export default function UniversalDigitalIDCardModal({
                       <div style={{ fontSize: "1.22rem", fontWeight: 900, color: "#4a0404", lineHeight: 1.2 }}>
                         {idCard.fullName}
                       </div>
-                      <div style={{ fontSize: "0.85rem", fontWeight: 800, color: "#b88416" }}>
+                      <div style={{ fontSize: "0.88rem", fontWeight: 800, color: "#8a5a00" }}>
                         {idCard.positionTitle}
                       </div>
-                      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "8px", marginTop: "6px", fontSize: "0.8rem" }}>
+                      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "8px", marginTop: "6px", fontSize: "0.84rem" }}>
                         <div>
-                          <div style={{ fontSize: "0.68rem", color: "#5b6577", fontWeight: 700, textTransform: "uppercase" }}>Class / Department</div>
-                          <div style={{ fontWeight: 700, color: "#161925" }}>{idCard.departmentOrClass}</div>
+                          <div style={{ fontSize: "0.7rem", color: "#4a0404", fontWeight: 800, textTransform: "uppercase" }}>System ID Number</div>
+                          <div className="bp-mono" style={{ fontWeight: 900, color: "#000000" }}>{idCard.memberIdCode}</div>
                         </div>
                         <div>
-                          <div style={{ fontSize: "0.68rem", color: "#5b6577", fontWeight: 700, textTransform: "uppercase" }}>Phone Contact</div>
-                          <div style={{ fontWeight: 700, color: "#161925" }}>{idCard.phone || "On File"}</div>
+                          <div style={{ fontSize: "0.7rem", color: "#4a0404", fontWeight: 800, textTransform: "uppercase" }}>Class / Department</div>
+                          <div style={{ fontWeight: 700, color: "#000000" }}>{idCard.departmentOrClass}</div>
                         </div>
                         <div>
-                          <div style={{ fontSize: "0.68rem", color: "#5b6577", fontWeight: 700, textTransform: "uppercase" }}>Official Email</div>
-                          <div style={{ fontWeight: 700, color: "#161925", overflowWrap: "anywhere" }}>{idCard.email || "—"}</div>
+                          <div style={{ fontSize: "0.7rem", color: "#4a0404", fontWeight: 800, textTransform: "uppercase" }}>Phone Contact</div>
+                          <div style={{ fontWeight: 700, color: "#000000" }}>{idCard.phone || "On File"}</div>
                         </div>
                         <div>
-                          <div style={{ fontSize: "0.68rem", color: "#5b6577", fontWeight: 700, textTransform: "uppercase" }}>Valid Until</div>
+                          <div style={{ fontSize: "0.7rem", color: "#4a0404", fontWeight: 800, textTransform: "uppercase" }}>Official Email</div>
+                          <div style={{ fontWeight: 700, color: "#000000", overflowWrap: "anywhere" }}>{idCard.email || "—"}</div>
+                        </div>
+                        <div>
+                          <div style={{ fontSize: "0.7rem", color: "#4a0404", fontWeight: 800, textTransform: "uppercase" }}>Valid Until</div>
                           <div style={{ fontWeight: 800, color: "#15803d" }}>{idCard.validUntil}</div>
+                        </div>
+                        <div>
+                          <div style={{ fontSize: "0.7rem", color: "#4a0404", fontWeight: 800, textTransform: "uppercase" }}>School Code</div>
+                          <div className="bp-mono" style={{ fontWeight: 800, color: "#000000" }}>{idCard.schoolCode || "GBS-SCH"}</div>
                         </div>
                       </div>
                     </div>
@@ -574,14 +606,14 @@ export default function UniversalDigitalIDCardModal({
                   </div>
                   <div style={{ padding: "18px", display: "flex", gap: "18px", alignItems: "center", flexWrap: "wrap" }}>
                     <VerificationQRCodeSVG value={idCard.qrPayload || idCard.verificationCode} size={96} />
-                    <div style={{ flex: "1 1 240px", fontSize: "0.8rem", color: "#334155", lineHeight: 1.55 }}>
+                    <div style={{ flex: "1 1 240px", fontSize: "0.84rem", color: "#000000", lineHeight: 1.55 }}>
                       <p style={{ margin: "0 0 6px" }}>
-                        This card certifies that <strong>{idCard.fullName}</strong> ({idCard.memberIdCode}) is a registered member of <strong>{idCard.schoolName || schoolName}</strong>.
+                        This card certifies that <strong>{idCard.fullName}</strong> (<strong className="bp-mono">{idCard.memberIdCode}</strong>) is a registered member of <strong>{idCard.schoolName || schoolName}</strong>.
                       </p>
                       <p style={{ margin: "0 0 6px" }}>
                         Verification Code: <strong className="bp-mono" style={{ color: "#4a0404" }}>{idCard.verificationCode}</strong>
                       </p>
-                      <p style={{ margin: 0, fontSize: "0.75rem", color: "#5b6577" }}>
+                      <p style={{ margin: 0, fontSize: "0.78rem", color: "#000000" }}>
                         If found, please return to the Headmaster’s Office / School Secretariat. Powered by GBS Company of Management System.
                       </p>
                     </div>
