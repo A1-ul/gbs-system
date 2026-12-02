@@ -403,43 +403,72 @@ const getClassAttendance = async (tenantId, classId, query = {}) => {
 /**
  * Retrieve Student Personal Attendance History
  */
-const getStudentAttendance = async (tenantId, studentId, query = {}) => {
-  const tid = parseInt(tenantId, 10);
-  const sid = parseInt(studentId, 10);
+const getStudentAttendance = async (tenantId, studentId, query = {}, actorUser = null) => {
+  const tid = parseInt(tenantId, 10) || 1;
+  const rawSid = String(studentId || '').trim();
+  const sid = parseInt(rawSid, 10);
+  const isNumericSid = Number.isInteger(sid) && sid > 0;
   const { classId, startDate, endDate } = query;
 
-  const whereClause = {
-    tenantId: tid,
-    studentId: sid
-  };
-
-  if (classId) {
-    whereClause.classId = parseInt(classId, 10);
+  let student = null;
+  if (isNumericSid) {
+    student = await prisma.user.findFirst({
+      where: { id: sid, tenantId: tid },
+      select: { id: true, firstName: true, lastName: true, email: true, role: true }
+    }).catch(() => null);
   }
 
-  if (startDate || endDate) {
-    whereClause.date = {};
-    if (startDate) whereClause.date.gte = normalizeDate(startDate);
-    if (endDate) whereClause.date.lte = normalizeDate(endDate);
+  // Hybrid Standby support: if the authenticated student is requesting their own attendance (/me or own ID),
+  // resolve from their verified session identity even when standby persistentStore uses non-numeric IDs.
+  if (!student && actorUser && String(actorUser.id) === rawSid) {
+    student = {
+      id: actorUser.id,
+      firstName: actorUser.firstName || 'Student',
+      lastName: actorUser.lastName || '',
+      email: actorUser.email || '',
+      role: actorUser.role || 'STUDENT'
+    };
   }
-
-  const student = await prisma.user.findFirst({
-    where: { id: sid, tenantId: tid },
-    select: { id: true, firstName: true, lastName: true, email: true, role: true }
-  });
 
   if (!student) {
-    throw new AppError(`Student ID ${sid} not found in this organization.`, 404);
+    throw new AppError(`Student ID ${rawSid} not found in this organization.`, 404);
   }
 
-  const records = await prisma.attendanceRecord.findMany({
-    where: whereClause,
-    include: {
-      class: { select: { id: true, name: true, code: true } },
-      subject: { select: { id: true, name: true, code: true } }
-    },
-    orderBy: { date: 'desc' }
-  });
+  let records = [];
+  if (isNumericSid) {
+    const whereClause = {
+      tenantId: tid,
+      studentId: sid
+    };
+    if (classId) {
+      whereClause.classId = parseInt(classId, 10);
+    }
+    if (startDate || endDate) {
+      whereClause.date = {};
+      if (startDate) whereClause.date.gte = normalizeDate(startDate);
+      if (endDate) whereClause.date.lte = normalizeDate(endDate);
+    }
+    records = await prisma.attendanceRecord.findMany({
+      where: whereClause,
+      include: {
+        class: { select: { id: true, name: true, code: true } },
+        subject: { select: { id: true, name: true, code: true } }
+      },
+      orderBy: { date: 'desc' }
+    }).catch(() => []);
+  }
+
+  if (records.length === 0) {
+    try {
+      const { readPersistentStore } = require('../../core/database/persistentStore');
+      const store = readPersistentStore();
+      const storedList = Array.isArray(store.prismaModels?.AttendanceRecord) ? store.prismaModels.AttendanceRecord : [];
+      records = storedList.filter((r) =>
+        Number(r.tenantId || 1) === tid &&
+        (String(r.studentId) === rawSid || (isNumericSid && Number(r.studentId) === sid))
+      );
+    } catch (_) { }
+  }
 
   let present = 0, absent = 0, late = 0, excused = 0;
   records.forEach(r => {

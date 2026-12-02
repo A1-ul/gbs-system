@@ -78,7 +78,7 @@ const getStudentAttendance = async (req, res, next) => {
         message: 'Access denied: Students can only view their own attendance history.'
       });
     }
-    const data = await attendanceService.getStudentAttendance(req.tenantId, resolvedStudentId, req.query);
+    const data = await attendanceService.getStudentAttendance(req.tenantId, resolvedStudentId, req.query, req.user);
     res.status(200).json({
       status: 'success',
       data
