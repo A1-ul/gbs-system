@@ -715,13 +715,13 @@
     }
   ],
   "verificationSummary": {
-    "latestVerifiedCommit": "PENDING_V322_COMMIT",
+    "latestVerifiedCommit": "2907a75",
     "latestLiveBundleHash": "index-Baspivm9.js",
     "liveProductionUrl": "https://gbs-system.onrender.com",
     "autoMemoryRuleFile": "AGENTS.md",
     "backendTestSuitesPassed": "v3.2.2 DEVELOPER TWO-STAGE 30M->24H LOCKOUT & 24H AUTO-GMAIL BAN VERIFIED (17/17 LOCAL E2E SCENARIOS PASSED, 0 FAILURES): 400 empty creds; Attempt #1 -> 401 WARNING_1_OF_2 + evidenceOnly stays unlocked; Attempt #2 -> 423 LOCKED_30_MINUTES (Retry-After 1800s); blocked during 30m (423); auto re-enable after 30m -> POST_30_MIN_FINAL_CHANCE; repeat wrong -> 423 LOCKED_24_HOURS (Retry-After 86400s) + automatic 24h Gmail ban; banned Gmail strictly 403 DEVELOPER_GMAIL_BANNED_24H on /dev-control/auth/login & /auth/login (DEVELOPER) even after Developer unlocks; wrong /security/re-enable -> 403 & bans Gmail 24h; exact right Developer creds -> 200 unlocks on both /security/re-enable & /auth/login; RBAC on banned-gmails (unauth 401, Student 403, Dev 200, Unban 200, missing 404); zero regression on institutional logins & v3.2.1 Digital ID Card (200 institutional / 403 Developer).",
     "chromeE2EDashboardsVerified": "All 11 Dashboards + Developer Login live on verified v3.2.2 SPA bundle index-Baspivm9.js & DeveloperLogin-BJoDpm4H.js & DeveloperDashboard-sYTSLxrb.js & UniversalDigitalIDCardModal-C0lvhdiJ.js (0 HTML tooltips, 0 hook-order errors, 0 fake-200 error catches).",
-    "liveRenderHttpAuditPassed": "Deploying v3.2.2 (index-Baspivm9.js) to https://gbs-system.onrender.com for live production verification.",
+    "liveRenderHttpAuditPassed": "LIVE_RENDER_V322_CERTIFIED: true (12/12 PASSED, 0 failures) on https://gbs-system.onrender.com (commit 2907a75, bundle index-Baspivm9.js / DeveloperLogin-BJoDpm4H.js): / 200 exact bundle; DeveloperLogin chunk 200 with 30m/24h/24h-Gmail-ban UI; /api/v1/health 200; /security/login-status 200 (maxAttempts=2); empty creds 400; Attempt #1 wrong 401 WARNING_1_OF_2 (not locked); Attempt #2 wrong 423 LOCKED_30_MINUTES (Retry-After 1800s); wrong /security/re-enable 403 + auto-bans Gmail 24h; exact right Developer override 200 unlocks immediately; banned Gmail stays 403 DEVELOPER_GMAIL_BANNED_24H after unlock; banned-gmails RBAC & clean teardown (401/200/200/200); institutional Headmaster login & Digital ID Card 200 OK.",
     "institutionSeparationUniversityClinicVoiceVerified": "2026-11-20 Tier-Tailored School Portals (JHS/SHS/TVET/University), Separated Internships/Attachments, Clinic Privacy & Non-Disclosure Verified",
     "multiMillionSchoolDatabaseMandate": {
       "enforced": true,
