@@ -1,42 +1,85 @@
 import React, { useState, useEffect } from "react";
 
+const SESSION_DISMISS_KEY = "gbs_mobile_tablet_first_notice_dismissed_v2";
+
+function detectMobileOrTabletDevice() {
+  if (typeof window === "undefined" || typeof navigator === "undefined") {
+    return { isMobileOrTablet: false, deviceLabel: "Desktop / Laptop" };
+  }
+
+  const ua = String(navigator.userAgent || "");
+  const width = Number(window.innerWidth || 0);
+  const maxTouchPoints = Number(navigator.maxTouchPoints || 0);
+  const coarsePointer = Boolean(window.matchMedia && window.matchMedia("(pointer: coarse)").matches);
+  const uaMobileHint = Boolean(navigator.userAgentData && navigator.userAgentData.mobile === true);
+
+  const isIPadOS = /Macintosh/i.test(ua) && maxTouchPoints > 1;
+  const isTabletUA =
+    isIPadOS ||
+    /iPad|Tablet|PlayBook|Silk|Kindle|SM-T|Tab/i.test(ua) ||
+    (/Android/i.test(ua) && !/Mobile/i.test(ua));
+  const isPhoneUA =
+    uaMobileHint ||
+    /iPhone|iPod|BlackBerry|IEMobile|Opera Mini|webOS/i.test(ua) ||
+    (/Android/i.test(ua) && /Mobile/i.test(ua));
+
+  const isTabletViewport = width > 767 && width <= 1024;
+  const isPhoneViewport = width > 0 && width <= 767;
+  const isTouchTablet = coarsePointer && width > 0 && width <= 1280;
+
+  if (isPhoneUA || isPhoneViewport) {
+    return { isMobileOrTablet: true, deviceLabel: "Mobile Device" };
+  }
+  if (isTabletUA || isTabletViewport || isTouchTablet) {
+    return { isMobileOrTablet: true, deviceLabel: "Tablet Device" };
+  }
+  return { isMobileOrTablet: false, deviceLabel: "Laptop / PC" };
+}
+
 /**
  * MobileExperienceNoticeModal
- * Alerts users launching the GBS system on mobile devices or smaller screens:
- * "YOU WOULD ENJOY THE APPEARANCE WHEN LAUNCHED ON A LAPTOP OR PC."
+ * Displays immediately as the very first message when users open or launch the GBS System
+ * on Mobile devices or Tablets:
+ * "YOU WOULD ENJOY THE APPEARANCE IF YOU LAUNCH ON A LAPTOP OR PC."
+ * Strictly zero HTML title tooltips.
  */
 export default function MobileExperienceNoticeModal() {
   const [isOpen, setIsOpen] = useState(false);
+  const [deviceLabel, setDeviceLabel] = useState("Mobile / Tablet Device");
   const [copied, setCopied] = useState(false);
 
   useEffect(() => {
-    // Check if dismissed in this session or permanently
-    const sessionDismissed = sessionStorage.getItem("gbs_mobile_notice_dismissed");
-    const permDismissed = localStorage.getItem("gbs_mobile_notice_dismissed_permanent");
+    const checkAndShow = () => {
+      try {
+        if (sessionStorage.getItem(SESSION_DISMISS_KEY) === "true") {
+          return;
+        }
+      } catch { }
 
-    if (sessionDismissed || permDismissed) {
-      return;
-    }
+      const detected = detectMobileOrTabletDevice();
+      if (detected.isMobileOrTablet) {
+        setDeviceLabel(detected.deviceLabel);
+        setIsOpen(true);
+      } else {
+        setIsOpen(false);
+      }
+    };
 
-    // Detect mobile by user agent or screen width
-    const isMobileDevice = /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(
-      navigator.userAgent || ""
-    );
-    const isSmallScreen = window.innerWidth <= 860;
-
-    if (isMobileDevice || isSmallScreen) {
-      // System layout adapts natively to mobile viewports; never block phone users with a modal popup.
-      setIsOpen(false);
-    }
+    checkAndShow();
+    window.addEventListener("resize", checkAndShow);
+    window.addEventListener("orientationchange", checkAndShow);
+    return () => {
+      window.removeEventListener("resize", checkAndShow);
+      window.removeEventListener("orientationchange", checkAndShow);
+    };
   }, []);
 
   if (!isOpen) return null;
 
-  const handleDismiss = (permanent = false) => {
-    sessionStorage.setItem("gbs_mobile_notice_dismissed", "true");
-    if (permanent) {
-      localStorage.setItem("gbs_mobile_notice_dismissed_permanent", "true");
-    }
+  const handleContinueOnDevice = () => {
+    try {
+      sessionStorage.setItem(SESSION_DISMISS_KEY, "true");
+    } catch { }
     setIsOpen(false);
   };
 
@@ -63,172 +106,159 @@ export default function MobileExperienceNoticeModal() {
 
   return (
     <div
+      role="dialog"
+      aria-modal="true"
+      aria-label="Laptop or PC Appearance Notice for Mobile and Tablet Users"
+      data-testid="gbs-mobile-tablet-first-notice"
       style={{
         position: "fixed",
         inset: 0,
-        zIndex: 999999,
-        background: "rgba(3, 7, 18, 0.88)",
+        zIndex: 99999999,
+        background: "rgba(18, 4, 6, 0.90)",
         backdropFilter: "blur(8px)",
         display: "flex",
         alignItems: "center",
         justifyContent: "center",
         padding: "16px",
-        animation: "fadeIn 0.25s ease-out"
+        overflowY: "auto"
       }}
     >
       <div
         style={{
           width: "100%",
           maxWidth: "460px",
-          background: "linear-gradient(145deg, #0f172a 0%, #1e293b 100%)",
-          border: "2px solid #38bdf8",
+          background: "linear-gradient(160deg, #4A0404 0%, #2D0303 100%)",
+          border: "2.5px solid #D4AF37",
           borderRadius: "20px",
-          boxShadow: "0 25px 60px rgba(0, 0, 0, 0.9), 0 0 35px rgba(56, 189, 248, 0.25)",
+          boxShadow: "0 25px 65px rgba(0, 0, 0, 0.85), 0 0 32px rgba(212, 175, 55, 0.28)",
           padding: "24px 20px",
-          color: "#f8fafc",
+          color: "#FFFFFF",
           textAlign: "center",
-          position: "relative"
+          position: "relative",
+          fontFamily: "'Times New Roman', Times, Georgia, serif"
         }}
       >
-        {/* Glowing Badge */}
         <div
           style={{
             display: "inline-flex",
             alignItems: "center",
             gap: "8px",
-            background: "rgba(56, 189, 248, 0.12)",
-            border: "1px solid rgba(56, 189, 248, 0.35)",
+            background: "rgba(212, 175, 55, 0.16)",
+            border: "1px solid #D4AF37",
             padding: "6px 14px",
             borderRadius: "999px",
-            fontSize: "0.75rem",
+            fontSize: "0.74rem",
             fontWeight: 800,
             letterSpacing: "0.08em",
-            color: "#38bdf8",
+            color: "#FEF3C7",
             marginBottom: "14px",
             textTransform: "uppercase"
           }}
         >
-          <span>💻</span>
-          <span>Desktop Experience Recommended</span>
+          <span aria-hidden="true">💻</span>
+          <span>{deviceLabel} Detected • First Notice</span>
         </div>
 
-        {/* Big Alert Banner with Requested Exact Text */}
         <div
           style={{
-            background: "linear-gradient(135deg, rgba(234, 179, 8, 0.15), rgba(249, 115, 22, 0.15))",
-            border: "1.5px solid #f59e0b",
+            background: "#FFFFFF",
+            border: "2px solid #D4AF37",
             borderRadius: "14px",
-            padding: "16px 14px",
-            marginBottom: "16px"
+            padding: "18px 14px",
+            marginBottom: "16px",
+            boxShadow: "0 8px 20px rgba(0, 0, 0, 0.25)"
           }}
         >
-          <div style={{ fontSize: "1.8rem", marginBottom: "6px" }}>🖥️ ✨</div>
+          <div style={{ fontSize: "1.9rem", marginBottom: "8px" }} aria-hidden="true">
+            🖥️ ✨
+          </div>
           <h2
+            data-testid="gbs-mobile-notice-message"
             style={{
-              fontSize: "1.05rem",
+              fontSize: "1.08rem",
               fontWeight: 900,
               lineHeight: "1.45",
-              color: "#fef08a",
+              color: "#4A0404",
               margin: 0,
               textTransform: "uppercase",
               letterSpacing: "0.03em"
             }}
           >
-            YOU WOULD ENJOY THE APPEARANCE WHEN LAUNCHED ON A LAPTOP OR PC.
+            YOU WOULD ENJOY THE APPEARANCE IF YOU LAUNCH ON A LAPTOP OR PC.
           </h2>
         </div>
 
         <p
           style={{
-            fontSize: "0.85rem",
-            color: "#94a3b8",
+            fontSize: "0.88rem",
+            color: "#F8FAFC",
             lineHeight: "1.55",
-            margin: "0 0 20px 0"
+            margin: "0 0 18px 0"
           }}
         >
-          The GBS Enterprise School System is equipped with multi-column live telemetry,
-          interactive biometric sentinels, high-density class registers, and rich analytics
-          engineered for widescreen laptops, desktop monitors, and workstations.
+          You have launched the GBS School Management System on a <strong>{deviceLabel}</strong>.
+          For the richest widescreen dashboards, live CCTV wall, examination studios, and full multi-panel
+          experience, we recommend launching on a <strong>Laptop or Desktop PC</strong>.
         </p>
 
-        {/* Action Buttons */}
         <div style={{ display: "flex", flexDirection: "column", gap: "10px" }}>
           <button
             type="button"
-            onClick={handleCopyLink}
+            data-no-hud-notice="true"
+            onClick={handleContinueOnDevice}
             style={{
               display: "flex",
               alignItems: "center",
               justifyContent: "center",
               gap: "8px",
               padding: "12px 18px",
-              background: copied
-                ? "linear-gradient(135deg, #10b981, #059669)"
-                : "linear-gradient(135deg, #0284c7, #38bdf8)",
+              background: "linear-gradient(135deg, #D4AF37, #B8860B)",
               border: "none",
               borderRadius: "10px",
-              color: copied ? "#ffffff" : "#0f172a",
-              fontWeight: 800,
-              fontSize: "0.88rem",
+              color: "#2D0303",
+              fontWeight: 900,
+              fontSize: "0.9rem",
               cursor: "pointer",
-              boxShadow: "0 4px 14px rgba(56, 189, 248, 0.3)",
-              transition: "all 0.2s ease"
+              boxShadow: "0 4px 16px rgba(212, 175, 55, 0.35)"
             }}
           >
-            {copied ? (
-              <>
-                <span>✓</span>
-                <span>Portal Link Copied! Send to PC</span>
-              </>
-            ) : (
-              <>
-                <span>📋</span>
-                <span>Copy Portal Link for Laptop / PC</span>
-              </>
-            )}
+            <span aria-hidden="true">📱</span>
+            <span>Continue on {deviceLabel}</span>
           </button>
 
           <button
             type="button"
-            onClick={() => handleDismiss(false)}
+            data-no-hud-notice="true"
+            onClick={handleCopyLink}
             style={{
               display: "flex",
               alignItems: "center",
               justifyContent: "center",
-              gap: "6px",
+              gap: "8px",
               padding: "11px 16px",
-              background: "rgba(30, 41, 59, 0.8)",
-              border: "1px solid rgba(148, 163, 184, 0.25)",
+              background: copied ? "#059669" : "rgba(255, 255, 255, 0.14)",
+              border: "1.5px solid #D4AF37",
               borderRadius: "10px",
-              color: "#e2e8f0",
-              fontWeight: 700,
+              color: "#FFFFFF",
+              fontWeight: 800,
               fontSize: "0.84rem",
               cursor: "pointer"
             }}
           >
-            <span>📱</span>
-            <span>Continue on Mobile Device</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => handleDismiss(true)}
-            style={{
-              background: "transparent",
-              border: "none",
-              color: "#64748b",
-              fontSize: "0.72rem",
-              cursor: "pointer",
-              padding: "4px",
-              marginTop: "4px",
-              textDecoration: "underline"
-            }}
-          >
-            Don't show this advisory again on this browser
+            {copied ? (
+              <>
+                <span aria-hidden="true">✓</span>
+                <span>System Link Copied — Open on Laptop / PC</span>
+              </>
+            ) : (
+              <>
+                <span aria-hidden="true">📋</span>
+                <span>Copy System Link for Laptop / PC</span>
+              </>
+            )}
           </button>
         </div>
       </div>
     </div>
   );
 }
-

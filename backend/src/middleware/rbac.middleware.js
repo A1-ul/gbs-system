@@ -65,6 +65,17 @@ const restrictTo = (...roles) => {
     }
 
     if (!effectiveRoles.includes(userRole)) {
+      // Check whether the user holds an active Headmaster/Chancellor-created institutional position
+      // with an explicit delegated capability covering this institutional endpoint.
+      // (Developer-only and Clinic-exclusive boundaries above remain strictly non-bypassable.)
+      if (!isDeveloperOnlyRoute && !isClinicExclusiveRoute) {
+        try {
+          const { hasDelegatedCapabilityForRequest } = require('../modules/positions/positions.service');
+          if (hasDelegatedCapabilityForRequest(req)) {
+            return next();
+          }
+        } catch { }
+      }
       return next(new AppError('You do not have permission to perform this action.', 403));
     }
     next();

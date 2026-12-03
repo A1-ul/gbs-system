@@ -1,6 +1,10 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import { useNavigate } from "react-router-dom";
 import apiClient from "../../../api/client/apiClient";
+import { acquireCameraStream, attachStreamToVideo, stopMediaStream } from "../../../utils/universalCameraEngine";
+import { startCctvAutoRecording, formatRecordingDuration } from "../../../utils/cctvAutoRecorder";
+import CCTVFootageDecisionModal from "../../../components/common/CCTVFootageDecisionModal";
+import CCTVRecordedVaultSection from "../../../components/common/CCTVRecordedVaultSection";
 import "./CCTVSecurityHub.css";
 
 export default function CCTVSecurityHubPage() {
@@ -25,6 +29,175 @@ export default function CCTVSecurityHubPage() {
     headmasterDeviceToken: 'GBS-HEADMASTER-IPHONE-PRO-8842'
   });
   const [snapshotModal, setSnapshotModal] = useState({ isOpen: false, camera: null, image: null, timestamp: "" });
+
+  // Automatic CCTV Recording on Camera Turn-On + Save/Ignore Footage Prompt State
+  const [activePowerCams, setActivePowerCams] = useState({}); // { [camKey]: { startedAtMs, hardwareActive } }
+  const [recordingElapsed, setRecordingElapsed] = useState({}); // { [camKey]: seconds }
+  const [pendingFootage, setPendingFootage] = useState(null);
+  const [vaultRefreshTick, setVaultRefreshTick] = useState(0);
+  const recorderSessionsRef = useRef({});
+  const hardwareStreamsRef = useRef({});
+  const hardwareVideoRefs = useRef({});
+  const camCanvasRefs = useRef({});
+
+  // Live elapsed counter while any CCTV camera is turned ON and auto-recording
+  useEffect(() => {
+    const activeKeys = Object.keys(activePowerCams);
+    if (activeKeys.length === 0) return undefined;
+    const timer = setInterval(() => {
+      const now = Date.now();
+      const next = {};
+      for (const k of activeKeys) {
+        const started = activePowerCams[k]?.startedAtMs || now;
+        next[k] = Math.max(0, Math.floor((now - started) / 1000));
+      }
+      setRecordingElapsed(next);
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [activePowerCams]);
+
+  // Animated live security feed renderer on turned-ON CCTV cameras (provides live video canvas when hardware cam isn't attached)
+  useEffect(() => {
+    const activeKeys = Object.keys(activePowerCams);
+    if (activeKeys.length === 0) return undefined;
+    let rafId;
+    let tick = 0;
+    const draw = () => {
+      tick += 1;
+      const stamp = new Date().toLocaleTimeString([], { hour12: false });
+      activeKeys.forEach((key, idx) => {
+        const canvas = camCanvasRefs.current[key];
+        if (!canvas) return;
+        const ctx = canvas.getContext("2d");
+        if (!ctx) return;
+        const w = canvas.width;
+        const h = canvas.height;
+        const grad = ctx.createLinearGradient(0, 0, w, h);
+        grad.addColorStop(0, "#0b1528");
+        grad.addColorStop(1, "#020617");
+        ctx.fillStyle = grad;
+        ctx.fillRect(0, 0, w, h);
+
+        ctx.strokeStyle = "rgba(56, 189, 248, 0.16)";
+        ctx.lineWidth = 1;
+        for (let x = 0; x < w; x += 40) {
+          ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, h); ctx.stroke();
+        }
+        for (let y = 0; y < h; y += 32) {
+          ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(w, y); ctx.stroke();
+        }
+
+        const bx = ((tick * (1.2 + idx * 0.25) + 40) % (w - 80)) + 20;
+        const by = 55 + Math.sin(tick * 0.05) * 14;
+        ctx.strokeStyle = "#34d399";
+        ctx.lineWidth = 2;
+        ctx.strokeRect(bx, by, 44, 58);
+
+        ctx.fillStyle = "rgba(2, 6, 23, 0.82)";
+        ctx.fillRect(0, 0, w, 26);
+        ctx.fillStyle = "#ef4444";
+        ctx.beginPath(); ctx.arc(14, 13, 5, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = "#ffffff";
+        ctx.font = "bold 11px monospace";
+        ctx.fillText(`AUTO-REC • ${activePowerCams[key]?.cameraCode || key} • ${stamp}`, 26, 17);
+      });
+      rafId = requestAnimationFrame(draw);
+    };
+    rafId = requestAnimationFrame(draw);
+    return () => cancelAnimationFrame(rafId);
+  }, [activePowerCams]);
+
+  // Cleanup camera streams on unmount
+  useEffect(() => {
+    return () => {
+      Object.values(hardwareStreamsRef.current || {}).forEach((st) => {
+        try { stopMediaStream(st); } catch { }
+      });
+    };
+  }, []);
+
+  const handleToggleCameraPowerAutoRecord = async (cam) => {
+    const key = String(cam.id || cam.camera_code);
+    const isCurrentlyOn = Boolean(activePowerCams[key]);
+
+    if (isCurrentlyOn) {
+      // Turn camera OFF -> Stop automatic recording and prompt user to SAVE or IGNORE footage
+      const session = recorderSessionsRef.current[key];
+      delete recorderSessionsRef.current[key];
+      let footage = null;
+      if (session) {
+        footage = await session.stopAndFinalize();
+      }
+      if (hardwareStreamsRef.current[key]) {
+        stopMediaStream(hardwareStreamsRef.current[key], hardwareVideoRefs.current[key]);
+        delete hardwareStreamsRef.current[key];
+      }
+      setActivePowerCams((prev) => {
+        const next = { ...prev };
+        delete next[key];
+        return next;
+      });
+      setRecordingElapsed((prev) => {
+        const next = { ...prev };
+        delete next[key];
+        return next;
+      });
+      try {
+        await apiClient.patch(`/cctv/streams/${cam.id}/status`, { tenantId: 1, status: "ONLINE" });
+      } catch { }
+      if (footage) {
+        setPendingFootage(footage);
+      }
+      setActionMessage(`⏹️ Camera ${cam.camera_code} turned OFF. Automatic recording stopped — please choose Save or Ignore footage.`);
+      return;
+    }
+
+    // Turn camera ON -> Activate live feed and start recording AUTOMATICALLY
+    let liveStream = null;
+    try {
+      const acquired = await acquireCameraStream({ facingMode: "environment", audio: false, width: 1280, height: 720, timeoutMs: 4500 });
+      liveStream = acquired?.stream || null;
+    } catch {
+      liveStream = null;
+    }
+
+    const startedAtMs = Date.now();
+    if (liveStream) {
+      hardwareStreamsRef.current[key] = liveStream;
+    }
+
+    setActivePowerCams((prev) => ({
+      ...prev,
+      [key]: {
+        startedAtMs,
+        hardwareActive: Boolean(liveStream),
+        cameraCode: cam.camera_code || key
+      }
+    }));
+    setRecordingElapsed((prev) => ({ ...prev, [key]: 0 }));
+
+    setTimeout(() => {
+      if (liveStream && hardwareVideoRefs.current[key]) {
+        attachStreamToVideo(hardwareVideoRefs.current[key], liveStream, { muted: true });
+      }
+      const canvasEl = camCanvasRefs.current[key] || null;
+      const session = startCctvAutoRecording({
+        stream: liveStream,
+        canvasEl,
+        cameraCode: cam.camera_code || key,
+        cameraName: cam.camera_name || "Campus CCTV Camera",
+        location: cam.location || "Campus Perimeter",
+        captureMode: liveStream ? "HARDWARE_OPTICAL_CAMERA" : "CAMPUS_CHANNEL_FEED"
+      });
+      recorderSessionsRef.current[key] = session;
+    }, 120);
+
+    try {
+      await apiClient.patch(`/cctv/streams/${cam.id}/status`, { tenantId: 1, status: "RECORDING" });
+    } catch { }
+
+    setActionMessage(`🔴 Camera ${cam.camera_code} turned ON — Automatic recording started! Turn camera OFF when ready to Save or Ignore footage.`);
+  };
 
   const handleCaptureCameraSnapshot = (cam) => {
     const timestamp = new Date().toLocaleString();
@@ -408,7 +581,10 @@ export default function CCTVSecurityHubPage() {
 
         <div className="cctv-grid">
           {streams.map((cam) => {
-            const isRec = cam.status === "RECORDING";
+            const camKey = String(cam.id || cam.camera_code);
+            const isPoweredOn = Boolean(activePowerCams[camKey]);
+            const hasHardwareVideo = Boolean(activePowerCams[camKey]?.hardwareActive);
+            const isRec = isPoweredOn || cam.status === "RECORDING";
             const isOnline = cam.status === "ONLINE";
             const isSelected = selectedCamera?.id === cam.id;
             return (
@@ -420,22 +596,44 @@ export default function CCTVSecurityHubPage() {
                 <div className="camera-viewfinder">
                   <div className="cam-overlay-top">
                     <span className="cam-code">{cam.camera_code}</span>
-                    <span className={`cam-status ${cam.status.toLowerCase()}`}>
+                    <span className={`cam-status ${isPoweredOn ? "recording" : cam.status.toLowerCase()}`}>
                       {isRec && <span className="rec-dot"></span>}
-                      {cam.status}
+                      {isPoweredOn
+                        ? `AUTO-REC ${formatRecordingDuration(recordingElapsed[camKey] || 0)}`
+                        : cam.status}
                     </span>
                   </div>
 
-                  {/* Simulated Dynamic Camera Screen */}
-                  <div className="viewfinder-content">
-                    <div className="reticle-box">
-                      <div className="reticle-corner tl"></div>
-                      <div className="reticle-corner tr"></div>
-                      <div className="reticle-corner bl"></div>
-                      <div className="reticle-corner br"></div>
-                      <span className="ai-face-tag">AI FACIAL RADAR ACTIVE</span>
+                  {/* Live Hardware Video / Auto-Recording Canvas when turned ON */}
+                  {isPoweredOn ? (
+                    <div className="viewfinder-content" style={{ position: "relative", padding: 0 }}>
+                      {hasHardwareVideo && (
+                        <video
+                          ref={(el) => { if (el) hardwareVideoRefs.current[camKey] = el; }}
+                          autoPlay
+                          playsInline
+                          muted
+                          style={{ width: "100%", height: "100%", objectFit: "cover", position: "absolute", inset: 0, zIndex: 2 }}
+                        />
+                      )}
+                      <canvas
+                        ref={(el) => { if (el) camCanvasRefs.current[camKey] = el; }}
+                        width={480}
+                        height={260}
+                        style={{ width: "100%", height: "100%", display: "block", objectFit: "cover" }}
+                      />
                     </div>
-                  </div>
+                  ) : (
+                    <div className="viewfinder-content">
+                      <div className="reticle-box">
+                        <div className="reticle-corner tl"></div>
+                        <div className="reticle-corner tr"></div>
+                        <div className="reticle-corner bl"></div>
+                        <div className="reticle-corner br"></div>
+                        <span className="ai-face-tag">STANDBY — TURN CAMERA ON TO AUTO-RECORD</span>
+                      </div>
+                    </div>
+                  )}
 
                   <div className="cam-overlay-bottom">
                     <span className="cam-loc">📍 {cam.location}</span>
@@ -449,6 +647,21 @@ export default function CCTVSecurityHubPage() {
                     <span>IP: {cam.ip_address}</span>
                   </div>
                   <div className="camera-quick-controls" style={{ display: "flex", gap: "4px", flexWrap: "wrap", alignItems: "center" }}>
+                    <button
+                      type="button"
+                      className="btn-state"
+                      data-no-hud-notice="true"
+                      style={{
+                        background: isPoweredOn ? "#dc2626" : "#059669",
+                        borderColor: isPoweredOn ? "#ef4444" : "#10b981",
+                        color: "#ffffff",
+                        fontWeight: 800
+                      }}
+                      aria-label={isPoweredOn ? "Turn CCTV camera off and choose save or ignore footage" : "Turn CCTV camera on and start automatic recording"}
+                      onClick={(e) => { e.stopPropagation(); handleToggleCameraPowerAutoRecord(cam); }}
+                    >
+                      {isPoweredOn ? "⏹️ Turn OFF" : "🔴 Turn ON (Auto-Rec)"}
+                    </button>
                     <button
                       type="button"
                       className="btn-state"
@@ -504,6 +717,31 @@ export default function CCTVSecurityHubPage() {
           })}
         </div>
       </section>
+
+      {/* Saved Auto-Recorded CCTV Footage Vault */}
+      <CCTVRecordedVaultSection
+        refreshSignal={vaultRefreshTick}
+        onFeedback={(msg) => {
+          setActionMessage(msg);
+          setTimeout(() => setActionMessage(""), 5000);
+        }}
+      />
+
+      {/* Automatic Recording Completed: Prompt Operator to Save or Ignore Footage */}
+      <CCTVFootageDecisionModal
+        pendingFootage={pendingFootage}
+        onSaved={(savedRecord) => {
+          setPendingFootage(null);
+          setVaultRefreshTick((t) => t + 1);
+          setActionMessage(`💾 CCTV footage "${savedRecord?.title || "Recording"}" saved permanently to the Security Footage Vault!`);
+          setTimeout(() => setActionMessage(""), 6000);
+        }}
+        onIgnored={() => {
+          setPendingFootage(null);
+          setActionMessage("🗑️ Recorded CCTV footage was ignored and discarded.");
+          setTimeout(() => setActionMessage(""), 5000);
+        }}
+      />
 
       {/* Gate Facial Recognition Access Ledger */}
       <section className="cctv-events-ledger-card">

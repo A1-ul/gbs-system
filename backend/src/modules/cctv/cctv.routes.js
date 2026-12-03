@@ -21,4 +21,10 @@ router.patch('/events/:id/flag', restrictTo(...CCTV_MANAGE_ROLES), cctvControlle
 
 router.get('/stats', restrictTo(...CCTV_VIEW_ROLES), cctvController.getStats);
 
+// Auto-Recorded CCTV Footage Vault (Save / Play / Download / Delete)
+router.get('/recordings', restrictTo(...CCTV_VIEW_ROLES), cctvController.getRecordings);
+router.post('/recordings', restrictTo(...CCTV_MANAGE_ROLES), cctvController.saveRecording);
+router.get('/recordings/:id/media', restrictTo(...CCTV_VIEW_ROLES), cctvController.streamRecordingMedia);
+router.delete('/recordings/:id', restrictTo(...CCTV_MANAGE_ROLES), cctvController.deleteRecording);
+
 module.exports = router;

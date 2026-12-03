@@ -1,4 +1,32 @@
+const fs = require('fs');
+const path = require('path');
 const prisma = require('../../core/database/prisma.client');
+const { AppError } = require('../../middleware/error.middleware');
+const {
+  readPersistentStore,
+  writePersistentStore
+} = require('../../core/database/persistentStore');
+
+const CCTV_RECORDINGS_DIR = path.resolve(__dirname, '../../../data/cctv_recordings');
+
+function ensureRecordingsDir() {
+  if (!fs.existsSync(CCTV_RECORDINGS_DIR)) {
+    fs.mkdirSync(CCTV_RECORDINGS_DIR, { recursive: true });
+  }
+}
+
+function normalizeTenant(val) {
+  const n = parseInt(val || 1, 10);
+  return Number.isFinite(n) && n > 0 ? n : 1;
+}
+
+function resolveExtensionFromMime(mimeType = 'video/webm') {
+  const m = String(mimeType || '').toLowerCase();
+  if (m.includes('mp4')) return 'mp4';
+  if (m.includes('ogg')) return 'ogv';
+  if (m.includes('quicktime') || m.includes('mov')) return 'mov';
+  return 'webm';
+}
 
 class CCTVService {
   async getStreams(tenantId = 1) {
@@ -163,6 +191,135 @@ class CCTVService {
       cameras: camStats[0] || { total_cameras: 0, online_cameras: 0, maintenance_cameras: 0 },
       events: eventStats[0] || { total_events: 0, access_granted: 0, access_denied: 0, flagged_incidents: 0, avg_liveness_score: 0 }
     };
+  }
+
+  getRecordings(tenantId = 1) {
+    const tid = normalizeTenant(tenantId);
+    const store = readPersistentStore();
+    const list = (Array.isArray(store.cctvRecordings) ? store.cctvRecordings : [])
+      .filter((r) => normalizeTenant(r.tenantId) === tid)
+      .sort((a, b) => new Date(b.savedAt || b.createdAt || 0).getTime() - new Date(a.savedAt || a.createdAt || 0).getTime());
+    return list;
+  }
+
+  saveRecording(tenantId = 1, user = null, data = {}) {
+    const tid = normalizeTenant(tenantId);
+    const cameraCode = String(data.cameraCode || 'CAM-01').trim();
+    const cameraName = String(data.cameraName || 'Campus CCTV Camera').trim();
+    const location = String(data.location || 'Main Campus Perimeter').trim();
+    const captureMode = String(data.captureMode || 'HARDWARE_OPTICAL_CAMERA').trim().toUpperCase();
+    const durationSeconds = Math.max(0, Math.round(Number(data.durationSeconds || 0)));
+    const rawMedia = String(data.videoDataUrl || data.videoBase64 || '').trim();
+
+    if (!rawMedia) {
+      throw new AppError('Recorded video footage payload is required to save CCTV footage.', 400);
+    }
+
+    let mimeType = String(data.mimeType || 'video/webm').split(';')[0].trim() || 'video/webm';
+    let base64Body = rawMedia;
+    const dataUrlMatch = rawMedia.match(/^data:([^;]+)(?:;[^,]+)*;base64,(.+)$/i);
+    if (dataUrlMatch) {
+      mimeType = String(dataUrlMatch[1] || mimeType).trim();
+      base64Body = dataUrlMatch[2];
+    }
+
+    const buffer = Buffer.from(base64Body, 'base64');
+    if (!buffer || buffer.length === 0) {
+      throw new AppError('Recorded CCTV video footage could not be decoded.', 400);
+    }
+    // Cap individual saved clip at 40 MB to protect disk & API memory
+    if (buffer.length > 40 * 1024 * 1024) {
+      throw new AppError('Recorded footage exceeds the 40 MB single-clip upload limit.', 413);
+    }
+
+    const id = `cctv_rec_${tid}_${Date.now()}_${Math.floor(100 + Math.random() * 899)}`;
+    const ext = resolveExtensionFromMime(mimeType);
+    const fileName = `${id}.${ext}`;
+    ensureRecordingsDir();
+    const filePath = path.join(CCTV_RECORDINGS_DIR, fileName);
+    fs.writeFileSync(filePath, buffer);
+
+    const nowIso = new Date().toISOString();
+    const recorderName = `${user?.firstName || ''} ${user?.lastName || ''}`.trim() || user?.email || 'Headmaster / Security Operator';
+    const title = String(data.title || `${cameraCode} — ${cameraName} (${new Date().toLocaleString()})`).trim();
+
+    const record = {
+      id,
+      tenantId: tid,
+      cameraCode,
+      cameraName,
+      location,
+      captureMode,
+      title,
+      notes: String(data.notes || '').trim(),
+      mimeType,
+      fileExtension: ext,
+      fileName,
+      fileSizeBytes: buffer.length,
+      durationSeconds,
+      startedAt: data.startedAt || nowIso,
+      endedAt: data.endedAt || nowIso,
+      savedAt: nowIso,
+      recordedBy: recorderName,
+      recordedByEmail: user?.email || null,
+      recordedByRole: String(user?.role || 'ADMIN').toUpperCase(),
+      hasMediaFile: true,
+      mediaEndpoint: `/api/v1/cctv/recordings/${id}/media`
+    };
+
+    writePersistentStore((curr) => ({
+      ...curr,
+      cctvRecordings: [record, ...(curr.cctvRecordings || [])].slice(0, 300)
+    }));
+
+    return record;
+  }
+
+  getRecordingMediaFile(recordingId, tenantId = 1, isDeveloper = false) {
+    const tid = normalizeTenant(tenantId);
+    const store = readPersistentStore();
+    const record = (store.cctvRecordings || []).find((r) => String(r.id) === String(recordingId));
+    if (!record) {
+      throw new AppError(`CCTV recording '${recordingId}' was not found.`, 404);
+    }
+    if (!isDeveloper && normalizeTenant(record.tenantId) !== tid) {
+      throw new AppError('Access denied: You can only view CCTV recordings belonging to your own institution.', 403);
+    }
+
+    const safeFileName = path.basename(String(record.fileName || ''));
+    const filePath = path.join(CCTV_RECORDINGS_DIR, safeFileName);
+    if (!safeFileName || !fs.existsSync(filePath)) {
+      throw new AppError('CCTV video media file is no longer available on disk.', 404);
+    }
+
+    return { record, filePath };
+  }
+
+  deleteRecording(recordingId, tenantId = 1, isDeveloper = false) {
+    const tid = normalizeTenant(tenantId);
+    const store = readPersistentStore();
+    const record = (store.cctvRecordings || []).find((r) => String(r.id) === String(recordingId));
+    if (!record) {
+      throw new AppError(`CCTV recording '${recordingId}' was not found.`, 404);
+    }
+    if (!isDeveloper && normalizeTenant(record.tenantId) !== tid) {
+      throw new AppError('Access denied: You can only delete CCTV recordings belonging to your own institution.', 403);
+    }
+
+    try {
+      const safeFileName = path.basename(String(record.fileName || ''));
+      const filePath = path.join(CCTV_RECORDINGS_DIR, safeFileName);
+      if (safeFileName && fs.existsSync(filePath)) {
+        fs.unlinkSync(filePath);
+      }
+    } catch { }
+
+    writePersistentStore((curr) => ({
+      ...curr,
+      cctvRecordings: (curr.cctvRecordings || []).filter((r) => String(r.id) !== String(recordingId))
+    }));
+
+    return { deleted: true, id: recordingId };
   }
 }
 

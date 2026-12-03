@@ -9,10 +9,13 @@
  * BOTH the Operating Guide and Presentation Videos update automatically across all devices.
  */
 
-export const SYSTEM_GUIDE_VERSION = "2026.12.2";
-export const SYSTEM_GUIDE_LAST_UPDATED = "2026-12-02";
+export const SYSTEM_GUIDE_VERSION = "2026.12.3";
+export const SYSTEM_GUIDE_LAST_UPDATED = "2026-12-03";
 
 export const SYSTEM_RELEASE_HIGHLIGHTS = [
+  "Headmaster / Chancellor Institutional Positions Builder — create Assistant Headmaster, Vice Chancellor, Head of Department, Head of Academics & custom positions with live delegated operational offices",
+  "Automatic CCTV Video Recording on Camera Turn-On with Instant Save Footage or Ignore Footage Decision Prompt & Security Footage Vault",
+  "Mobile Phone & Tablet First-Launch Laptop/PC Appearance Notice ('YOU WOULD ENJOY THE APPEARANCE IF YOU LAUNCH ON A LAPTOP OR PC.')",
   "Royal Maroon, Gold & Pure White Left-Sidebar Blueprint across all dashboards (zero screen shake, zero clipped text)",
   "Headmaster Live Ongoing Online Class Supervision Alert — see teacher name & class, join & exit anytime without ending class",
   "Pending Staff Membership Applications 4-Tab Workflow — Pending, Approved, Rejected & Call to Re-interview",
@@ -86,17 +89,33 @@ export const ROLE_TAB_GUIDES = {
         previewPhoto: "/assets/real/parent_mobile.jpg"
       },
       {
+        tabId: "positions",
+        tabLabel: "Institutional Positions & Delegated Offices",
+        category: "Governance",
+        purpose:
+          "Create custom institutional positions (Assistant Headmaster, Vice Chancellor, Head of Department, Head of Academics, Examinations Officer & more), configure real operational powers, appoint staff or provision new officers, and endorse their official reports.",
+        exactActions: [
+          "Click Create New Position or pick a one-click institutional preset (Assistant Headmaster, Vice Chancellor, Head of Department, Head of Academics).",
+          "Select the exact operational capabilities (Exam Vetting, Classes & Curriculum, Admissions, Circulars, Attendance Audit, CCTV, Finance Oversight) the position will execute.",
+          "Appoint an existing approved staff member or create a new officeholder account so they can immediately serve the institution from their dedicated Position Office."
+        ],
+        voiceNarration:
+          "On the Institutional Positions tab, the Headmaster or Chancellor can create any position such as Assistant Headmaster, Vice Chancellor, Head of Department, or Head of Academics, grant them real working powers, appoint staff, and endorse their departmental reports.",
+        previewPhoto: "/assets/real/headmaster_desk.jpg"
+      },
+      {
         tabId: "cctv",
-        tabLabel: "Live Campus CCTV & Mobile Link",
+        tabLabel: "Live Campus CCTV, Auto-Recording & Footage Vault",
         category: "Safety",
         purpose:
-          "Monitor live campus camera feeds across Main Gate, Exam Hall, Administration, and Science Block and pair the feed securely to the Headmaster's mobile phone.",
+          "Monitor live campus camera feeds, automatically record video the moment any CCTV camera is turned ON, choose whether to Save or Ignore footage when turned OFF, and pair feeds to the Headmaster mobile phone.",
         exactActions: [
-          "Open quad-camera campus live streams to monitor campus entrances, hallways, and exam halls in real time.",
+          "Turn ON any campus CCTV channel or live optical hardware camera — automatic video recording begins immediately with a live timer.",
+          "When you turn the camera OFF, preview the recorded clip and choose Save Footage (stored permanently in the Security Footage Vault) or Ignore Footage (discarded cleanly).",
           "Use Mobile Link pairing to securely connect the Headmaster's authorized smartphone for remote supervision."
         ],
         voiceNarration:
-          "On the Live Campus CCTV and Mobile Link tab, monitor encrypted campus camera feeds for the Main Gate, Exam Hall, and Administration blocks, and pair your smartphone for authorized remote viewing.",
+          "On the Live Campus CCTV and Auto-Recording tab, turning any CCTV camera on immediately begins automatic video recording. When you turn the camera off, the system prompts you to preview and either save the footage to the Security Vault or ignore and discard it.",
         previewPhoto: "/assets/real/staff_gate_turnstile.jpg"
       },
       {

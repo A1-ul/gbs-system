@@ -21,7 +21,8 @@ const ROLES = [
   { id: "HR", title: "HR Portal", icon: "👔", desc: "Staff & Institutional HR", color: "#a855f7" },
   { id: "CLINIC_DOCTOR", title: "School Clinic (Doctor)", icon: "🩺", desc: "Medical Doctors Only", color: "#10b981" },
   { id: "CLINIC_NURSE", title: "School Clinic (Nurse)", icon: "🏥", desc: "Clinic Nurses & Sickbay", color: "#14b8a6" },
-  { id: "ALUMNI", title: "Alumni Portal", icon: "🏛️", desc: "Transcripts & Batches", color: "#06b6d4" }
+  { id: "ALUMNI", title: "Alumni Portal", icon: "🏛️", desc: "Transcripts & Batches", color: "#06b6d4" },
+  { id: "POSITION", title: "Appointed Position", icon: "🎖️", desc: "Asst. HM, VC, HOD, Dean", color: "#d4af37" }
 ];
 
 export default function MainLoginPage() {
@@ -286,8 +287,11 @@ export default function MainLoginPage() {
       }
 
       const rawRole = String(result?.data?.user?.role || selectedRole).toUpperCase();
+      const hasAssignedPositions = Array.isArray(result?.data?.user?.assignedPositions) && result.data.user.assignedPositions.length > 0;
       if (rawRole === "DEVELOPER") {
         navigate("/developer-control-center/dashboard");
+      } else if (selectedRole === "POSITION" && (hasAssignedPositions || rawRole === "ADMIN" || rawRole === "SUPER_ADMIN")) {
+        navigate("/portal/position/dashboard");
       } else if (rawRole === "SUPER_ADMIN" || rawRole === "ADMIN") {
         navigate("/portal/admin/dashboard");
       } else if (["CLINIC_DOCTOR", "CLINIC_NURSE", "DOCTOR", "NURSE", "CLINIC"].includes(rawRole)) {
@@ -738,13 +742,17 @@ export default function MainLoginPage() {
           </div>
 
           <button type="submit" className="submit-btn" disabled={loading}>
-            {loading ? "VERIFYING CREDENTIALS..." : `SIGN IN TO ${selectedRole} PORTAL`}
+            {loading
+              ? "VERIFYING CREDENTIALS..."
+              : selectedRole === "POSITION"
+                ? "SIGN IN TO APPOINTED POSITION OFFICE"
+                : `SIGN IN TO ${selectedRole} PORTAL`}
           </button>
 
           {/* Master Blueprint Section 5: Sign Up & Onboarding Actions */}
           <div className="signup-callouts-box" style={{ marginTop: "18px", display: "flex", flexDirection: "column", gap: "10px", textAlign: "center" }}>
             <Link
-              to={`/signup/${selectedRole.toLowerCase()}`}
+              to={`/signup/${selectedRole === "POSITION" ? "staff" : selectedRole.toLowerCase()}`}
               className="signup-member-btn"
               style={{
                 display: "block",
@@ -758,7 +766,9 @@ export default function MainLoginPage() {
                 fontWeight: "700"
               }}
             >
-              ✨ New to GBS? Register as a {selectedRole} Member →
+              {selectedRole === "POSITION"
+                ? "✨ New institutional officer? Register Staff Account for Headmaster Appointment →"
+                : `✨ New to GBS? Register as a ${selectedRole} Member →`}
             </Link>
             <Link
               to="/onboarding?force=true"

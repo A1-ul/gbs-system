@@ -37,3 +37,4 @@ cypress/videos/
 cypress/screenshots/
 
 scratch/
+backend/data/cctv_recordings/

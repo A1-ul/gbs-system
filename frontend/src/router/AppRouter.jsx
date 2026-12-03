@@ -28,6 +28,7 @@ const AlumniDashboard = lazy(() => import("../modules/alumni/pages/AlumniDashboa
 const HRDashboard = lazy(() => import("../modules/portal/pages/dashboards/hr/HRDashboard"));
 const SecretaryDashboard = lazy(() => import("../modules/portal/pages/dashboards/secretary/SecretaryDashboard"));
 const ClinicDashboard = lazy(() => import("../modules/portal/pages/dashboards/clinic/ClinicDashboard"));
+const InstitutionalPositionDashboard = lazy(() => import("../modules/portal/pages/dashboards/position/InstitutionalPositionDashboard"));
 const GlobalEducationalNewsPage = lazy(() => import("../modules/news/pages/GlobalEducationalNewsPage"));
 
 const DeveloperLogin = lazy(() => import("../modules/developer-platform/pages/DeveloperLogin"));
@@ -266,6 +267,7 @@ export default function AppRouter() {
           <Route path="/portal/clinic/dashboard/:moduleId?" element={<ProtectedPortalRoute loginPath="/login/clinic" allowedRoles={["CLINIC_DOCTOR", "CLINIC_NURSE", "DOCTOR", "NURSE"]}><ClinicDashboard /></ProtectedPortalRoute>} />
           <Route path="/portal/clinic_doctor/dashboard/:moduleId?" element={<Navigate to="/portal/clinic/dashboard" replace />} />
           <Route path="/portal/clinic_nurse/dashboard/:moduleId?" element={<Navigate to="/portal/clinic/dashboard" replace />} />
+          <Route path="/portal/position/dashboard/:moduleId?" element={<ProtectedPortalRoute loginPath="/login"><InstitutionalPositionDashboard /></ProtectedPortalRoute>} />
           <Route path="/portal/developer/dashboard" element={<Navigate to="/developer-control-center/dashboard" replace />} />
           <Route path="/portal/:role/dashboard/:moduleId?" element={<ProtectedPortalRoute loginPath="/login"><RoleDashboardView /></ProtectedPortalRoute>} />
 

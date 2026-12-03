@@ -37,6 +37,10 @@ import GBSDashboardBlueprintShell from "../../../../../components/common/GBSDash
 import UniversalDigitalIDCardModal from "../../../../../components/common/UniversalDigitalIDCardModal";
 import { acquireCameraStream, attachStreamToVideo, stopMediaStream } from "../../../../../utils/universalCameraEngine";
 import { getActiveCurrency, syncTenantCurrencyFromServer } from "../../../../../utils/currencyEngine";
+import InstitutionalPositionsManagerPanel from "../../../../../components/common/InstitutionalPositionsManagerPanel";
+import CCTVFootageDecisionModal from "../../../../../components/common/CCTVFootageDecisionModal";
+import CCTVRecordedVaultSection from "../../../../../components/common/CCTVRecordedVaultSection";
+import { startCctvAutoRecording, formatRecordingDuration } from "../../../../../utils/cctvAutoRecorder";
 import "./AdminDashboard.css";
 
 export function AdminDashboard({ initialTab } = {}) {
@@ -2539,6 +2543,12 @@ export function AdminDashboard({ initialTab } = {}) {
   const [cctvZoomLevel, setCctvZoomLevel] = useState(1);
   const [cctvWebcamActive, setCctvWebcamActive] = useState(false);
   const [cctvSnapshots, setCctvSnapshots] = useState([]);
+  const [cctvChannelPowerOn, setCctvChannelPowerOn] = useState({}); // { [camId]: startedAtMs }
+  const [cctvAutoRecElapsed, setCctvAutoRecElapsed] = useState({}); // { [camId]: seconds }
+  const [pendingCctvFootage, setPendingCctvFootage] = useState(null);
+  const [cctvVaultRefreshTick, setCctvVaultRefreshTick] = useState(0);
+  const [institutionalPositionsCount, setInstitutionalPositionsCount] = useState(0);
+  const cctvRecorderSessionsRef = useRef({});
   const cctvLiveVideoRef = useRef(null);
   const cctvWebcamVideoRef = cctvLiveVideoRef;
   const cctvLiveStreamRef = useRef(null);
@@ -4064,13 +4074,106 @@ export function AdminDashboard({ initialTab } = {}) {
     return () => cancelAnimationFrame(animId);
   }, [activeTab, cctvColorMode, busAssignments.length]);
 
+  // Live 1-second timer for all CCTV cameras currently turned ON and auto-recording
+  useEffect(() => {
+    const activeIds = Object.keys(cctvChannelPowerOn);
+    if (activeIds.length === 0) return undefined;
+    const timer = setInterval(() => {
+      const now = Date.now();
+      const next = {};
+      for (const camId of activeIds) {
+        next[camId] = Math.max(0, Math.floor((now - (cctvChannelPowerOn[camId] || now)) / 1000));
+      }
+      setCctvAutoRecElapsed(next);
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [cctvChannelPowerOn]);
+
+  const handleToggleCctvChannelAutoRecord = async (cam) => {
+    const camId = cam.id;
+    const isCurrentlyOn = Boolean(cctvChannelPowerOn[camId]);
+
+    if (isCurrentlyOn) {
+      const session = cctvRecorderSessionsRef.current[camId];
+      delete cctvRecorderSessionsRef.current[camId];
+      const footage = session ? await session.stopAndFinalize() : null;
+      if (camId === "CAM-01" && cctvWebcamActive && cctvLiveStreamRef.current) {
+        stopMediaStream(cctvLiveStreamRef.current, cctvLiveVideoRef.current);
+        cctvLiveStreamRef.current = null;
+        setCctvWebcamActive(false);
+      }
+      setCctvChannelPowerOn((prev) => {
+        const next = { ...prev };
+        delete next[camId];
+        return next;
+      });
+      setCctvAutoRecElapsed((prev) => {
+        const next = { ...prev };
+        delete next[camId];
+        return next;
+      });
+      if (footage) {
+        setPendingCctvFootage(footage);
+      }
+      setFeedback({
+        type: "info",
+        message: `⏹️ ${camId} (${cam.name}) turned OFF — automatic recording stopped. Please choose Save Footage or Ignore Footage.`
+      });
+      return;
+    }
+
+    const startedAtMs = Date.now();
+    setCctvChannelPowerOn((prev) => ({ ...prev, [camId]: startedAtMs }));
+    setCctvAutoRecElapsed((prev) => ({ ...prev, [camId]: 0 }));
+
+    setTimeout(() => {
+      const canvasEl = cctvCanvasRefs.current[camId] || null;
+      const hwStream = camId === "CAM-01" && cctvWebcamActive ? cctvLiveStreamRef.current : null;
+      const session = startCctvAutoRecording({
+        stream: hwStream,
+        canvasEl,
+        cameraCode: camId,
+        cameraName: cam.name,
+        location: cam.zone,
+        captureMode: hwStream ? "HARDWARE_OPTICAL_CAMERA" : "CAMPUS_CHANNEL_FEED"
+      });
+      cctvRecorderSessionsRef.current[camId] = session;
+    }, 100);
+
+    setFeedback({
+      type: "success",
+      message: `🔴 ${camId} (${cam.name}) turned ON — Automatic CCTV recording started! Turn camera OFF when ready to Save or Ignore footage.`
+    });
+  };
+
   const handleToggleHardwareCctvWebcam = async () => {
-    if (cctvWebcamActive) {
+    if (cctvWebcamActive || cctvChannelPowerOn["CAM-01"]) {
+      const session = cctvRecorderSessionsRef.current["CAM-01"];
+      delete cctvRecorderSessionsRef.current["CAM-01"];
+      const footage = session ? await session.stopAndFinalize() : null;
+
       if (cctvLiveStreamRef.current) {
-        cctvLiveStreamRef.current.getTracks().forEach((t) => t.stop());
+        stopMediaStream(cctvLiveStreamRef.current, cctvLiveVideoRef.current);
         cctvLiveStreamRef.current = null;
       }
       setCctvWebcamActive(false);
+      setCctvChannelPowerOn((prev) => {
+        const next = { ...prev };
+        delete next["CAM-01"];
+        return next;
+      });
+      setCctvAutoRecElapsed((prev) => {
+        const next = { ...prev };
+        delete next["CAM-01"];
+        return next;
+      });
+      if (footage) {
+        setPendingCctvFootage(footage);
+      }
+      setFeedback({
+        type: "info",
+        message: "⏹️ Live Optical CCTV Camera turned OFF — Automatic recording finished. Choose Save Footage or Ignore Footage."
+      });
       return;
     }
     try {
@@ -4082,19 +4185,44 @@ export function AdminDashboard({ initialTab } = {}) {
       });
       cctvLiveStreamRef.current = stream;
       setCctvWebcamActive(true);
+      const startedAtMs = Date.now();
+      setCctvChannelPowerOn((prev) => ({ ...prev, "CAM-01": startedAtMs }));
+      setCctvAutoRecElapsed((prev) => ({ ...prev, "CAM-01": 0 }));
       setTimeout(() => {
         if (cctvLiveVideoRef.current && cctvLiveStreamRef.current === stream) {
           attachStreamToVideo(cctvLiveVideoRef.current, stream, { muted: true });
         }
-      }, 100);
+        cctvRecorderSessionsRef.current["CAM-01"] = startCctvAutoRecording({
+          stream,
+          canvasEl: cctvCanvasRefs.current["CAM-01"] || null,
+          cameraCode: "CAM-01",
+          cameraName: "Main Campus Gate & Live Optical Camera",
+          location: "Perimeter Entry (Hardware Optical Feed)",
+          captureMode: "HARDWARE_OPTICAL_CAMERA"
+        });
+      }, 120);
       setFeedback({
         type: "success",
-        message: "📹 Live Optical Hardware Camera connected to Headmaster Inbuilt CCTV Matrix!"
+        message: "🔴 Live Optical Hardware CCTV Camera turned ON — Automatic recording started! Turn camera OFF to Save or Ignore footage."
       });
     } catch {
+      // Fallback: turn ON CAM-01 Campus Optical Feed and auto-record cleanly even if physical webcam is busy/absent
+      const startedAtMs = Date.now();
+      setCctvChannelPowerOn((prev) => ({ ...prev, "CAM-01": startedAtMs }));
+      setCctvAutoRecElapsed((prev) => ({ ...prev, "CAM-01": 0 }));
+      setTimeout(() => {
+        cctvRecorderSessionsRef.current["CAM-01"] = startCctvAutoRecording({
+          stream: null,
+          canvasEl: cctvCanvasRefs.current["CAM-01"] || null,
+          cameraCode: "CAM-01",
+          cameraName: "Main Campus Gate & Biometric Turnstile",
+          location: "Perimeter Entry",
+          captureMode: "CAMPUS_CHANNEL_FEED"
+        });
+      }, 120);
       setFeedback({
-        type: "info",
-        message: "📹 Hardware camera busy or unavailable — running 6-Channel 30FPS AI CCTV Optical Feeds."
+        type: "success",
+        message: "🔴 CAM-01 Optical CCTV Feed turned ON & auto-recording (hardware webcam unavailable). Turn camera OFF to Save or Ignore footage."
       });
     }
   };
@@ -5580,6 +5708,7 @@ export function AdminDashboard({ initialTab } = {}) {
     { id: "roster", label: "School Directory & Roster", icon: "👥", group: "Executive Governance", description: "Role headcount breakdown, qualification verification & member directory" },
     { id: "staffAttendance", label: "Staff Clock-In Verification", icon: "⏱️", group: "Executive Governance", description: "Verify daily staff workplace arrival photo proofs & attendance policy" },
     { id: "admissions", label: "Admissions Intake", icon: "📂", group: "Executive Governance", badge: applications.length || null, description: "Review student applications, approve admissions & issue official letters" },
+    { id: "positions", label: "Institutional Positions", icon: "🏛️", group: "Executive Governance", badge: institutionalPositionsCount || null, description: "Create Assistant Headmaster, Vice Chancellor, HOD, Head of Academics & delegated offices" },
     { id: "leadership", label: "Leadership & Succession", icon: "👑", group: "Executive Governance", description: "School leadership registry & succession governance dossier" },
     { id: "devDirectives", label: "Developer Directives", icon: "🛡️", group: "Executive Governance", badge: developerMessages.length || null, description: "Official system directives & compliance notices from Developer Control" },
 
@@ -8055,9 +8184,11 @@ export function AdminDashboard({ initialTab } = {}) {
                   </span>
                   <button
                     type="button"
+                    data-testid="headmaster-cctv-power-toggle"
+                    data-no-hud-notice="true"
                     onClick={handleToggleHardwareCctvWebcam}
                     style={{
-                      background: cctvWebcamActive ? "linear-gradient(135deg, #ef4444, #dc2626)" : "linear-gradient(135deg, #10b981, #059669)",
+                      background: (cctvWebcamActive || cctvChannelPowerOn["CAM-01"]) ? "linear-gradient(135deg, #ef4444, #dc2626)" : "linear-gradient(135deg, #10b981, #059669)",
                       color: "#fff",
                       border: "none",
                       padding: "8px 14px",
@@ -8067,7 +8198,9 @@ export function AdminDashboard({ initialTab } = {}) {
                       cursor: "pointer"
                     }}
                   >
-                    {cctvWebcamActive ? "⏹️ Stop Live Optical Camera" : "📷 Connect Live Hardware Camera to CH-01"}
+                    {(cctvWebcamActive || cctvChannelPowerOn["CAM-01"])
+                      ? `⏹️ Turn Camera OFF (AUTO-REC ${formatRecordingDuration(cctvAutoRecElapsed["CAM-01"] || 0)})`
+                      : "🔴 Turn Live CCTV Camera ON (Auto-Record)"}
                   </button>
                   <button
                     type="button"
@@ -8198,10 +8331,30 @@ export function AdminDashboard({ initialTab } = {}) {
                           <span style={{ width: "9px", height: "9px", borderRadius: "50%", background: "#ef4444", display: "inline-block", boxShadow: "0 0 8px #ef4444" }}></span>
                           <strong style={{ color: "#f8fafc", fontSize: "0.82rem" }}>{cam.id} • {cam.name}</strong>
                         </div>
-                        <div style={{ display: "flex", gap: "6px", alignItems: "center" }}>
-                          <span style={{ fontSize: "0.68rem", color: "#34d399", fontFamily: "monospace", fontWeight: 800 }}>
-                            {cam.fps} • {cam.audio}
-                          </span>
+                        <div style={{ display: "flex", gap: "6px", alignItems: "center", flexWrap: "wrap" }}>
+                          {cctvChannelPowerOn[cam.id] && (
+                            <span style={{ fontSize: "0.68rem", color: "#ffffff", background: "#dc2626", padding: "2px 7px", borderRadius: "999px", fontFamily: "monospace", fontWeight: 800 }}>
+                              ● AUTO-REC {formatRecordingDuration(cctvAutoRecElapsed[cam.id] || 0)}
+                            </span>
+                          )}
+                          <button
+                            type="button"
+                            data-testid={`cctv-channel-power-${cam.id}`}
+                            data-no-hud-notice="true"
+                            onClick={() => handleToggleCctvChannelAutoRecord(cam)}
+                            style={{
+                              background: cctvChannelPowerOn[cam.id] ? "#dc2626" : "#059669",
+                              border: "none",
+                              color: "#ffffff",
+                              padding: "3px 9px",
+                              borderRadius: "5px",
+                              fontSize: "0.68rem",
+                              fontWeight: 800,
+                              cursor: "pointer"
+                            }}
+                          >
+                            {cctvChannelPowerOn[cam.id] ? "⏹️ Turn OFF" : "🔴 Turn ON"}
+                          </button>
                           <button
                             type="button"
                             onClick={() => handleCaptureCctvSnapshot(cam.id)}
@@ -8547,6 +8700,32 @@ export function AdminDashboard({ initialTab } = {}) {
                   )}
                 </div>
               </div>
+
+              {/* Saved Auto-Recorded CCTV Footage Vault */}
+              <CCTVRecordedVaultSection
+                refreshSignal={cctvVaultRefreshTick}
+                onFeedback={(msg, isErr) => setFeedback({ type: isErr ? "error" : "success", message: msg })}
+              />
+
+              {/* Automatic CCTV Recording Decision Modal: Save or Ignore Footage */}
+              <CCTVFootageDecisionModal
+                pendingFootage={pendingCctvFootage}
+                onSaved={(savedRecord) => {
+                  setPendingCctvFootage(null);
+                  setCctvVaultRefreshTick((t) => t + 1);
+                  setFeedback({
+                    type: "success",
+                    message: `💾 CCTV recorded footage "${savedRecord?.title || "Security Clip"}" saved permanently to the Security Footage Vault!`
+                  });
+                }}
+                onIgnored={() => {
+                  setPendingCctvFootage(null);
+                  setFeedback({
+                    type: "info",
+                    message: "🗑️ Recorded CCTV footage was ignored and discarded cleanly."
+                  });
+                }}
+              />
 
               {/* Active CCTV Snapshot Preview Modal */}
               {activeCctvSnapshotModal && (
@@ -11537,14 +11716,24 @@ export function AdminDashboard({ initialTab } = {}) {
                     Inspect active Headmaster institutional credentials and photographic identity, maintain historical succession records, and register a replacement Headmaster with mandatory profile picture verification.
                   </p>
                 </div>
-                <button
-                  type="button"
-                  className="btn-primary"
-                  style={{ background: "linear-gradient(135deg, #a855f7, #7c3aed)", fontSize: "0.85rem", padding: "8px 16px" }}
-                  onClick={() => setShowReplacementModal(true)}
-                >
-                  👑 Register Replacement Headmaster (Handover)
-                </button>
+                <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
+                  <button
+                    type="button"
+                    className="btn-primary"
+                    style={{ background: "linear-gradient(135deg, #4A0404, #7F1D1D)", border: "1.5px solid #D4AF37", fontSize: "0.85rem", padding: "8px 16px" }}
+                    onClick={() => setActiveTab("positions")}
+                  >
+                    🏛️ Manage Institutional Positions (Asst. HM / VC / HOD)
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-primary"
+                    style={{ background: "linear-gradient(135deg, #a855f7, #7c3aed)", fontSize: "0.85rem", padding: "8px 16px" }}
+                    onClick={() => setShowReplacementModal(true)}
+                  >
+                    👑 Register Replacement Headmaster (Handover)
+                  </button>
+                </div>
               </div>
 
               {/* Current Active Headmaster Showcase */}
@@ -12278,6 +12467,14 @@ export function AdminDashboard({ initialTab } = {}) {
           {activeTab === "staffAttendance" && (
             <HeadmasterStaffAttendanceView
               currentUser={currentUser}
+              onFeedback={(msg, isErr) => setFeedback({ type: isErr ? "error" : "success", message: msg })}
+            />
+          )}
+
+          {activeTab === "positions" && (
+            <InstitutionalPositionsManagerPanel
+              currentUser={currentUser}
+              onPositionsCountChange={setInstitutionalPositionsCount}
               onFeedback={(msg, isErr) => setFeedback({ type: isErr ? "error" : "success", message: msg })}
             />
           )}

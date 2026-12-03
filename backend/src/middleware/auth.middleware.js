@@ -409,6 +409,18 @@ const protect = async (req, res, next) => {
     user.tenantId = toNumericId(user.tenantId, 1);
     delete user.password;
     delete user.passwordHash;
+    // Attach live Headmaster/Chancellor-created institutional position assignments & delegated capabilities
+    try {
+      const positionsService = require('../modules/positions/positions.service');
+      const posCtx = positionsService.getUserPositionContext(user);
+      user.assignedPositions = posCtx.assignedPositions;
+      user.activePosition = posCtx.activePosition;
+      user.delegatedCapabilities = posCtx.delegatedCapabilities;
+    } catch {
+      user.assignedPositions = [];
+      user.activePosition = null;
+      user.delegatedCapabilities = [];
+    }
     req.user = user;
     req.tenantId = user.tenantId;
     next();

@@ -36,6 +36,10 @@ function _normalizeStoreShape(parsed) {
   if (!Array.isArray(parsed.intrusionViolations)) parsed.intrusionViolations = [];
   if (!Array.isArray(parsed.staffBreachTrials)) parsed.staffBreachTrials = [];
   if (!Array.isArray(parsed.usedTrialInstitutions)) parsed.usedTrialInstitutions = [];
+  if (!Array.isArray(parsed.institutionalPositions)) parsed.institutionalPositions = [];
+  if (!Array.isArray(parsed.positionAssignments)) parsed.positionAssignments = [];
+  if (!Array.isArray(parsed.positionWorkLogs)) parsed.positionWorkLogs = [];
+  if (!Array.isArray(parsed.cctvRecordings)) parsed.cctvRecordings = [];
   if (!parsed.prismaModels || typeof parsed.prismaModels !== 'object') parsed.prismaModels = {};
   if (!parsed.rawSqlTables || typeof parsed.rawSqlTables !== 'object') parsed.rawSqlTables = {};
   if (!parsed.systemEnvironment) {
@@ -112,6 +116,10 @@ function ensureStoreFile() {
         intrusionViolations: [],
         staffBreachTrials: [],
         usedTrialInstitutions: [],
+        institutionalPositions: [],
+        positionAssignments: [],
+        positionWorkLogs: [],
+        cctvRecordings: [],
         prismaModels: {},
         rawSqlTables: {},
         updatedAt: new Date().toISOString()
@@ -135,6 +143,10 @@ function ensureStoreFile() {
     if (!Array.isArray(parsed.intrusionViolations)) parsed.intrusionViolations = [];
     if (!Array.isArray(parsed.staffBreachTrials)) parsed.staffBreachTrials = [];
     if (!Array.isArray(parsed.usedTrialInstitutions)) parsed.usedTrialInstitutions = [];
+    if (!Array.isArray(parsed.institutionalPositions)) parsed.institutionalPositions = [];
+    if (!Array.isArray(parsed.positionAssignments)) parsed.positionAssignments = [];
+    if (!Array.isArray(parsed.positionWorkLogs)) parsed.positionWorkLogs = [];
+    if (!Array.isArray(parsed.cctvRecordings)) parsed.cctvRecordings = [];
     if (!parsed.prismaModels || typeof parsed.prismaModels !== 'object') parsed.prismaModels = {};
     if (!parsed.rawSqlTables || typeof parsed.rawSqlTables !== 'object') parsed.rawSqlTables = {};
     if (!parsed.systemEnvironment) parsed.systemEnvironment = getActiveEnvironment();

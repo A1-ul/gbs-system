@@ -718,13 +718,30 @@ const login = async ({ email, username, identifier, password, portalRole }) => {
     throw new AppError('Invalid email/username or password.', 401);
   }
 
+  // Resolve active Headmaster/Chancellor-created institutional positions for this user
+  let userPositionContext = { assignedPositions: [], activePosition: null, delegatedCapabilities: [] };
+  try {
+    const positionsService = require('../positions/positions.service');
+    userPositionContext = positionsService.getUserPositionContext(user);
+  } catch (posErr) {
+    console.warn('⚠️ [AUTH] Position context resolution warning:', posErr?.message || posErr);
+  }
+
   if (portalRole) {
     const pRole = portalRole.toUpperCase();
     const isMasterUser = user.role === 'DEVELOPER' ||
       user.role === 'ADMIN' ||
       user.role === 'SUPER_ADMIN' ||
       (user.email && user.email.toLowerCase() === 'gabosei48@gmail.com');
-    if (!isMasterUser && user.role !== pRole) {
+    const isPositionLogin = pRole === 'POSITION' || pRole === 'INSTITUTIONAL_POSITION';
+    if (isPositionLogin) {
+      if (!isMasterUser && userPositionContext.assignedPositions.length === 0) {
+        throw new AppError(
+          'Access denied. No active institutional position created by the Headmaster / Chancellor is currently assigned to this account.',
+          403
+        );
+      }
+    } else if (!isMasterUser && user.role !== pRole) {
       throw new AppError(`Access denied. User does not have ${portalRole} authorization.`, 403);
     }
   }
@@ -792,6 +809,9 @@ const login = async ({ email, username, identifier, password, portalRole }) => {
 
   const { password: _, passwordHash: __, ...userWithoutPassword } = user;
   userWithoutPassword.role = effectiveRole;
+  userWithoutPassword.assignedPositions = userPositionContext.assignedPositions;
+  userWithoutPassword.activePosition = userPositionContext.activePosition;
+  userWithoutPassword.delegatedCapabilities = userPositionContext.delegatedCapabilities;
   userWithoutPassword.schoolName = exactSchoolName;
   userWithoutPassword.institutionName = exactSchoolName;
   userWithoutPassword.tenantName = exactSchoolName;

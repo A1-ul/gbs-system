@@ -127,6 +127,7 @@ export function getInstitutionalPortalLabel(roleOrPath = "") {
   if (s.includes("secretary")) return "School Secretary & Front Office";
   if (s.includes("hr")) return "HR & Faculty Affairs";
   if (s.includes("staff")) return "Campus Operations & Staff";
+  if (s.includes("position")) return "Institutional Position Office";
   if (s.includes("alumni") || s.includes("graduate")) return "Alumni & Convocation Network";
   return "GBS Institutional Portal";
 }
@@ -147,6 +148,7 @@ const MODULE_TITLE_MAP = {
   inquiries: "Parent Inquiries & Feedback",
   audits: "Audit References & Compliance Ledger",
   feeApprovals: "Fee Increment Approvals",
+  positions: "Institutional Positions & Delegated Offices",
   leadership: "Leadership & Succession Dossier",
   devDirectives: "Developer Directives & Remediation",
   busTransport: "Student Bus Boarding & Route Fares",

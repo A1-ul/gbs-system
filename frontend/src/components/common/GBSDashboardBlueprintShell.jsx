@@ -4,6 +4,7 @@ import { getActiveSchoolName, getActiveSchoolLogo } from "../../utils/schoolBran
 import { getUserProfilePhoto, getRoleHeroBanner, getLocalFallbackAvatar } from "../../utils/userAvatars";
 import { performSmartBack } from "../../utils/globalNavigationScrollManager";
 import { setDashboardTheme } from "../../utils/dashboardTheme";
+import apiClient from "../../api/client/apiClient";
 import GlobalLocaleSelector from "./GlobalLocaleSelector";
 
 const BP_THEME_STORAGE_KEY = "gbs_bp_theme_mode";
@@ -58,6 +59,45 @@ function RouterBackInner({ isDeveloper, onBack }) {
     >
       <span aria-hidden="true">←</span>
       <span>Back</span>
+    </button>
+  );
+}
+
+function RouterPositionOfficeButton({ activePosition }) {
+  const inRouter = useInRouterContext();
+  if (!activePosition) return null;
+  if (!inRouter) {
+    return (
+      <a
+        href="/portal/position/dashboard"
+        className="gbs-bp-util-btn gold"
+        style={{ textDecoration: "none" }}
+        aria-label={`Open Official Institutional Position Office: ${activePosition.title}`}
+      >
+        <span aria-hidden="true">🏛️</span>
+        <span>Office: {activePosition.title}</span>
+      </a>
+    );
+  }
+  return <RouterPositionOfficeInner activePosition={activePosition} />;
+}
+
+function RouterPositionOfficeInner({ activePosition }) {
+  const navigate = useNavigate();
+  const location = useLocation();
+  if (String(location.pathname || "").startsWith("/portal/position/")) {
+    return null;
+  }
+  return (
+    <button
+      type="button"
+      className="gbs-bp-util-btn gold"
+      data-testid="gbs-my-position-office-btn"
+      onClick={() => navigate("/portal/position/dashboard")}
+      aria-label={`Open Official Institutional Position Office: ${activePosition.title}`}
+    >
+      <span aria-hidden="true">🏛️</span>
+      <span>Office: {activePosition.title}</span>
     </button>
   );
 }
@@ -132,7 +172,34 @@ export default function GBSDashboardBlueprintShell({
     schoolLogoOverride || getActiveSchoolLogo({ isDeveloperContext: isDeveloper }) || "/assets/gbs_crest_badge.jpg"
   );
   const [avatarSrc, setAvatarSrc] = useState(() => getUserProfilePhoto(currentUser, role));
+  const [liveAssignedPosition, setLiveAssignedPosition] = useState(() => {
+    if (isDeveloper) return null;
+    if (currentUser?.activePosition) return currentUser.activePosition;
+    if (Array.isArray(currentUser?.assignedPositions) && currentUser.assignedPositions.length > 0) {
+      return currentUser.assignedPositions[0];
+    }
+    return null;
+  });
   const searchInputRef = useRef(null);
+
+  // Sync live Headmaster/Chancellor-assigned institutional position for non-developer users
+  useEffect(() => {
+    if (isDeveloper || typeof window === "undefined") return undefined;
+    const token = localStorage.getItem("gbs_token") || localStorage.getItem("gbs_access_token");
+    if (!token) return undefined;
+    let mounted = true;
+    apiClient
+      .get("/positions/my-office")
+      .then((res) => {
+        if (!mounted) return;
+        const activePos = res?.data?.data?.activePosition || res?.data?.data?.assignedPositions?.[0] || null;
+        setLiveAssignedPosition(activePos);
+      })
+      .catch(() => { });
+    return () => {
+      mounted = false;
+    };
+  }, [isDeveloper, currentUser?.email]);
 
   // Activate Blueprint Anti-Shake, Times New Roman & Light/Dark Theme on body while mounted
   useEffect(() => {
@@ -544,6 +611,10 @@ export default function GBSDashboardBlueprintShell({
             </button>
 
             {extraTopActions}
+
+            {!isDeveloper && liveAssignedPosition && (
+              <RouterPositionOfficeButton activePosition={liveAssignedPosition} />
+            )}
 
             {!isDeveloper && typeof onOpenIdCard === "function" && (
               <button
