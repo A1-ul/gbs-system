@@ -1,5 +1,6 @@
 const prisma = require('../../core/database/prisma.client');
 const { readPersistentStore, writePersistentStore } = require('../../core/database/persistentStore');
+const { AppError } = require('../../middleware/error.middleware');
 
 function getStoreTickets(tid) {
   const store = readPersistentStore();
@@ -177,7 +178,7 @@ class FacilityService {
     }
 
     if (!updatedRecord) {
-      throw new Error(`Facility ticket ID ${id} not found.`);
+      throw new AppError(`Facility ticket ID ${id} not found.`, 404);
     }
 
     // Audit log

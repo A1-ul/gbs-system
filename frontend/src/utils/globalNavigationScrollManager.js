@@ -157,6 +157,10 @@ const MODULE_TITLE_MAP = {
   clinic: "My Medical Health Status",
   stationery: "School Stationery & Price Desk",
   staffAttendance: "Staff & Clinic Attendance",
+  // Institutional Position Office
+  overview: "Position Command Overview",
+  directives: "Departmental Directives & Official Reports",
+  staffApplications: "Staff Applications Review",
   // School Clinic (Doctors & Nurses Only)
   directory: "School Medical Profiles Directory",
   treat: "Consultations & Sickbay Treatment",
@@ -260,6 +264,8 @@ export function resolveSafeFallbackDashboardPath(pathname = "") {
     const rawUser = localStorage.getItem("gbs_user");
     const user = rawUser ? JSON.parse(rawUser) : null;
     const role = String(user?.role || localStorage.getItem("gbs_auth_role") || "").toUpperCase();
+    const portalRole = String(localStorage.getItem("gbs_auth_role") || "").toUpperCase();
+    if (portalRole === "POSITION" && user?.activePosition?.id) return "/portal/position/dashboard";
     if (role === "ADMIN" || role === "SUPER_ADMIN" || role === "HEADMASTER") return "/portal/admin/dashboard";
     if (role === "CLINIC_DOCTOR" || role === "CLINIC_NURSE" || role === "DOCTOR" || role === "NURSE" || role === "CLINIC") return "/portal/clinic/dashboard";
     if (role === "TEACHER") return "/portal/teacher/dashboard";

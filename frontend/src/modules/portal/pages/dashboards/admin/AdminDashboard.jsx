@@ -2289,16 +2289,20 @@ export function AdminDashboard({ initialTab } = {}) {
       responsibilities: newPositionForm.responsibilities.trim() || "Operational responsibilities designated by Headmaster.",
       createdAt: new Date().toISOString()
     };
+    try {
+      await apiClient.post("/hr/positions", newPos);
+    } catch (e) {
+      setFeedback({
+        type: "error",
+        message: e?.response?.data?.message || e?.message || "Failed to save new staff position to server."
+      });
+      return;
+    }
+
     const updated = [newPos, ...staffPositions];
     setStaffPositions(updated);
     localStorage.setItem("gbs_staff_positions", JSON.stringify(updated));
     window.dispatchEvent(new Event("storage"));
-
-    try {
-      await apiClient.post("/hr/positions", newPos);
-    } catch (e) {
-      console.warn("Backend position sync fallback:", e?.message);
-    }
 
     setNewPositionForm({ title: "", department: "Academic Directorate", schoolTier: "SHS", responsibilities: "" });
     setFeedback({
@@ -2310,15 +2314,21 @@ export function AdminDashboard({ initialTab } = {}) {
   const handleDeletePosition = async (positionId) => {
     const target = staffPositions.find((p) => p.id === positionId);
     if (!window.confirm(`Are you sure you want to delete position "${target?.title || positionId}"?`)) return;
+    try {
+      await apiClient.delete(`/hr/positions/${positionId}`);
+    } catch (e) {
+      if (e?.response && e.response.status !== 404) {
+        setFeedback({
+          type: "error",
+          message: e?.response?.data?.message || e?.message || "Failed to remove staff position on server."
+        });
+        return;
+      }
+    }
     const updated = staffPositions.filter((p) => p.id !== positionId);
     setStaffPositions(updated);
     localStorage.setItem("gbs_staff_positions", JSON.stringify(updated));
     window.dispatchEvent(new Event("storage"));
-    try {
-      await apiClient.delete(`/hr/positions/${positionId}`);
-    } catch (e) {
-      console.warn("Backend position delete fallback:", e?.message);
-    }
     setFeedback({
       type: "success",
       message: `🗑️ Position "${target?.title || positionId}" removed successfully.`
@@ -2344,17 +2354,21 @@ export function AdminDashboard({ initialTab } = {}) {
       notes: assignForm.notes || "Official Headmaster administrative portfolio appointment."
     };
 
+    try {
+      await apiClient.post("/hr/assign-position", record);
+    } catch (e) {
+      setFeedback({
+        type: "error",
+        message: e?.response?.data?.message || e?.message || "Failed to assign staff position on server."
+      });
+      return;
+    }
+
     const updated = staffAssignments.filter((a) => String(a.staffId) !== String(assignForm.staffId));
     updated.unshift(record);
     setStaffAssignments(updated);
     localStorage.setItem("gbs_staff_assignments", JSON.stringify(updated));
     window.dispatchEvent(new Event("storage"));
-
-    try {
-      await apiClient.post("/hr/assign-position", record);
-    } catch (e) {
-      console.warn("Backend assign position sync fallback:", e?.message);
-    }
 
     setFeedback({
       type: "success",
@@ -2827,15 +2841,23 @@ export function AdminDashboard({ initialTab } = {}) {
         }
         : p
     );
-    setTeacherLessonPlans(updated);
-    localStorage.setItem("gbs_teacher_lesson_plans", JSON.stringify(updated));
-    window.dispatchEvent(new Event("storage"));
     try {
       await apiClient.put(`/academics/lesson-plans/${plan.id}/vet`, {
         vettingStatus: decisionStatus,
         headmasterRemarks: defaultRemark
       });
-    } catch { }
+    } catch (err) {
+      if (err?.response) {
+        setFeedback({
+          type: "error",
+          message: err?.response?.data?.message || err?.message || "Failed to submit lesson plan vetting decision."
+        });
+        return;
+      }
+    }
+    setTeacherLessonPlans(updated);
+    localStorage.setItem("gbs_teacher_lesson_plans", JSON.stringify(updated));
+    window.dispatchEvent(new Event("storage"));
     setFeedback({
       type: "success",
       message: `${decisionStatus === "VETTED_APPROVED" ? "✅ Approved" : "⚠️ Revision requested for"} "${plan.title}" by ${plan.teacherName}!`
@@ -2962,16 +2984,20 @@ export function AdminDashboard({ initialTab } = {}) {
       issuedAt: new Date().toISOString()
     };
 
+    try {
+      await apiClient.post("/academics/lesson-plans/directive", newDirective);
+    } catch (err) {
+      setFeedback({
+        type: "error",
+        message: err?.response?.data?.message || err?.message || "Failed to broadcast official directive."
+      });
+      return;
+    }
+
     const updated = [newDirective, ...facultyDirectives];
     setFacultyDirectives(updated);
     localStorage.setItem("gbs_faculty_directives", JSON.stringify(updated));
     window.dispatchEvent(new Event("storage"));
-
-    try {
-      await apiClient.post("/academics/lesson-plans/directive", newDirective);
-    } catch (err) {
-      console.warn("Backend directive sync fallback:", err?.message);
-    }
 
     setDirectiveForm({
       target: "ALL",
@@ -3540,7 +3566,13 @@ export function AdminDashboard({ initialTab } = {}) {
         remarks: remark
       });
     } catch (e) {
-      console.warn("Backend weekly attendance cross-check sync fallback:", e?.message);
+      if (e?.response && e.response.status !== 404) {
+        setFeedback({
+          type: "error",
+          message: e?.response?.data?.message || e?.message || "Failed to cross-check weekly attendance report on server."
+        });
+        return;
+      }
     }
 
     setFeedback({
@@ -3813,17 +3845,28 @@ export function AdminDashboard({ initialTab } = {}) {
       activatedBy: `${currentUser.firstName} ${currentUser.lastName} (Headmaster Direct Appointment)`
     };
 
-    const existingStaff = JSON.parse(localStorage.getItem("gbs_staff_members") || "[]");
-    const updatedStaff = [newStaff, ...existingStaff.filter((s) => s.email !== newStaff.email)];
-    localStorage.setItem("gbs_staff_members", JSON.stringify(updatedStaff));
-
+    let createdUser = null;
     try {
-      await apiClient.post("/users/register-staff-direct", newStaff);
+      const res = await apiClient.post("/users/register-staff-direct", {
+        ...newStaff,
+        password: staffForm.password || "StaffPass2026!"
+      });
+      createdUser = res?.data?.data?.user || null;
     } catch (e) {
-      console.warn("Backend direct staff sync notice:", e?.message);
+      setFeedback({
+        type: "error",
+        message: e?.response?.data?.message || e?.message || "Failed to directly register staff account on server."
+      });
+      setLoading(false);
+      return;
     }
 
-    window.dispatchEvent(new CustomEvent("gbs_staff_updated", { detail: newStaff }));
+    const persistedStaff = createdUser ? { ...newStaff, id: createdUser.id } : newStaff;
+    const existingStaff = JSON.parse(localStorage.getItem("gbs_staff_members") || "[]");
+    const updatedStaff = [persistedStaff, ...existingStaff.filter((s) => s.email !== persistedStaff.email)];
+    localStorage.setItem("gbs_staff_members", JSON.stringify(updatedStaff));
+
+    window.dispatchEvent(new CustomEvent("gbs_staff_updated", { detail: persistedStaff }));
     window.dispatchEvent(new Event("storage"));
 
     setShowStaffModal(false);
@@ -5326,7 +5369,12 @@ export function AdminDashboard({ initialTab } = {}) {
         decisionNotes: "Approved by Headmaster"
       });
     } catch (err) {
-      console.warn("Backend approve endpoint sync:", err?.message);
+      setFeedback({
+        type: "error",
+        message: err?.response?.data?.message || err?.message || `Failed to approve admission application ${appNumber}.`
+      });
+      setLoading(false);
+      return;
     }
 
     // Always dispatch automatic verification notice to parent

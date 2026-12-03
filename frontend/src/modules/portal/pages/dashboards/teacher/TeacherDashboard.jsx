@@ -2230,15 +2230,19 @@ export default function TeacherDashboard() {
       vettedAt: null
     };
 
-    const updated = [planObj, ...teacherPlans];
-    setTeacherPlans(updated);
-    localStorage.setItem("gbs_teacher_lesson_plans", JSON.stringify(updated));
-    window.dispatchEvent(new Event("storage"));
-
     try {
-      await apiClient.post("/academics/lesson-plans", planObj);
+      const res = await apiClient.post("/academics/lesson-plans", planObj);
+      const savedPlan = res?.data?.data?.plan || planObj;
+      const updated = [savedPlan, ...teacherPlans.filter((p) => String(p.id) !== String(savedPlan.id))];
+      setTeacherPlans(updated);
+      localStorage.setItem("gbs_teacher_lesson_plans", JSON.stringify(updated));
+      window.dispatchEvent(new Event("storage"));
     } catch (err) {
-      console.warn("Backend lesson plan sync fallback:", err?.message);
+      setFeedback({
+        type: "error",
+        message: err?.response?.data?.message || err?.message || "Failed to submit lesson plan to Headmaster."
+      });
+      return;
     }
 
     setNewPlanForm({
@@ -2725,7 +2729,12 @@ export default function TeacherDashboard() {
         records: records.map(r => ({ studentId: r.studentId, status: r.status, remarks: r.remarks }))
       });
     } catch (err) {
-      console.warn("Backend batch attendance sync fallback:", err?.message);
+      setFeedback({
+        type: "error",
+        message: err?.response?.data?.message || err?.message || "Failed to save batch attendance records to server."
+      });
+      setLoading(false);
+      return;
     }
 
     setFeedback({
@@ -2803,7 +2812,12 @@ export default function TeacherDashboard() {
       try {
         await apiClient.post("/attendance/weekly-reports/submit", weeklyReport);
       } catch (e) {
-        console.warn("Backend weekly report submission fallback:", e?.message);
+        setFeedback({
+          type: "error",
+          message: e?.response?.data?.message || e?.message || "Failed to submit weekly attendance report to Headmaster."
+        });
+        setLoading(false);
+        return;
       }
 
       const existingReports = JSON.parse(localStorage.getItem("gbs_weekly_attendance_reports") || "[]");

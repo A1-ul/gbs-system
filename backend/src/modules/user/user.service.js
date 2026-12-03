@@ -535,16 +535,31 @@ const createUser = async (data, currentTenantId) => {
 
   const hashedPassword = await bcrypt.hash(data.password || 'GbsPassword123!', 10);
   const tenantId = data.tenantId ? parseInt(data.tenantId, 10) : parseInt(currentTenantId, 10) || 1;
+  const roleVal = String(data.role || 'STUDENT').trim().toUpperCase();
 
-  return await prisma.user.create({
+  // Check duplicate email cleanly so callers receive exact 409 Conflict
+  const existingEmail = await prisma.user.findUnique({ where: { email: cleanEmail }, select: { id: true } }).catch(() => null);
+  if (existingEmail) {
+    throw new AppError(`An account with email '${cleanEmail}' already exists.`, 409);
+  }
+
+  let candidateUsername = String(data.username || cleanEmail.split('@')[0]).trim().replace(/[^a-zA-Z0-9._-]/g, '') || `user_${Date.now()}`;
+  const existingUserByName = await prisma.user.findUnique({ where: { username: candidateUsername }, select: { id: true } }).catch(() => null);
+  if (existingUserByName) {
+    candidateUsername = `${candidateUsername}_${Date.now().toString().slice(-4)}`;
+  }
+
+  const created = await prisma.user.create({
     data: {
       tenantId,
       firstName: cleanFirstName,
       lastName: cleanLastName,
-      username: String(data.username || cleanEmail.split('@')[0]).trim(),
+      username: candidateUsername,
       email: cleanEmail,
       password: hashedPassword,
-      role: String(data.role || 'STUDENT').trim().toUpperCase(),
+      role: roleVal,
+      isActive: true,
+      isLocked: false,
       permissions: data.permissions || []
     },
     select: {
@@ -559,6 +574,29 @@ const createUser = async (data, currentTenantId) => {
       createdAt: true
     }
   });
+
+  // Create verified registration profile so direct Headmaster-appointed staff login seamlessly
+  await prisma.userRegistrationProfile.upsert({
+    where: { userId: created.id },
+    update: {
+      phone: data.phone ? String(data.phone).trim() : null,
+      department: data.department ? String(data.department).trim() : null,
+      highestQualification: data.highestQualification ? String(data.highestQualification).trim() : null,
+      verificationStatus: 'VERIFIED',
+      verifiedAt: new Date()
+    },
+    create: {
+      userId: created.id,
+      tenantId,
+      phone: data.phone ? String(data.phone).trim() : null,
+      department: data.department ? String(data.department).trim() : null,
+      highestQualification: data.highestQualification ? String(data.highestQualification).trim() : null,
+      verificationStatus: 'VERIFIED',
+      verifiedAt: new Date()
+    }
+  }).catch(() => {});
+
+  return created;
 };
 
 // In-memory pending staff registration cache

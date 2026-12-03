@@ -175,17 +175,22 @@ export default function StaffDashboard() {
       nextStatus = "PENDING";
     }
 
+    const previousTasks = tasks;
     setTasks((prev) => prev.map((t) => (t.id === taskId ? { ...t, status: nextStatus } : t)));
-    setFeedback({ type: "success", message: `✓ Work order #${taskId} status updated to ${nextStatus}!` });
 
     try {
       await apiClient.patch(`/facility/tickets/${taskId}/status`, {
         status: nextStatus,
         resolutionNotes: `Status updated to ${nextStatus} by ${currentUser?.firstName || "Staff"} ${currentUser?.lastName || ""}`
       });
+      setFeedback({ type: "success", message: `✓ Work order #${taskId} status updated to ${nextStatus}!` });
       fetchTickets();
     } catch (err) {
-      console.warn("Backend ticket patch fallback:", err?.message);
+      setTasks(previousTasks);
+      setFeedback({
+        type: "error",
+        message: err?.response?.data?.message || err?.message || `Failed to update work order #${taskId} status.`
+      });
     }
   };
 

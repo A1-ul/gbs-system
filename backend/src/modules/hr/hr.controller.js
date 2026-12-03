@@ -20,7 +20,7 @@ async function getStaff(req, res, next) {
   try {
     const tenantId = extractTenantId(req);
     const result = await hrService.getStaffProfiles(tenantId);
-    return res.status(result.success ? 200 : 500).json(result);
+    return res.status(result.success ? 200 : 503).json(result);
   } catch (error) {
     return next(error);
   }
@@ -39,7 +39,7 @@ async function getLeaves(req, res, next) {
   try {
     const tenantId = extractTenantId(req);
     const result = await hrService.getLeaveRequests(tenantId);
-    return res.status(result.success ? 200 : 500).json(result);
+    return res.status(result.success ? 200 : 503).json(result);
   } catch (error) {
     return next(error);
   }
@@ -69,7 +69,7 @@ async function getStats(req, res, next) {
   try {
     const tenantId = extractTenantId(req);
     const result = await hrService.getStats(tenantId);
-    return res.status(result.success ? 200 : 500).json(result);
+    return res.status(result.success ? 200 : 503).json(result);
   } catch (error) {
     return next(error);
   }
@@ -79,7 +79,7 @@ async function getPositions(req, res, next) {
   try {
     const tenantId = extractTenantId(req);
     const result = await hrService.getPositions(tenantId);
-    return res.status(result.success ? 200 : 500).json(result);
+    return res.status(result.success ? 200 : 503).json(result);
   } catch (error) {
     return next(error);
   }
@@ -88,7 +88,7 @@ async function getPositions(req, res, next) {
 async function createPosition(req, res, next) {
   try {
     const tenantId = extractTenantId(req);
-    const result = await hrService.createPosition(req.body, tenantId);
+    const result = await hrService.createPosition(req.body, tenantId, req.user);
     return res.status(result.success ? 201 : 400).json(result);
   } catch (error) {
     return next(error);
@@ -109,7 +109,7 @@ async function getStaffAssignments(req, res, next) {
   try {
     const tenantId = extractTenantId(req);
     const result = await hrService.getStaffAssignments(tenantId);
-    return res.status(result.success ? 200 : 500).json(result);
+    return res.status(result.success ? 200 : 503).json(result);
   } catch (error) {
     return next(error);
   }

@@ -351,18 +351,42 @@ async function getPositions(tenantId = 1) {
     const tid = parseInt(tenantId, 10) || 1;
     const { readPersistentStore } = require('../../core/database/persistentStore');
     const store = readPersistentStore();
+
+    // Unify Headmaster/Chancellor Institutional Positions with HR Positions directory
+    const institutionalPositions = (Array.isArray(store.institutionalPositions) ? store.institutionalPositions : [])
+      .filter((p) => (parseInt(p.tenantId || 1, 10) || 1) === tid)
+      .map((p) => ({
+        id: p.id,
+        tenantId: tid,
+        title: p.title,
+        code: p.code,
+        department: p.department || 'Institutional Leadership',
+        schoolTier: 'ALL',
+        tierLabel: p.category || 'Institutional Position',
+        responsibilities: p.mandate || '',
+        capabilities: p.capabilities || [],
+        status: p.status || 'ACTIVE',
+        source: 'INSTITUTIONAL_POSITIONS',
+        createdAt: p.createdAt
+      }));
+
     const byTenant = store.hrPositions?.[String(tid)];
-    if (Array.isArray(byTenant)) {
-      return success({ count: byTenant.length, positions: byTenant });
-    }
-    const seed = tid === 1 ? [...DEFAULT_POSITIONS_TEMPLATE] : DEFAULT_POSITIONS_TEMPLATE.slice(0, 4).map((p) => ({ ...p, id: `${p.id}-t${tid}`, tenantId: tid }));
-    return success({ count: seed.length, positions: seed });
+    const legacyList = Array.isArray(byTenant)
+      ? byTenant
+      : (tid === 1 ? [...DEFAULT_POSITIONS_TEMPLATE] : DEFAULT_POSITIONS_TEMPLATE.slice(0, 4).map((p) => ({ ...p, id: `${p.id}-t${tid}`, tenantId: tid })));
+
+    const seenKeys = new Set(institutionalPositions.map((p) => `${String(p.title || '').toLowerCase()}::${String(p.department || '').toLowerCase()}`));
+    const merged = [
+      ...institutionalPositions,
+      ...legacyList.filter((p) => !seenKeys.has(`${String(p.title || '').toLowerCase()}::${String(p.department || '').toLowerCase()}`))
+    ];
+    return success({ count: merged.length, positions: merged });
   } catch (error) {
     return failure('Failed to fetch positions');
   }
 }
 
-async function createPosition(payload, tenantId = 1) {
+async function createPosition(payload, tenantId = 1, creatorUser = null) {
   try {
     const tid = parseInt(tenantId, 10) || 1;
     const { title, department = 'General Faculty', schoolTier = 'ALL', responsibilities = '' } = payload;
@@ -387,13 +411,30 @@ async function createPosition(payload, tenantId = 1) {
       createdAt: new Date().toISOString()
     };
     const { readPersistentStore, writePersistentStore } = require('../../core/database/persistentStore');
-    const existingRes = await getPositions(tid);
-    const currentList = existingRes.success ? existingRes.data.positions : [];
-    const updated = [newPos, ...currentList];
+    const store = readPersistentStore();
+    const existingLegacy = Array.isArray(store.hrPositions?.[String(tid)])
+      ? store.hrPositions[String(tid)]
+      : (tid === 1 ? [...DEFAULT_POSITIONS_TEMPLATE] : []);
+    const updated = [newPos, ...existingLegacy];
     writePersistentStore((curr) => ({
       ...curr,
       hrPositions: { ...(curr.hrPositions || {}), [String(tid)]: updated }
     }));
+
+    // Mirror into Institutional Positions engine when created by Headmaster/Admin so it gets a real working office
+    const roleUpper = String(creatorUser?.role || '').toUpperCase();
+    if (['ADMIN', 'SUPER_ADMIN', 'HEADMASTER', 'PRINCIPAL', 'DEVELOPER'].includes(roleUpper)) {
+      try {
+        const positionsService = require('../positions/positions.service');
+        positionsService.createPosition(tid, creatorUser, {
+          title: newPos.title,
+          department: newPos.department,
+          mandate: newPos.responsibilities || `Serve officially as ${newPos.title}.`,
+          capabilities: Array.isArray(payload.capabilities) ? payload.capabilities : ['DEPARTMENT_WORKFLOW']
+        });
+      } catch { }
+    }
+
     return success(newPos, `Position '${newPos.title}' created successfully for ${newPos.tierLabel}.`);
   } catch (error) {
     return failure('Failed to create staff position');
@@ -425,12 +466,34 @@ async function getStaffAssignments(tenantId = 1) {
     const tid = parseInt(tenantId, 10) || 1;
     const { readPersistentStore } = require('../../core/database/persistentStore');
     const store = readPersistentStore();
+
+    // Unify Headmaster/Chancellor appointed officeholders into HR Staff Assignments directory
+    const institutionalAssignments = (Array.isArray(store.positionAssignments) ? store.positionAssignments : [])
+      .filter((a) => (parseInt(a.tenantId || 1, 10) || 1) === tid && a.status !== 'REVOKED')
+      .map((a) => ({
+        id: a.id,
+        tenantId: tid,
+        staffId: a.userId,
+        staffName: a.userName,
+        staffEmail: a.userEmail,
+        staffRole: a.userBaseRole,
+        positionId: a.positionId,
+        positionTitle: a.positionTitle,
+        schoolTier: 'ALL',
+        department: a.department,
+        assignedDate: String(a.appointedAt || '').split('T')[0],
+        notes: a.appointmentNotes || '',
+        source: 'INSTITUTIONAL_POSITIONS'
+      }));
+
     const byTenant = store.hrAssignments?.[String(tid)];
-    if (Array.isArray(byTenant)) {
-      return success({ count: byTenant.length, assignments: byTenant });
-    }
-    const seed = tid === 1 ? [...DEMO_ASSIGNMENTS_TEMPLATE] : [];
-    return success({ count: seed.length, assignments: seed });
+    const legacyList = Array.isArray(byTenant) ? byTenant : (tid === 1 ? [...DEMO_ASSIGNMENTS_TEMPLATE] : []);
+    const seen = new Set(institutionalAssignments.map((a) => `${String(a.staffEmail || '').toLowerCase()}::${String(a.positionTitle || '').toLowerCase()}`));
+    const merged = [
+      ...institutionalAssignments,
+      ...legacyList.filter((a) => !seen.has(`${String(a.staffEmail || '').toLowerCase()}::${String(a.positionTitle || '').toLowerCase()}`))
+    ];
+    return success({ count: merged.length, assignments: merged });
   } catch (error) {
     return failure('Failed to fetch staff assignments');
   }

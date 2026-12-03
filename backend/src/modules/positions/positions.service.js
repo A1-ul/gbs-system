@@ -261,8 +261,14 @@ const CAPABILITY_ROUTE_RULES = {
     { prefix: '/api/v1/currency', methods: ['GET'] }
   ],
   STATIONERY_DESK: [
-    { prefix: '/api/v1/stationery', methods: ['GET', 'POST', 'PATCH'] },
-    { prefix: '/api/v1/stationary', methods: ['GET', 'POST', 'PATCH'] }
+    { prefix: '/api/v1/stationery/items', methods: ['GET'] },
+    { prefix: '/api/v1/stationery/catalog', methods: ['GET'] },
+    { prefix: '/api/v1/stationery/transactions', methods: ['GET'] },
+    { prefix: '/api/v1/stationery/sales', methods: ['POST'] },
+    { prefix: '/api/v1/stationery/orders', methods: ['POST'] },
+    { prefix: '/api/v1/stationary/items', methods: ['GET'] },
+    { prefix: '/api/v1/stationary/catalog', methods: ['GET'] },
+    { prefix: '/api/v1/stationary/transactions', methods: ['GET'] }
   ],
   CAMPUS_SAFETY_CCTV: [
     { prefix: '/api/v1/cctv', methods: ['GET', 'POST', 'PATCH', 'DELETE'] },
