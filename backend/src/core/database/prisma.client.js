@@ -1046,18 +1046,45 @@ const handleRawSqlOffline = (sql, values = []) => {
     const updMatch = cleanSql.match(/UPDATE\s+["`]?([a-zA-Z0-9_]+)["`]?/i);
     const tableName = updMatch ? updMatch[1] : 'generic_table';
     const { rows } = getRawTable(tableName);
+
+    // Strictly respect WHERE id = $N (and optional tenant_id = $M) so missing IDs return [] instead of mutating rows[0]
+    const idParamMatch = cleanSql.match(/WHERE[\s\S]*?\bid\s*=\s*\$(\d+)/i);
+    const tidParamMatch = cleanSql.match(/WHERE[\s\S]*?\b(?:tenant_id|"tenantId")\s*=\s*\$(\d+)/i);
+    if (idParamMatch) {
+      const targetId = values[parseInt(idParamMatch[1], 10) - 1];
+      const targetTid = tidParamMatch ? values[parseInt(tidParamMatch[1], 10) - 1] : undefined;
+      const idx = rows.findIndex((r) => {
+        const idOk = String(r.id) === String(targetId);
+        const tidOk = targetTid === undefined || String(r.tenant_id ?? r.tenantId ?? 1) === String(targetTid);
+        return idOk && tidOk;
+      });
+      if (idx < 0) return [];
+      rows[idx] = { ...rows[idx], status: values[0] || rows[idx].status, updated_at: new Date().toISOString() };
+      writePersistentStore(store);
+      return [rows[idx]];
+    }
+
     if (rows.length > 0) {
       rows[0] = { ...rows[0], status: values[0] || rows[0].status, updated_at: new Date().toISOString() };
       writePersistentStore(store);
       return [rows[0]];
     }
-    return [{ id: 1, status: values[0] || 'UPDATED', updated_at: new Date().toISOString() }];
+    return [];
   }
 
   if (upper.startsWith('DELETE')) {
     const delMatch = cleanSql.match(/FROM\s+["`]?([a-zA-Z0-9_]+)["`]?/i);
     const tableName = delMatch ? delMatch[1] : 'generic_table';
     const { rows } = getRawTable(tableName);
+    const idParamMatch = cleanSql.match(/WHERE[\s\S]*?\bid\s*=\s*\$(\d+)/i);
+    if (idParamMatch) {
+      const targetId = values[parseInt(idParamMatch[1], 10) - 1];
+      const idx = rows.findIndex((r) => String(r.id) === String(targetId));
+      if (idx < 0) return [];
+      const [removed] = rows.splice(idx, 1);
+      writePersistentStore(store);
+      return [removed];
+    }
     if (rows.length > 0) {
       const removed = rows.shift();
       writePersistentStore(store);

@@ -712,9 +712,25 @@ async function appointHolder(tenantId, positionId, creatorUser, payload = {}) {
     }
 
     const assignable = await listAssignableStaff(tid);
+    const CANONICAL_ID_TO_EMAIL = {
+      usr_teacher_master: 'teacher@gbs.com',
+      usr_staff_master: 'staff@gbs.com',
+      usr_hr_master: 'hr@gbs.com',
+      usr_secretary_master: 'secretary@gbs.com',
+      usr_accountant_master: 'accountant@gbs.com',
+      usr_admin_master: 'admin@gbs.com'
+    };
+    let aliasEmail = CANONICAL_ID_TO_EMAIL[rawUserId] || '';
+    if (!aliasEmail && rawUserId) {
+      const storeUserById = [...(store.users || []), ...(store.registeredUsers || [])].find(
+        (u) => normalizeTenantId(u.tenantId) === tid && String(u.id) === rawUserId && !u.isDeleted
+      );
+      if (storeUserById?.email) aliasEmail = String(storeUserById.email).trim().toLowerCase();
+    }
     const found = assignable.find(
       (s) =>
         (cleanEmail && s.email === cleanEmail) ||
+        (aliasEmail && s.email === aliasEmail) ||
         (rawUserId && String(s.id) === rawUserId)
     );
     if (!found) {
