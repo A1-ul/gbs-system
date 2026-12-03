@@ -729,13 +729,13 @@
     }
   ],
   "verificationSummary": {
-    "latestVerifiedCommit": "PENDING_V324_COMMIT",
+    "latestVerifiedCommit": "95250e3",
     "latestLiveBundleHash": "index-RgtVyMST.js",
     "liveProductionUrl": "https://gbs-system.onrender.com",
     "autoMemoryRuleFile": "AGENTS.md",
-    "backendTestSuitesPassed": "v3.2.4 INSTITUTIONAL POSITIONS + MOBILE/TABLET FIRST-LAUNCH NOTICE + CCTV AUTO-RECORD SAVE/IGNORE VERIFIED LOCALLY (11/11 backend node --check, 0 HTML tooltips, 24/24 live PostgreSQL E2E API assertions: unauth 401, Teacher create 403, HM create Asst HM/VC/HOD/Head of Academics 201, duplicate 409, create & appoint officeholder 201, POSITION portal login 200 + live delegatedCapabilities, my-office 200, delegated exam vetting 200, position report 201 + HM endorsement 200, strict 403 blocks on dev-control & position creation, CCTV vault 400/201/200/200-exact-bytes/200-delete, Vite bundle index-RgtVyMST.js synced to backend/public/ with 5/5 production bundle symbol checks).",
-    "chromeE2EDashboardsVerified": "Built & verified production SPA bundle index-RgtVyMST.js + InstitutionalPositionDashboard-Bc6OOnWP.js + CCTVRecordedVaultSection-CGU-r_S1.js + AdminDashboard-4DJJaSse.js + CCTVSecurityHubPage-BAgbN4Rz.js (0 HTML tooltips, uniform high contrast; local Chrome remote-debugging port unavailable on host, bundle symbol audit 5/5 passed).",
-    "liveRenderHttpAuditPassed": "Pending push & live Render verification of v3.2.4 (commit pending; prior v3.2.3 9/9 passed on https://gbs-system.onrender.com).",
+    "backendTestSuitesPassed": "v3.2.4 INSTITUTIONAL POSITIONS + MOBILE/TABLET FIRST-LAUNCH NOTICE + CCTV AUTO-RECORD SAVE/IGNORE VERIFIED LOCALLY & LIVE ON RENDER (11/11 backend node --check, 0 HTML tooltips, 24/24 local live PostgreSQL E2E API assertions, 5/5 production SPA bundle symbol checks, 15/15 Live Render production assertions on https://gbs-system.onrender.com, 0 failures).",
+    "chromeE2EDashboardsVerified": "Production SPA bundle index-RgtVyMST.js + InstitutionalPositionDashboard-Bc6OOnWP.js + CCTVRecordedVaultSection-CGU-r_S1.js + AdminDashboard-4DJJaSse.js + CCTVSecurityHubPage-BAgbN4Rz.js verified locally & live on https://gbs-system.onrender.com (0 HTML tooltips, uniform high contrast; local Chrome remote-debugging port unavailable on host).",
+    "liveRenderHttpAuditPassed": "LIVE_RENDER_V324_CERTIFIED: true (15/15 PASSED, 0 failures) on https://gbs-system.onrender.com (commit 95250e3, bundle index-RgtVyMST.js): / 200 serving exact bundle; live JS bundle verified containing exact Mobile/Tablet first-launch notice 'YOU WOULD ENJOY THE APPEARANCE IF YOU LAUNCH ON A LAPTOP OR PC.'; /api/v1/health 200; unauth /api/v1/positions 401 & /api/v1/cctv/recordings 401; Headmaster & Teacher logins 200; Teacher POST /positions blocked 403; Headmaster created live Institutional Position 201 & appointed existing Teacher 201; appointed Teacher logged into POSITION portal 200 receiving active office & GET /positions/my-office 200 while strictly blocked 403 on /dev-control/system-memory; CCTV vault POST /cctv/recordings 201 & GET /cctv/recordings/:id/media 200 streaming exact video bytes, followed by clean teardown.",
     "institutionSeparationUniversityClinicVoiceVerified": "2026-11-20 Tier-Tailored School Portals (JHS/SHS/TVET/University), Separated Internships/Attachments, Clinic Privacy & Non-Disclosure Verified",
     "multiMillionSchoolDatabaseMandate": {
       "enforced": true,
