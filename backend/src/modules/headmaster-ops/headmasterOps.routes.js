@@ -542,26 +542,36 @@ router.get('/replacement-requests', restrictTo(...HEADMASTER_ROLES), (req, res) 
 
 router.post('/replacement-requests', restrictTo(...HEADMASTER_ROLES), (req, res, next) => {
   const body = req.body || {};
-  const candidateName = String(body.name || body.fullName || '').trim();
+  const candidateName = String(body.name || body.fullName || body.candidateName || '').trim();
   const email = String(body.email || '').trim().toLowerCase();
   if (!candidateName || !email) {
     return next(new AppError('Replacement Headmaster full name and email are required.', 400));
   }
   const now = new Date().toISOString();
+  const photo = body.photoUrl || body.pictureBase64 || null;
+  const livePhoto = body.capturedLivePhoto || body.liveVerificationPhotoBase64 || body.biometricSnapshotBase64 || null;
+  const reason = String(body.reason || body.reasonForHandover || body.reasonForReplacement || '').trim();
   const record = {
     id: body.id || `HM-HANDOVER-${Date.now().toString().slice(-6)}`,
     tenantId: req.tenantId,
+    tenantCode: String(body.tenantCode || req.user?.tenantCode || '').trim(),
     institutionName: String(body.institutionName || '').trim(),
     candidateName,
+    fullName: candidateName,
     email,
     phone: String(body.phone || '').trim(),
     qualification: String(body.qualification || '').trim(),
-    reasonForHandover: String(body.reason || body.reasonForHandover || '').trim(),
-    photoUrl: body.photoUrl || null,
-    capturedLivePhoto: body.capturedLivePhoto || null,
+    appointmentResolutionNumber: String(body.appointmentResolutionNumber || '').trim(),
+    reasonForHandover: reason,
+    reasonForReplacement: reason,
+    photoUrl: photo,
+    pictureBase64: photo,
+    capturedLivePhoto: livePhoto,
+    liveVerificationPhotoBase64: livePhoto,
     capturedAt: body.capturedAt || now,
     submittedBy: resolveActorName(req.user),
     submittedByEmail: req.user?.email || '',
+    submittedAt: body.submittedAt || now,
     status: 'PENDING_DEVELOPER_VERIFICATION',
     createdAt: now,
     updatedAt: now
@@ -579,9 +589,15 @@ router.post('/replacement-requests', restrictTo(...HEADMASTER_ROLES), (req, res,
 
 router.patch('/replacement-requests/:id/status', restrictTo('DEVELOPER'), (req, res, next) => {
   const { id } = req.params;
-  const status = String(req.body?.status || '').toUpperCase();
-  if (!['APPROVED', 'REJECTED'].includes(status)) {
-    return next(new AppError('Status must be APPROVED or REJECTED.', 400));
+  const rawStatus = String(req.body?.status || '').toUpperCase().trim();
+  const normalizedStatus =
+    rawStatus === 'APPROVED' || rawStatus === 'APPROVED_BY_DEVELOPER'
+      ? 'APPROVED_BY_DEVELOPER'
+      : rawStatus === 'REJECTED' || rawStatus === 'REJECTED_BY_DEVELOPER'
+        ? 'REJECTED_BY_DEVELOPER'
+        : null;
+  if (!normalizedStatus) {
+    return next(new AppError('Status must be APPROVED / APPROVED_BY_DEVELOPER or REJECTED / REJECTED_BY_DEVELOPER.', 400));
   }
   const now = new Date().toISOString();
   let updated = null;
@@ -593,10 +609,12 @@ router.patch('/replacement-requests/:id/status', restrictTo('DEVELOPER'), (req, 
       if (idx !== -1) {
         updated = {
           ...list[idx],
-          status,
+          status: normalizedStatus,
           reviewedBy: resolveActorName(req.user),
           reviewedAt: now,
-          developerNotes: String(req.body?.notes || '').trim() || undefined,
+          clearedAt: normalizedStatus === 'APPROVED_BY_DEVELOPER' ? now : list[idx].clearedAt,
+          rejectedAt: normalizedStatus === 'REJECTED_BY_DEVELOPER' ? now : list[idx].rejectedAt,
+          developerNotes: String(req.body?.notes || req.body?.developerNotes || '').trim() || undefined,
           updatedAt: now
         };
         list[idx] = updated;
@@ -611,7 +629,7 @@ router.patch('/replacement-requests/:id/status', restrictTo('DEVELOPER'), (req, 
   }
   return res.status(200).json({
     status: 'success',
-    message: `Replacement Headmaster handover ${status.toLowerCase()}.`,
+    message: `Replacement Headmaster handover ${normalizedStatus === 'APPROVED_BY_DEVELOPER' ? 'approved' : 'rejected'}.`,
     data: { request: updated }
   });
 });

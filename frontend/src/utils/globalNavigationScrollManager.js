@@ -118,6 +118,7 @@ export function parsePortalDashboardRoute(pathname = "", search = "") {
  */
 export function getInstitutionalPortalLabel(roleOrPath = "") {
   const s = String(roleOrPath || "").toLowerCase();
+  if (s.includes("developer")) return "Developer Control Center";
   if (s.includes("admin") || s.includes("headmaster") || s.includes("owner")) return "Headmaster Command Center";
   if (s.includes("clinic") || s.includes("doctor") || s.includes("nurse")) return "School Clinic & Medical Command";
   if (s.includes("teacher")) return "Teacher Academic Suite";
@@ -147,6 +148,7 @@ const MODULE_TITLE_MAP = {
   circulars: "School Circulars & Announcements",
   inquiries: "Parent Inquiries & Feedback",
   audits: "Audit References & Compliance Ledger",
+  subscriptionRenewal: "Subscription Renewal & Official MoMo Desk",
   feeApprovals: "Fee Increment Approvals",
   positions: "Institutional Positions & Delegated Offices",
   leadership: "Leadership & Succession Dossier",
@@ -227,7 +229,26 @@ const MODULE_TITLE_MAP = {
   BATCHES: "Completion Batches",
   ZOOM_REUNIONS: "Zoom Reunions & Mentorship",
   DIRECTORY: "Global Alumni Directory",
-  ENDOWMENT: "Giving & Scholarship Fund"
+  ENDOWMENT: "Giving & Scholarship Fund",
+  // Developer Control Center
+  onboarding: "School Signups & Approvals",
+  headmaster_verifications: "Headmaster Picture Verification",
+  licenses: "School Licenses & Billing",
+  locations: "School Locations & Map",
+  currency_exchange: "Global Currency Exchange (38)",
+  payment_admin: "Payment Gateways & Webhooks",
+  intrusion_sentinel: "Intrusion Sentinel & Penalty",
+  biometrics: "Security & Face Access",
+  headmaster_calls: "Headmaster Video & Voice Calls",
+  headmaster_messages: "Headmaster Directives & Replies",
+  telemetry: "Server Health & Subscriptions",
+  rcce: "GBS-RCCE Engine Control",
+  backups: "Database Backups & Recovery",
+  alerts: "System Alerts & Telemetry",
+  deployments: "App Releases & Deployments",
+  "audit-logs": "Activity History & Audit Logs",
+  multidb: "Multi-DB & Disaster Recovery",
+  digitaltwin: "Campus Map & Sensors"
 };
 
 export function resolveModuleTitle(moduleId = "") {

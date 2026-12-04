@@ -172,22 +172,49 @@ function GBSDashboardBlueprintShellCore({
   extraHeaderBanner = null,
   sectionActions = null,
   showSectionHeader = true,
+  enableDedicatedModulePages = true,
+  onOverviewClick = null,
   testId = "gbs-blueprint-dashboard",
   routerNavigate = null,
   routerLocation = null,
   children
 }) {
   const routeInfo = useMemo(() => {
-    if (isDeveloper || !routerLocation) {
+    if (!routerLocation) {
       return { isPortalDashboard: false, isModulePage: false, role: null, moduleId: null, baseDashboardPath: null };
+    }
+    if (isDeveloper) {
+      const cleanPath = String(routerLocation.pathname || "").replace(/\/+$/, "");
+      const devMatch = cleanPath.match(
+        /^(\/developer-control-center\/dashboard|\/developer\/dashboard|\/developer\/control-center)(?:\/(.+))?$/i
+      );
+      const params = new URLSearchParams(routerLocation.search || "");
+      const legacyFull = params.get("full") === "1" || params.get("fullpage") === "1";
+      const legacyTab = params.get("tab") || null;
+      let rawMod = null;
+      if (devMatch && devMatch[2]) {
+        try {
+          rawMod = decodeURIComponent(devMatch[2]);
+        } catch {
+          rawMod = devMatch[2];
+        }
+      }
+      const moduleId = rawMod || (legacyFull && legacyTab ? legacyTab : null);
+      return {
+        isPortalDashboard: Boolean(devMatch),
+        isDeveloper: true,
+        role: "developer",
+        moduleId,
+        isModulePage: Boolean(devMatch && moduleId),
+        baseDashboardPath: devMatch ? devMatch[1] : "/developer-control-center/dashboard"
+      };
     }
     return parsePortalDashboardRoute(routerLocation.pathname, routerLocation.search);
   }, [isDeveloper, routerLocation]);
 
-  // Dedicated New Page Mode: when a non-developer user clicks any tab (/portal/:role/dashboard/:moduleId),
-  // open that module cleanly as its own dedicated page at y=0 with a prominent Back button.
-  // Developer Dashboard is STRICTLY EXCLUDED.
-  const isDedicatedModulePage = !isDeveloper && Boolean(routeInfo?.isPortalDashboard && routeInfo?.isModulePage);
+  // Dedicated New Page Mode: clicking any tab on institutional dashboards OR Developer Control Center
+  // opens that module cleanly as its own dedicated page at y=0 with ← Back, Switch Module, and Dashboard Overview.
+  const isDedicatedModulePage = Boolean(enableDedicatedModulePages && routeInfo?.isPortalDashboard && routeInfo?.isModulePage);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
   const [switchMenuOpen, setSwitchMenuOpen] = useState(false);
@@ -504,6 +531,10 @@ function GBSDashboardBlueprintShellCore({
 
   const handleGoToDashboardOverview = () => {
     setSwitchMenuOpen(false);
+    if (typeof onOverviewClick === "function") {
+      onOverviewClick();
+      return;
+    }
     saveActiveScrollSnapshot();
     if (routerNavigate && routeInfo?.baseDashboardPath) {
       routerNavigate(routeInfo.baseDashboardPath);
@@ -511,7 +542,9 @@ function GBSDashboardBlueprintShellCore({
   };
 
   if (isDedicatedModulePage) {
-    const portalLabel = getInstitutionalPortalLabel(routeInfo?.role || role || "");
+    const portalLabel = isDeveloper
+      ? "Developer Control Center • LIVE_PRODUCTION"
+      : getInstitutionalPortalLabel(routeInfo?.role || role || "");
     const dedicatedTitle = activeItem?.label || resolveModuleTitle(routeInfo?.moduleId || activeTab);
     const dedicatedIcon = activeItem?.icon || "📄";
 
@@ -522,6 +555,7 @@ function GBSDashboardBlueprintShellCore({
         data-testid={testId}
         data-gbs-dedicated-module-page="true"
         data-gbs-active-module={routeInfo?.moduleId || activeTab}
+        {...(isDeveloper ? { "data-gbs-developer-portal": "true" } : {})}
       >
         <div className="gbs-bp-main-col gbs-bp-dedicated-main-col">
           {/* UNIFIED ROYAL MAROON & GOLD DEDICATED NEW PAGE HEADER BAR */}
@@ -644,7 +678,7 @@ function GBSDashboardBlueprintShellCore({
                 <span>{bpTheme === "dark" ? "White Theme" : "Dark Theme"}</span>
               </button>
 
-              {typeof onOpenIdCard === "function" && (
+              {!isDeveloper && typeof onOpenIdCard === "function" && (
                 <button
                   type="button"
                   className="gbs-bp-dedicated-action-btn"

@@ -35,10 +35,43 @@ router.post('/security/re-enable', devAuthLimiter, devControlController.reEnable
 
 // Strictly Developer-Only Intrusion Log Read, 24-Hour Banned Gmail Management & Headmaster Photo Forwarding
 router.get('/security/intrusions', ...requireDev, devControlController.getIntrusionEvents);
+router.get('/intrusion-violations', ...requireDev, devControlController.getIntrusionEvents);
 router.get('/security/banned-gmails', ...requireDev, devControlController.getBannedDeveloperGmails);
 router.delete('/security/banned-gmails/:email', ...requireDev, devControlController.unbanDeveloperGmail);
 router.post('/security/reset-lockout', ...requireDev, devControlController.resetDeveloperLockout);
 router.post('/security/intrusions/:eventId/send-to-headmaster', ...requireDev, devControlController.sendIntrusionToHeadmaster);
+
+// Strictly Developer-Only Staff Breach Watchlist Summons & Sanctions Persistence
+router.get('/security/staff-breach-actions', ...requireDev, (req, res) => {
+  const store = readPersistentStore();
+  const actions = store.staffBreachActions && typeof store.staffBreachActions === 'object' ? store.staffBreachActions : {};
+  return res.status(200).json({ status: 'success', data: { staffBreachActions: actions } });
+});
+router.put('/security/staff-breach-action', ...requireDev, (req, res) => {
+  const body = req.body || {};
+  const email = String(body.staffEmail || '').trim().toLowerCase();
+  if (!email) {
+    return res.status(400).json({ status: 'fail', message: 'staffEmail is required.' });
+  }
+  const nowIso = new Date().toISOString();
+  const record = {
+    email,
+    tenantName: String(body.tenantName || 'Registered Institution').trim(),
+    tenantCode: String(body.tenantCode || '').trim(),
+    status: String(body.status || 'FORMAL_SANCTION_RECORDED').trim().toUpperCase(),
+    notes: String(body.notes || '').trim(),
+    updatedAt: nowIso,
+    updatedBy: req.user?.email || 'DEVELOPER'
+  };
+  writePersistentStore((curr) => ({
+    ...curr,
+    staffBreachActions: {
+      ...(curr.staffBreachActions && typeof curr.staffBreachActions === 'object' ? curr.staffBreachActions : {}),
+      [email]: record
+    }
+  }));
+  return res.status(200).json({ status: 'success', message: `Breach action '${record.status}' recorded for ${email}.`, data: { record } });
+});
 
 // Headmaster Intrusion Sentinel Alerts (Strictly Headmaster/Admin of owning tenant or Developer)
 router.get('/headmaster/intrusion-alerts', ...requireDevOrHeadmaster, devControlController.getHeadmasterIntrusionAlerts);
@@ -134,13 +167,214 @@ router.post('/deployments/batch-archive', ...requireDev, devControlController.ba
 router.delete('/deployments/:id', ...requireDev, devControlController.deleteDeployment);
 router.post('/deployments/batch-delete', ...requireDev, devControlController.batchDeleteDeployments);
 
-// 14. Enterprise Licensing & Subscription Controls
+// 14. Enterprise Licensing, Global Platform Settings & Multi-Tenant MoMo Subscription Reconciliations (Strictly Developer Only)
 router.get('/licenses', ...requireDev, devControlController.getLicenses);
 router.get('/country-subscriptions', ...requireDev, devControlController.getCountrySubscriptions);
 router.post('/licenses', ...requireDev, devControlController.issueLicense);
 router.delete('/licenses/:id', ...requireDev, devControlController.deleteLicense);
 router.post('/licenses/batch-delete', ...requireDev, devControlController.batchDeleteLicenses);
 router.delete('/subscriptions/:id', ...requireDev, devControlController.deleteSubscriptionControl);
+
+router.get('/momo-reconciliations', ...requireDev, (req, res) => {
+  const store = readPersistentStore();
+  const subs = Array.isArray(store.subscriptions) ? store.subscriptions : [];
+  const normalized = subs.map((s) => ({
+    ...s,
+    tenantName: s.tenantName || s.institutionName || 'GBS Tenant Institution',
+    txnId: s.txnId || s.momoTxnId || s.invoiceNumber || '',
+    amount: String(s.amountDueNow ?? s.amount ?? s.totalTermFee ?? 0),
+    referenceUsed: s.referenceUsed || s.institutionName || s.tenantName || '',
+    momoDestinationNumber: s.momoDestinationNumber || '0554594193',
+    momoDestinationName: s.momoDestinationName || 'GABRIEL KUBI OSEI-APPIAH',
+    status: s.paymentVerified || s.status === 'VERIFIED_AND_UNLOCKED'
+      ? 'VERIFIED_AND_UNLOCKED'
+      : (s.status || 'PENDING_DEVELOPER_RECONCILIATION'),
+    submittedAt: s.submittedAt || s.createdAt || new Date().toISOString()
+  }));
+  return res.status(200).json({
+    status: 'success',
+    results: normalized.length,
+    data: { reconciliations: normalized }
+  });
+});
+
+router.patch('/momo-reconciliations/:id/verify', ...requireDev, async (req, res, next) => {
+  try {
+    const { id } = req.params;
+    const store = readPersistentStore();
+    const subs = Array.isArray(store.subscriptions) ? store.subscriptions : [];
+    const target = subs.find((s) => String(s.id) === String(id));
+    if (!target) {
+      return res.status(404).json({ status: 'fail', message: `MoMo reconciliation record '${id}' was not found.` });
+    }
+    const nowIso = new Date().toISOString();
+    let updatedRec = null;
+    writePersistentStore((curr) => ({
+      ...curr,
+      subscriptions: (curr.subscriptions || []).map((s) => {
+        if (String(s.id) !== String(id)) return s;
+        updatedRec = {
+          ...s,
+          paymentVerified: true,
+          status: 'VERIFIED_AND_UNLOCKED',
+          subscriptionStatus: 'ACTIVE',
+          verifiedAt: nowIso,
+          verifiedBy: req.user?.email || 'gabosei48@gmail.com'
+        };
+        return updatedRec;
+      })
+    }));
+
+    // Also unlock & renew the target school tenant in PostgreSQL / DevControlService when identifiable
+    let tenantUpdateResult = null;
+    try {
+      const devControlService = require('./devControl.service');
+      const targetTid = target.tenantId && !Number.isNaN(Number(target.tenantId)) ? Number(target.tenantId) : null;
+      let resolvedTid = targetTid;
+      if (!resolvedTid && target.institutionName) {
+        const matchedTenant = await prisma.tenant.findFirst({
+          where: { name: { equals: target.institutionName, mode: 'insensitive' } },
+          select: { id: true }
+        }).catch(() => null);
+        if (matchedTenant?.id) resolvedTid = matchedTenant.id;
+      }
+      if (resolvedTid) {
+        const months = Number(target.monthsSubscribed || target.subscribedMonths || 4);
+        const durationKey = months >= 12 ? '1_YEAR' : months >= 6 ? '6_MONTHS' : '3_MONTHS';
+        tenantUpdateResult = await devControlService.developerTenantAction(
+          resolvedTid,
+          'RENEW_SUBSCRIPTION',
+          {
+            durationKey,
+            monthsSubscribed: months,
+            notes: `MoMo Payment Verified (${target.momoTxnId || target.txnId || id}) to 0554594193 (GABRIEL KUBI OSEI-APPIAH) — Reference: ${target.referenceUsed || target.institutionName}`
+          },
+          req.user
+        ).catch(() => null);
+        await devControlService.developerTenantAction(
+          resolvedTid,
+          'UNLOCK',
+          { reason: `Subscription renewed via verified MoMo Ref ${target.momoTxnId || target.txnId || id}` },
+          req.user
+        ).catch(() => null);
+      }
+    } catch { }
+
+    return res.status(200).json({
+      status: 'success',
+      message: `MoMo renewal payment '${target.momoTxnId || target.txnId || id}' verified for "${target.institutionName || target.tenantName}". Institutional access & subscription updated.`,
+      data: { reconciliation: updatedRec, tenantUpdate: tenantUpdateResult }
+    });
+  } catch (err) {
+    return next(err);
+  }
+});
+
+router.delete('/momo-reconciliations/:id', ...requireDev, (req, res) => {
+  const { id } = req.params;
+  const store = readPersistentStore();
+  const exists = (store.subscriptions || []).some((s) => String(s.id) === String(id));
+  if (!exists) {
+    return res.status(404).json({ status: 'fail', message: `MoMo reconciliation record '${id}' was not found.` });
+  }
+  writePersistentStore((curr) => ({
+    ...curr,
+    subscriptions: (curr.subscriptions || []).filter((s) => String(s.id) !== String(id))
+  }));
+  return res.status(200).json({
+    status: 'success',
+    message: `MoMo subscription reconciliation record '${id}' permanently deleted.`
+  });
+});
+
+router.get('/platform-settings', ...requireDev, (req, res) => {
+  const store = readPersistentStore();
+  const settings = store.platformSettings || {
+    subscriptionSettings: {
+      startDate: '2026-01-01',
+      endDate: '2027-01-01',
+      advanceReminderDays: 14,
+      autoLockOnFailure: true,
+      momoNumber: '0554594193',
+      momoName: 'GABRIEL KUBI OSEI-APPIAH',
+      status: 'ACTIVE'
+    },
+    onboardingRates: null
+  };
+  return res.status(200).json({ status: 'success', data: settings });
+});
+
+router.put('/platform-settings', ...requireDev, (req, res) => {
+  const body = req.body || {};
+  let saved = null;
+  writePersistentStore((curr) => {
+    const prev = curr.platformSettings || {};
+    saved = {
+      ...prev,
+      ...(body.subscriptionSettings ? { subscriptionSettings: { ...(prev.subscriptionSettings || {}), ...body.subscriptionSettings } } : {}),
+      ...(body.onboardingRates ? { onboardingRates: { ...(prev.onboardingRates || {}), ...body.onboardingRates } } : {}),
+      updatedAt: new Date().toISOString(),
+      updatedBy: req.user?.email || 'DEVELOPER'
+    };
+    return { ...curr, platformSettings: saved };
+  });
+  return res.status(200).json({
+    status: 'success',
+    message: 'Platform subscription settings and institutional rates persisted across all devices.',
+    data: saved
+  });
+});
+
+router.post('/broadcast-renewal-reminder', ...requireDev, async (req, res, next) => {
+  try {
+    const devControlService = require('./devControl.service');
+    const body = req.body || {};
+    const endDate = String(body.endDate || 'upcoming term expiry').trim();
+    const customMsg = String(body.message || '').trim();
+    const tenantsList = await prisma.tenant.findMany({
+      where: { isDeleted: false },
+      select: { id: true, name: true, code: true }
+    }).catch(() => []);
+    const store = readPersistentStore();
+    const storeTenants = (store.institutions || []).map((i) => ({
+      id: i.id || i.tenantId,
+      name: i.institutionName || i.name || 'Registered School',
+      code: i.tenantCode || i.code || 'GBS-MAIN'
+    }));
+    const mergedMap = new Map();
+    for (const t of [...tenantsList, ...storeTenants]) {
+      const key = String(t.code || t.id || t.name).toUpperCase();
+      if (!mergedMap.has(key)) mergedMap.set(key, t);
+    }
+    const recipients = mergedMap.size > 0 ? [...mergedMap.values()] : [{ id: 1, name: 'All Registered Institutions', code: 'GBS-MAIN' }];
+    const dispatched = [];
+    for (const t of recipients) {
+      const msgText =
+        customMsg ||
+        `🔔 OFFICIAL SUBSCRIPTION RENEWAL REMINDER (${t.name}): Platform continuation payment is due before ${endDate}. Remit renewal fees to Official MoMo: 0554594193 (Account Name: GABRIEL KUBI OSEI-APPIAH) with Payment Reference "${t.name}", and call 0554594193 to verify payment reached destination.`;
+      const created = await devControlService.createHeadmasterMessage({
+        tenantCode: t.code || 'GBS-MAIN',
+        institutionName: t.name || 'Registered Institution',
+        headmasterName: 'Headmaster / Chancellor',
+        sender: 'DEVELOPER',
+        senderName: 'Gabriel Osei (Chief System Engineer)',
+        senderRole: 'DEVELOPER',
+        subject: `💎 Official Platform Subscription Renewal Notice — ${t.name}`,
+        messageText: msgText,
+        urgency: 'HIGH',
+        requiresReply: false
+      });
+      dispatched.push(created);
+    }
+    return res.status(201).json({
+      status: 'success',
+      message: `Advance renewal reminder persisted & broadcast to ${dispatched.length} registered institution(s).`,
+      data: { count: dispatched.length, messages: dispatched }
+    });
+  } catch (err) {
+    return next(err);
+  }
+});
 
 // Headmaster <-> Developer Direct Directive Messaging (Authenticated Headmaster or Developer)
 router.get('/headmaster-messages', ...requireDevOrHeadmaster, devControlController.getHeadmasterMessages);
@@ -448,22 +682,26 @@ router.get('/ai/verify-blueprint', ...requireDev, async (req, res, next) => {
   }
 });
 
-// 22. Cloud Host Data Synchronization & Offline-to-Cloud Backup Engine
+// 22. Cloud Host Data Synchronization & Offline-to-Cloud Backup Engine (Developer: global; Headmaster: own tenant only)
 router.post('/sync-to-cloud', ...requireDevOrHeadmaster, async (req, res, next) => {
   try {
+    const isDev = String(req.user?.role || '').toUpperCase() === 'DEVELOPER';
+    const callerTid = parseInt(req.tenantId || req.user?.tenantId || 1, 10) || 1;
     const pgStatus = typeof prisma.getPostgresLiveStatus === 'function'
       ? await prisma.getPostgresLiveStatus(true)
       : { active: await checkPostgresReachable(2000), ...getPostgresTargetInfo() };
     const isPgOnline = Boolean(pgStatus.active);
-    const backupSnapshot = createDatabaseBackup('cloud_sync_point_in_time');
+    const backupSnapshot = isDev ? createDatabaseBackup('cloud_sync_point_in_time') : null;
     const store = readPersistentStore();
 
     let syncedTables = [];
     let syncedCount = 0;
 
     if (isPgOnline && process.env.DATABASE_URL) {
-      // Sync AttendanceRecords
-      const attendanceList = store.prismaModels?.AttendanceRecord || [];
+      // Sync AttendanceRecords (strictly own tenant for Headmaster; all tenants for Developer)
+      const attendanceList = (store.prismaModels?.AttendanceRecord || []).filter(
+        (rec) => isDev || Number(rec.tenantId || 1) === callerTid
+      );
       if (attendanceList.length > 0) {
         for (const rec of attendanceList) {
           try {
@@ -472,7 +710,7 @@ router.post('/sync-to-cloud', ...requireDevOrHeadmaster, async (req, res, next) 
               update: { status: rec.status, remarks: rec.remarks, updatedAt: new Date() },
               create: {
                 id: rec.id,
-                tenantId: rec.tenantId || 1,
+                tenantId: rec.tenantId || callerTid,
                 classId: rec.classId || 1,
                 studentId: rec.studentId || 1,
                 date: new Date(rec.date || Date.now()),
@@ -486,8 +724,8 @@ router.post('/sync-to-cloud', ...requireDevOrHeadmaster, async (req, res, next) 
         syncedTables.push('AttendanceRecord');
       }
 
-      // Sync registered institutions & tenants
-      if (Array.isArray(store.institutions) && store.institutions.length > 0) {
+      // Sync registered institutions & tenants (Developer only — institutional Headmasters cannot upsert global tenants)
+      if (isDev && Array.isArray(store.institutions) && store.institutions.length > 0) {
         for (const inst of store.institutions) {
           try {
             await prisma.tenant.upsert({
@@ -511,21 +749,24 @@ router.post('/sync-to-cloud', ...requireDevOrHeadmaster, async (req, res, next) 
     res.status(200).json({
       status: 'success',
       message: isPgOnline
-        ? `PostgreSQL synchronization complete! ${syncedCount} records reconciled with active PostgreSQL (${pgStatus.database}). Automated backup snapshot saved.`
-        : `Offline Mode Active: All local records safely retained in persistent store. Automated local backup snapshot created (${backupSnapshot.fileName}). Sync will resume when PostgreSQL connects.`,
+        ? `PostgreSQL synchronization complete! ${syncedCount} ${isDev ? 'global' : 'school'} record(s) reconciled with active PostgreSQL (${pgStatus.database}).${backupSnapshot ? ' Automated backup snapshot saved.' : ''}`
+        : `Offline Mode Active: All local records safely retained in persistent store.${backupSnapshot ? ` Automated local backup snapshot created (${backupSnapshot.fileName}).` : ''} Sync will resume when PostgreSQL connects.`,
       data: {
         cloudConnected: isPgOnline,
         databaseActive: isPgOnline,
+        scope: isDev ? 'GLOBAL_ALL_TENANTS' : `TENANT_${callerTid}`,
         cloudHost: isPgOnline
           ? `${pgStatus.host}:${pgStatus.port}/${pgStatus.database} (PostgreSQL Active)`
           : 'PostgreSQL Standby (Reconnect Pending)',
         syncedCount,
         syncedTables,
-        backupSnapshot: {
-          fileName: backupSnapshot.fileName,
-          sizeKb: backupSnapshot.fileSizeKb,
-          timestamp: backupSnapshot.timestamp
-        },
+        backupSnapshot: backupSnapshot
+          ? {
+              fileName: backupSnapshot.fileName,
+              sizeKb: backupSnapshot.fileSizeKb,
+              timestamp: backupSnapshot.timestamp
+            }
+          : null,
         localStoreUpdated: store.updatedAt,
         syncStatus: isPgOnline ? 'SYNCED_WITH_POSTGRESQL_ACTIVE' : 'OFFLINE_PERSISTED_SAFELY'
       }

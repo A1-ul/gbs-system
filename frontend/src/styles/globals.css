@@ -1107,6 +1107,8 @@ body.gbs-bp-owns-module-bar .gbs-module-page-bar {
 body.gbs-module-page-view [data-gbs-overview-section="true"],
 body.gbs-module-page-view .gbs-overview-only,
 .gbs-bp-dedicated-module-page .gbs-overview-only,
+.gbs-bp-dedicated-module-page .dev-overview-only,
+.dev-module-page-active .dev-overview-only,
 body.gbs-module-page-view .gbs-system-top-center-banner,
 body.gbs-module-page-view .window-controls-bar,
 body.gbs-module-page-view .role-hero-banner,

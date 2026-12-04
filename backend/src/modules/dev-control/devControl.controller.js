@@ -979,7 +979,36 @@ const getHeadmasterMessages = async (req, res, next) => {
 
 const createHeadmasterMessage = async (req, res, next) => {
   try {
-    const message = await devControlService.createHeadmasterMessage(req.body || {});
+    const callerRole = String(req.user?.role || '').toUpperCase();
+    const isDev = callerRole === 'DEVELOPER';
+    const body = { ...(req.body || {}) };
+    if (!isDev) {
+      // Strictly prevent any Headmaster from spoofing DEVELOPER or targeting another school's tenantCode
+      let ownCode = req.user?.tenantCode || null;
+      if (!ownCode && req.tenantId) {
+        try {
+          const t = await prisma.tenant.findUnique({ where: { id: Number(req.tenantId) }, select: { code: true, name: true } });
+          if (t?.code) ownCode = t.code;
+          if (t?.name && !body.institutionName) body.institutionName = t.name;
+        } catch { }
+      }
+      if (!ownCode) {
+        return res.status(403).json({
+          status: 'fail',
+          message: 'Access denied: unable to verify institutional tenant scope for this directive.'
+        });
+      }
+      body.tenantCode = ownCode;
+      body.sender = 'HEADMASTER';
+      body.senderRole = callerRole;
+      body.senderName = `${req.user?.firstName || ''} ${req.user?.lastName || ''}`.trim() || req.user?.email || 'School Headmaster';
+      body.headmasterEmail = String(req.user?.email || body.headmasterEmail || '').trim().toLowerCase();
+    } else {
+      body.sender = 'DEVELOPER';
+      body.senderRole = 'DEVELOPER';
+      body.senderName = body.senderName || 'Gabriel Osei (Chief System Engineer)';
+    }
+    const message = await devControlService.createHeadmasterMessage(body);
     res.status(201).json({
       status: 'success',
       message: `Official directive dispatched to Headmaster ${message.headmasterName}.`,
@@ -993,7 +1022,48 @@ const createHeadmasterMessage = async (req, res, next) => {
 const replyToHeadmasterMessage = async (req, res, next) => {
   try {
     const { threadId } = req.params;
-    const result = await devControlService.replyToHeadmasterMessage(threadId, req.body || {});
+    const callerRole = String(req.user?.role || '').toUpperCase();
+    const isDev = callerRole === 'DEVELOPER';
+    const body = { ...(req.body || {}) };
+
+    // Verify target thread exists and enforce strict tenant ownership for non-Developer callers
+    const existingThreads = await devControlService.getHeadmasterMessages(null);
+    const targetThread = existingThreads.find(
+      (m) => String(m.id) === String(threadId) || String(m.threadId) === String(threadId)
+    );
+    if (!targetThread) {
+      return res.status(404).json({
+        status: 'fail',
+        message: `Directive thread '${threadId}' was not found.`
+      });
+    }
+    if (!isDev) {
+      let ownCode = req.user?.tenantCode || null;
+      if (!ownCode && req.tenantId) {
+        try {
+          const t = await prisma.tenant.findUnique({ where: { id: Number(req.tenantId) }, select: { code: true } });
+          if (t?.code) ownCode = t.code;
+        } catch { }
+      }
+      if (
+        !ownCode ||
+        (targetThread.tenantCode && String(targetThread.tenantCode).toUpperCase() !== String(ownCode).toUpperCase())
+      ) {
+        return res.status(403).json({
+          status: 'fail',
+          message: 'Access denied: you may only reply to directives belonging to your own school.'
+        });
+      }
+      body.sender = 'HEADMASTER';
+      body.senderRole = callerRole;
+      body.senderName = `${req.user?.firstName || ''} ${req.user?.lastName || ''}`.trim() || req.user?.email || 'School Headmaster';
+    } else {
+      body.sender = 'DEVELOPER';
+      body.senderRole = 'DEVELOPER';
+      body.senderName = body.senderName || 'Gabriel Osei (Chief System Engineer)';
+    }
+
+    const result = await devControlService.replyToHeadmasterMessage(threadId, body);
     res.status(201).json({
       status: 'success',
       message: `Reply transmitted in directive thread ${threadId}.`,

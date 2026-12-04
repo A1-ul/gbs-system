@@ -830,16 +830,20 @@ export default function DeveloperDashboard() {
     };
     let savedMsg = newMsg;
     try {
-      const res = await fetch(`${BASE_URL}/headmaster-messages`, {
+      const res = await devFetch(`${BASE_URL}/headmaster-messages`, {
         method: "POST",
-        headers: getDevAuthHeaders(true),
         body: JSON.stringify(newMsg)
       });
-      if (res.ok) {
-        const json = await res.json();
-        if (json?.data?.message) savedMsg = json.data.message;
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        showNotification(`⛔ Failed to dispatch directive (HTTP ${res.status}): ${json?.message || "Server rejected request."}`);
+        return;
       }
-    } catch { }
+      if (json?.data?.message) savedMsg = json.data.message;
+    } catch (err) {
+      showNotification(`⛔ Network error dispatching directive: ${err?.message || "Server unreachable."}`);
+      return;
+    }
     const updated = [savedMsg, ...headmasterMessages.filter((m) => m.id !== savedMsg.id)];
     setHeadmasterMessages(updated);
     localStorage.setItem("gbs_dev_headmaster_messages", JSON.stringify(updated));
@@ -876,12 +880,22 @@ export default function DeveloperDashboard() {
       isReadByHeadmaster: false
     };
     try {
-      await fetch(`${BASE_URL}/headmaster-messages/${encodeURIComponent(threadId)}/replies`, {
+      const res = await devFetch(`${BASE_URL}/headmaster-messages/${encodeURIComponent(threadId)}/replies`, {
         method: "POST",
-        headers: getDevAuthHeaders(true),
         body: JSON.stringify(replyPayload)
       });
-    } catch { }
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        showNotification(`⛔ Failed to transmit reply (HTTP ${res.status}): ${json?.message || "Server rejected request."}`);
+        return;
+      }
+      if (json?.data?.reply) {
+        Object.assign(replyPayload, json.data.reply);
+      }
+    } catch (err) {
+      showNotification(`⛔ Network error transmitting directive reply: ${err?.message || "Server unreachable."}`);
+      return;
+    }
     const updated = headmasterMessages.map((m) => {
       if (m.threadId === threadId || m.id === threadId) {
         return {
@@ -1017,9 +1031,48 @@ export default function DeveloperDashboard() {
     };
   }, []);
 
-  const handleSummonStaffMember = (staffEmail) => {
+  const handleSummonStaffMember = async (staffEmail) => {
     const record = staffBreachTrials[staffEmail] || {};
-    showNotification(`⚖️ Formal Executive Summons dispatched to ${staffEmail} and Headmaster of ${record.tenantName || "Institution"} for questioning.`);
+    const tenantName = record.tenantName || "Registered Institution";
+    try {
+      const [actRes, dirRes] = await Promise.all([
+        devFetch(`${BASE_URL}/security/staff-breach-action`, {
+          method: "PUT",
+          body: JSON.stringify({
+            staffEmail,
+            tenantName,
+            tenantCode: record.tenantCode || "GBS-MAIN",
+            status: "OFFICIAL_SUMMONS_DISPATCHED",
+            notes: `Formal executive summons issued by Developer for unauthorized Developer portal intrusion attempt (${staffEmail}).`
+          })
+        }),
+        devFetch(`${BASE_URL}/headmaster-messages`, {
+          method: "POST",
+          body: JSON.stringify({
+            tenantCode: record.tenantCode || "GBS-MAIN",
+            institutionName: tenantName,
+            headmasterName: record.headmasterName || "Headmaster / Chancellor",
+            subject: `⚖️ EXECUTIVE SECURITY SUMMONS: Unauthorized Developer Portal Intrusion (${staffEmail})`,
+            messageText: `Official Developer Security Summons: Staff account "${staffEmail}" from ${tenantName} attempted unauthorized Developer Dashboard access. Please summon this staff member immediately and submit your institutional compliance report in reply.`,
+            urgency: "CRITICAL_CEASE_AND_DESIST",
+            requiresReply: true
+          })
+        })
+      ]);
+      if (!actRes.ok || !dirRes.ok) {
+        const failedRes = !actRes.ok ? actRes : dirRes;
+        const errBody = await failedRes.json().catch(() => ({}));
+        showNotification(`⛔ Failed to persist summons (HTTP ${failedRes.status}): ${errBody?.message || "Server rejected request."}`);
+        return;
+      }
+      const dirJson = await dirRes.json().catch(() => ({}));
+      if (dirJson?.data?.message) {
+        setHeadmasterMessages((prev) => [dirJson.data.message, ...prev.filter((m) => m.id !== dirJson.data.message.id)]);
+      }
+    } catch (err) {
+      showNotification(`⛔ Network error dispatching executive summons: ${err?.message || "Server unreachable."}`);
+      return;
+    }
     const updated = {
       ...staffBreachTrials,
       [staffEmail]: {
@@ -1030,11 +1083,51 @@ export default function DeveloperDashboard() {
     };
     setStaffBreachTrials(updated);
     localStorage.setItem("gbs_dev_staff_intrusion_trials", JSON.stringify(updated));
+    showNotification(`⚖️ Formal Executive Summons persisted & dispatched to Headmaster of ${tenantName} regarding ${staffEmail}.`);
   };
 
-  const handleIssueBreachWarning = (staffEmail) => {
+  const handleIssueBreachWarning = async (staffEmail) => {
     const record = staffBreachTrials[staffEmail] || {};
-    showNotification(`⚠️ Formal Breach Sanction Warning issued to ${staffEmail}. Logged in Regulatory Audit.`);
+    const tenantName = record.tenantName || "Registered Institution";
+    try {
+      const [actRes, dirRes] = await Promise.all([
+        devFetch(`${BASE_URL}/security/staff-breach-action`, {
+          method: "PUT",
+          body: JSON.stringify({
+            staffEmail,
+            tenantName,
+            tenantCode: record.tenantCode || "GBS-MAIN",
+            status: "FORMAL_SANCTION_RECORDED",
+            notes: `Formal breach sanction warning issued by Developer against ${staffEmail}.`
+          })
+        }),
+        devFetch(`${BASE_URL}/headmaster-messages`, {
+          method: "POST",
+          body: JSON.stringify({
+            tenantCode: record.tenantCode || "GBS-MAIN",
+            institutionName: tenantName,
+            headmasterName: record.headmasterName || "Headmaster / Chancellor",
+            subject: `⚠️ FORMAL BREACH SANCTION WARNING (${staffEmail})`,
+            messageText: `Formal Regulatory Security Warning: Repeated unauthorized Developer portal access attempts linked to "${staffEmail}" (${tenantName}) have been recorded in the GBS Security Audit Ledger. Immediate institutional disciplinary action is required.`,
+            urgency: "HIGH",
+            requiresReply: true
+          })
+        })
+      ]);
+      if (!actRes.ok || !dirRes.ok) {
+        const failedRes = !actRes.ok ? actRes : dirRes;
+        const errBody = await failedRes.json().catch(() => ({}));
+        showNotification(`⛔ Failed to persist breach sanction (HTTP ${failedRes.status}): ${errBody?.message || "Server rejected request."}`);
+        return;
+      }
+      const dirJson = await dirRes.json().catch(() => ({}));
+      if (dirJson?.data?.message) {
+        setHeadmasterMessages((prev) => [dirJson.data.message, ...prev.filter((m) => m.id !== dirJson.data.message.id)]);
+      }
+    } catch (err) {
+      showNotification(`⛔ Network error issuing breach sanction: ${err?.message || "Server unreachable."}`);
+      return;
+    }
     const updated = {
       ...staffBreachTrials,
       [staffEmail]: {
@@ -1045,6 +1138,7 @@ export default function DeveloperDashboard() {
     };
     setStaffBreachTrials(updated);
     localStorage.setItem("gbs_dev_staff_intrusion_trials", JSON.stringify(updated));
+    showNotification(`⚠️ Formal Breach Sanction Warning persisted & dispatched to ${tenantName} regarding ${staffEmail}.`);
   };
 
   const handleClearStaffBreach = async (staffEmail) => {
@@ -1152,54 +1246,72 @@ export default function DeveloperDashboard() {
   };
 
   const handleResolveViolation = async (id) => {
-    recordPermanentDeletion([id]);
-    const updated = securityViolations.filter((v) => v.id !== id);
-    setSecurityViolations(updated);
-    localStorage.setItem("gbs_dev_security_violations", JSON.stringify(updated));
     try {
-      await fetch(`${BASE_URL}/intrusion-violations/${encodeURIComponent(id)}`, { method: "DELETE" });
-    } catch { }
-    showNotification(`🗑️ Security violation ${id} permanently deleted.`);
+      const res = await devFetch(`${BASE_URL}/intrusion-violations/${encodeURIComponent(id)}`, { method: "DELETE" });
+      if (!res.ok) {
+        const errBody = await res.json().catch(() => ({}));
+        showNotification(`⛔ Failed to delete security violation ${id} (HTTP ${res.status}): ${errBody?.message || "Request rejected."}`);
+        return;
+      }
+      recordPermanentDeletion([id]);
+      const updated = securityViolations.filter((v) => v.id !== id);
+      setSecurityViolations(updated);
+      localStorage.setItem("gbs_dev_security_violations", JSON.stringify(updated));
+      showNotification(`🗑️ Security violation ${id} permanently deleted from server.`);
+    } catch (err) {
+      showNotification(`⛔ Network error deleting security violation: ${err?.message || "Server unreachable."}`);
+    }
   };
 
   const handleRefreshLiveIntrusions = async () => {
     try {
-      const token = getDeveloperAccessToken();
-      const res = await fetch(`${BASE_URL}/intrusion-violations`, {
-        headers: token ? { Authorization: `Bearer ${token}` } : {}
-      });
-      if (res.ok) {
-        const json = await res.json();
-        const liveList = Array.isArray(json?.data?.violations)
-          ? json.data.violations
+      const res = await devFetch(`${BASE_URL}/security/intrusions`);
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        showNotification(`⛔ Failed to refresh live intrusions (HTTP ${res.status}): ${json?.message || "Request rejected."}`);
+        return;
+      }
+      const payload = json?.data || {};
+      const liveList = Array.isArray(payload.events)
+        ? payload.events
+        : Array.isArray(payload.violations)
+          ? payload.violations
           : Array.isArray(json?.data)
             ? json.data
             : [];
-        const active = liveList.filter((v) => !isIdPermanentlyDeleted(v.id));
-        setSecurityViolations(active);
-        localStorage.setItem("gbs_dev_security_violations", JSON.stringify(active));
-        showNotification(`🛡️ Live Intrusion Telemetry synced (${active.length} verified database record${active.length === 1 ? "" : "s"}).`);
-        return;
+      const active = liveList.filter((v) => !isIdPermanentlyDeleted(v.id) && !isSyntheticTestRecord(v));
+      if (Array.isArray(payload.bannedGmails)) {
+        setBannedDeveloperGmails(payload.bannedGmails);
       }
-    } catch { }
-    showNotification("🛡️ Intrusion sentinel synchronized with live security ledger.");
+      setSecurityViolations(active);
+      localStorage.setItem("gbs_dev_security_violations", JSON.stringify(active));
+      showNotification(`🛡️ Live Intrusion Telemetry synced (${active.length} verified database record${active.length === 1 ? "" : "s"}).`);
+    } catch (err) {
+      showNotification(`⛔ Network error syncing live intrusion telemetry: ${err?.message || "Server unreachable."}`);
+    }
   };
 
-  // Headmaster Replacements & Picture Verification State
-  const [headmasterReplacements, setHeadmasterReplacements] = useState(() => {
+  // Headmaster Replacements & Picture Verification State (Cross-Device Authoritative Backend Queue across ALL Tenants)
+  const [headmasterReplacements, setHeadmasterReplacements] = useState([]);
+
+  const fetchAllHeadmasterReplacements = useCallback(async () => {
     try {
-      const stored = localStorage.getItem("gbs_headmaster_replacements");
-      if (stored) return JSON.parse(stored);
+      const res = await devFetch(`${getApiBaseUrl()}/headmaster-ops/replacement-requests?allTenants=true`);
+      if (res.ok) {
+        const json = await res.json().catch(() => ({}));
+        const list = Array.isArray(json?.data?.requests) ? json.data.requests : [];
+        setHeadmasterReplacements(list);
+        try {
+          localStorage.setItem("gbs_headmaster_replacements", JSON.stringify(list));
+        } catch { }
+      }
     } catch { }
-    return [];
-  });
+  }, []);
 
   useEffect(() => {
+    fetchAllHeadmasterReplacements();
     const syncReplacements = () => {
-      try {
-        const stored = localStorage.getItem("gbs_headmaster_replacements");
-        if (stored) setHeadmasterReplacements(JSON.parse(stored));
-      } catch { }
+      fetchAllHeadmasterReplacements();
     };
     window.addEventListener("gbs_headmaster_replacement_submitted", syncReplacements);
     window.addEventListener("storage", syncReplacements);
@@ -1207,31 +1319,72 @@ export default function DeveloperDashboard() {
       window.removeEventListener("gbs_headmaster_replacement_submitted", syncReplacements);
       window.removeEventListener("storage", syncReplacements);
     };
-  }, []);
+  }, [fetchAllHeadmasterReplacements]);
 
-  const handleApproveHeadmasterReplacement = (id) => {
-    const updated = headmasterReplacements.map((h) => (h.id === id ? {
-      ...h,
-      status: "APPROVED_BY_DEVELOPER",
-      clearedAt: new Date().toISOString()
-    } : h));
-    setHeadmasterReplacements(updated);
-    localStorage.setItem("gbs_headmaster_replacements", JSON.stringify(updated));
-    const target = updated.find((h) => h.id === id);
-    triggerPadlockFeedback(false, target?.fullName || "Headmaster", "HM_VERIFIED_CLEARED");
-    showNotification(`✓ Headmaster replacement credentials & photograph verified for ${target?.fullName || id}! Executive Level-1 clearance granted.`);
+  const handleApproveHeadmasterReplacement = async (id) => {
+    const target = headmasterReplacements.find((h) => h.id === id);
+    try {
+      const res = await devFetch(`${getApiBaseUrl()}/headmaster-ops/replacement-requests/${encodeURIComponent(id)}/status`, {
+        method: "PATCH",
+        body: JSON.stringify({
+          status: "APPROVED_BY_DEVELOPER",
+          tenantId: target?.tenantId,
+          developerNotes: "Official portrait and live verification snapshot audited and approved by System Developer."
+        })
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        showNotification(`⛔ Failed to approve headmaster replacement (HTTP ${res.status}): ${json?.message || "Server rejected request."}`);
+        return;
+      }
+      const serverItem = json?.data?.request;
+      const updated = headmasterReplacements.map((h) =>
+        h.id === id
+          ? (serverItem || { ...h, status: "APPROVED_BY_DEVELOPER", clearedAt: new Date().toISOString() })
+          : h
+      );
+      setHeadmasterReplacements(updated);
+      try {
+        localStorage.setItem("gbs_headmaster_replacements", JSON.stringify(updated));
+      } catch { }
+      triggerPadlockFeedback(false, target?.fullName || "Headmaster", "HM_VERIFIED_CLEARED");
+      showNotification(`✓ Headmaster replacement credentials & photograph verified on server for ${target?.fullName || id}! Executive clearance granted.`);
+    } catch (err) {
+      showNotification(`⛔ Network error approving headmaster replacement: ${err?.message || "Server unreachable."}`);
+    }
   };
 
-  const handleRejectHeadmasterReplacement = (id) => {
-    const updated = headmasterReplacements.map((h) => (h.id === id ? {
-      ...h,
-      status: "REJECTED_BY_DEVELOPER",
-      rejectedAt: new Date().toISOString()
-    } : h));
-    setHeadmasterReplacements(updated);
-    localStorage.setItem("gbs_headmaster_replacements", JSON.stringify(updated));
-    triggerPadlockFeedback(true, "Headmaster Application", "HM_REPLACEMENT_REJECTED");
-    showNotification(`❌ Headmaster replacement application ${id} rejected.`);
+  const handleRejectHeadmasterReplacement = async (id) => {
+    const target = headmasterReplacements.find((h) => h.id === id);
+    try {
+      const res = await devFetch(`${getApiBaseUrl()}/headmaster-ops/replacement-requests/${encodeURIComponent(id)}/status`, {
+        method: "PATCH",
+        body: JSON.stringify({
+          status: "REJECTED_BY_DEVELOPER",
+          tenantId: target?.tenantId,
+          developerNotes: "Headmaster replacement application denied by System Developer after verification review."
+        })
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        showNotification(`⛔ Failed to reject headmaster replacement (HTTP ${res.status}): ${json?.message || "Server rejected request."}`);
+        return;
+      }
+      const serverItem = json?.data?.request;
+      const updated = headmasterReplacements.map((h) =>
+        h.id === id
+          ? (serverItem || { ...h, status: "REJECTED_BY_DEVELOPER", rejectedAt: new Date().toISOString() })
+          : h
+      );
+      setHeadmasterReplacements(updated);
+      try {
+        localStorage.setItem("gbs_headmaster_replacements", JSON.stringify(updated));
+      } catch { }
+      triggerPadlockFeedback(true, target?.fullName || "Headmaster Application", "HM_REPLACEMENT_REJECTED");
+      showNotification(`❌ Headmaster replacement application ${id} rejected on server.`);
+    } catch (err) {
+      showNotification(`⛔ Network error rejecting headmaster replacement: ${err?.message || "Server unreachable."}`);
+    }
   };
   const [deployments, setDeployments] = useState([]);
   const [auditLogs, setAuditLogs] = useState([]);
@@ -1296,12 +1449,26 @@ export default function DeveloperDashboard() {
   const [editableRates, setEditableRates] = useState(() => getOnboardingRates());
   const [ratesSavedFeedback, setRatesSavedFeedback] = useState(false);
 
-  const handleSaveDeveloperRates = (e) => {
+  const handleSaveDeveloperRates = async (e) => {
     if (e && e.preventDefault) e.preventDefault();
+    try {
+      const res = await devFetch(`${BASE_URL}/platform-settings`, {
+        method: "PUT",
+        body: JSON.stringify({ onboardingRates: editableRates })
+      });
+      if (!res.ok) {
+        const errBody = await res.json().catch(() => ({}));
+        showNotification(`⛔ Failed to persist onboarding rates (HTTP ${res.status}): ${errBody?.message || "Server rejected request."}`);
+        return;
+      }
+    } catch (err) {
+      showNotification(`⛔ Network error saving onboarding rates: ${err?.message || "Server unreachable."}`);
+      return;
+    }
     updateOnboardingRates(editableRates);
     setRatesSavedFeedback(true);
     setTimeout(() => setRatesSavedFeedback(false), 3500);
-    showNotification("✓ GBS Onboarding per-student rates updated and saved in system registry!");
+    showNotification("✓ GBS Onboarding per-student rates persisted on server across all devices!");
   };
 
   const handleApproveIncomingApplication = async (app) => {
@@ -2745,26 +2912,38 @@ export default function DeveloperDashboard() {
     }
   };
 
+  const fetchMomoReconciliations = useCallback(async () => {
+    try {
+      const res = await devFetch(`${BASE_URL}/momo-reconciliations`);
+      if (res.ok) {
+        const json = await res.json().catch(() => ({}));
+        const list = Array.isArray(json?.data?.reconciliations) ? json.data.reconciliations : [];
+        const filtered = list.filter((r) => !isIdPermanentlyDeleted(r.id));
+        setMomoReconciliations(filtered);
+        try {
+          localStorage.setItem("gbs_momo_subscription_reconciliations", JSON.stringify(filtered));
+        } catch { }
+      }
+    } catch { }
+  }, []);
+
   useEffect(() => {
     const syncMomoPayments = () => {
-      try {
-        const list = JSON.parse(localStorage.getItem("gbs_momo_subscription_reconciliations") || "[]");
-        setMomoReconciliations(Array.isArray(list) ? list.filter((r) => !isIdPermanentlyDeleted(r.id)) : []);
-      } catch { }
+      fetchMomoReconciliations();
       fetchOnboardingApplications();
     };
     syncMomoPayments();
     window.addEventListener("gbs_momo_payment_submitted", syncMomoPayments);
     window.addEventListener("gbs_new_onboarding_application", syncMomoPayments);
     window.addEventListener("storage", syncMomoPayments);
-    const poller = setInterval(syncMomoPayments, 3500);
+    const poller = setInterval(syncMomoPayments, 15000);
     return () => {
       window.removeEventListener("gbs_momo_payment_submitted", syncMomoPayments);
       window.removeEventListener("gbs_new_onboarding_application", syncMomoPayments);
       window.removeEventListener("storage", syncMomoPayments);
       clearInterval(poller);
     };
-  }, []);
+  }, [fetchMomoReconciliations]);
 
   // In-System Video Calling (Developer Calling Registered Headmasters Only)
   const [activeCallingSession, setActiveCallingSession] = useState(null);
@@ -2795,8 +2974,16 @@ export default function DeveloperDashboard() {
     try {
       const authHeaders = getDevAuthHeaders(false);
 
-      // 1. Telemetry
+      // 1. Telemetry (Strict Developer JWT Verification — immediately eject expired/tampered sessions)
       const mRes = await fetch(`${BASE_URL}/metrics`, { headers: authHeaders });
+      if (mRes.status === 401 || mRes.status === 403) {
+        try {
+          localStorage.removeItem("gbs_dev_token");
+          sessionStorage.removeItem("gbs_dev_gate_unlocked");
+        } catch { }
+        navigate("/developer-control-center/login", { replace: true });
+        return;
+      }
       if (mRes.ok) {
         const mData = await mRes.json();
         if (mData.data) setMetrics(mData.data);
@@ -2997,6 +3184,36 @@ export default function DeveloperDashboard() {
             });
           }
         }
+      } catch { }
+      // 13b. Cross-Device Landlord Sync: MoMo Reconciliations, All-Tenant Headmaster Replacements, Platform Settings & Staff Breach Actions
+      try {
+        await Promise.all([
+          fetchMomoReconciliations(),
+          fetchAllHeadmasterReplacements(),
+          devFetch(`${BASE_URL}/platform-settings`)
+            .then((r) => (r.ok ? r.json() : null))
+            .then((json) => {
+              if (json?.data?.subscriptionSettings) {
+                setSubscriptionSettings((prev) => ({ ...prev, ...json.data.subscriptionSettings }));
+                try {
+                  localStorage.setItem("gbs_system_subscription_settings", JSON.stringify(json.data.subscriptionSettings));
+                } catch { }
+              }
+              if (json?.data?.onboardingRates) {
+                setEditableRates((prev) => ({ ...prev, ...json.data.onboardingRates }));
+                updateOnboardingRates(json.data.onboardingRates);
+              }
+            })
+            .catch(() => { }),
+          devFetch(`${BASE_URL}/security/staff-breach-actions`)
+            .then((r) => (r.ok ? r.json() : null))
+            .then((json) => {
+              if (json?.data?.staffBreachActions && typeof json.data.staffBreachActions === "object") {
+                setStaffBreachTrials((prev) => ({ ...prev, ...json.data.staffBreachActions }));
+              }
+            })
+            .catch(() => { })
+        ]);
       } catch { }
     } catch (err) {
       console.error("Developer dashboard telemetry error:", err);
@@ -3389,16 +3606,11 @@ export default function DeveloperDashboard() {
       return;
     }
 
-    const clearanceToken = `BIO-SEC-ROOT-${Date.now().toString(16).toUpperCase()}-${Math.floor(1000 + Math.random() * 9000)}`;
     const verifiedData = {
       verified: true,
-      livenessScore: 0.995,
-      antiSpoofingScore: 0.998,
-      pupilReflectionDepthMm: 1.48,
+      authMethod: "DEVELOPER_SERVER_JWT_VERIFIED",
       securityClearance: "LEVEL_5_ROOT_DEVELOPER",
-      clearanceToken,
-      faceHash: `SHA256-${Date.now().toString(36)}-ROOT-DEV`.toUpperCase(),
-      hardwareId: "HW-BIO-ENC-8819",
+      verifiedByServer: true,
       capturedAt: new Date().toISOString(),
       presentationAttackDetected: false
     };
@@ -3624,97 +3836,101 @@ export default function DeveloperDashboard() {
     }
   };
 
-  const handleSaveSubscriptionSchedule = (e) => {
+  const handleSaveSubscriptionSchedule = async (e) => {
     e.preventDefault();
+    try {
+      const res = await devFetch(`${BASE_URL}/platform-settings`, {
+        method: "PUT",
+        body: JSON.stringify({ subscriptionSettings })
+      });
+      if (!res.ok) {
+        const errBody = await res.json().catch(() => ({}));
+        showNotification(`⛔ Failed to save subscription schedule (HTTP ${res.status}): ${errBody?.message || "Request rejected."}`);
+        return;
+      }
+    } catch (err) {
+      showNotification(`⛔ Network error saving subscription schedule: ${err?.message || "Server unreachable."}`);
+      return;
+    }
     localStorage.setItem("gbs_system_subscription_settings", JSON.stringify(subscriptionSettings));
     setShowSubscriptionEditModal(false);
-    showNotification("✓ Subscription schedule and auto-lock rules updated.");
+    showNotification("✓ Subscription schedule and auto-lock rules persisted on server across all devices.");
   };
 
-  const handleSendSubscriptionReminderToTenants = () => {
-    const message = `🔔 ADVANCE REMINDER NOTICE: Institutional platform continuation payment due before ${subscriptionSettings.endDate}. Remit renewal fees to Platform MoMo: 0554594193 (Account Name: GABRIEL KUBI OSEI-APPIAH). System auto-lock will activate upon non-payment.`;
-
+  const handleSendSubscriptionReminderToTenants = async () => {
+    const message = `🔔 ADVANCE REMINDER NOTICE: Institutional platform continuation payment due before ${subscriptionSettings.endDate}. Remit renewal fees to Platform MoMo: 0554594193 (Account Name: GABRIEL KUBI OSEI-APPIAH) using your exact School Name as Payment Reference, and call 0554594193 to verify payment reached destination. System auto-lock will activate upon non-payment.`;
     try {
-      const headmasterNotifs = JSON.parse(localStorage.getItem("gbs_headmaster_notifications") || "[]");
-      headmasterNotifs.unshift({
-        id: `NOTIF-${Date.now()}`,
-        title: "Platform Continuation & Renewal Advance Notice",
-        content: message,
-        createdAt: new Date().toISOString(),
-        isRead: false
+      const res = await devFetch(`${BASE_URL}/broadcast-renewal-reminder`, {
+        method: "POST",
+        body: JSON.stringify({
+          endDate: subscriptionSettings.endDate,
+          message
+        })
       });
-      localStorage.setItem("gbs_headmaster_notifications", JSON.stringify(headmasterNotifs));
-
-      const circulars = JSON.parse(localStorage.getItem("gbs_announcements") || "[]");
-      circulars.unshift({
-        id: `CIRC-SUB-${Date.now()}`,
-        title: "Advance Platform Renewal Notice - Continuation Instructions",
-        content: message,
-        priority: "CRITICAL",
-        targetRole: "ALL_INSTITUTION_HEADMASTERS",
-        date: new Date().toISOString().split("T")[0],
-        archived: false
-      });
-      localStorage.setItem("gbs_announcements", JSON.stringify(circulars));
-      window.dispatchEvent(new CustomEvent("gbs_announcements_updated"));
-    } catch { }
-
-    showNotification("✓ Advance preparation reminder notice broadcast to all registered Headmasters and Admin Dashboards.");
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        showNotification(`⛔ Failed to broadcast renewal reminder (HTTP ${res.status}): ${json?.message || "Request rejected."}`);
+        return;
+      }
+      if (Array.isArray(json?.data?.messages) && json.data.messages.length > 0) {
+        setHeadmasterMessages((prev) => [...json.data.messages, ...prev]);
+      }
+      showNotification(`✓ ${json?.message || "Advance renewal reminder persisted & broadcast to all registered Headmasters across all devices."}`);
+    } catch (err) {
+      showNotification(`⛔ Network error broadcasting renewal reminder: ${err?.message || "Server unreachable."}`);
+    }
   };
 
   const handleVerifyAndUnlockPayment = async (reconItem) => {
     try {
+      const res = await devFetch(`${BASE_URL}/momo-reconciliations/${encodeURIComponent(reconItem.id)}/verify`, {
+        method: "PATCH",
+        body: JSON.stringify({
+          tenantName: reconItem.tenantName,
+          txnId: reconItem.txnId || reconItem.momoTxnId
+        })
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        showNotification(`⛔ Failed to verify MoMo payment on server (HTTP ${res.status}): ${json?.message || "Request rejected."}`);
+        return;
+      }
+      const serverRec = json?.data?.reconciliation;
       const updatedList = momoReconciliations.map((r) =>
         r.id === reconItem.id
-          ? { ...r, status: "VERIFIED_AND_UNLOCKED", verifiedAt: new Date().toISOString() }
+          ? (serverRec || { ...r, status: "VERIFIED_AND_UNLOCKED", paymentVerified: true, verifiedAt: new Date().toISOString() })
           : r
       );
       setMomoReconciliations(updatedList);
       localStorage.setItem("gbs_momo_subscription_reconciliations", JSON.stringify(updatedList));
-
-      // 1. Immediately unfreeze the system and inform all tabs
       localStorage.setItem("gbs_system_locked", "false");
       window.dispatchEvent(new CustomEvent("gbs_system_lock_changed", { detail: { isLocked: false } }));
-
-      // 2. Reactivate countdown rows and tenants
-      setCountdowns((prev) =>
-        prev.map((c) => ({
-          ...c,
-          subscriptionStatus: "ACTIVE",
-          warningLevel: "OPERATIONAL_STABLE"
-        }))
-      );
-      setOnboardedTenants((prev) =>
-        prev.map((t) => ({ ...t, status: "ACTIVE" }))
-      );
-
-      // 3. Persist unlock in backend PostgreSQL before confirming success
-      const unlockRes = await devFetch(`${BASE_URL}/toggle-lock`, {
-        method: "POST",
-        body: JSON.stringify({
-          isLocked: false,
-          reason: `MoMo Payment Reconciled (${reconItem.txnId}) for ${reconItem.tenantName}. All records and institutional access restored.`
-        })
-      });
-      const unlockData = await unlockRes.json().catch(() => ({}));
-      if (!unlockRes.ok) {
-        showNotification(`⛔ Failed to persist unlock on server (HTTP ${unlockRes.status}): ${unlockData.message || "Request rejected."}`);
-        return;
-      }
-
-      showNotification(`✓ MoMo Payment verified for "${reconItem.tenantName}". System unlocked and all institution data safely restored!`);
+      triggerPadlockFeedback(false, reconItem.tenantName || reconItem.institutionName || "School Tenant", "MOMO_VERIFIED_UNLOCKED");
+      showNotification(`✓ ${json?.message || `MoMo Payment verified for "${reconItem.tenantName}". Institutional access & subscription restored!`}`);
       fetchData();
     } catch (err) {
-      showNotification("⚠ Error verifying payment.");
+      showNotification(`⛔ Network error verifying MoMo payment: ${err?.message || "Server unreachable."}`);
     }
   };
 
-  const handleRejectPayment = (reconId) => {
-    recordPermanentDeletion([reconId]);
-    const updated = momoReconciliations.filter((r) => r.id !== reconId);
-    setMomoReconciliations(updated);
-    localStorage.setItem("gbs_momo_subscription_reconciliations", JSON.stringify(updated));
-    showNotification("🗑️ MoMo subscription payment record permanently deleted.");
+  const handleRejectPayment = async (reconId) => {
+    try {
+      const res = await devFetch(`${BASE_URL}/momo-reconciliations/${encodeURIComponent(reconId)}`, {
+        method: "DELETE"
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok && res.status !== 404) {
+        showNotification(`⛔ Failed to delete MoMo record (HTTP ${res.status}): ${json?.message || "Request rejected."}`);
+        return;
+      }
+      recordPermanentDeletion([reconId]);
+      const updated = momoReconciliations.filter((r) => r.id !== reconId);
+      setMomoReconciliations(updated);
+      localStorage.setItem("gbs_momo_subscription_reconciliations", JSON.stringify(updated));
+      showNotification("🗑️ MoMo subscription payment record permanently deleted from server.");
+    } catch (err) {
+      showNotification(`⛔ Network error deleting MoMo payment record: ${err?.message || "Server unreachable."}`);
+    }
   };
 
   const handleDeleteSubscriptionControl = async (subOrTenantId, label = "Subscription Record") => {
@@ -5725,6 +5941,7 @@ export default function DeveloperDashboard() {
         activeTab={activeTab}
         onSelectTab={(id) => setActiveTab(id)}
         onBack={handleDevBack}
+        onOverviewClick={handleDevOverview}
         searchPlaceholder="Search schools, currency FX, gateways, licenses, alerts, backups, audit logs..."
         notificationCount={pendingAppsCount + unresolvedAlertsCount}
         onNotificationsClick={() => setActiveTab(pendingAppsCount > 0 ? "onboarding" : "alerts")}
@@ -5808,54 +6025,13 @@ export default function DeveloperDashboard() {
               currentUser={developerIdentity}
               onFeedback={(msg) => showNotification(msg)}
             />
-            {isFullPageTab && (
-              <div
-                className="dev-module-page-bar"
-                data-testid="dev-module-page-bar"
-                style={{ borderRadius: "10px" }}
-              >
-                <div style={{ display: "flex", alignItems: "center", gap: "10px", flexWrap: "wrap", color: "#f8fafc", fontWeight: 800, fontSize: "0.86rem" }}>
-                  <button
-                    type="button"
-                    data-testid="dev-module-back-btn"
-                    onClick={handleDevBack}
-                    style={{ background: "#2D0303", border: "1.5px solid #D4AF37", color: "#FEF3C7", borderRadius: "8px", padding: "5px 12px", fontWeight: 800, cursor: "pointer", fontSize: "0.8rem" }}
-                  >
-                    ← Back
-                  </button>
-                  <button
-                    type="button"
-                    data-testid="dev-module-overview-btn"
-                    onClick={handleDevOverview}
-                    style={{ background: "#4A0404", border: "1.5px solid #D4AF37", color: "#FFFFFF", borderRadius: "8px", padding: "5px 12px", fontWeight: 800, cursor: "pointer", fontSize: "0.8rem" }}
-                  >
-                    🏠 Developer Overview
-                  </button>
-                  <span style={{ background: "#D4AF37", color: "#2D0303", padding: "3px 10px", borderRadius: "999px", fontSize: "0.7rem", fontWeight: 900 }}>
-                    DEDICATED MODULE PAGE
-                  </span>
-                  <span>
-                    <strong style={{ color: "#FEF3C7" }}>{DEV_MODULE_LABELS[activeTab] || activeTab}</strong>
-                  </span>
-                </div>
-                <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", alignItems: "center" }}>
-                  <button
-                    type="button"
-                    onClick={() => openCurrentTabInNewPage(activeTab)}
-                    style={{ background: "rgba(212, 175, 55, 0.22)", border: "1px solid #D4AF37", color: "#FEF3C7", borderRadius: "8px", padding: "5px 12px", fontWeight: 800, cursor: "pointer", fontSize: "0.78rem" }}
-                  >
-                    ↗ Open in New Tab
-                  </button>
-                </div>
-              </div>
-            )}
           </div>
         }
       >
         <main className="dev-main" style={{ padding: 0, maxWidth: "100%" }}>
         {actionStatus && <div className="action-notification">{actionStatus}</div>}
 
-        <div className="dev-overview-only">
+        <div className="dev-overview-only gbs-overview-only">
           {/* Real-Life Developer Command Center Hero Banner */}
           <section
             className="dev-hero-showcase-banner"
@@ -6191,15 +6367,27 @@ export default function DeveloperDashboard() {
 
                   <div
                     className="dev-inscription-box"
-                    onClick={() => {
+                    onClick={async () => {
                       const nextVal = !subscriptionSettings.autoLockOnFailure;
-                      setSubscriptionSettings((prev) => {
-                        const updated = { ...prev, autoLockOnFailure: nextVal };
-                        localStorage.setItem("gbs_system_subscription_settings", JSON.stringify(updated));
-                        localStorage.setItem("gbs_platform_subscription_settings", JSON.stringify(updated));
-                        return updated;
-                      });
-                      showNotification(`Auto-Lock on non-payment ${nextVal ? "ACTIVATED" : "DEACTIVATED"}`);
+                      const updated = { ...subscriptionSettings, autoLockOnFailure: nextVal };
+                      try {
+                        const res = await devFetch(`${BASE_URL}/platform-settings`, {
+                          method: "PUT",
+                          body: JSON.stringify({ subscriptionSettings: updated })
+                        });
+                        if (!res.ok) {
+                          const errBody = await res.json().catch(() => ({}));
+                          showNotification(`⛔ Failed to update Auto-Lock setting (HTTP ${res.status}): ${errBody?.message || "Request rejected."}`);
+                          return;
+                        }
+                      } catch (err) {
+                        showNotification(`⛔ Network error updating Auto-Lock setting: ${err?.message || "Server unreachable."}`);
+                        return;
+                      }
+                      setSubscriptionSettings(updated);
+                      localStorage.setItem("gbs_system_subscription_settings", JSON.stringify(updated));
+                      localStorage.setItem("gbs_platform_subscription_settings", JSON.stringify(updated));
+                      showNotification(`Auto-Lock on non-payment ${nextVal ? "ACTIVATED" : "DEACTIVATED"} on server.`);
                     }}
                     style={{
                       background: "rgba(2, 6, 23, 0.75)",
@@ -6329,13 +6517,23 @@ export default function DeveloperDashboard() {
                                 }}>
                                   {isPending ? "⏳ PENDING VERIFICATION" : "✓ VERIFIED & RESTORED"}
                                 </span>
+                                <span style={{
+                                  background: recon.verificationCallConfirmed ? "rgba(16, 185, 129, 0.25)" : "rgba(245, 158, 11, 0.2)",
+                                  color: recon.verificationCallConfirmed ? "#6ee7b7" : "#fde68a",
+                                  padding: "2px 8px",
+                                  borderRadius: "6px",
+                                  fontSize: "0.7rem",
+                                  fontWeight: 800
+                                }}>
+                                  {recon.verificationCallConfirmed ? "📞 CALL TO 0554594193 VERIFIED" : "📞 AWAITING VERIFICATION CALL"}
+                                </span>
                               </div>
 
                               <div style={{ display: "flex", gap: "16px", flexWrap: "wrap", marginTop: "6px", fontSize: "0.8rem", color: "#cbd5e1" }}>
-                                <span>Txn ID: <strong style={{ color: "#34d399", fontFamily: "monospace" }}>{recon.txnId}</strong></span>
-                                <span>Amount: <strong>GHS {recon.amount}</strong></span>
-                                <span>Headmaster: <strong>{recon.headmasterName}</strong> ({recon.headmasterEmail})</span>
-                                <span>Submitted: <strong>{new Date(recon.submittedAt).toLocaleTimeString()}</strong></span>
+                                <span>Txn ID: <strong style={{ color: "#34d399", fontFamily: "monospace" }}>{recon.txnId || recon.momoTxnId}</strong></span>
+                                <span>Amount: <strong>GH₵ {Number(recon.amountDueNow || recon.amount || 0).toLocaleString()}</strong></span>
+                                <span>Headmaster: <strong>{recon.headmasterName || "Headmaster"}</strong>{recon.headmasterEmail ? ` (${recon.headmasterEmail})` : ""}</span>
+                                <span>Submitted: <strong>{new Date(recon.submittedAt || recon.createdAt || Date.now()).toLocaleString()}</strong></span>
                               </div>
                             </div>
 
@@ -7860,21 +8058,31 @@ export default function DeveloperDashboard() {
                         <span style={{ fontSize: "0.7rem", color: "#34d399", marginTop: "4px", display: "block" }}>✓ High-Res RGB Portrait</span>
                       </div>
 
-                      {/* 2. Scanned Biometric Facial Mesh */}
+                      {/* 2. Live Captured Camera Verification Snapshot */}
                       <div style={{ textAlign: "center" }}>
                         <span style={{ fontSize: "0.72rem", color: "#94a3b8", fontWeight: "700", textTransform: "uppercase", display: "block", marginBottom: "6px" }}>
-                          2. Live Biometric Facial Scan
+                          2. Live Camera Verification Capture
                         </span>
                         <div style={{ width: "100%", height: "130px", borderRadius: "8px", overflow: "hidden", border: "2px solid #a855f7", background: "linear-gradient(135deg, rgba(30, 41, 59, 0.9), rgba(15, 23, 42, 0.9))", position: "relative", display: "flex", alignItems: "center", justifyContent: "center" }}>
-                          {/* Face Mesh Wireframe Simulation */}
-                          <div style={{ fontSize: "2.6rem", opacity: 0.85, filter: "drop-shadow(0 0 8px #a855f7)" }}>🧑‍💻</div>
-                          <div style={{ position: "absolute", inset: 0, border: "1px dashed #a855f7", borderRadius: "6px", pointerEvents: "none" }}></div>
-                          <div style={{ position: "absolute", top: "10px", right: "10px", background: "rgba(16, 185, 129, 0.3)", color: "#34d399", fontSize: "0.68rem", fontWeight: "800", padding: "1px 6px", borderRadius: "4px" }}>
-                            98.9% MATCH
+                          {(hm.liveVerificationPhotoBase64 || hm.biometricSnapshotBase64 || hm.liveCameraPhotoBase64) ? (
+                            <img
+                              src={hm.liveVerificationPhotoBase64 || hm.biometricSnapshotBase64 || hm.liveCameraPhotoBase64}
+                              alt={`Live camera verification for ${hm.fullName}`}
+                              style={{ width: "100%", height: "100%", objectFit: "cover" }}
+                            />
+                          ) : (
+                            <div style={{ padding: "8px", fontSize: "0.76rem", color: "#cbd5e1", fontWeight: 700 }}>
+                              📷 No live camera snapshot attached
+                            </div>
+                          )}
+                          <div style={{ position: "absolute", top: "8px", right: "8px", background: (hm.liveVerificationPhotoBase64 || hm.biometricSnapshotBase64 || hm.liveCameraPhotoBase64) ? "rgba(16, 185, 129, 0.85)" : "rgba(245, 158, 11, 0.85)", color: "#ffffff", fontSize: "0.66rem", fontWeight: "800", padding: "2px 6px", borderRadius: "4px" }}>
+                            {(hm.liveVerificationPhotoBase64 || hm.biometricSnapshotBase64 || hm.liveCameraPhotoBase64) ? "LIVE CAPTURE" : "AWAITING PHOTO"}
                           </div>
                         </div>
                         <span style={{ fontSize: "0.7rem", color: "#c084fc", marginTop: "4px", display: "block" }}>
-                          68-Point Vector Mesh Validated
+                          {(hm.liveVerificationPhotoBase64 || hm.biometricSnapshotBase64 || hm.liveCameraPhotoBase64)
+                            ? "Compare live capture visually with portrait before approving"
+                            : "Request live webcam verification before executive sign-off"}
                         </span>
                       </div>
                     </div>
@@ -10800,6 +11008,109 @@ export default function DeveloperDashboard() {
               </button>
             </div>
 
+            {/* DEDICATED PAGE LIVE INCOMING SCHOOL MOMO SUBSCRIPTION RENEWALS (0554594193 — GABRIEL KUBI OSEI-APPIAH) */}
+            <div
+              data-testid="dev-licenses-momo-reconciliation-desk"
+              style={{
+                background: "rgba(15, 23, 42, 0.88)",
+                border: "1.5px solid #D4AF37",
+                borderRadius: "14px",
+                padding: "16px 18px",
+                marginBottom: "1.5rem"
+              }}
+            >
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "10px", marginBottom: "12px" }}>
+                <div>
+                  <h4 style={{ margin: 0, color: "#FDE68A", fontSize: "0.98rem", fontWeight: 900 }}>
+                    💎 Incoming Institutional MoMo Renewals — 0554594193 (GABRIEL KUBI OSEI-APPIAH)
+                  </h4>
+                  <span style={{ fontSize: "0.76rem", color: "#cbd5e1" }}>
+                    Cross-device live submissions from all Headmaster / Chancellor Subscription Renewal desks.
+                  </span>
+                </div>
+                <div style={{ display: "flex", gap: "8px", alignItems: "center", flexWrap: "wrap" }}>
+                  <span style={{ background: "rgba(245, 158, 11, 0.25)", color: "#fde68a", padding: "3px 10px", borderRadius: "999px", fontSize: "0.74rem", fontWeight: 800 }}>
+                    {momoReconciliations.filter((r) => r.status === "PENDING_DEVELOPER_RECONCILIATION").length} Pending
+                  </span>
+                  <span style={{ background: "rgba(16, 185, 129, 0.25)", color: "#6ee7b7", padding: "3px 10px", borderRadius: "999px", fontSize: "0.74rem", fontWeight: 800 }}>
+                    {momoReconciliations.filter((r) => r.status === "VERIFIED_AND_UNLOCKED").length} Verified
+                  </span>
+                  <button
+                    type="button"
+                    onClick={fetchMomoReconciliations}
+                    style={{ background: "#4A0404", color: "#FFFFFF", border: "1px solid #D4AF37", borderRadius: "7px", padding: "5px 10px", fontSize: "0.74rem", fontWeight: 800, cursor: "pointer" }}
+                  >
+                    🔄 Refresh
+                  </button>
+                </div>
+              </div>
+              {momoReconciliations.length === 0 ? (
+                <div style={{ fontSize: "0.82rem", color: "#94a3b8", padding: "12px", background: "rgba(2, 6, 23, 0.45)", borderRadius: "8px" }}>
+                  No incoming school MoMo renewal references submitted yet.
+                </div>
+              ) : (
+                <div style={{ display: "flex", flexDirection: "column", gap: "10px" }}>
+                  {momoReconciliations.map((recon) => {
+                    const isPending = recon.status === "PENDING_DEVELOPER_RECONCILIATION";
+                    return (
+                      <div
+                        key={`lic-${recon.id}`}
+                        style={{
+                          display: "flex",
+                          justifyContent: "space-between",
+                          alignItems: "center",
+                          flexWrap: "wrap",
+                          gap: "10px",
+                          padding: "12px 14px",
+                          borderRadius: "10px",
+                          background: isPending ? "rgba(245, 158, 11, 0.12)" : "rgba(16, 185, 129, 0.12)",
+                          border: `1.5px solid ${isPending ? "#f59e0b" : "#10b981"}`
+                        }}
+                      >
+                        <div>
+                          <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+                            <strong style={{ color: "#38bdf8", fontSize: "0.95rem" }}>
+                              &quot;{recon.tenantName || recon.referenceUsed}&quot;
+                            </strong>
+                            <span style={{ fontSize: "0.72rem", fontWeight: 800, padding: "2px 8px", borderRadius: "6px", background: isPending ? "rgba(245,158,11,0.3)" : "rgba(16,185,129,0.3)", color: isPending ? "#fde68a" : "#a7f3d0" }}>
+                              {isPending ? "⏳ PENDING" : "✓ VERIFIED & RENEWED"}
+                            </span>
+                            <span style={{ fontSize: "0.7rem", fontWeight: 800, padding: "2px 8px", borderRadius: "6px", background: recon.verificationCallConfirmed ? "rgba(16,185,129,0.25)" : "rgba(245,158,11,0.2)", color: recon.verificationCallConfirmed ? "#6ee7b7" : "#fde68a" }}>
+                              {recon.verificationCallConfirmed ? "📞 Call Verified" : "📞 Call Pending"}
+                            </span>
+                          </div>
+                          <div style={{ fontSize: "0.78rem", color: "#cbd5e1", marginTop: "4px", display: "flex", gap: "14px", flexWrap: "wrap" }}>
+                            <span>Txn: <strong style={{ color: "#34d399", fontFamily: "monospace" }}>{recon.txnId || recon.momoTxnId}</strong></span>
+                            <span>Amount: <strong>GH₵ {Number(recon.amountDueNow || recon.amount || 0).toLocaleString()}</strong></span>
+                            <span>Period: <strong>{recon.monthsSubscribed || recon.subscribedMonths || 4} Mo</strong></span>
+                            <span>Headmaster: <strong>{recon.headmasterName || "Headmaster"}</strong></span>
+                          </div>
+                        </div>
+                        <div style={{ display: "flex", gap: "8px" }}>
+                          {isPending && (
+                            <button
+                              type="button"
+                              onClick={() => handleVerifyAndUnlockPayment(recon)}
+                              style={{ background: "#059669", color: "#fff", border: "none", borderRadius: "8px", padding: "7px 14px", fontWeight: 800, fontSize: "0.78rem", cursor: "pointer" }}
+                            >
+                              ✓ Verify MoMo &amp; Renew School
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => handleRejectPayment(recon.id)}
+                            style={{ background: "rgba(239,68,68,0.2)", border: "1px solid #ef4444", color: "#fca5a5", borderRadius: "8px", padding: "7px 10px", fontWeight: 700, fontSize: "0.76rem", cursor: "pointer" }}
+                          >
+                            🗑️ Delete
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
             {/* Modal for issuing license */}
             {showLicenseModal && (
               <div className="dev-modal-overlay">
@@ -12726,36 +13037,32 @@ export default function DeveloperDashboard() {
                     </thead>
                     <tbody>
                       {(() => {
-                        let savedHistory = [];
-                        try {
-                          savedHistory = JSON.parse(localStorage.getItem("gbs_headmaster_history") || "[]");
-                        } catch { }
-                        const seedHistory = [
-                          {
-                            name: "Dr. Kwesi Appiah Mensah",
-                            tenure: "Jan 2021 — Dec 2023",
-                            phone: "+233-24-998-1100",
-                            reason: "Appointed Director of Higher Education, Ministry of Education",
-                            status: "HONORABLY TRANSFERRED"
-                          },
-                          {
-                            name: "Rev. Sister Mary Theresa",
-                            tenure: "Aug 2018 — Dec 2020",
-                            phone: "+233-24-332-9988",
-                            reason: "Statutory Retirement after 30 years of educational service",
-                            status: "HONORABLY RETIRED"
-                          }
-                        ];
-                        const fullList = [...savedHistory, ...seedHistory];
-                        return fullList.map((item, idx) => (
-                          <tr key={idx} style={{ borderBottom: "1px solid rgba(255, 255, 255, 0.05)" }}>
-                            <td style={{ padding: "8px 10px", color: "#f8fafc", fontWeight: 700 }}>{item.name}</td>
-                            <td style={{ padding: "8px 10px", color: "#cbd5e1" }}>{item.tenure || item.appointmentDate || "2024"}</td>
-                            <td style={{ padding: "8px 10px", color: "#38bdf8" }}>{item.phone}</td>
-                            <td style={{ padding: "8px 10px", color: "#94a3b8" }}>{item.reason || "Succession appointment"}</td>
+                        const realSuccessions = (headmasterReplacements || []).filter(
+                          (item) =>
+                            !selectedDossierTenant?.tenantCode ||
+                            !item.tenantCode ||
+                            String(item.tenantCode).toUpperCase() === String(selectedDossierTenant.tenantCode).toUpperCase()
+                        );
+                        if (realSuccessions.length === 0) {
+                          return (
+                            <tr>
+                              <td colSpan={5} style={{ padding: "14px 10px", color: "#94a3b8", textAlign: "center" }}>
+                                No predecessor Headmaster succession records have been logged for this institution yet.
+                              </td>
+                            </tr>
+                          );
+                        }
+                        return realSuccessions.map((item, idx) => (
+                          <tr key={item.id || idx} style={{ borderBottom: "1px solid rgba(255, 255, 255, 0.05)" }}>
+                            <td style={{ padding: "8px 10px", color: "#f8fafc", fontWeight: 700 }}>{item.fullName || item.name}</td>
+                            <td style={{ padding: "8px 10px", color: "#cbd5e1" }}>
+                              {item.submittedAt ? new Date(item.submittedAt).toLocaleDateString() : (item.tenure || "Recorded")}
+                            </td>
+                            <td style={{ padding: "8px 10px", color: "#38bdf8" }}>{item.phone || item.email || "—"}</td>
+                            <td style={{ padding: "8px 10px", color: "#94a3b8" }}>{item.reasonForReplacement || item.reason || "Official succession filing"}</td>
                             <td style={{ padding: "8px 10px" }}>
                               <span style={{ background: "rgba(255, 255, 255, 0.08)", color: "#cbd5e1", padding: "2px 6px", borderRadius: "4px", fontSize: "0.72rem" }}>
-                                {item.status || "ARCHIVED PREDECESSOR"}
+                                {item.status || "RECORDED"}
                               </span>
                             </td>
                           </tr>

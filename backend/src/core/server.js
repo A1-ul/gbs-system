@@ -869,6 +869,19 @@ app.delete('/api/v1/topic-videos/:id', protect, restrictTo('TEACHER', 'ADMIN', '
 
 app.post('/api/v1/subscriptions/calculate-and-subscribe', (req, res, next) => {
   const body = req.body || {};
+  // Optionally extract authenticated caller's tenantId/identity when logged in (while preserving public onboarding calculator)
+  let authUser = null;
+  try {
+    const authHeader = String(req.headers.authorization || '');
+    if (authHeader.startsWith('Bearer ')) {
+      const jwt = require('jsonwebtoken');
+      const token = authHeader.slice(7).trim();
+      if (token) {
+        authUser = jwt.verify(token, envConfig.jwt.secret);
+      }
+    }
+  } catch { }
+
   const tier = String(body.institutionType || body.tier || 'NURSERY_TO_JHS').toUpperCase();
   const rawStudentCount = body.studentCount !== undefined ? body.studentCount : body.totalStudentsEnrolled;
   if (rawStudentCount !== undefined && (!Number.isFinite(Number(rawStudentCount)) || Number(rawStudentCount) <= 0)) {
@@ -930,12 +943,28 @@ app.post('/api/v1/subscriptions/calculate-and-subscribe', (req, res, next) => {
   const now = new Date();
   const expiry = new Date(now.getTime() + monthsSubscribed * 30 * 86400000);
   const countryBreakdown = convertGhsToCountryCurrency(amountDueNow, body.country || body.countryCode || 'GH');
+  const resolvedTenantId =
+    (authUser?.tenantId && !Number.isNaN(Number(authUser.tenantId)) ? Number(authUser.tenantId) : null) ||
+    (body.tenantId && !Number.isNaN(Number(body.tenantId)) ? Number(body.tenantId) : null);
+  const resolvedSchoolName = String(body.institutionName || body.tenantName || 'GBS Tenant Institution').trim();
+  const cleanMomoTxnId = body.momoTxnId ? String(body.momoTxnId).trim() : null;
+  const resolvedHeadmasterName = String(
+    body.headmasterName ||
+    body.bulkTermsSignedBy ||
+    (authUser ? `${authUser.firstName || ''} ${authUser.lastName || ''}`.trim() : '') ||
+    'School Headmaster'
+  ).trim();
+  const resolvedHeadmasterEmail = String(body.headmasterEmail || authUser?.email || '').trim().toLowerCase() || null;
 
   const subRecord = {
     id: `SUB-${Date.now()}`,
+    tenantId: resolvedTenantId,
     invoiceNumber: `INV-GBS-${Date.now().toString().slice(-6)}`,
-    receiptNumber: body.momoTxnId ? `RCP-GBS-${Date.now().toString().slice(-6)}` : null,
-    institutionName: body.institutionName || 'GBS Tenant Institution',
+    receiptNumber: cleanMomoTxnId ? `RCP-GBS-${Date.now().toString().slice(-6)}` : null,
+    institutionName: resolvedSchoolName,
+    tenantName: resolvedSchoolName,
+    headmasterName: resolvedHeadmasterName,
+    headmasterEmail: resolvedHeadmasterEmail,
     institutionType: tier,
     country: countryBreakdown.countryName,
     countryCode: countryBreakdown.countryCode,
@@ -947,25 +976,38 @@ app.post('/api/v1/subscriptions/calculate-and-subscribe', (req, res, next) => {
     convertedGhsAmount: countryBreakdown.convertedGhsAmount,
     studentCount,
     ratePerStudent,
+    perStudentRate: ratePerStudent,
     fixedTenantFee: 0,
     basicPackageFee: 0,
     additionalAccessFee: 0,
     monthlyFee,
     subscriptionPlan: plan,
     monthsSubscribed,
+    subscribedMonths: monthsSubscribed,
     discountPct,
     grossTermFee,
     discountAmount,
     totalTermFee,
     paymentScheduleMode,
     amountDueNow,
+    amount: String(amountDueNow),
     bulkTermsAccepted: Boolean(body.bulkTermsAccepted),
-    bulkTermsSignedBy: body.bulkTermsSignedBy || body.headmasterName || null,
-    momoTxnId: body.momoTxnId || null,
+    bulkTermsSignedBy: body.bulkTermsSignedBy || resolvedHeadmasterName || null,
+    momoTxnId: cleanMomoTxnId,
+    txnId: cleanMomoTxnId,
+    referenceUsed: String(body.referenceUsed || resolvedSchoolName).trim(),
+    momoDestinationNumber: '0554594193',
+    momoDestinationName: 'GABRIEL KUBI OSEI-APPIAH',
+    verificationCallConfirmed: Boolean(body.verificationCallConfirmed),
+    verificationCallMethod: body.verificationCallMethod ? String(body.verificationCallMethod).trim() : null,
+    verificationCallTimestamp: body.verificationCallTimestamp || (body.verificationCallConfirmed ? now.toISOString() : null),
+    verificationCallNotes: body.verificationCallNotes ? String(body.verificationCallNotes).trim() : null,
     paymentVerified: false, // Payments must be verified before subscription activation
     subscriptionStatus: 'PENDING_PAYMENT_VERIFICATION',
+    status: 'PENDING_DEVELOPER_RECONCILIATION',
     commencementDate: now.toISOString(),
     expiryDate: expiry.toISOString(),
+    submittedAt: now.toISOString(),
     createdAt: now.toISOString()
   };
 
@@ -980,6 +1022,92 @@ app.post('/api/v1/subscriptions/calculate-and-subscribe', (req, res, next) => {
     data: subRecord
   });
 });
+
+// Authenticated cross-device subscription renewal history for Headmaster / Chancellor / Accountant (or all for Developer)
+app.get(
+  '/api/v1/subscriptions/my-history',
+  protect,
+  restrictTo('ADMIN', 'SUPER_ADMIN', 'HEADMASTER', 'PRINCIPAL', 'CHANCELLOR', 'ACCOUNTANT', 'DEVELOPER'),
+  (req, res) => {
+    const isDev = String(req.user?.role || '').toUpperCase() === 'DEVELOPER';
+    const tid = parseInt(req.tenantId || req.user?.tenantId || 1, 10) || 1;
+    const callerEmail = String(req.user?.email || '').trim().toLowerCase();
+    const store = readPersistentStore();
+    const allSubs = Array.isArray(store.subscriptions) ? store.subscriptions : [];
+    const filtered = isDev
+      ? allSubs
+      : allSubs.filter((s) => {
+          if (s.tenantId !== null && s.tenantId !== undefined && Number(s.tenantId) === tid) return true;
+          if (callerEmail && String(s.headmasterEmail || '').trim().toLowerCase() === callerEmail) return true;
+          return false;
+        });
+    return res.status(200).json({
+      status: 'success',
+      results: filtered.length,
+      data: {
+        subscriptions: filtered,
+        officialMomo: {
+          number: '0554594193',
+          accountName: 'GABRIEL KUBI OSEI-APPIAH',
+          verificationPhone: '0554594193'
+        }
+      }
+    });
+  }
+);
+
+// Log Headmaster call verification confirming renewal payment reached MoMo 0554594193 (GABRIEL KUBI OSEI-APPIAH)
+app.post(
+  '/api/v1/subscriptions/:id/log-verification-call',
+  protect,
+  restrictTo('ADMIN', 'SUPER_ADMIN', 'HEADMASTER', 'PRINCIPAL', 'CHANCELLOR', 'DEVELOPER'),
+  (req, res, next) => {
+    const { id } = req.params;
+    const isDev = String(req.user?.role || '').toUpperCase() === 'DEVELOPER';
+    const tid = parseInt(req.tenantId || req.user?.tenantId || 1, 10) || 1;
+    const callerEmail = String(req.user?.email || '').trim().toLowerCase();
+    const store = readPersistentStore();
+    const allSubs = Array.isArray(store.subscriptions) ? store.subscriptions : [];
+    const target = allSubs.find((s) => String(s.id) === String(id));
+    if (!target) {
+      return next(new AppError(`Subscription renewal record '${id}' was not found.`, 404));
+    }
+    const ownsRecord =
+      isDev ||
+      (target.tenantId !== null && target.tenantId !== undefined && Number(target.tenantId) === tid) ||
+      (callerEmail && String(target.headmasterEmail || '').trim().toLowerCase() === callerEmail);
+    if (!ownsRecord) {
+      return next(new AppError('Access denied: you may only log payment verification calls for your own school.', 403));
+    }
+    const method = String(req.body?.method || 'PHONE_CALL_0554594193').trim().toUpperCase();
+    const notes = String(
+      req.body?.notes ||
+      'Headmaster placed call to 0554594193 (GABRIEL KUBI OSEI-APPIAH) to verify renewal payment reached destination.'
+    ).trim();
+    const nowIso = new Date().toISOString();
+    let updatedRecord = null;
+    writePersistentStore((curr) => ({
+      ...curr,
+      subscriptions: (curr.subscriptions || []).map((s) => {
+        if (String(s.id) !== String(id)) return s;
+        updatedRecord = {
+          ...s,
+          verificationCallConfirmed: true,
+          verificationCallMethod: method,
+          verificationCallTimestamp: nowIso,
+          verificationCallNotes: notes,
+          verificationCallLoggedBy: `${req.user?.firstName || ''} ${req.user?.lastName || ''}`.trim() || req.user?.email || 'Headmaster'
+        };
+        return updatedRecord;
+      })
+    }));
+    return res.status(200).json({
+      status: 'success',
+      message: 'Payment verification call to 0554594193 (GABRIEL KUBI OSEI-APPIAH) logged and synced to Developer Control Center.',
+      data: updatedRecord
+    });
+  }
+);
 
 app.post('/api/v1/subscriptions/recalculate-population', (req, res) => {
   const body = req.body || {};

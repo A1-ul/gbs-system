@@ -192,6 +192,22 @@ export const ROLE_TAB_GUIDES = {
         previewPhoto: "/assets/real/headmaster_desk.jpg"
       },
       {
+        tabId: "subscriptionRenewal",
+        tabLabel: "Subscription Renewal & Official MoMo Verification",
+        category: "Finance",
+        purpose:
+          "Renew your school platform subscription on time via Official MoMo (0554594193 — GABRIEL KUBI OSEI-APPIAH) using your exact school name as reference, place a verification call to confirm payment reached destination, or pay instantly online.",
+        exactActions: [
+          "Review live subscription status, active period dates, and remaining days before expiry.",
+          "Send renewal payment to Official MoMo 0554594193 (Registered Name: GABRIEL KUBI OSEI-APPIAH) with your exact School Name as payment reference.",
+          "Click Call 0554594193 Now to Verify Payment (or start a Live In-System Call to Developer) to confirm payment reached destination.",
+          "Submit your MoMo Transaction Reference or click Pay Online & Renew Instantly, and track your cross-device renewal history."
+        ],
+        voiceNarration:
+          "On the Subscription Renewal tab, the Headmaster or Chancellor can renew the school subscription on time by sending Mobile Money to 0554594193 under GABRIEL KUBI OSEI-APPIAH with the exact school name as payment reference, placing a direct call to verify payment reached destination, and submitting the transaction reference to Developer Control.",
+        previewPhoto: "/assets/real/accountant_finance.jpg"
+      },
+      {
         tabId: "feeApprovals",
         tabLabel: "Fee Structure Approvals & School Currency Audit",
         category: "Finance",

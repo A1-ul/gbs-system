@@ -94,6 +94,7 @@ export function AdminDashboard({ initialTab } = {}) {
   const normalizeAdminTab = (tab) => {
     if (tab === "classes") return "academics";
     if (tab === "fees") return "feeApprovals";
+    if (tab === "subscription" || tab === "renewal" || tab === "subscriptions") return "subscriptionRenewal";
     return tab;
   };
 
@@ -571,9 +572,16 @@ export function AdminDashboard({ initialTab } = {}) {
   const [tenantTeachers, setTenantTeachers] = useState([]);
   const institutionName = getActiveSchoolName(currentUser);
   const [copiedRef, setCopiedRef] = useState(false);
+  const [copiedMomoNum, setCopiedMomoNum] = useState(false);
   const [showMomoSubmitModal, setShowMomoSubmitModal] = useState(false);
   const [momoTxnId, setMomoTxnId] = useState("");
   const [momoAmount, setMomoAmount] = useState("2500");
+  const [submittingMomoRef, setSubmittingMomoRef] = useState(false);
+  const [verificationCallConfirmed, setVerificationCallConfirmed] = useState(false);
+  const [verificationCallLog, setVerificationCallLog] = useState(null);
+  const [callingDeveloperVerify, setCallingDeveloperVerify] = useState(false);
+  const [mySubscriptionHistory, setMySubscriptionHistory] = useState([]);
+  const [loggingCallRecordId, setLoggingCallRecordId] = useState(null);
   const [subInstitutionTier, setSubInstitutionTier] = useState(() => {
     const t = getActiveInstitutionType();
     return t === "SENIOR_HIGH_SCHOOL" ? "SHS" : t;
@@ -627,12 +635,113 @@ export function AdminDashboard({ initialTab } = {}) {
   });
   const [showRenewalModal, setShowRenewalModal] = useState(false);
 
+  const OFFICIAL_RENEWAL_MOMO_NUMBER = "0554594193";
+  const OFFICIAL_RENEWAL_MOMO_NAME = "GABRIEL KUBI OSEI-APPIAH";
+
+  const fetchMySubscriptionHistory = async () => {
+    try {
+      const res = await apiClient.get("/subscriptions/my-history");
+      const list = res?.data?.data?.subscriptions;
+      if (Array.isArray(list)) {
+        setMySubscriptionHistory(list);
+      }
+    } catch { }
+  };
+
+  useEffect(() => {
+    fetchMySubscriptionHistory();
+  }, []);
+
   const handleCopyInstitutionRef = () => {
     if (navigator.clipboard) {
       navigator.clipboard.writeText(institutionName);
     }
     setCopiedRef(true);
     setTimeout(() => setCopiedRef(false), 3000);
+  };
+
+  const handleCopyMomoNumber = () => {
+    if (navigator.clipboard) {
+      navigator.clipboard.writeText(OFFICIAL_RENEWAL_MOMO_NUMBER);
+    }
+    setCopiedMomoNum(true);
+    setTimeout(() => setCopiedMomoNum(false), 3000);
+  };
+
+  const handleDirectPhoneVerifyCall = () => {
+    const nowIso = new Date().toISOString();
+    setVerificationCallConfirmed(true);
+    setVerificationCallLog({
+      method: "PHONE_CALL_0554594193",
+      at: nowIso,
+      label: `Direct phone call initiated to ${OFFICIAL_RENEWAL_MOMO_NUMBER} (${OFFICIAL_RENEWAL_MOMO_NAME})`
+    });
+    setFeedback({
+      type: "success",
+      message: `📞 Dialing ${OFFICIAL_RENEWAL_MOMO_NUMBER} (${OFFICIAL_RENEWAL_MOMO_NAME}) to verify subscription renewal payment for "${institutionName}" reached destination.`
+    });
+  };
+
+  const handleInSystemVerifyCallToDeveloper = async () => {
+    setCallingDeveloperVerify(true);
+    const nowIso = new Date().toISOString();
+    try {
+      const res = await apiClient.post("/video/calls/initiate", {
+        callScope: "DIRECT",
+        mediaMode: "VOICE",
+        targetRole: "DEVELOPER",
+        targetName: `${OFFICIAL_RENEWAL_MOMO_NAME} (System Developer)`,
+        targetPhone: OFFICIAL_RENEWAL_MOMO_NUMBER,
+        targetTenantName: institutionName,
+        title: `Subscription Renewal MoMo Verification — ${institutionName} (Ref: ${momoTxnId.trim() || institutionName})`
+      });
+      const session = res?.data?.data?.session;
+      setVerificationCallConfirmed(true);
+      setVerificationCallLog({
+        method: "IN_SYSTEM_CALL",
+        at: nowIso,
+        label: `In-system live voice verification call placed to ${OFFICIAL_RENEWAL_MOMO_NAME}`
+      });
+      if (session) {
+        setActiveHeadmasterLiveCallSession(session);
+        setFeedback({
+          type: "success",
+          message: `🎙️ Live in-system verification call ringing System Developer (${OFFICIAL_RENEWAL_MOMO_NAME}) to confirm payment for "${institutionName}" reached destination!`
+        });
+      }
+    } catch (err) {
+      setFeedback({
+        type: "error",
+        message: err?.response?.data?.message || `Could not start in-system call. Please call ${OFFICIAL_RENEWAL_MOMO_NUMBER} directly to verify payment.`
+      });
+    } finally {
+      setCallingDeveloperVerify(false);
+    }
+  };
+
+  const handleLogVerificationCallOnRecord = async (recordId, method = "PHONE_CALL_0554594193") => {
+    setLoggingCallRecordId(recordId);
+    try {
+      const res = await apiClient.post(`/subscriptions/${encodeURIComponent(recordId)}/log-verification-call`, {
+        method,
+        notes: `Headmaster (${currentHeadmasterDisplayName}) verified payment reached ${OFFICIAL_RENEWAL_MOMO_NUMBER} (${OFFICIAL_RENEWAL_MOMO_NAME}) with reference "${institutionName}".`
+      });
+      const updated = res?.data?.data;
+      if (updated) {
+        setMySubscriptionHistory((prev) => prev.map((item) => (item.id === recordId ? updated : item)));
+      }
+      setFeedback({
+        type: "success",
+        message: `✅ Verification call to ${OFFICIAL_RENEWAL_MOMO_NUMBER} (${OFFICIAL_RENEWAL_MOMO_NAME}) logged on invoice ${updated?.invoiceNumber || recordId}!`
+      });
+    } catch (err) {
+      setFeedback({
+        type: "error",
+        message: err?.response?.data?.message || "Failed to log payment verification call."
+      });
+    } finally {
+      setLoggingCallRecordId(null);
+    }
   };
 
   const handleSubmitMomoReference = async (e) => {
@@ -645,51 +754,80 @@ export function AdminDashboard({ initialTab } = {}) {
       });
       return;
     }
+    setSubmittingMomoRef(true);
     const finalPaidAmount = subAmountDueNow || Number(momoAmount) || 2500;
-    const rec = {
-      id: `RECON-${Date.now()}`,
-      tenantName: institutionName,
-      headmasterName: `${currentUser.firstName} ${currentUser.lastName}`,
-      headmasterEmail: currentUser.email,
-      txnId: momoTxnId.trim(),
-      amount: String(finalPaidAmount),
-      institutionType: subInstitutionTier,
-      studentCount: parseInt(subStudentCount, 10) || 0,
-      perStudentRate: subPerStudentRate,
-      monthlyFee: subMonthlyFee,
-      subscriptionPlan: subTermPlan,
-      subscribedMonths: subMonthsCount,
-      totalTermFee: subTotalTermFee,
-      paymentScheduleMode: subPaymentScheduleMode,
-      bulkTermsAccepted: subBulkTermsAccepted,
-      bulkTermsSignedBy: subBulkSignatory,
-      referenceUsed: institutionName,
-      submittedAt: new Date().toISOString(),
-      status: "PENDING_DEVELOPER_RECONCILIATION"
-    };
     try {
-      await apiClient.post("/subscriptions/calculate-and-subscribe", {
+      const res = await apiClient.post("/subscriptions/calculate-and-subscribe", {
+        tenantId: currentUser?.tenantId || 1,
         institutionName,
         institutionType: subInstitutionTier,
         totalStudentsEnrolled: subStudentCount,
         subscriptionPlan: subTermPlan,
         paymentScheduleMode: subPaymentScheduleMode,
         bulkTermsAccepted: subBulkTermsAccepted,
-        bulkTermsSignedBy: subBulkSignatory,
+        bulkTermsSignedBy: subBulkSignatory || currentHeadmasterDisplayName,
+        headmasterName: currentHeadmasterDisplayName,
+        headmasterEmail: currentUser?.email || "",
+        referenceUsed: institutionName,
         momoTxnId: momoTxnId.trim(),
-        paymentAmount: finalPaidAmount
+        paymentAmount: finalPaidAmount,
+        verificationCallConfirmed,
+        verificationCallMethod: verificationCallLog?.method || (verificationCallConfirmed ? "PHONE_CALL_0554594193" : null),
+        verificationCallTimestamp: verificationCallLog?.at || (verificationCallConfirmed ? new Date().toISOString() : null)
       });
-    } catch { }
-    const saved = JSON.parse(localStorage.getItem("gbs_momo_subscription_reconciliations") || "[]");
-    saved.unshift(rec);
-    localStorage.setItem("gbs_momo_subscription_reconciliations", JSON.stringify(saved));
-    window.dispatchEvent(new CustomEvent("gbs_momo_payment_submitted", { detail: rec }));
-    setShowMomoSubmitModal(false);
-    setMomoTxnId("");
-    setFeedback({
-      type: "success",
-      message: `✓ Subscription (${subMonthsCount} Months • ${subPaymentScheduleMode === "BULK_FULL_TERM" ? "Bulk Settlement" : "Monthly Spread"} • GHS ${finalPaidAmount.toLocaleString()}) & MoMo Ref '${rec.txnId}' submitted to Developer Control Center!`
-    });
+      const serverRec = res?.data?.data;
+      const rec = {
+        id: serverRec?.id || `RECON-${Date.now()}`,
+        invoiceNumber: serverRec?.invoiceNumber || null,
+        tenantId: serverRec?.tenantId || currentUser?.tenantId || 1,
+        tenantName: institutionName,
+        headmasterName: currentHeadmasterDisplayName,
+        headmasterEmail: currentUser?.email || "",
+        txnId: momoTxnId.trim(),
+        momoTxnId: momoTxnId.trim(),
+        amount: String(serverRec?.amountDueNow ?? finalPaidAmount),
+        amountDueNow: serverRec?.amountDueNow ?? finalPaidAmount,
+        institutionType: subInstitutionTier,
+        studentCount: parseInt(subStudentCount, 10) || 0,
+        perStudentRate: subPerStudentRate,
+        monthlyFee: subMonthlyFee,
+        subscriptionPlan: subTermPlan,
+        subscribedMonths: subMonthsCount,
+        monthsSubscribed: subMonthsCount,
+        totalTermFee: subTotalTermFee,
+        paymentScheduleMode: subPaymentScheduleMode,
+        bulkTermsAccepted: subBulkTermsAccepted,
+        bulkTermsSignedBy: subBulkSignatory || currentHeadmasterDisplayName,
+        referenceUsed: institutionName,
+        momoDestinationNumber: OFFICIAL_RENEWAL_MOMO_NUMBER,
+        momoDestinationName: OFFICIAL_RENEWAL_MOMO_NAME,
+        verificationCallConfirmed,
+        verificationCallMethod: verificationCallLog?.method || (verificationCallConfirmed ? "PHONE_CALL_0554594193" : null),
+        verificationCallTimestamp: verificationCallLog?.at || (verificationCallConfirmed ? new Date().toISOString() : null),
+        submittedAt: serverRec?.submittedAt || new Date().toISOString(),
+        status: serverRec?.status || "PENDING_DEVELOPER_RECONCILIATION"
+      };
+      setMySubscriptionHistory((prev) => [rec, ...prev.filter((item) => item.id !== rec.id)]);
+      try {
+        const saved = JSON.parse(localStorage.getItem("gbs_momo_subscription_reconciliations") || "[]");
+        const nextList = [rec, ...saved.filter((item) => item.id !== rec.id)];
+        localStorage.setItem("gbs_momo_subscription_reconciliations", JSON.stringify(nextList));
+      } catch { }
+      window.dispatchEvent(new CustomEvent("gbs_momo_payment_submitted", { detail: rec }));
+      setShowMomoSubmitModal(false);
+      setMomoTxnId("");
+      setFeedback({
+        type: "success",
+        message: `✓ Subscription Renewal (${subMonthsCount} Months • GH₵ ${Number(rec.amountDueNow).toLocaleString()} • MoMo Ref '${rec.txnId}' • School Ref '${institutionName}') synced to Developer Control Center! ${verificationCallConfirmed ? "Verification call logged." : `Please call ${OFFICIAL_RENEWAL_MOMO_NUMBER} (${OFFICIAL_RENEWAL_MOMO_NAME}) to confirm payment reached destination.`}`
+      });
+    } catch (err) {
+      setFeedback({
+        type: "error",
+        message: err?.response?.data?.message || "Failed to submit subscription MoMo reference to the server. Please verify connection and retry."
+      });
+    } finally {
+      setSubmittingMomoRef(false);
+    }
   };
   const [academicPlan, setAcademicPlan] = useState(() => {
     try {
@@ -2337,9 +2475,9 @@ export function AdminDashboard({ initialTab } = {}) {
   });
 
   const [assignForm, setAssignForm] = useState({
-    staffId: "1",
+    staffId: "",
     staffName: "",
-    staffEmail: "robert.vance@gbs.edu",
+    staffEmail: "",
     staffRole: "TEACHER",
     positionTitle: "Head of Academics",
     schoolTier: "ALL",
@@ -2458,11 +2596,12 @@ export function AdminDashboard({ initialTab } = {}) {
   // Requirement: Teacher Lesson Plans & Notes Vetting by Headmaster
   const [teacherLessonPlans, setTeacherLessonPlans] = useState(() => {
     try {
-      const isDemo = localStorage.getItem("gbs_system_mode") === "DEMO_SANDBOX" && Number(currentUser?.tenantId || 1) === 1;
+      const isDemo = isDemoSandboxMode() && Number(currentUser?.tenantId || 1) === 1;
       const saved = JSON.parse(localStorage.getItem("gbs_teacher_lesson_plans") || "[]");
       if (Array.isArray(saved) && saved.length > 0) return saved;
       if (!isDemo) return [];
     } catch { }
+    if (!isDemoSandboxMode()) return [];
     const defaultPlans = [
       {
         id: "PLAN-2026-101",
@@ -2751,7 +2890,7 @@ export function AdminDashboard({ initialTab } = {}) {
   const getTeacherActiveCurriculumProfile = (teacherObj) => {
     const totalWeeks = Math.max(4, Math.min(52, Number(academicPlan?.numberOfWeeksInSchool) || 14));
     const tName = teacherObj?.teacherName || teacherObj?.name || "Faculty Educator";
-    const tEmail = (teacherObj?.teacherEmail || teacherObj?.email || "robert.vance@gbs.edu").toLowerCase();
+    const tEmail = (teacherObj?.teacherEmail || teacherObj?.email || "").toLowerCase();
 
     // Check if teacher has an explicit entry in gbs_teacher_active_curriculum_registry
     const savedEntry =
@@ -4198,26 +4337,27 @@ export function AdminDashboard({ initialTab } = {}) {
     setLoading(false);
   };
 
-  const formatDirectMeetingUrl = (url, passcode = "GBS2026", meetingId = "84939201849", platform = "ZOOM") => {
+  const formatDirectMeetingUrl = (url, topicLabel = "", platform = "ZOOM") => {
     const raw = (url || "").trim();
     if (platform === "WHATSAPP") {
       if (raw && (raw.startsWith("https://chat.whatsapp.com/") || raw.startsWith("https://wa.me/"))) return raw;
       return `https://wa.me/?text=${encodeURIComponent(
-        `🎓 *HEADMASTER FACULTY ONLINE CONFERENCE*\nTopic: ${academicPlan.zoomTopic || "Faculty Assembly"}\nJoin Live Room: ${window.location.origin}/portal/admin/dashboard?tab=planner&liveRoom=FACULTY-CONF`
+        `🎓 *HEADMASTER FACULTY ONLINE CONFERENCE*\nTopic: ${topicLabel || academicPlan.zoomTopic || "Faculty Assembly"}\nJoin Live Room: ${window.location.origin}/portal/admin/dashboard?tab=planner`
       )}`;
     }
-    if (raw && raw.startsWith("http") && raw !== "https://zoom.us/j/gbs-faculty-headmaster") {
+    if (raw && /^https?:\/\//i.test(raw) && !raw.includes("gbs-faculty-headmaster") && !raw.includes("84939201849")) {
       return raw;
     }
-    const cleanPass = (passcode || "GBS2026").trim();
-    const cleanId = String(meetingId || "84939201849").replace(/[^0-9]/g, "") || "84939201849";
-    const userName = `${currentUser.firstName} ${currentUser.lastName} (Headmaster)`.trim();
-    return `https://zoom.us/wc/${cleanId}/join?prefer=1&pwd=${encodeURIComponent(cleanPass)}&uname=${encodeURIComponent(userName)}`;
+    const slug = String(topicLabel || academicPlan.zoomTopic || institutionName || "Faculty-Assembly")
+      .replace(/[^a-zA-Z0-9]+/g, "-")
+      .replace(/^-+|-+$/g, "")
+      .slice(0, 36) || "Faculty-Assembly";
+    return `https://meet.jit.si/GBS-Headmaster-${slug}`;
   };
 
   const handleScheduleZoomMeeting = async (e) => {
     e.preventDefault();
-    const formattedUrl = formatDirectMeetingUrl(academicPlan.zoomUrl, "GBS2026", "84939201849", zoomMeetingPlatform);
+    const formattedUrl = formatDirectMeetingUrl(academicPlan.zoomUrl, academicPlan.zoomTopic, zoomMeetingPlatform);
     const inAppRoomUrl = `${window.location.origin}/portal/admin/dashboard?tab=planner&liveRoom=HM-CONF-${Date.now().toString().slice(-4)}`;
     const newMeeting = {
       id: Date.now(),
@@ -6260,6 +6400,17 @@ export function AdminDashboard({ initialTab } = {}) {
     { id: "planner", label: "Academic Planner & Promotions", icon: "🗓️", group: "Academics & Vetting", description: "Academic term schedule and automated end-of-year student promotions" },
     { id: "defaulters", label: "Missed Exams & Absentees", icon: "⚠️", group: "Academics & Vetting", description: "Track missed examinations, unsubmitted homework & absentees" },
 
+    {
+      id: "subscriptionRenewal",
+      label: "Subscription Renewal",
+      icon: "💎",
+      group: "Finance & Audits",
+      badge:
+        !tenantSubscription?.isLifetime && (tenantSubscription?.shouldWarnHeadmaster || tenantSubscription?.isInGracePeriod)
+          ? "RENEW"
+          : mySubscriptionHistory.filter((s) => s.status === "PENDING_DEVELOPER_RECONCILIATION").length || null,
+      description: `Renew school subscription on time via MoMo ${OFFICIAL_RENEWAL_MOMO_NUMBER} (${OFFICIAL_RENEWAL_MOMO_NAME}), School Name reference & Verification Call`
+    },
     { id: "feeApprovals", label: "Fee Approvals & Gateways", icon: "💳", group: "Finance & Audits", badge: headmasterPendingFeeCount || null, description: `Approve Accountant fee schedules & live collections (${activeCurrency.code} ${activeCurrency.symbol})` },
     { id: "audits", label: "Audit & Compliance Ledger", icon: "📊", group: "Finance & Audits", description: "Institutional financial audits, receipts & compliance trail" },
     { id: "hr_audits", label: "HR Audit Reports", icon: "👔", group: "Finance & Audits", badge: submittedHrReports.length || null, description: "Review HR personnel audit reports & staffing directives" },
@@ -6763,8 +6914,8 @@ export function AdminDashboard({ initialTab } = {}) {
                 <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
                   <button
                     type="button"
-                    data-testid="headmaster-warning-renew-btn"
-                    onClick={() => setShowHeadmasterRenewalCheckout(true)}
+                    data-testid="headmaster-warning-open-renewal-tab-btn"
+                    onClick={() => setActiveTab("subscriptionRenewal")}
                     style={{
                       background: tenantSubscription?.isInGracePeriod ? "#B91C1C" : "#4A0404",
                       color: "#FFFFFF",
@@ -6776,8 +6927,43 @@ export function AdminDashboard({ initialTab } = {}) {
                       cursor: "pointer"
                     }}
                   >
-                    💳 Renew Subscription Now
+                    💎 Open Subscription Renewal &amp; MoMo Desk
                   </button>
+                  <button
+                    type="button"
+                    data-testid="headmaster-warning-renew-btn"
+                    onClick={() => setShowHeadmasterRenewalCheckout(true)}
+                    style={{
+                      background: "#059669",
+                      color: "#FFFFFF",
+                      border: "1.5px solid #6EE7B7",
+                      borderRadius: "8px",
+                      padding: "9px 14px",
+                      fontWeight: 800,
+                      fontSize: "0.84rem",
+                      cursor: "pointer"
+                    }}
+                  >
+                    💳 Pay Online Now
+                  </button>
+                  <a
+                    href={`tel:${OFFICIAL_RENEWAL_MOMO_NUMBER}`}
+                    onClick={handleDirectPhoneVerifyCall}
+                    style={{
+                      background: "#FFFFFF",
+                      color: "#4A0404",
+                      border: "1.5px solid #4A0404",
+                      borderRadius: "8px",
+                      padding: "9px 14px",
+                      fontWeight: 800,
+                      fontSize: "0.84rem",
+                      textDecoration: "none",
+                      display: "inline-flex",
+                      alignItems: "center"
+                    }}
+                  >
+                    📞 Call {OFFICIAL_RENEWAL_MOMO_NUMBER}
+                  </a>
                 </div>
               </div>
             )}
@@ -6865,23 +7051,40 @@ export function AdminDashboard({ initialTab } = {}) {
                   {/* MANDATORY PAYMENT REFERENCE INSTRUCTION PROMPT */}
                   <div style={{
                     marginTop: "14px",
-                    padding: "10px 14px",
+                    padding: "12px 14px",
                     borderRadius: "10px",
-                    background: "rgba(15, 23, 42, 0.7)",
-                    border: "1px solid rgba(245, 158, 11, 0.4)",
+                    background: "rgba(15, 23, 42, 0.78)",
+                    border: "1.5px solid rgba(245, 158, 11, 0.55)",
                     display: "flex",
                     alignItems: "center",
                     justifyContent: "space-between",
                     flexWrap: "wrap",
                     gap: "10px"
                   }}>
-                    <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
-                      <span style={{ fontSize: "1.2rem" }}>📱</span>
-                      <span style={{ fontSize: "0.82rem", color: "#fef3c7" }}>
-                        Pay Platform Renewal via <strong>Official Multi-Network Checkout (Any MTN, Telecel Cash, AirtelTigo Number or Card)</strong> • Reference: <strong>"{institutionName}"</strong>
+                    <div style={{ display: "flex", alignItems: "center", gap: "8px", flex: "1 1 320px" }}>
+                      <span style={{ fontSize: "1.25rem" }}>📱</span>
+                      <span style={{ fontSize: "0.82rem", color: "#fef3c7", lineHeight: 1.45 }}>
+                        Renew on time via MoMo: <strong style={{ color: "#34d399", fontFamily: "monospace", fontSize: "0.92rem" }}>{OFFICIAL_RENEWAL_MOMO_NUMBER}</strong> (<strong>{OFFICIAL_RENEWAL_MOMO_NAME}</strong>) • Mandatory Reference: <strong>"{institutionName}"</strong> • Call <strong>{OFFICIAL_RENEWAL_MOMO_NUMBER}</strong> to verify payment reached destination.
                       </span>
                     </div>
                     <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
+                      <button
+                        type="button"
+                        data-testid="overview-open-subscription-renewal-btn"
+                        onClick={() => setActiveTab("subscriptionRenewal")}
+                        style={{
+                          background: "linear-gradient(135deg, #4A0404, #7f1d1d)",
+                          border: "1.5px solid #D4AF37",
+                          color: "#FFFFFF",
+                          padding: "6px 14px",
+                          borderRadius: "8px",
+                          fontSize: "0.78rem",
+                          fontWeight: 800,
+                          cursor: "pointer"
+                        }}
+                      >
+                        💎 Renew Subscription Tab
+                      </button>
                       <button
                         type="button"
                         onClick={handleCopyInstitutionRef}
@@ -6898,6 +7101,24 @@ export function AdminDashboard({ initialTab } = {}) {
                       >
                         {copiedRef ? "✓ Copied Reference!" : `📋 Copy Reference ("${institutionName}")`}
                       </button>
+                      <a
+                        href={`tel:${OFFICIAL_RENEWAL_MOMO_NUMBER}`}
+                        onClick={handleDirectPhoneVerifyCall}
+                        style={{
+                          background: "linear-gradient(135deg, #0284c7, #0369a1)",
+                          border: "1px solid #7dd3fc",
+                          color: "#fff",
+                          padding: "6px 14px",
+                          borderRadius: "8px",
+                          fontSize: "0.78rem",
+                          fontWeight: 800,
+                          textDecoration: "none",
+                          display: "inline-flex",
+                          alignItems: "center"
+                        }}
+                      >
+                        📞 Call {OFFICIAL_RENEWAL_MOMO_NUMBER} to Verify
+                      </a>
                       <button
                         type="button"
                         onClick={() => setShowRenewalModal(true)}
@@ -13134,6 +13355,742 @@ export function AdminDashboard({ initialTab } = {}) {
               onFeedback={handleChildFeedback}
             />
           )}
+
+          {/* TAB: INSTITUTIONAL SUBSCRIPTION RENEWAL & OFFICIAL MOMO PAYMENT VERIFICATION DESK */}
+          {activeTab === "subscriptionRenewal" && (
+            <div className="role-workspace-card" data-testid="headmaster-subscription-renewal-tab">
+              <div className="workspace-title-row">
+                <div>
+                  <h2><span>💎</span> HEADMASTER / CHANCELLOR SUBSCRIPTION RENEWAL &amp; PAYMENT DESK</h2>
+                  <p>
+                    Renew your school&apos;s platform subscription on time to keep uninterrupted campus access for Teachers, Students, Parents, Accountant, HR &amp; Staff.
+                  </p>
+                </div>
+                <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
+                  <button
+                    type="button"
+                    data-testid="renewal-tab-pay-online-btn"
+                    onClick={() => setShowHeadmasterRenewalCheckout(true)}
+                    style={{
+                      background: "linear-gradient(135deg, #059669, #10b981)",
+                      color: "#FFFFFF",
+                      border: "1.5px solid #6ee7b7",
+                      borderRadius: "10px",
+                      padding: "10px 18px",
+                      fontWeight: 900,
+                      fontSize: "0.86rem",
+                      cursor: "pointer"
+                    }}
+                  >
+                    💳 Pay Online &amp; Renew Instantly
+                  </button>
+                  <button
+                    type="button"
+                    onClick={fetchMySubscriptionHistory}
+                    style={{
+                      background: "#FFFFFF",
+                      color: "#4A0404",
+                      border: "1.5px solid #4A0404",
+                      borderRadius: "10px",
+                      padding: "10px 14px",
+                      fontWeight: 800,
+                      fontSize: "0.84rem",
+                      cursor: "pointer"
+                    }}
+                  >
+                    🔄 Refresh Payment History
+                  </button>
+                </div>
+              </div>
+
+              {/* LIVE SUBSCRIPTION STATUS TELEMETRY */}
+              <div
+                style={{
+                  display: "grid",
+                  gridTemplateColumns: "repeat(auto-fit, minmax(210px, 1fr))",
+                  gap: "12px",
+                  marginBottom: "18px"
+                }}
+              >
+                <div style={{ background: "#FFFFFF", border: "1.5px solid #D4AF37", borderRadius: "12px", padding: "14px 16px" }}>
+                  <span style={{ fontSize: "0.74rem", fontWeight: 800, color: "#64748B", textTransform: "uppercase", display: "block" }}>
+                    Current Subscription Status
+                  </span>
+                  <strong
+                    style={{
+                      fontSize: "1.08rem",
+                      color: tenantSubscription?.isInGracePeriod || tenantSubscription?.status === "LOCKED" ? "#B91C1C" : "#15803D",
+                      display: "block",
+                      marginTop: "4px"
+                    }}
+                  >
+                    {tenantSubscription?.status === "ACTIVE" ? "✅ ACTIVE & VERIFIED" : tenantSubscription?.status || "ACTIVE"}
+                  </strong>
+                  <span style={{ fontSize: "0.78rem", color: "#475569" }}>
+                    {tenantSubscription?.planName || "Enterprise Institutional Plan"}
+                  </span>
+                </div>
+                <div style={{ background: "#FFFFFF", border: "1.5px solid #E2E8F0", borderRadius: "12px", padding: "14px 16px" }}>
+                  <span style={{ fontSize: "0.74rem", fontWeight: 800, color: "#64748B", textTransform: "uppercase", display: "block" }}>
+                    Active Plan Duration
+                  </span>
+                  <strong style={{ fontSize: "1.08rem", color: "#4A0404", display: "block", marginTop: "4px" }}>
+                    {tenantSubscription?.isLifetime ? "👑 Lifetime Access" : tenantSubscription?.durationLabel || "6 Months"}
+                  </strong>
+                  <span style={{ fontSize: "0.78rem", color: "#475569" }}>
+                    {tenantSubscription?.isLifetime
+                      ? "Permanent campus access"
+                      : `${new Date(tenantSubscription?.startDate || Date.now()).toLocaleDateString()} — ${new Date(tenantSubscription?.endDate || Date.now()).toLocaleDateString()}`}
+                  </span>
+                </div>
+                <div style={{ background: "#FFFFFF", border: "1.5px solid #E2E8F0", borderRadius: "12px", padding: "14px 16px" }}>
+                  <span style={{ fontSize: "0.74rem", fontWeight: 800, color: "#64748B", textTransform: "uppercase", display: "block" }}>
+                    Time Remaining
+                  </span>
+                  <strong style={{ fontSize: "1.08rem", color: "#0369A1", display: "block", marginTop: "4px" }}>
+                    {tenantSubscription?.isLifetime ? "♾️ Unlimited" : `${tenantSubscription?.remainingDays ?? 0} Day(s) Remaining`}
+                  </strong>
+                  <span style={{ fontSize: "0.78rem", color: "#475569" }}>
+                    Renew before expiry to avoid interruption
+                  </span>
+                </div>
+                <div style={{ background: "#FFFFFF", border: "1.5px solid #E2E8F0", borderRadius: "12px", padding: "14px 16px" }}>
+                  <span style={{ fontSize: "0.74rem", fontWeight: 800, color: "#64748B", textTransform: "uppercase", display: "block" }}>
+                    Submitted Renewals
+                  </span>
+                  <strong style={{ fontSize: "1.08rem", color: "#111827", display: "block", marginTop: "4px" }}>
+                    {mySubscriptionHistory.length} Record(s)
+                  </strong>
+                  <span style={{ fontSize: "0.78rem", color: "#475569" }}>
+                    {mySubscriptionHistory.filter((s) => s.status === "PENDING_DEVELOPER_RECONCILIATION").length} Pending Verification
+                  </span>
+                </div>
+              </div>
+
+              {/* OFFICIAL PLATFORM MOMO SETTLEMENT & MANDATORY CALL VERIFICATION CARD */}
+              <div
+                data-testid="official-momo-settlement-card"
+                style={{
+                  background: "linear-gradient(135deg, #4A0404 0%, #2D0303 100%)",
+                  border: "2.5px solid #D4AF37",
+                  borderRadius: "16px",
+                  padding: "20px 22px",
+                  color: "#FFFFFF",
+                  marginBottom: "22px",
+                  boxShadow: "0 12px 30px rgba(74, 4, 4, 0.25)"
+                }}
+              >
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "10px", marginBottom: "14px" }}>
+                  <div>
+                    <span style={{ fontSize: "0.74rem", fontWeight: 900, letterSpacing: "1.2px", color: "#FDE68A", textTransform: "uppercase", display: "block" }}>
+                      OFFICIAL GBS PLATFORM SUBSCRIPTION RENEWAL ACCOUNT
+                    </span>
+                    <h3 style={{ margin: "4px 0 0", color: "#FFFFFF", fontSize: "1.18rem", fontWeight: 900 }}>
+                      📱 Mobile Money Payment Destination &amp; Call Verification
+                    </h3>
+                  </div>
+                  <span style={{ background: "rgba(212, 175, 55, 0.2)", border: "1px solid #D4AF37", color: "#FDE68A", padding: "5px 12px", borderRadius: "999px", fontSize: "0.76rem", fontWeight: 800 }}>
+                    ✓ VERIFIED OFFICIAL DEVELOPER ACCOUNT
+                  </span>
+                </div>
+
+                <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: "12px", marginBottom: "16px" }}>
+                  <div style={{ background: "rgba(255, 255, 255, 0.08)", border: "1.5px solid rgba(212, 175, 55, 0.55)", borderRadius: "12px", padding: "12px 14px" }}>
+                    <span style={{ fontSize: "0.72rem", color: "#FDE68A", fontWeight: 800, textTransform: "uppercase", display: "block" }}>
+                      Official MoMo Number
+                    </span>
+                    <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px", marginTop: "4px" }}>
+                      <strong data-testid="official-momo-number" style={{ fontSize: "1.35rem", fontFamily: "monospace", color: "#6EE7B7", letterSpacing: "1px" }}>
+                        {OFFICIAL_RENEWAL_MOMO_NUMBER}
+                      </strong>
+                      <button
+                        type="button"
+                        data-testid="copy-momo-number-btn"
+                        onClick={handleCopyMomoNumber}
+                        style={{
+                          background: copiedMomoNum ? "#10B981" : "#D4AF37",
+                          color: copiedMomoNum ? "#FFFFFF" : "#2D0303",
+                          border: "none",
+                          borderRadius: "7px",
+                          padding: "5px 10px",
+                          fontSize: "0.74rem",
+                          fontWeight: 900,
+                          cursor: "pointer"
+                        }}
+                      >
+                        {copiedMomoNum ? "✓ Copied!" : "📋 Copy"}
+                      </button>
+                    </div>
+                  </div>
+
+                  <div style={{ background: "rgba(255, 255, 255, 0.08)", border: "1.5px solid rgba(212, 175, 55, 0.55)", borderRadius: "12px", padding: "12px 14px" }}>
+                    <span style={{ fontSize: "0.72rem", color: "#FDE68A", fontWeight: 800, textTransform: "uppercase", display: "block" }}>
+                      Registered Account Name
+                    </span>
+                    <strong data-testid="official-momo-account-name" style={{ fontSize: "1.06rem", color: "#FFFFFF", display: "block", marginTop: "6px", letterSpacing: "0.3px" }}>
+                      {OFFICIAL_RENEWAL_MOMO_NAME}
+                    </strong>
+                    <span style={{ fontSize: "0.74rem", color: "#CBD5E1" }}>
+                      Confirm this exact name before approving MoMo PIN
+                    </span>
+                  </div>
+
+                  <div style={{ background: "rgba(255, 255, 255, 0.08)", border: "1.5px solid rgba(212, 175, 55, 0.55)", borderRadius: "12px", padding: "12px 14px" }}>
+                    <span style={{ fontSize: "0.72rem", color: "#FDE68A", fontWeight: 800, textTransform: "uppercase", display: "block" }}>
+                      Mandatory Payment Reference (Your School Name)
+                    </span>
+                    <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px", marginTop: "4px" }}>
+                      <strong data-testid="mandatory-school-reference" style={{ fontSize: "0.98rem", color: "#FDE68A", wordBreak: "break-word" }}>
+                        {institutionName}
+                      </strong>
+                      <button
+                        type="button"
+                        data-testid="copy-school-reference-btn"
+                        onClick={handleCopyInstitutionRef}
+                        style={{
+                          background: copiedRef ? "#10B981" : "#D4AF37",
+                          color: copiedRef ? "#FFFFFF" : "#2D0303",
+                          border: "none",
+                          borderRadius: "7px",
+                          padding: "5px 10px",
+                          fontSize: "0.74rem",
+                          fontWeight: 900,
+                          cursor: "pointer",
+                          flexShrink: 0
+                        }}
+                      >
+                        {copiedRef ? "✓ Copied!" : "📋 Copy Ref"}
+                      </button>
+                    </div>
+                  </div>
+                </div>
+
+                {/* MANDATORY CALL TO VERIFY PAYMENT REACHED DESTINATION */}
+                <div
+                  style={{
+                    background: "rgba(0, 0, 0, 0.35)",
+                    border: "1.5px solid #6EE7B7",
+                    borderRadius: "12px",
+                    padding: "14px 16px"
+                  }}
+                >
+                  <div style={{ fontSize: "0.86rem", fontWeight: 900, color: "#6EE7B7", marginBottom: "6px" }}>
+                    📞 MANDATORY CALL TO VERIFY PAYMENT REACHED DESTINATION
+                  </div>
+                  <p style={{ margin: "0 0 12px", fontSize: "0.83rem", color: "#F8FAFC", lineHeight: 1.5 }}>
+                    After sending your subscription renewal payment to <strong>{OFFICIAL_RENEWAL_MOMO_NUMBER} ({OFFICIAL_RENEWAL_MOMO_NAME})</strong> using your exact school name <strong>&quot;{institutionName}&quot;</strong> as payment reference, place a verification call right below so the System Developer confirms your payment reached the destination and activates your renewal immediately.
+                  </p>
+                  <div style={{ display: "flex", gap: "10px", flexWrap: "wrap", alignItems: "center" }}>
+                    <a
+                      href={`tel:${OFFICIAL_RENEWAL_MOMO_NUMBER}`}
+                      data-testid="call-to-verify-payment-link"
+                      onClick={handleDirectPhoneVerifyCall}
+                      style={{
+                        background: "linear-gradient(135deg, #059669, #10B981)",
+                        color: "#FFFFFF",
+                        border: "1.5px solid #A7F3D0",
+                        borderRadius: "10px",
+                        padding: "10px 18px",
+                        fontWeight: 900,
+                        fontSize: "0.88rem",
+                        textDecoration: "none",
+                        display: "inline-flex",
+                        alignItems: "center",
+                        gap: "6px"
+                      }}
+                    >
+                      📞 Call {OFFICIAL_RENEWAL_MOMO_NUMBER} Now to Verify Payment
+                    </a>
+                    <button
+                      type="button"
+                      data-testid="in-system-verify-call-developer-btn"
+                      disabled={callingDeveloperVerify}
+                      onClick={handleInSystemVerifyCallToDeveloper}
+                      style={{
+                        background: "#D4AF37",
+                        color: "#2D0303",
+                        border: "1.5px solid #FEF3C7",
+                        borderRadius: "10px",
+                        padding: "10px 16px",
+                        fontWeight: 900,
+                        fontSize: "0.85rem",
+                        cursor: callingDeveloperVerify ? "wait" : "pointer"
+                      }}
+                    >
+                      {callingDeveloperVerify ? "⏳ Ringing Developer..." : "🎙️ Live In-System Call to Developer"}
+                    </button>
+                    <a
+                      href={`https://wa.me/233554594193?text=${encodeURIComponent(
+                        `Hello ${OFFICIAL_RENEWAL_MOMO_NAME}, I am ${currentHeadmasterDisplayName} from ${institutionName}. I have sent our GBS Subscription Renewal payment (GH₵ ${subAmountDueNow.toLocaleString()} for ${subMonthsCount} months) to MoMo ${OFFICIAL_RENEWAL_MOMO_NUMBER} with Reference "${institutionName}"${momoTxnId.trim() ? ` (MoMo Txn ID: ${momoTxnId.trim()})` : ""}. Calling to verify payment reached destination.`
+                      )}`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      onClick={() => {
+                        setVerificationCallConfirmed(true);
+                        setVerificationCallLog({
+                          method: "WHATSAPP_RECEIPT_0554594193",
+                          at: new Date().toISOString(),
+                          label: `WhatsApp payment confirmation sent to ${OFFICIAL_RENEWAL_MOMO_NUMBER}`
+                        });
+                      }}
+                      style={{
+                        background: "rgba(37, 211, 102, 0.2)",
+                        color: "#86EFAC",
+                        border: "1.5px solid #25D366",
+                        borderRadius: "10px",
+                        padding: "10px 14px",
+                        fontWeight: 800,
+                        fontSize: "0.83rem",
+                        textDecoration: "none",
+                        display: "inline-flex",
+                        alignItems: "center"
+                      }}
+                    >
+                      💬 WhatsApp Receipt to {OFFICIAL_RENEWAL_MOMO_NUMBER}
+                    </a>
+                  </div>
+                  {verificationCallLog && (
+                    <div
+                      data-testid="verification-call-logged-badge"
+                      style={{
+                        marginTop: "10px",
+                        background: "rgba(16, 185, 129, 0.22)",
+                        border: "1px solid #34D399",
+                        borderRadius: "8px",
+                        padding: "7px 12px",
+                        fontSize: "0.8rem",
+                        color: "#D1FAE5",
+                        fontWeight: 700
+                      }}
+                    >
+                      ✅ {verificationCallLog.label} ({new Date(verificationCallLog.at).toLocaleTimeString()})
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              {/* INLINE SUBSCRIPTION CALCULATOR & MOMO REFERENCE SUBMISSION FORM */}
+              <div
+                style={{
+                  background: "#FFFFFF",
+                  border: "1.5px solid #CBD5E1",
+                  borderRadius: "14px",
+                  padding: "20px",
+                  marginBottom: "22px",
+                  color: "#111827"
+                }}
+              >
+                <h3 style={{ margin: "0 0 6px", color: "#4A0404", fontSize: "1.06rem", fontWeight: 900 }}>
+                  🧮 Calculate Renewal Fee &amp; Submit MoMo Transaction Reference
+                </h3>
+                <p style={{ margin: "0 0 16px", fontSize: "0.84rem", color: "#475569" }}>
+                  100% student-based subscription pricing (zero hidden fees). Submit your MoMo transaction reference below so it syncs instantly to the Developer Control Center for verification &amp; renewal activation.
+                </p>
+
+                <form onSubmit={handleSubmitMomoReference} data-testid="renewal-tab-momo-form">
+                  <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(240px, 1fr))", gap: "14px", marginBottom: "14px" }}>
+                    <div>
+                      <label style={{ display: "block", color: "#1E293B", fontSize: "0.8rem", fontWeight: 800, marginBottom: "5px" }}>
+                        Institution Level &amp; Per-Student Rate *
+                      </label>
+                      <select
+                        value={subInstitutionTier}
+                        onChange={(e) => setSubInstitutionTier(e.target.value)}
+                        style={{
+                          width: "100%",
+                          padding: "10px 12px",
+                          background: "#FFFFFF",
+                          border: "1.5px solid #94A3B8",
+                          borderRadius: "8px",
+                          color: "#111827",
+                          fontWeight: 700
+                        }}
+                      >
+                        <option value="NURSERY_TO_JHS">Nursery – JHS (GH₵ 3/mo • GH₵ 12 / Term)</option>
+                        <option value="SHS">Senior High School - SHS (GH₵ 5/mo • GH₵ 20 / Term)</option>
+                        <option value="TECHNICAL">Technical &amp; Vocational Institute - TVET (GH₵ 10/mo • GH₵ 40 / Semester)</option>
+                        <option value="UNIVERSITY">University Level (GH₵ 10/mo • GH₵ 40 / Semester)</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label style={{ display: "block", color: "#1E293B", fontSize: "0.8rem", fontWeight: 800, marginBottom: "5px" }}>
+                        Active Registered Students *
+                      </label>
+                      <input
+                        type="number"
+                        min="1"
+                        required
+                        value={subStudentCount}
+                        onChange={(e) => setSubStudentCount(e.target.value)}
+                        style={{
+                          width: "100%",
+                          padding: "10px 12px",
+                          background: "#FFFFFF",
+                          border: "1.5px solid #94A3B8",
+                          borderRadius: "8px",
+                          color: "#4A0404",
+                          fontWeight: 900,
+                          boxSizing: "border-box"
+                        }}
+                      />
+                    </div>
+                  </div>
+
+                  {/* LIVE CALCULATED FEE SUMMARY */}
+                  <div
+                    style={{
+                      background: "#FFFBEB",
+                      border: "1.5px solid #D4AF37",
+                      borderRadius: "10px",
+                      padding: "12px 14px",
+                      marginBottom: "14px",
+                      display: "grid",
+                      gridTemplateColumns: "repeat(auto-fit, minmax(170px, 1fr))",
+                      gap: "10px",
+                      textAlign: "center"
+                    }}
+                  >
+                    <div>
+                      <span style={{ fontSize: "0.72rem", color: "#64748B", fontWeight: 800, display: "block" }}>Monthly Subscription</span>
+                      <strong style={{ fontSize: "1.05rem", color: "#0369A1" }}>GH₵ {subMonthlyFee.toLocaleString()} / mo</strong>
+                      <span style={{ fontSize: "0.72rem", color: "#64748B", display: "block" }}>{subStudentCount || 0} × GH₵ {subPerStudentRate}</span>
+                    </div>
+                    <div>
+                      <span style={{ fontSize: "0.72rem", color: "#64748B", fontWeight: 800, display: "block" }}>
+                        Term Total ({subMonthsCount} Mo • {subDiscountPct}% Off)
+                      </span>
+                      <strong style={{ fontSize: "1.05rem", color: "#15803D" }}>GH₵ {subTotalTermFee.toLocaleString()}</strong>
+                      <span style={{ fontSize: "0.72rem", color: "#64748B", display: "block" }}>
+                        {subDiscountPct > 0 ? `Saved GH₵ ${subDiscountAmount.toLocaleString()}` : "Standard term total"}
+                      </span>
+                    </div>
+                    <div>
+                      <span style={{ fontSize: "0.72rem", color: "#64748B", fontWeight: 800, display: "block" }}>Amount Payable Now</span>
+                      <strong style={{ fontSize: "1.12rem", color: "#4A0404" }}>GH₵ {subAmountDueNow.toLocaleString()}</strong>
+                      <span style={{ fontSize: "0.72rem", color: "#64748B", display: "block" }}>
+                        {subPaymentScheduleMode === "BULK_FULL_TERM" ? "Bulk Full Period" : "Monthly Spread"}
+                      </span>
+                    </div>
+                  </div>
+
+                  {/* 5 RENEWAL PERIODS */}
+                  <div style={{ marginBottom: "14px" }}>
+                    <label style={{ display: "block", color: "#1E293B", fontSize: "0.8rem", fontWeight: 800, marginBottom: "6px" }}>
+                      Select Renewal Period:
+                    </label>
+                    <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(135px, 1fr))", gap: "8px" }}>
+                      {[
+                        { id: "4_MONTHS", label: "4 Months (1 Term)", months: 4, discountPct: 0 },
+                        { id: "3_MONTHS", label: "3 Months (3% Off)", months: 3, discountPct: 3 },
+                        { id: "6_MONTHS", label: "6 Months (5% Off)", months: 6, discountPct: 5 },
+                        { id: "9_MONTHS", label: "9 Months (7% Off)", months: 9, discountPct: 7 },
+                        { id: "12_MONTHS", label: "12 Months (10% Off)", months: 12, discountPct: 10 }
+                      ].map((t) => {
+                        const net = Math.round(subMonthlyFee * t.months * (1 - t.discountPct / 100) * 100) / 100;
+                        const active = subTermPlan === t.id;
+                        return (
+                          <button
+                            key={t.id}
+                            type="button"
+                            onClick={() => setSubTermPlan(t.id)}
+                            style={{
+                              padding: "10px 8px",
+                              borderRadius: "8px",
+                              cursor: "pointer",
+                              border: active ? "2px solid #4A0404" : "1.5px solid #CBD5E1",
+                              background: active ? "#4A0404" : "#F8FAFC",
+                              color: active ? "#FFFFFF" : "#111827",
+                              fontSize: "0.78rem",
+                              fontWeight: 800,
+                              textAlign: "center"
+                            }}
+                          >
+                            <div>{t.label}</div>
+                            <div style={{ color: active ? "#FDE68A" : "#15803D", fontSize: "0.82rem", marginTop: "3px" }}>
+                              GH₵ {net.toLocaleString()}
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* PAYMENT SCHEDULE MODE */}
+                  <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(230px, 1fr))", gap: "10px", marginBottom: "14px" }}>
+                    <button
+                      type="button"
+                      onClick={() => setSubPaymentScheduleMode("BULK_FULL_TERM")}
+                      style={{
+                        textAlign: "left",
+                        padding: "10px 12px",
+                        borderRadius: "8px",
+                        cursor: "pointer",
+                        border: subPaymentScheduleMode === "BULK_FULL_TERM" ? "2px solid #4A0404" : "1.5px solid #CBD5E1",
+                        background: subPaymentScheduleMode === "BULK_FULL_TERM" ? "#FFFBEB" : "#FFFFFF",
+                        color: "#111827"
+                      }}
+                    >
+                      <strong style={{ display: "block", color: "#4A0404", fontSize: "0.84rem" }}>📦 Pay Full Term in Bulk</strong>
+                      <span style={{ fontSize: "0.76rem", color: "#475569" }}>
+                        One-time payment of GH₵ {subTotalTermFee.toLocaleString()} for {subMonthsCount} months.
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setSubPaymentScheduleMode("MONTHLY_SPREAD")}
+                      style={{
+                        textAlign: "left",
+                        padding: "10px 12px",
+                        borderRadius: "8px",
+                        cursor: "pointer",
+                        border: subPaymentScheduleMode === "MONTHLY_SPREAD" ? "2px solid #0369A1" : "1.5px solid #CBD5E1",
+                        background: subPaymentScheduleMode === "MONTHLY_SPREAD" ? "#F0F9FF" : "#FFFFFF",
+                        color: "#111827"
+                      }}
+                    >
+                      <strong style={{ display: "block", color: "#0369A1", fontSize: "0.84rem" }}>📅 Monthly Installment Spread</strong>
+                      <span style={{ fontSize: "0.76rem", color: "#475569" }}>
+                        Pay GH₵ {Math.round((subTotalTermFee / subMonthsCount) * 100) / 100} per month across {subMonthsCount} months.
+                      </span>
+                    </button>
+                  </div>
+
+                  {subPaymentScheduleMode === "BULK_FULL_TERM" && (
+                    <div style={{ marginBottom: "14px", padding: "10px 12px", borderRadius: "8px", background: "#FFFBEB", border: "1px solid #D4AF37" }}>
+                      <label style={{ display: "flex", alignItems: "center", gap: "8px", fontSize: "0.8rem", color: "#4A0404", fontWeight: 800, cursor: "pointer", marginBottom: "6px" }}>
+                        <input
+                          type="checkbox"
+                          checked={subBulkTermsAccepted}
+                          onChange={(e) => setSubBulkTermsAccepted(e.target.checked)}
+                        />
+                        I accept &amp; sign the Bulk Subscription Payment Terms for {subMonthsCount} months (GH₵ {subTotalTermFee.toLocaleString()}).
+                      </label>
+                      <input
+                        type="text"
+                        value={subBulkSignatory}
+                        onChange={(e) => setSubBulkSignatory(e.target.value)}
+                        placeholder="Signed by Headmaster / Chancellor"
+                        style={{
+                          width: "100%",
+                          padding: "8px 10px",
+                          background: "#FFFFFF",
+                          border: "1px solid #D4AF37",
+                          borderRadius: "6px",
+                          color: "#111827",
+                          fontSize: "0.82rem",
+                          boxSizing: "border-box"
+                        }}
+                      />
+                    </div>
+                  )}
+
+                  {/* SCHOOL NAME REFERENCE + MOMO TRANSACTION ID */}
+                  <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(240px, 1fr))", gap: "14px", marginBottom: "14px" }}>
+                    <div>
+                      <label style={{ display: "block", color: "#1E293B", fontSize: "0.8rem", fontWeight: 800, marginBottom: "5px" }}>
+                        Mandatory Payment Reference (Exact School Name) *
+                      </label>
+                      <input
+                        type="text"
+                        readOnly
+                        value={institutionName}
+                        style={{
+                          width: "100%",
+                          padding: "10px 12px",
+                          background: "#F8FAFC",
+                          border: "1.5px solid #D4AF37",
+                          borderRadius: "8px",
+                          color: "#4A0404",
+                          fontWeight: 900,
+                          boxSizing: "border-box"
+                        }}
+                      />
+                    </div>
+                    <div>
+                      <label style={{ display: "block", color: "#1E293B", fontSize: "0.8rem", fontWeight: 800, marginBottom: "5px" }}>
+                        MoMo Transaction ID / Receipt Reference *
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        data-testid="renewal-tab-momo-txn-input"
+                        placeholder="e.g. 29381048123 or MOMO-REF-2026"
+                        value={momoTxnId}
+                        onChange={(e) => setMomoTxnId(e.target.value)}
+                        style={{
+                          width: "100%",
+                          padding: "10px 12px",
+                          background: "#FFFFFF",
+                          border: "1.5px solid #4A0404",
+                          borderRadius: "8px",
+                          color: "#111827",
+                          fontWeight: 800,
+                          boxSizing: "border-box"
+                        }}
+                      />
+                    </div>
+                  </div>
+
+                  <div style={{ marginBottom: "16px", padding: "10px 12px", borderRadius: "8px", background: "#ECFDF5", border: "1.5px solid #10B981" }}>
+                    <label style={{ display: "flex", alignItems: "center", gap: "8px", fontSize: "0.82rem", color: "#065F46", fontWeight: 800, cursor: "pointer" }}>
+                      <input
+                        type="checkbox"
+                        data-testid="renewal-tab-call-confirm-checkbox"
+                        checked={verificationCallConfirmed}
+                        onChange={(e) => setVerificationCallConfirmed(e.target.checked)}
+                      />
+                      I have called (or am calling) {OFFICIAL_RENEWAL_MOMO_NUMBER} ({OFFICIAL_RENEWAL_MOMO_NAME}) to verify that this MoMo payment reached the destination using &quot;{institutionName}&quot; as reference.
+                    </label>
+                  </div>
+
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "10px" }}>
+                    <button
+                      type="button"
+                      onClick={() => setShowHeadmasterRenewalCheckout(true)}
+                      style={{
+                        background: "#FFFFFF",
+                        color: "#047857",
+                        border: "1.5px solid #10B981",
+                        borderRadius: "9px",
+                        padding: "10px 16px",
+                        fontWeight: 800,
+                        fontSize: "0.84rem",
+                        cursor: "pointer"
+                      }}
+                    >
+                      💳 Or Pay Online via Multi-Network Checkout
+                    </button>
+                    <button
+                      type="submit"
+                      data-testid="renewal-tab-submit-momo-btn"
+                      disabled={submittingMomoRef}
+                      style={{
+                        background: "linear-gradient(135deg, #4A0404, #7F1D1D)",
+                        color: "#FFFFFF",
+                        border: "1.5px solid #D4AF37",
+                        borderRadius: "9px",
+                        padding: "11px 22px",
+                        fontWeight: 900,
+                        fontSize: "0.88rem",
+                        cursor: submittingMomoRef ? "wait" : "pointer"
+                      }}
+                    >
+                      {submittingMomoRef ? "⏳ Submitting to Developer..." : "✅ Submit Subscription Renewal & MoMo Reference →"}
+                    </button>
+                  </div>
+                </form>
+              </div>
+
+              {/* CROSS-DEVICE SUBMITTED RENEWAL PAYMENTS & CALL VERIFICATION HISTORY */}
+              <div
+                style={{
+                  background: "#FFFFFF",
+                  border: "1.5px solid #CBD5E1",
+                  borderRadius: "14px",
+                  padding: "18px 20px",
+                  color: "#111827"
+                }}
+              >
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "8px", marginBottom: "12px" }}>
+                  <h3 style={{ margin: 0, color: "#4A0404", fontSize: "1.02rem", fontWeight: 900 }}>
+                    📜 Submitted Subscription Renewals &amp; Call Verification Audit Trail ({mySubscriptionHistory.length})
+                  </h3>
+                  <span style={{ fontSize: "0.78rem", color: "#475569", fontWeight: 700 }}>
+                    Synced across all devices &amp; visible directly in Developer Control Center
+                  </span>
+                </div>
+
+                {mySubscriptionHistory.length === 0 ? (
+                  <p style={{ margin: 0, fontSize: "0.85rem", color: "#475569" }}>
+                    No MoMo subscription renewal references submitted yet for <strong>{institutionName}</strong>. Submit your MoMo transaction reference above after paying to <strong>{OFFICIAL_RENEWAL_MOMO_NUMBER} ({OFFICIAL_RENEWAL_MOMO_NAME})</strong>.
+                  </p>
+                ) : (
+                  <div style={{ overflowX: "auto" }}>
+                    <table style={{ width: "100%", borderCollapse: "collapse", fontSize: "0.83rem" }}>
+                      <thead>
+                        <tr style={{ background: "#F8FAFC", borderBottom: "2px solid #CBD5E1", textAlign: "left" }}>
+                          <th style={{ padding: "9px 10px", color: "#1E293B" }}>Invoice &amp; Date</th>
+                          <th style={{ padding: "9px 10px", color: "#1E293B" }}>Plan &amp; Amount</th>
+                          <th style={{ padding: "9px 10px", color: "#1E293B" }}>School Reference &amp; MoMo Txn</th>
+                          <th style={{ padding: "9px 10px", color: "#1E293B" }}>Verification Call</th>
+                          <th style={{ padding: "9px 10px", color: "#1E293B" }}>Status</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {mySubscriptionHistory.map((item) => {
+                          const isVerified = item.paymentVerified || item.status === "VERIFIED_AND_UNLOCKED";
+                          return (
+                            <tr key={item.id} style={{ borderBottom: "1px solid #E2E8F0" }}>
+                              <td style={{ padding: "10px" }}>
+                                <strong style={{ color: "#4A0404", display: "block" }}>{item.invoiceNumber || item.id}</strong>
+                                <span style={{ fontSize: "0.74rem", color: "#64748B" }}>
+                                  {new Date(item.submittedAt || item.createdAt || Date.now()).toLocaleString()}
+                                </span>
+                              </td>
+                              <td style={{ padding: "10px" }}>
+                                <strong style={{ color: "#111827", display: "block" }}>
+                                  GH₵ {Number(item.amountDueNow || item.amount || 0).toLocaleString()}
+                                </strong>
+                                <span style={{ fontSize: "0.74rem", color: "#475569" }}>
+                                  {item.monthsSubscribed || item.subscribedMonths || 4} Month(s) • {item.studentCount || 0} students
+                                </span>
+                              </td>
+                              <td style={{ padding: "10px" }}>
+                                <div style={{ fontWeight: 800, color: "#1E293B" }}>Ref: {item.referenceUsed || item.institutionName}</div>
+                                <div style={{ fontSize: "0.75rem", fontFamily: "monospace", color: "#0369A1" }}>
+                                  MoMo Txn: {item.momoTxnId || item.txnId || "Online Checkout"}
+                                </div>
+                              </td>
+                              <td style={{ padding: "10px" }}>
+                                {item.verificationCallConfirmed ? (
+                                  <span style={{ display: "inline-block", background: "#DCFCE7", color: "#15803D", padding: "3px 8px", borderRadius: "999px", fontSize: "0.74rem", fontWeight: 800 }}>
+                                    ✅ Call Verified
+                                  </span>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    disabled={loggingCallRecordId === item.id}
+                                    onClick={() => handleLogVerificationCallOnRecord(item.id, "PHONE_CALL_0554594193")}
+                                    style={{
+                                      background: "#FFFBEB",
+                                      color: "#92400E",
+                                      border: "1px solid #D97706",
+                                      borderRadius: "7px",
+                                      padding: "4px 9px",
+                                      fontSize: "0.74rem",
+                                      fontWeight: 800,
+                                      cursor: "pointer"
+                                    }}
+                                  >
+                                    {loggingCallRecordId === item.id ? "Logging..." : "📞 Log Call to 0554594193"}
+                                  </button>
+                                )}
+                              </td>
+                              <td style={{ padding: "10px" }}>
+                                <span
+                                  style={{
+                                    display: "inline-block",
+                                    padding: "4px 9px",
+                                    borderRadius: "999px",
+                                    fontSize: "0.74rem",
+                                    fontWeight: 800,
+                                    background: isVerified ? "#DCFCE7" : "#FEF3C7",
+                                    color: isVerified ? "#15803D" : "#92400E"
+                                  }}
+                                >
+                                  {isVerified ? "✅ VERIFIED & RENEWED" : "⏳ PENDING DEVELOPER VERIFICATION"}
+                                </span>
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
         </main>
 
         {/* Automatic Promotion Results Modal */}
@@ -13896,6 +14853,37 @@ export function AdminDashboard({ initialTab } = {}) {
                 </div>
 
                 <form onSubmit={handleSubmitMomoReference}>
+                  {/* OFFICIAL MOMO PAYMENT DESTINATION & CALL VERIFICATION BANNER */}
+                  <div style={{ background: "rgba(74, 4, 4, 0.85)", border: "1.5px solid #D4AF37", borderRadius: "12px", padding: "12px 14px", marginBottom: "0.95rem" }}>
+                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "8px", marginBottom: "6px" }}>
+                      <div>
+                        <span style={{ fontSize: "0.7rem", color: "#FDE68A", fontWeight: 800, display: "block" }}>OFFICIAL MOMO NUMBER</span>
+                        <strong style={{ color: "#6EE7B7", fontSize: "1.15rem", fontFamily: "monospace" }}>{OFFICIAL_RENEWAL_MOMO_NUMBER}</strong>
+                      </div>
+                      <div>
+                        <span style={{ fontSize: "0.7rem", color: "#FDE68A", fontWeight: 800, display: "block" }}>ACCOUNT NAME</span>
+                        <strong style={{ color: "#FFFFFF", fontSize: "0.9rem" }}>{OFFICIAL_RENEWAL_MOMO_NAME}</strong>
+                      </div>
+                      <a
+                        href={`tel:${OFFICIAL_RENEWAL_MOMO_NUMBER}`}
+                        onClick={handleDirectPhoneVerifyCall}
+                        style={{
+                          background: "#10B981",
+                          color: "#FFFFFF",
+                          borderRadius: "8px",
+                          padding: "6px 12px",
+                          fontSize: "0.76rem",
+                          fontWeight: 900,
+                          textDecoration: "none"
+                        }}
+                      >
+                        📞 Call {OFFICIAL_RENEWAL_MOMO_NUMBER} to Verify
+                      </a>
+                    </div>
+                    <div style={{ fontSize: "0.76rem", color: "#FEF3C7" }}>
+                      Mandatory Reference: <strong>&quot;{institutionName}&quot;</strong> • After sending payment, call <strong>{OFFICIAL_RENEWAL_MOMO_NUMBER}</strong> to confirm payment reached destination.
+                    </div>
+                  </div>
                   <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "12px", marginBottom: "0.9rem" }}>
                     <div>
                       <label style={{ display: "block", color: "#94a3b8", fontSize: "0.78rem", fontWeight: 700, marginBottom: "4px" }}>
@@ -14289,8 +15277,29 @@ export function AdminDashboard({ initialTab } = {}) {
                       <strong style={{ color: "#7dd3fc", fontSize: "0.92rem" }}>GABRIEL KUBI OSEI-APPIAH</strong>
                     </div>
                   </div>
-                  <div style={{ background: "rgba(245, 158, 11, 0.15)", padding: "7px 10px", borderRadius: "8px", fontSize: "0.8rem", color: "#fde68a" }}>
-                    ⚠️ Reference: <strong>"{institutionName}"</strong>
+                  <div style={{ background: "rgba(245, 158, 11, 0.15)", padding: "7px 10px", borderRadius: "8px", fontSize: "0.8rem", color: "#fde68a", marginBottom: "10px" }}>
+                    ⚠️ Mandatory Reference (School Name): <strong>&quot;{institutionName}&quot;</strong>
+                  </div>
+                  <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", background: "rgba(16, 185, 129, 0.14)", border: "1px solid rgba(16, 185, 129, 0.45)", borderRadius: "8px", padding: "8px 10px" }}>
+                    <span style={{ fontSize: "0.78rem", color: "#d1fae5", fontWeight: 700 }}>
+                      📞 Call <strong>0554594193</strong> (GABRIEL KUBI OSEI-APPIAH) after sending payment to verify it reached destination.
+                    </span>
+                    <a
+                      href={`tel:${OFFICIAL_RENEWAL_MOMO_NUMBER}`}
+                      onClick={handleDirectPhoneVerifyCall}
+                      style={{
+                        background: "#10b981",
+                        color: "#ffffff",
+                        padding: "6px 12px",
+                        borderRadius: "7px",
+                        fontWeight: 900,
+                        fontSize: "0.76rem",
+                        textDecoration: "none",
+                        whiteSpace: "nowrap"
+                      }}
+                    >
+                      📞 Call 0554594193 to Verify
+                    </a>
                   </div>
                 </div>
 
