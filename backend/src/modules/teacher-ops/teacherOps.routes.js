@@ -13,6 +13,25 @@ const TEACHER_WRITE_ROLES = ['TEACHER', 'ADMIN', 'SUPER_ADMIN', 'HEADMASTER', 'P
 const SCHOOL_READ_ROLES = [...TEACHER_WRITE_ROLES, 'STUDENT', 'PARENT', 'SECRETARY', 'HR', 'ACCOUNTANT', 'STAFF'];
 const PARENT_TEACHER_ROLES = [...TEACHER_WRITE_ROLES, 'PARENT'];
 
+async function resolveParentLinkedIdentities(tenantId, user) {
+  const tid = parseInt(tenantId, 10) || 1;
+  const pid = parseInt(user?.id, 10);
+  const ids = new Set();
+  const emails = new Set();
+  if (!Number.isInteger(pid) || pid <= 0) return { ids, emails };
+  try {
+    const links = await prisma.parentStudentLink.findMany({
+      where: { tenantId: tid, parentId: pid },
+      include: { student: { select: { id: true, email: true } } }
+    });
+    for (const l of links) {
+      if (l.studentId) ids.add(String(l.studentId));
+      if (l.student?.email) emails.add(String(l.student.email).trim().toLowerCase());
+    }
+  } catch { }
+  return { ids, emails };
+}
+
 function getTenantBucket(store, tenantId) {
   const map = store && typeof store.teacherOpsByTenant === 'object' && store.teacherOpsByTenant
     ? store.teacherOpsByTenant
@@ -146,39 +165,59 @@ router.put('/profile', restrictTo(...TEACHER_WRITE_ROLES), async (req, res, next
 /* ============================================================================
    2. MANUAL WRITTEN EXAMS (NON-CBT — ZERO FABRICATED MARKS)
 ============================================================================ */
-router.get('/manual-written-exams', restrictTo(...SCHOOL_READ_ROLES), (req, res) => {
-  const store = readPersistentStore();
-  const bucket = getTenantBucket(store, req.tenantId);
-  const role = String(req.user?.role || '').toUpperCase();
-  if (role === 'STUDENT') {
-    const uid = String(req.user?.id || '');
-    const sid = String(req.user?.studentId || '');
-    const uEmail = String(req.user?.email || '').trim().toLowerCase();
-    const list = bucket.manualWrittenExams
-      .filter((ex) => Boolean(ex.published))
-      .map((ex) => {
-        const ownEntries = (Array.isArray(ex.studentEntries) ? ex.studentEntries : []).filter((entry) => {
-          const eid = String(entry?.studentId ?? '');
-          const eMail = String(entry?.studentEmail || entry?.email || '').trim().toLowerCase();
-          return (uid && eid === uid) || (sid && eid === sid) || (uEmail && eMail === uEmail);
-        });
-        return { ...ex, studentEntries: ownEntries };
-      })
-      .filter((ex) => ex.studentEntries.length > 0);
+router.get('/manual-written-exams', restrictTo(...SCHOOL_READ_ROLES), async (req, res, next) => {
+  try {
+    const store = readPersistentStore();
+    const bucket = getTenantBucket(store, req.tenantId);
+    const role = String(req.user?.role || '').toUpperCase();
+    if (role === 'STUDENT') {
+      const uid = String(req.user?.id || '');
+      const sid = String(req.user?.studentId || '');
+      const uEmail = String(req.user?.email || '').trim().toLowerCase();
+      const list = bucket.manualWrittenExams
+        .filter((ex) => Boolean(ex.published))
+        .map((ex) => {
+          const ownEntries = (Array.isArray(ex.studentEntries) ? ex.studentEntries : []).filter((entry) => {
+            const eid = String(entry?.studentId ?? '');
+            const eMail = String(entry?.studentEmail || entry?.email || '').trim().toLowerCase();
+            return (uid && eid === uid) || (sid && eid === sid) || (uEmail && eMail === uEmail);
+          });
+          return { ...ex, studentEntries: ownEntries };
+        })
+        .filter((ex) => ex.studentEntries.length > 0);
+      return res.status(200).json({
+        status: 'success',
+        results: list.length,
+        data: { records: list }
+      });
+    }
+    if (role === 'PARENT') {
+      const { ids, emails } = await resolveParentLinkedIdentities(req.tenantId, req.user);
+      const list = bucket.manualWrittenExams
+        .filter((ex) => Boolean(ex.published))
+        .map((ex) => {
+          const wardEntries = (Array.isArray(ex.studentEntries) ? ex.studentEntries : []).filter((entry) => {
+            const eid = String(entry?.studentId ?? '');
+            const eMail = String(entry?.studentEmail || entry?.email || '').trim().toLowerCase();
+            return (eid && ids.has(eid)) || (eMail && emails.has(eMail));
+          });
+          return { ...ex, studentEntries: wardEntries };
+        })
+        .filter((ex) => ex.studentEntries.length > 0);
+      return res.status(200).json({
+        status: 'success',
+        results: list.length,
+        data: { records: list }
+      });
+    }
     return res.status(200).json({
       status: 'success',
-      results: list.length,
-      data: { records: list }
+      results: bucket.manualWrittenExams.length,
+      data: { records: bucket.manualWrittenExams }
     });
+  } catch (err) {
+    return next(err);
   }
-  const list = role === 'PARENT'
-    ? bucket.manualWrittenExams.filter((ex) => Boolean(ex.published))
-    : bucket.manualWrittenExams;
-  return res.status(200).json({
-    status: 'success',
-    results: list.length,
-    data: { records: list }
-  });
 });
 
 router.post('/manual-written-exams', restrictTo(...TEACHER_WRITE_ROLES), (req, res, next) => {
@@ -249,25 +288,37 @@ router.post('/manual-written-exams', restrictTo(...TEACHER_WRITE_ROLES), (req, r
 /* ============================================================================
    3. BATCH PUBLISHED GRADES (AI OMR SCANNER & CONTINUOUS ASSESSMENT)
 ============================================================================ */
-router.get('/published-grades', restrictTo(...SCHOOL_READ_ROLES), (req, res) => {
-  const store = readPersistentStore();
-  const bucket = getTenantBucket(store, req.tenantId);
-  const role = String(req.user?.role || '').toUpperCase();
-  const uid = String(req.user?.id || '');
-  const sid = String(req.user?.studentId || '');
-  const uEmail = String(req.user?.email || '').trim().toLowerCase();
-  const list = role === 'STUDENT'
-    ? bucket.publishedGrades.filter((g) => {
+router.get('/published-grades', restrictTo(...SCHOOL_READ_ROLES), async (req, res, next) => {
+  try {
+    const store = readPersistentStore();
+    const bucket = getTenantBucket(store, req.tenantId);
+    const role = String(req.user?.role || '').toUpperCase();
+    const uid = String(req.user?.id || '');
+    const sid = String(req.user?.studentId || '');
+    const uEmail = String(req.user?.email || '').trim().toLowerCase();
+    let list = bucket.publishedGrades;
+    if (role === 'STUDENT') {
+      list = bucket.publishedGrades.filter((g) => {
         const gid = String(g.studentId || '');
         const gEmail = String(g.studentEmail || g.email || '').trim().toLowerCase();
         return (uid && gid === uid) || (sid && gid === sid) || (uEmail && gEmail === uEmail);
-      })
-    : bucket.publishedGrades;
-  return res.status(200).json({
-    status: 'success',
-    results: list.length,
-    data: { grades: list }
-  });
+      });
+    } else if (role === 'PARENT') {
+      const { ids, emails } = await resolveParentLinkedIdentities(req.tenantId, req.user);
+      list = bucket.publishedGrades.filter((g) => {
+        const gid = String(g.studentId || '');
+        const gEmail = String(g.studentEmail || g.email || '').trim().toLowerCase();
+        return (gid && ids.has(gid)) || (gEmail && emails.has(gEmail));
+      });
+    }
+    return res.status(200).json({
+      status: 'success',
+      results: list.length,
+      data: { grades: list }
+    });
+  } catch (err) {
+    return next(err);
+  }
 });
 
 router.post('/published-grades', restrictTo(...TEACHER_WRITE_ROLES), (req, res, next) => {
@@ -306,25 +357,37 @@ router.post('/published-grades', restrictTo(...TEACHER_WRITE_ROLES), (req, res, 
 /* ============================================================================
    4. HOMEWORK SUBMISSION GRADING LEDGER (FALLBACK FOR NON-NUMERIC SUBMISSIONS)
 ============================================================================ */
-router.get('/submission-grades', restrictTo(...SCHOOL_READ_ROLES), (req, res) => {
-  const store = readPersistentStore();
-  const bucket = getTenantBucket(store, req.tenantId);
-  const role = String(req.user?.role || '').toUpperCase();
-  const uid = String(req.user?.id || '');
-  const sid = String(req.user?.studentId || '');
-  const uEmail = String(req.user?.email || '').trim().toLowerCase();
-  const list = role === 'STUDENT'
-    ? bucket.submissionGrades.filter((s) => {
+router.get('/submission-grades', restrictTo(...SCHOOL_READ_ROLES), async (req, res, next) => {
+  try {
+    const store = readPersistentStore();
+    const bucket = getTenantBucket(store, req.tenantId);
+    const role = String(req.user?.role || '').toUpperCase();
+    const uid = String(req.user?.id || '');
+    const sid = String(req.user?.studentId || '');
+    const uEmail = String(req.user?.email || '').trim().toLowerCase();
+    let list = bucket.submissionGrades;
+    if (role === 'STUDENT') {
+      list = bucket.submissionGrades.filter((s) => {
         const subSid = String(s?.studentId ?? '');
         const subEmail = String(s?.studentEmail || s?.email || '').trim().toLowerCase();
         return (uid && subSid === uid) || (sid && subSid === sid) || (uEmail && subEmail === uEmail);
-      })
-    : bucket.submissionGrades;
-  return res.status(200).json({
-    status: 'success',
-    results: list.length,
-    data: { submissions: list }
-  });
+      });
+    } else if (role === 'PARENT') {
+      const { ids, emails } = await resolveParentLinkedIdentities(req.tenantId, req.user);
+      list = bucket.submissionGrades.filter((s) => {
+        const subSid = String(s?.studentId ?? '');
+        const subEmail = String(s?.studentEmail || s?.email || '').trim().toLowerCase();
+        return (subSid && ids.has(subSid)) || (subEmail && emails.has(subEmail));
+      });
+    }
+    return res.status(200).json({
+      status: 'success',
+      results: list.length,
+      data: { submissions: list }
+    });
+  } catch (err) {
+    return next(err);
+  }
 });
 
 router.patch('/submission-grades/:id', restrictTo(...TEACHER_WRITE_ROLES), (req, res, next) => {

@@ -49,22 +49,20 @@ export default function ParentDashboard() {
   }, []);
   const [parentAvatar, setParentAvatar] = useState(() => getUserAvatar("PARENT"));
   const [parentCommMode, setParentCommMode] = useState("TEXT");
-  const [universalVoiceNotes, setUniversalVoiceNotes] = useState(() => {
-    try {
-      return JSON.parse(localStorage.getItem("gbs_universal_voice_notes") || "[]");
-    } catch {
-      return [];
-    }
-  });
-  const [archivedMeetings, setArchivedMeetings] = useState(() => {
-    try {
-      const saved = JSON.parse(localStorage.getItem("gbs_parent_archived_meetings") || "[]");
-      return Array.isArray(saved) ? saved : [];
-    } catch {
-      return [];
-    }
-  });
+  const [universalVoiceNotes, setUniversalVoiceNotes] = useState([]);
+  const [archivedMeetings, setArchivedMeetings] = useState([]);
   const [meetingViewMode, setMeetingViewMode] = useState("ACTIVE"); // "ACTIVE" | "ARCHIVED"
+  const [searchQuery, setSearchQuery] = useState("");
+  const [loadError, setLoadError] = useState(null);
+
+  const currentUser = (() => {
+    try {
+      const parsed = JSON.parse(localStorage.getItem("gbs_user") || "null");
+      if (parsed && typeof parsed === "object") return parsed;
+    } catch { }
+    return { firstName: "Parent", lastName: "Guardian", email: "", role: "PARENT" };
+  })();
+  const isDemoTenant = isDemoSandboxMode(currentUser);
 
   useEffect(() => {
     const handleAvatarChange = (e) => {
@@ -123,28 +121,16 @@ export default function ParentDashboard() {
   const [children, setChildren] = useState([]);
   const [selectedChild, setSelectedChild] = useState(null);
 
-  // Child Data States
+  // Child Data States (Server-Hydrated)
+  const [childOverview, setChildOverview] = useState(null);
   const [childAttendance, setChildAttendance] = useState([]);
+  const [childGrades, setChildGrades] = useState([]);
   const [childInvoices, setChildInvoices] = useState([]);
   const [wardFeeStatement, setWardFeeStatement] = useState(null);
   const [meetings, setMeetings] = useState([]);
 
-  // Payment Modal State
-  const [activeInvoiceToPay, setActiveInvoiceToPay] = useState(null);
+  // Payment Gateway Modal State
   const [gatewayPaymentTarget, setGatewayPaymentTarget] = useState(null);
-  const [payAmount, setPayAmount] = useState("");
-
-  useEffect(() => {
-    if (activeInvoiceToPay) {
-      setGatewayPaymentTarget(activeInvoiceToPay);
-      setActiveInvoiceToPay(null);
-    }
-  }, [activeInvoiceToPay]);
-  const [paymentMethod, setPaymentMethod] = useState("MOMO");
-  const [momoNumber, setMomoNumber] = useState("");
-  const [momoNetwork, setMomoNetwork] = useState("MTN_MOMO");
-  const [bankAccountNumber, setBankAccountNumber] = useState("");
-  const [bankName, setBankName] = useState("Ecobank Ghana Ltd");
   const [showReceiptModal, setShowReceiptModal] = useState(false);
   const [currentReceipt, setCurrentReceipt] = useState(null);
   const [messageRecipientType, setMessageRecipientType] = useState("TEACHER"); // "TEACHER" | "ADMIN"
@@ -156,13 +142,7 @@ export default function ParentDashboard() {
   const [selectedAdmissionForLetter, setSelectedAdmissionForLetter] = useState(null);
   const [showViewReleasedTranscriptModal, setShowViewReleasedTranscriptModal] = useState(false);
   const [selectedReleasedTranscript, setSelectedReleasedTranscript] = useState(null);
-  const [parentTranscriptRequests, setParentTranscriptRequests] = useState(() => {
-    try {
-      const saved = JSON.parse(localStorage.getItem("gbs_parent_transcript_requests") || "[]");
-      if (Array.isArray(saved) && saved.length > 0) return saved;
-    } catch { }
-    return [];
-  });
+  const [parentTranscriptRequests, setParentTranscriptRequests] = useState([]);
   const [transcriptForm, setTranscriptForm] = useState({
     purpose: "University Admission",
     institutionName: "",
@@ -173,64 +153,35 @@ export default function ParentDashboard() {
   const currencySymbol = activeCurrency?.symbol || "GH₵";
   const currencyCode = activeCurrency?.code || "GHS";
 
-  // Direct Communication with Educators (Real Dynamic Faculty from API)
+  // Direct Communication with Educators & Headmaster (Real Dynamic Faculty from API)
   const [selectedTeacherId, setSelectedTeacherId] = useState("");
   const [teacherMsgSubject, setTeacherMsgSubject] = useState("");
   const [teacherMsg, setTeacherMsg] = useState("");
-  const [sentMsgs, setSentMsgs] = useState([]);
-  const [teacherThread, setTeacherThread] = useState(() => {
-    try {
-      const saved = JSON.parse(localStorage.getItem("gbs_parent_teacher_messages") || "[]");
-      if (Array.isArray(saved)) return saved;
-    } catch { }
-    return [];
-  });
+  const [teacherThread, setTeacherThread] = useState([]);
 
   const [facultyList, setFacultyList] = useState([]);
 
   useEffect(() => {
     const fetchTeachers = async () => {
       try {
-        const res = await apiClient.get('/users?role=TEACHER');
+        const res = await apiClient.get("/users?role=TEACHER");
         const list = res.data?.data?.users || res.data?.users || [];
         if (Array.isArray(list) && list.length > 0) {
           const formatted = list.map((u) => ({
             id: u.id,
-            name: `${u.firstName || ''} ${u.lastName || ''}`.trim() || u.username,
+            name: `${u.firstName || ""} ${u.lastName || ""}`.trim() || u.username || u.email,
             role: u.designation || "Classroom Teacher & Faculty Instructor"
           }));
           setFacultyList(formatted);
-          if (formatted.length > 0) setSelectedTeacherId(formatted[0].id);
+          setSelectedTeacherId((prev) => prev || formatted[0].id);
         }
       } catch { }
     };
     fetchTeachers();
   }, []);
 
-  // Headmaster Admission Review Status Notice State (Approved or Denied)
-  const [admissionStatusNotice, setAdmissionStatusNotice] = useState(() => {
-    try {
-      const notices = JSON.parse(localStorage.getItem("gbs_parent_notifications") || "[]");
-      if (Array.isArray(notices) && notices.length > 0) return notices[0];
-      const apps = JSON.parse(localStorage.getItem("gbs_submitted_admissions") || "[]");
-      const found = apps.find((a) => a.stage === "APPROVED" || a.status === "APPROVED" || a.stage === "DENIED" || a.status === "DENIED" || a.status === "REJECTED");
-      if (found) {
-        const isApproved = found.stage === "APPROVED" || found.status === "APPROVED";
-        return {
-          status: isApproved ? "APPROVED" : "DENIED",
-          type: isApproved ? "ADMISSION_VERIFICATION_REQUIRED" : "ADMISSION_DENIED",
-          appNumber: found.applicationNumber || `ADM-2026-${found.id}`,
-          studentName: `${found.studentFirstName} ${found.studentLastName}`,
-          message: isApproved
-            ? `Congratulations! Your ward ${found.studentFirstName} ${found.studentLastName}'s application to ${getActiveSchoolName()} has been approved by the Headmaster. Please bring your ward to the campus Admissions Office with original birth certificates and academic transcripts for physical verification to finalize main admission.`
-            : `Official Admission Notice: Application for ${found.studentFirstName} ${found.studentLastName} has been declined by the Headmaster. Remarks: ${found.rejectionReason || "Cohort capacity reached for current intake term."}`
-        };
-      }
-    } catch { }
-    return null;
-  });
-
-  const currentUser = JSON.parse(localStorage.getItem("gbs_user") || '{"firstName":"Parent","lastName":"Guardian","email":"parent@gbs.edu","role":"PARENT"}');
+  // Headmaster Admission Review Status Notice State (Derived strictly from real server applications)
+  const [admissionStatusNotice, setAdmissionStatusNotice] = useState(null);
 
   // Admissions & Enquiries State
   const [admissionForm, setAdmissionForm] = useState({
@@ -239,13 +190,13 @@ export default function ParentDashboard() {
     dateOfBirth: "2016-01-01",
     gender: "MALE",
     targetGradeLevel: 1,
-    targetClassTier: "Lower Primary 1 (Primary 1)",
+    targetClassTier: "Primary 1 (Lower Primary) - Code: PRI-01",
     previousSchool: "",
     previousGpa: "",
-    guardianName: `${currentUser.firstName || "Parent"} ${currentUser.lastName || "Guardian"}`.trim(),
-    guardianPhone: currentUser.phone || "+233 24 555 0199",
-    guardianEmail: currentUser.email || "parent@gbs.edu",
-    guardianRelationship: "FATHER",
+    guardianName: `${currentUser.firstName || ""} ${currentUser.lastName || ""}`.trim(),
+    guardianPhone: currentUser.phone || "",
+    guardianEmail: currentUser.email || "",
+    guardianRelationship: "PARENT",
     residentialAddress: "",
     emergencyContact: "",
     applicationType: "FULL_ADMISSION", // "FULL_ADMISSION" or "GENERAL_ENQUIRY"
@@ -255,140 +206,199 @@ export default function ParentDashboard() {
   const [parentApplications, setParentApplications] = useState([]);
   const [admissionSubmitting, setAdmissionSubmitting] = useState(false);
 
-  // Live Google Map GPS Coordinates State
+  // Live Google Map GPS Coordinates State (Honest default — zero fabricated coordinates)
   const [guardianCoords, setGuardianCoords] = useState({
-    lat: 5.55602,
-    lng: -0.19690,
-    address: "Campus Vicinity & Greater Accra Enclave",
-    status: "LIVE SATELLITE GPS LOCK",
-    isLocating: false
+    lat: null,
+    lng: null,
+    address: "No GPS fix recorded yet — click Locate My Real GPS Beacon to share your live position.",
+    status: "AWAITING LIVE GPS FIX",
+    isLocating: false,
+    updatedAt: null
   });
   const [emergencyAlertSent, setEmergencyAlertSent] = useState(false);
+  const [emergencyDispatching, setEmergencyDispatching] = useState(false);
+  const [emergencyAlertHistory, setEmergencyAlertHistory] = useState([]);
 
-  useEffect(() => {
-    fetchMyChildren();
-    fetchParentMeetings();
-    fetchParentApplications();
-    checkAdmissionNotices();
-
-    // REQUIREMENT: Live device GPS broadcast for Headmaster Emergency Locator
-    if (navigator.geolocation) {
-      navigator.geolocation.getCurrentPosition(
-        (pos) => {
-          const lat = pos.coords.latitude;
-          const lng = pos.coords.longitude;
-          const phone = currentUser.phone || "+233-24-412-8990";
-          const beaconData = {
-            phone,
-            latitude: lat,
-            longitude: lng,
-            address: "Live Parent Device GPS Beacon",
-            guardianName: `${currentUser.firstName} ${currentUser.lastName}`,
-            timestamp: Date.now()
-          };
-          try {
-            localStorage.setItem("gbs_parent_live_location", JSON.stringify(beaconData));
-          } catch { }
-          apiClient.post("/parents/live-location", beaconData).catch(() => { });
-        },
-        (err) => {
-          console.warn("Live GPS beacon notice:", err.message);
-        },
-        { enableHighAccuracy: true, timeout: 8000 }
-      );
+  const handleSessionExpiry = (err) => {
+    const status = err?.response?.status;
+    if (status === 401) {
+      clearAuthStorage();
+      sessionStorage.clear();
+      navigate("/login/parent");
+      return true;
     }
+    return false;
+  };
 
-    // Sync when attendance, school name, or transcript release is updated
-    const handleStorageSync = () => {
-      const updatedSchoolName = localStorage.getItem("gbs_report_school_name");
-      if (updatedSchoolName) {
-        setReportSchoolName(updatedSchoolName);
-      }
-      try {
-        const savedTranscripts = JSON.parse(localStorage.getItem("gbs_parent_transcript_requests") || "[]");
-        setParentTranscriptRequests(savedTranscripts);
-      } catch { }
-      try {
-        const archives = JSON.parse(localStorage.getItem("gbs_daily_attendance_archives") || "[]");
-        if (archives.length > 0) {
-          const records = archives.map((arch, idx) => ({
-            id: `arch_${idx}`,
-            date: arch.date,
-            status: "PRESENT",
-            remarks: `Homeroom Roll Call (${arch.presentCount} present, ${arch.absentCount} absent)`
-          }));
-          setChildAttendance(records);
-        }
-      } catch { }
-    };
-
-    window.addEventListener("gbs_attendance_updated", handleStorageSync);
-    window.addEventListener("gbs_school_name_updated", handleStorageSync);
-    window.addEventListener("gbs_transcript_released", handleStorageSync);
-    window.addEventListener("gbs_admission_status_changed", () => {
-      checkAdmissionNotices();
-      fetchParentApplications();
+  const deriveAdmissionNoticeFromList = (appsList = []) => {
+    if (!Array.isArray(appsList) || appsList.length === 0) {
+      setAdmissionStatusNotice(null);
+      return;
+    }
+    const found = appsList.find((a) => {
+      const st = String(a?.stage || a?.status || "").toUpperCase();
+      return st === "APPROVED" || st === "ENROLLED" || st === "DENIED" || st === "REJECTED";
     });
-    window.addEventListener("storage", () => {
-      handleStorageSync();
-      checkAdmissionNotices();
-      fetchParentApplications();
+    if (!found) {
+      setAdmissionStatusNotice(null);
+      return;
+    }
+    const st = String(found.stage || found.status || "").toUpperCase();
+    const isApproved = st === "APPROVED" || st === "ENROLLED";
+    setAdmissionStatusNotice({
+      status: isApproved ? "APPROVED" : "DENIED",
+      type: isApproved ? "ADMISSION_VERIFICATION_REQUIRED" : "ADMISSION_DENIED",
+      appNumber: found.applicationNumber || `ADM-${found.id}`,
+      studentName: `${found.studentFirstName || ""} ${found.studentLastName || ""}`.trim(),
+      application: found,
+      message: isApproved
+        ? `Congratulations! Your ward ${found.studentFirstName} ${found.studentLastName}'s application to ${getActiveSchoolName()} has been approved by the Headmaster. Please present the official admission letter at the campus Admissions Office for enrollment verification.`
+        : `Official Admission Notice: Application for ${found.studentFirstName} ${found.studentLastName} was declined. Remarks: ${found.rejectionReason || "Please contact the Admissions Office for intake details."}`
     });
-    return () => {
-      window.removeEventListener("gbs_attendance_updated", handleStorageSync);
-      window.removeEventListener("gbs_school_name_updated", handleStorageSync);
-      window.removeEventListener("gbs_transcript_released", handleStorageSync);
-      window.removeEventListener("gbs_admission_status_changed", () => { });
-      window.removeEventListener("storage", handleStorageSync);
-    };
-  }, []);
+  };
 
-  const checkAdmissionNotices = () => {
+  const fetchParentCommunications = async () => {
+    const [msgRes, inqRes, vnRes] = await Promise.allSettled([
+      apiClient.get("/communication/messages"),
+      apiClient.get("/headmaster-ops/parent-inquiries"),
+      apiClient.get("/communication/voice-notes")
+    ]);
+    if (msgRes.status === "rejected" && handleSessionExpiry(msgRes.reason)) return;
+
+    const mergedThreads = [];
+    if (msgRes.status === "fulfilled") {
+      const msgs = msgRes.value?.data?.data?.messages || [];
+      msgs.forEach((m) => {
+        mergedThreads.push({
+          id: m.id,
+          senderName: m.senderName || "Parent / School",
+          studentName: m.studentName || (selectedChild ? `${selectedChild.firstName} ${selectedChild.lastName}` : "Registered Ward"),
+          recipientType: m.recipientType || "TEACHER",
+          recipientTeacher: m.recipientName || m.recipientTeacher || (m.recipientType === "ADMIN" ? "Headmaster & School Administration" : "Classroom Faculty"),
+          subject: m.subject || "Portal Message",
+          content: m.content || "",
+          timestamp: m.createdAt ? new Date(m.createdAt).toLocaleString() : "Recent",
+          createdAt: m.createdAt || null,
+          replies: Array.isArray(m.replies) ? m.replies : []
+        });
+      });
+    }
+    if (inqRes.status === "fulfilled") {
+      const inquiries = inqRes.value?.data?.data?.inquiries || [];
+      inquiries.forEach((inq) => {
+        mergedThreads.push({
+          id: `INQ-${inq.id}`,
+          senderName: inq.parentName || `${currentUser.firstName || ""} ${currentUser.lastName || ""}`.trim(),
+          studentName: inq.studentName || "Registered Ward",
+          recipientType: "ADMIN",
+          recipientTeacher: "Headmaster & School Administration",
+          subject: inq.subject || "Headmaster Inquiry",
+          content: inq.message || "",
+          timestamp: inq.createdAt ? new Date(inq.createdAt).toLocaleString() : "Recent",
+          createdAt: inq.createdAt || null,
+          replies: inq.feedback
+            ? [{ sender: inq.repliedBy || "Headmaster Office", text: inq.feedback, timestamp: inq.repliedAt ? new Date(inq.repliedAt).toLocaleString() : "Replied" }]
+            : []
+        });
+      });
+    }
+    mergedThreads.sort((a, b) => new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime());
+    setTeacherThread(mergedThreads);
+
+    if (vnRes.status === "fulfilled") {
+      const notes = vnRes.value?.data?.data?.voiceNotes || [];
+      setUniversalVoiceNotes(Array.isArray(notes) ? notes : []);
+    }
+  };
+
+  const fetchParentTranscriptRequests = async () => {
     try {
-      const notices = JSON.parse(localStorage.getItem("gbs_parent_notifications") || "[]");
-      if (Array.isArray(notices) && notices.length > 0) {
-        setAdmissionStatusNotice(notices[0]);
-      } else {
-        const apps = JSON.parse(localStorage.getItem("gbs_submitted_admissions") || "[]");
-        const found = apps.find((a) => a.stage === "APPROVED" || a.status === "APPROVED" || a.stage === "DENIED" || a.status === "DENIED" || a.status === "REJECTED");
-        if (found) {
-          const isApproved = found.stage === "APPROVED" || found.status === "APPROVED";
-          setAdmissionStatusNotice({
-            status: isApproved ? "APPROVED" : "DENIED",
-            type: isApproved ? "ADMISSION_VERIFICATION_REQUIRED" : "ADMISSION_DENIED",
-            appNumber: found.applicationNumber || `ADM-2026-${found.id}`,
-            studentName: `${found.studentFirstName} ${found.studentLastName}`,
-            message: isApproved
-              ? `Congratulations! Your ward ${found.studentFirstName} ${found.studentLastName}'s application to ${getActiveSchoolName()} has been approved by the Headmaster. Please bring your ward to the campus Admissions Office with original birth certificates and academic transcripts for physical verification to finalize main admission.`
-              : `Official Admission Notice: Application for ${found.studentFirstName} ${found.studentLastName} has been declined by the Headmaster. Remarks: ${found.rejectionReason || "Cohort capacity reached for current intake term."}`
+      const res = await apiClient.get("/parents/transcript-requests");
+      const list = res.data?.data?.requests || [];
+      setParentTranscriptRequests(Array.isArray(list) ? list : []);
+    } catch (err) {
+      handleSessionExpiry(err);
+    }
+  };
+
+  const fetchPersistedLiveLocation = async () => {
+    try {
+      const [locRes, alertRes] = await Promise.allSettled([
+        apiClient.get("/parents/live-location"),
+        apiClient.get("/parents/emergency-alerts")
+      ]);
+      if (locRes.status === "fulfilled") {
+        const loc = locRes.value?.data?.data?.location;
+        if (loc && Number.isFinite(Number(loc.latitude)) && Number.isFinite(Number(loc.longitude))) {
+          setGuardianCoords({
+            lat: Number(loc.latitude),
+            lng: Number(loc.longitude),
+            address: loc.address || `GPS Fix: ${Number(loc.latitude).toFixed(5)}, ${Number(loc.longitude).toFixed(5)}`,
+            status: "VERIFIED PERSISTED GPS BEACON",
+            isLocating: false,
+            updatedAt: loc.updatedAt || null
           });
         }
       }
+      if (alertRes.status === "fulfilled") {
+        const alerts = alertRes.value?.data?.data?.alerts || [];
+        setEmergencyAlertHistory(Array.isArray(alerts) ? alerts : []);
+      }
     } catch { }
   };
+
+  const hydrateAllParentData = async () => {
+    setLoadError(null);
+    await Promise.allSettled([
+      fetchMyChildren(),
+      fetchParentMeetings(),
+      fetchParentApplications(),
+      fetchParentCommunications(),
+      fetchParentTranscriptRequests(),
+      fetchPersistedLiveLocation()
+    ]);
+  };
+
+  useEffect(() => {
+    hydrateAllParentData();
+
+    const handleSchoolBrandSync = () => {
+      setReportSchoolName(getActiveSchoolName());
+      setCustomSchoolLogo(getActiveSchoolLogo());
+    };
+    const handleAdmissionEvent = () => {
+      fetchParentApplications();
+    };
+    const handleTranscriptEvent = () => {
+      fetchParentTranscriptRequests();
+    };
+    const handleStorageEvent = () => {
+      handleSchoolBrandSync();
+    };
+
+    window.addEventListener("gbs_school_name_updated", handleSchoolBrandSync);
+    window.addEventListener("gbs_transcript_released", handleTranscriptEvent);
+    window.addEventListener("gbs_admission_status_changed", handleAdmissionEvent);
+    window.addEventListener("storage", handleStorageEvent);
+    return () => {
+      window.removeEventListener("gbs_school_name_updated", handleSchoolBrandSync);
+      window.removeEventListener("gbs_transcript_released", handleTranscriptEvent);
+      window.removeEventListener("gbs_admission_status_changed", handleAdmissionEvent);
+      window.removeEventListener("storage", handleStorageEvent);
+    };
+  }, []);
 
   const fetchParentApplications = async () => {
     try {
       const res = await apiClient.get("/admissions");
       const list = res.data?.data?.applications || res.data?.data || [];
-      if (list.length > 0) {
-        setParentApplications(list);
-      } else {
-        try {
-          const local = JSON.parse(localStorage.getItem("gbs_parent_admissions") || localStorage.getItem("gbs_submitted_admissions") || "[]");
-          setParentApplications(Array.isArray(local) ? local : []);
-        } catch {
-          setParentApplications([]);
-        }
-      }
+      const safeList = Array.isArray(list) ? list : [];
+      setParentApplications(safeList);
+      deriveAdmissionNoticeFromList(safeList);
     } catch (err) {
-      console.warn("Could not fetch admissions applications:", err);
-      try {
-        const local = JSON.parse(localStorage.getItem("gbs_parent_admissions") || localStorage.getItem("gbs_submitted_admissions") || "[]");
-        setParentApplications(Array.isArray(local) ? local : []);
-      } catch {
-        setParentApplications([]);
-      }
+      if (handleSessionExpiry(err)) return;
+      console.warn("Could not fetch parent admission applications:", err?.response?.data?.message || err.message);
+      setParentApplications([]);
     }
   };
 
@@ -399,7 +409,7 @@ export default function ParentDashboard() {
       setFeedback({ type: "error", message: gate.message });
       return;
     }
-    if (!admissionForm.studentFirstName || !admissionForm.studentLastName) {
+    if (!admissionForm.studentFirstName.trim() || !admissionForm.studentLastName.trim()) {
       setFeedback({ type: "error", message: "Student first and last names are mandatory." });
       return;
     }
@@ -408,35 +418,28 @@ export default function ParentDashboard() {
     setFeedback(null);
     try {
       const res = await apiClient.post("/admissions", {
-        studentFirstName: admissionForm.studentFirstName,
-        studentLastName: admissionForm.studentLastName,
+        studentFirstName: admissionForm.studentFirstName.trim(),
+        studentLastName: admissionForm.studentLastName.trim(),
         dateOfBirth: admissionForm.dateOfBirth,
         targetGradeLevel: parseInt(admissionForm.targetGradeLevel, 10) || 1,
-        guardianName: admissionForm.guardianName || `${currentUser.firstName} ${currentUser.lastName}`,
-        guardianEmail: admissionForm.guardianEmail || currentUser.email,
+        guardianName: admissionForm.guardianName || `${currentUser.firstName || ""} ${currentUser.lastName || ""}`.trim(),
+        guardianEmail: currentUser.email || admissionForm.guardianEmail,
         guardianPhone: admissionForm.guardianPhone,
         guardianRelationship: admissionForm.guardianRelationship,
         previousSchool: admissionForm.previousSchool,
-        notes: `[Application Type: ${admissionForm.applicationType} | Class Tier: ${admissionForm.targetClassTier} | Prev GPA: ${admissionForm.previousGpa} | Res: ${admissionForm.residentialAddress} | Doc: ${admissionForm.documentAttached}]: ${admissionForm.notes}`
+        notes: `[Application Type: ${admissionForm.applicationType} | Class Tier: ${admissionForm.targetClassTier} | Prev GPA: ${admissionForm.previousGpa || "N/A"} | Res: ${admissionForm.residentialAddress || "N/A"}]: ${admissionForm.notes || ""}`
       });
 
-      const newApp = res.data?.data || {
-        id: Date.now(),
-        applicationNumber: `ADM-2026-${Math.floor(1000 + Math.random() * 9000)}`,
-        studentFirstName: admissionForm.studentFirstName,
-        studentLastName: admissionForm.studentLastName,
-        targetGradeLevel: admissionForm.targetGradeLevel,
-        targetClassTier: admissionForm.targetClassTier,
-        status: "PENDING_REVIEW",
-        createdAt: new Date().toISOString(),
-        notes: admissionForm.notes
-      };
-
+      const createdApp = res.data?.data?.application || res.data?.data;
       trackDemoEntryCreated("admissions");
-      setParentApplications((prev) => [newApp, ...prev]);
+      if (createdApp) {
+        setParentApplications((prev) => [createdApp, ...prev]);
+      } else {
+        await fetchParentApplications();
+      }
       setFeedback({
         type: "success",
-        message: `✅ Admission application for ${admissionForm.studentFirstName} ${admissionForm.studentLastName} has been sent directly to the Headmaster for review!`
+        message: `Admission application for ${admissionForm.studentFirstName.trim()} ${admissionForm.studentLastName.trim()} has been submitted directly to the Headmaster pipeline.`
       });
 
       setAdmissionForm((prev) => ({
@@ -446,6 +449,7 @@ export default function ParentDashboard() {
         notes: ""
       }));
     } catch (err) {
+      if (handleSessionExpiry(err)) return;
       setFeedback({
         type: "error",
         message: err.response?.data?.message || err.message || "Failed to submit admission application."
@@ -455,7 +459,7 @@ export default function ParentDashboard() {
     }
   };
 
-  // Live HTML5 Geolocation to acquire genuine physical coordinates on Google Maps
+  // Live HTML5 Geolocation to acquire genuine physical coordinates & persist to backend
   const handleDetectLiveGPS = () => {
     if (!navigator.geolocation) {
       setFeedback({ type: "error", message: "Geolocation is not supported by your browser." });
@@ -463,376 +467,280 @@ export default function ParentDashboard() {
     }
     setGuardianCoords((prev) => ({ ...prev, isLocating: true }));
     navigator.geolocation.getCurrentPosition(
-      (pos) => {
+      async (pos) => {
         const lat = pos.coords.latitude;
         const lng = pos.coords.longitude;
         const addressText = `Live GPS Beacon: ${lat.toFixed(5)}° N, ${lng.toFixed(5)}° E (Accuracy: ±${Math.round(pos.coords.accuracy)}m)`;
-        setGuardianCoords({
-          lat,
-          lng,
-          address: addressText,
-          status: "AUTHENTIC LIVE DEVICE GPS BEACON ACQUIRED",
-          isLocating: false
-        });
         const beaconData = {
-          phone: currentUser.phone || "+233-24-412-8990",
+          phone: currentUser.phone || selectedChild?.emergencyPhone || "",
           email: currentUser.email || "",
           latitude: lat,
           longitude: lng,
           address: addressText,
-          guardianName: `${currentUser.firstName || "Parent"} ${currentUser.lastName || "Guardian"}`.trim(),
-          timestamp: Date.now()
+          guardianName: `${currentUser.firstName || "Parent"} ${currentUser.lastName || "Guardian"}`.trim()
         };
         try {
-          localStorage.setItem("gbs_parent_live_location", JSON.stringify(beaconData));
-        } catch { }
-        apiClient.post("/parents/live-location", beaconData).catch(() => { });
-        setFeedback({
-          type: "success",
-          message: `📍 Live Device GPS acquired (${lat.toFixed(4)}, ${lng.toFixed(4)}). Centered on authentic live Google Map and synchronized with Headmaster & Developer locators!`
-        });
+          const res = await apiClient.post("/parents/live-location", beaconData);
+          const saved = res.data?.data || beaconData;
+          setGuardianCoords({
+            lat: Number(saved.latitude ?? lat),
+            lng: Number(saved.longitude ?? lng),
+            address: saved.address || addressText,
+            status: "AUTHENTIC LIVE DEVICE GPS BEACON SYNCED",
+            isLocating: false,
+            updatedAt: saved.updatedAt || new Date().toISOString()
+          });
+          setFeedback({
+            type: "success",
+            message: `Live Device GPS acquired (${lat.toFixed(4)}, ${lng.toFixed(4)}) and synchronized across devices with the Headmaster Emergency Locator.`
+          });
+        } catch (err) {
+          if (handleSessionExpiry(err)) return;
+          setGuardianCoords((prev) => ({ ...prev, lat, lng, address: addressText, status: "GPS ACQUIRED (SYNC FAILED)", isLocating: false }));
+          setFeedback({
+            type: "error",
+            message: err.response?.data?.message || "GPS was acquired on your device, but server synchronization failed. Please retry."
+          });
+        }
       },
       (err) => {
-        console.warn("GPS error:", err.message);
         setGuardianCoords((prev) => ({ ...prev, isLocating: false }));
-        setFeedback({ type: "info", message: `Could not acquire GPS (${err.message}). Using registered residential location on Google Maps.` });
+        setFeedback({ type: "error", message: `Could not acquire device GPS (${err.message}). Please allow browser location permissions and retry.` });
       },
       { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 }
     );
   };
 
-  const handleTriggerEmergencyAlert = () => {
-    setEmergencyAlertSent(true);
-    setFeedback({
-      type: "success",
-      message: `🚨 Emergency dispatch sent to Campus Security Command & Headmaster! Live GPS location (${guardianCoords.lat.toFixed(4)}, ${guardianCoords.lng.toFixed(4)}) transmitted.`
-    });
+  const handleTriggerEmergencyAlert = async () => {
+    setEmergencyDispatching(true);
+    setFeedback(null);
+    try {
+      const res = await apiClient.post("/parents/emergency-alert", {
+        latitude: guardianCoords.lat,
+        longitude: guardianCoords.lng,
+        address: guardianCoords.address,
+        phone: selectedChild?.emergencyPhone || currentUser?.phone || "",
+        studentId: selectedChild?.id || selectedChild?.studentId || null,
+        studentName: selectedChild ? `${selectedChild.firstName || ""} ${selectedChild.lastName || ""}`.trim() : "",
+        message: "Urgent Guardian Security & Student Handover Alert dispatched from Parent Portal."
+      });
+      const created = res.data?.data?.alert;
+      setEmergencyAlertSent(true);
+      if (created) {
+        setEmergencyAlertHistory((prev) => [created, ...prev]);
+      }
+      setFeedback({
+        type: "success",
+        message: res.data?.message || `Emergency security alert transmitted to Campus Security Command & Headmaster${guardianCoords.lat !== null ? ` (${guardianCoords.lat.toFixed(4)}, ${guardianCoords.lng.toFixed(4)})` : ""}.`
+      });
+    } catch (err) {
+      if (handleSessionExpiry(err)) return;
+      setFeedback({
+        type: "error",
+        message: err.response?.data?.message || err.message || "Failed to dispatch security alert to server."
+      });
+    } finally {
+      setEmergencyDispatching(false);
+    }
   };
 
   const fetchMyChildren = async () => {
     try {
       const res = await apiClient.get("/parents/my-children");
-      let list = res.data?.data?.children || [];
-      if (!Array.isArray(list) || list.length === 0) {
-        try {
-          const stored = JSON.parse(localStorage.getItem("gbs_enrolled_students") || localStorage.getItem("gbs_parent_children") || "[]");
-          if (Array.isArray(stored) && stored.length > 0) {
-            list = stored.map((s, idx) => ({
-              id: s.id || s.studentId || 100 + idx,
-              studentId: s.id || s.studentId || 100 + idx,
-              firstName: s.firstName || "Student",
-              lastName: s.lastName || "",
-              email: s.email || "student@gbs.edu",
-              grade: s.className || s.assignedClass || "Registered Ward",
-              class: { id: 10 + idx, name: s.className || s.assignedClass || "Registered Ward", code: "CLS", gradeLevel: 1 },
-              relationship: "GUARDIAN",
-              emergencyPhone: s.emergencyPhone || "+233 24 555 0199",
-              address: s.residentialAddress || "Campus Vicinity",
-              metrics: { attendanceRate: 100, totalSessions: 0, presentCount: 0, pendingAssignments: 0 }
-            }));
-          }
-        } catch { }
-      }
+      const list = Array.isArray(res.data?.data?.children) ? res.data.data.children : [];
       setChildren(list);
       if (list.length > 0) {
         setSelectedChild(list[0]);
-        loadChildDetails(list[0].id || list[0].studentId);
+        setChildGrades(Array.isArray(list[0].grades) ? list[0].grades : []);
+        loadChildDetails(list[0].id || list[0].studentId, list[0]);
       } else {
         setSelectedChild(null);
+        setChildGrades([]);
+        setChildAttendance([]);
+        setChildInvoices([]);
+        setWardFeeStatement(null);
       }
     } catch (err) {
-      console.warn("Could not fetch children:", err);
-      try {
-        const stored = JSON.parse(localStorage.getItem("gbs_enrolled_students") || localStorage.getItem("gbs_parent_children") || "[]");
-        if (Array.isArray(stored) && stored.length > 0) {
-          const list = stored.map((s, idx) => ({
-            id: s.id || s.studentId || 100 + idx,
-            studentId: s.id || s.studentId || 100 + idx,
-            firstName: s.firstName || "Student",
-            lastName: s.lastName || "",
-            email: s.email || "student@gbs.edu",
-            grade: s.className || s.assignedClass || "Registered Ward",
-            class: { id: 10 + idx, name: s.className || s.assignedClass || "Registered Ward", code: "CLS", gradeLevel: 1 },
-            relationship: "GUARDIAN",
-            emergencyPhone: s.emergencyPhone || "+233 24 555 0199",
-            address: s.residentialAddress || "Campus Vicinity",
-            metrics: { attendanceRate: 100, totalSessions: 0, presentCount: 0, pendingAssignments: 0 }
-          }));
-          setChildren(list);
-          setSelectedChild(list[0]);
-          loadChildDetails(list[0].id || list[0].studentId);
-          return;
-        }
-      } catch { }
+      if (handleSessionExpiry(err)) return;
+      setLoadError(err.response?.data?.message || err.message || "Unable to load linked children from server.");
       setChildren([]);
       setSelectedChild(null);
     }
   };
 
-  const loadChildDetails = async (studentId) => {
+  const loadChildDetails = async (studentId, childObj = null) => {
     if (!studentId) return;
-    try {
-      const attRes = await apiClient.get(`/attendance/students/${studentId}`);
-      const records = attRes.data?.data?.records || [];
-      setChildAttendance(records);
-    } catch (err) {
-      console.warn("Attendance fetch error:", err);
+    const [ovRes, attRes, invRes, stmtRes, gradesRes] = await Promise.allSettled([
+      apiClient.get(`/parents/children/${encodeURIComponent(studentId)}/overview`),
+      apiClient.get(`/attendance/students/${encodeURIComponent(studentId)}`),
+      apiClient.get(`/finance/invoices?studentId=${encodeURIComponent(studentId)}`),
+      apiClient.get(`/payments/student-statement?studentId=${encodeURIComponent(studentId)}`),
+      apiClient.get("/teacher-ops/published-grades")
+    ]);
+
+    for (const r of [ovRes, attRes, invRes, stmtRes, gradesRes]) {
+      if (r.status === "rejected" && handleSessionExpiry(r.reason)) return;
+    }
+
+    const overviewData = ovRes.status === "fulfilled" ? ovRes.value?.data?.data?.overview || null : null;
+    setChildOverview(overviewData);
+
+    if (attRes.status === "fulfilled") {
+      const records = attRes.value?.data?.data?.records || [];
+      setChildAttendance(Array.isArray(records) ? records : []);
+    } else if (overviewData?.attendance?.recentRecords) {
+      setChildAttendance(overviewData.attendance.recentRecords);
+    } else {
       setChildAttendance([]);
     }
 
-    try {
-      const invRes = await apiClient.get(`/finance/invoices?studentId=${studentId}`);
-      setChildInvoices(invRes.data?.data?.invoices || invRes.data?.data || []);
-    } catch (err) {
-      console.warn("Invoices fetch error:", err);
-      setChildInvoices([]);
+    let resolvedInvoices = [];
+    if (invRes.status === "fulfilled") {
+      const list = invRes.value?.data?.data?.invoices || invRes.value?.data?.data || [];
+      resolvedInvoices = Array.isArray(list) ? list : [];
     }
 
-    try {
-      const stmtRes = await apiClient.get(`/payments/student-statement?studentId=${encodeURIComponent(studentId)}`);
-      if (stmtRes.data?.data) {
-        setWardFeeStatement(stmtRes.data.data);
+    if (stmtRes.status === "fulfilled" && stmtRes.value?.data?.data) {
+      const stmt = stmtRes.value.data.data;
+      setWardFeeStatement(stmt);
+      if (resolvedInvoices.length === 0 && Array.isArray(stmt.invoices) && stmt.invoices.length > 0) {
+        resolvedInvoices = stmt.invoices;
       }
-    } catch {
+    } else {
       setWardFeeStatement(null);
     }
+    setChildInvoices(resolvedInvoices);
+
+    // Merge real published grades strictly for this selected child
+    const sidStr = String(studentId);
+    const childEmail = String(childObj?.email || overviewData?.student?.email || "").trim().toLowerCase();
+    const seen = new Set();
+    const mergedGrades = [];
+    const pushGrade = (g) => {
+      const key = String(g.id || `${g.subject || g.subjectName}_${g.examTitle || ""}_${g.totalMark ?? g.score}`);
+      if (seen.has(key)) return;
+      seen.add(key);
+      const total = Number(g.totalMark ?? g.score ?? g.percentage);
+      mergedGrades.push({
+        id: g.id || key,
+        subject: g.subject || g.subjectName || g.courseName || g.examTitle || "Subject Assessment",
+        instructor: g.instructor || g.teacherName || "Faculty Instructor",
+        caScore: g.caScore ?? "—",
+        examScore: g.examScore ?? g.rawMark ?? "—",
+        totalMark: Number.isFinite(total) ? Math.round(total * 10) / 10 : null,
+        letterGrade: g.letterGrade || g.grade || "—",
+        teacherFeedback: g.teacherFeedback || g.remarks || "Published by course instructor.",
+        term: g.term || "Current Term"
+      });
+    };
+    (overviewData?.grades || childObj?.grades || []).forEach(pushGrade);
+    if (gradesRes.status === "fulfilled") {
+      const allWardGrades = gradesRes.value?.data?.data?.grades || [];
+      allWardGrades.forEach((g) => {
+        const gid = String(g?.studentId ?? "");
+        const gEmail = String(g?.studentEmail || g?.email || "").trim().toLowerCase();
+        if (gid === sidStr || (childEmail && gEmail === childEmail)) {
+          pushGrade(g);
+        }
+      });
+    }
+    setChildGrades(mergedGrades);
   };
 
   const handleSelectChild = (child) => {
     setSelectedChild(child);
-    loadChildDetails(child.id);
+    setChildGrades(Array.isArray(child.grades) ? child.grades : []);
+    loadChildDetails(child.id || child.studentId, child);
   };
 
-  const formatMeetingUrl = (url, passcode = "GBS2026", meetingId = "84939201849") => {
-    const cleanPass = (passcode || "GBS2026").trim();
-    const cleanId = String(meetingId || "84939201849").replace(/[^0-9]/g, "") || "84939201849";
-    const userName = `${currentUser.firstName} ${currentUser.lastName} (Parent/Guardian)`.trim();
-    // Direct zero-prompt 1-click web client join URL with pre-filled password and attendee name
-    return `https://zoom.us/wc/${cleanId}/join?prefer=1&pwd=${encodeURIComponent(cleanPass)}&uname=${encodeURIComponent(userName)}`;
+  const formatMeetingUrl = (url, passcode = "", meetingId = "") => {
+    const rawUrl = String(url || "").trim();
+    if (/^https?:\/\//i.test(rawUrl)) {
+      return rawUrl;
+    }
+    const cleanId = String(meetingId || "").replace(/[^0-9]/g, "");
+    if (!cleanId) return "";
+    const cleanPass = String(passcode || "").trim();
+    const userName = `${currentUser.firstName || ""} ${currentUser.lastName || ""} (Parent/Guardian)`.trim();
+    return `https://zoom.us/wc/${cleanId}/join?prefer=1${cleanPass ? `&pwd=${encodeURIComponent(cleanPass)}` : ""}&uname=${encodeURIComponent(userName)}`;
   };
 
   const fetchParentMeetings = async () => {
-    let list = [];
-    try {
-      const res = await apiClient.get("/meetings");
-      list = res.data?.data?.meetings || res.data?.meetings || [];
-    } catch (err) {
-      console.warn("Meetings fetch fallback");
-    }
+    const [mRes, archRes] = await Promise.allSettled([
+      apiClient.get("/meetings"),
+      apiClient.get("/parents/archived-meetings")
+    ]);
+    if (mRes.status === "rejected" && handleSessionExpiry(mRes.reason)) return;
 
-    try {
-      const cached = JSON.parse(
-        localStorage.getItem("gbs_parent_meetings") ||
-        localStorage.getItem("gbs_saved_meetings") ||
-        "[]"
-      );
-      const combined = [...list];
-      cached.forEach((c) => {
-        if (!combined.some((item) => String(item.id) === String(c.id))) {
-          combined.unshift(c);
-        }
-      });
-      list = combined;
-    } catch { }
+    const archivedList = archRes.status === "fulfilled" && Array.isArray(archRes.value?.data?.data?.meetings)
+      ? archRes.value.data.data.meetings
+      : [];
+    setArchivedMeetings(archivedList);
+    const archivedIds = new Set(archivedList.map((a) => String(a.id)));
 
-    const isDemoTenant = isDemoSandboxMode(currentUser);
+    let list = mRes.status === "fulfilled"
+      ? (mRes.value?.data?.data?.meetings || mRes.value?.data?.meetings || [])
+      : [];
+    list = Array.isArray(list) ? list.filter((m) => !archivedIds.has(String(m.id))) : [];
 
     if (list.length === 0 && isDemoTenant) {
       list = [
         {
           id: 101,
-          title: "Term 1 Academic Progress Review with Dr. Robert Vance",
+          title: "Term 1 Academic Progress Review (Demo Preview)",
           platform: "ZOOM",
           startTime: new Date(Date.now() + 3600000 * 24).toISOString(),
           durationMinutes: 45,
           meetingUrl: "https://zoom.us/j/84939201849?pwd=GBS2026",
           meetingId: "849 3920 1849",
           passcode: "GBS2026",
-          hostName: "Dr. Robert Vance (Mathematics Faculty)",
+          hostName: "Demo Faculty Host",
           status: "SCHEDULED",
-          agenda: "Individual review of calculus test performance, classroom engagement, and STEM honors recommendations."
-        },
-        {
-          id: 102,
-          title: "Term 2 Curriculum, Boarding & University Prep PTA Briefing",
-          platform: "ZOOM",
-          startTime: new Date(Date.now() + 3600000 * 72).toISOString(),
-          durationMinutes: 60,
-          meetingUrl: "https://zoom.us/j/93029104928?pwd=GBS2026",
-          meetingId: "930 2910 4928",
-          passcode: "GBS2026",
-          hostName: "Headmaster Dr. Arthur Sterling",
-          status: "SCHEDULED",
-          agenda: "Comprehensive executive briefing on Term 2 promotional curriculum, campus hostel guidelines, and university counseling."
-        },
-        {
-          id: 103,
-          title: "Annual STEM & Robotics Exhibition Parent Briefing",
-          platform: "ZOOM",
-          startTime: new Date(Date.now() + 3600000 * 120).toISOString(),
-          durationMinutes: 30,
-          meetingUrl: "https://zoom.us/j/91283940192?pwd=GBS2026",
-          meetingId: "912 8394 0192",
-          passcode: "GBS2026",
-          hostName: "Prof. Eleanor Sterling",
-          status: "SCHEDULED",
-          agenda: "Coordination briefing for parent spectators and project presentations at the regional STEM championship."
+          agenda: "Sample Parent-Teacher progress conference in Demo Sandbox mode."
         }
-      ];
+      ].filter((m) => !archivedIds.has(String(m.id)));
     }
     setMeetings(list);
   };
 
-  const handleArchiveMeeting = (meeting) => {
-    const updatedActive = meetings.filter((m) => m.id !== meeting.id);
-    const updatedArchived = [{ ...meeting, archivedAt: new Date().toISOString(), status: "CONCLUDED_ARCHIVED" }, ...archivedMeetings];
-    setMeetings(updatedActive);
-    setArchivedMeetings(updatedArchived);
+  const handleArchiveMeeting = async (meeting) => {
     try {
-      localStorage.setItem("gbs_parent_meetings", JSON.stringify(updatedActive));
-      localStorage.setItem("gbs_parent_archived_meetings", JSON.stringify(updatedArchived));
-    } catch { }
-    setFeedback({ type: "success", message: `📁 Meeting "${meeting.title}" archived successfully to Concluded Meetings.` });
-  };
-
-  const handleRestoreMeeting = (meeting) => {
-    const updatedArchived = archivedMeetings.filter((m) => m.id !== meeting.id);
-    const updatedActive = [{ ...meeting, status: "SCHEDULED" }, ...meetings];
-    setArchivedMeetings(updatedArchived);
-    setMeetings(updatedActive);
-    try {
-      localStorage.setItem("gbs_parent_meetings", JSON.stringify(updatedActive));
-      localStorage.setItem("gbs_parent_archived_meetings", JSON.stringify(updatedArchived));
-    } catch { }
-    setFeedback({ type: "success", message: `🔄 Meeting "${meeting.title}" restored to active schedule.` });
-  };
-
-  // Settle Fee Payment via Backend & Real-Time Sync to Accountant and Ward Dashboards
-  const handleProcessPayment = async (e) => {
-    e.preventDefault();
-    if (!activeInvoiceToPay || !payAmount) return;
-
-    const gate = checkDemoEntryLimit("finance", "fee payments");
-    if (!gate.allowed) {
-      setFeedback({ type: "error", message: gate.message });
-      return;
-    }
-
-    if (paymentMethod === "MOMO" && !momoNumber.trim()) {
-      setFeedback({ type: "error", message: "Please enter your Mobile Money (MoMo) Number to complete the transaction." });
-      return;
-    }
-    if (paymentMethod === "BANK_WIRE" && !bankAccountNumber.trim()) {
-      setFeedback({ type: "error", message: "Please enter your Bank Account Number / IBAN to complete the transaction." });
-      return;
-    }
-
-    setLoading(true);
-    setFeedback(null);
-    const numericPay = parseFloat(payAmount);
-
-    const sName = `${selectedChild?.firstName || (isDemoTenant ? "Julian" : "Ward")} ${selectedChild?.lastName || (isDemoTenant ? "Doe" : "Student")}`;
-    const sClass = selectedChild?.grade || "Enrolled Class";
-    const sIndex = selectedChild?.indexNumber || selectedChild?.studentId || "GBS-STU-ACTIVE";
-    const pMethod = paymentMethod === "MOMO"
-      ? `Mobile Money (${momoNetwork === "MTN_MOMO" ? "MTN MoMo" : momoNetwork === "TELECEL_CASH" ? "Telecel Cash" : "AT Money"})`
-      : paymentMethod === "BANK_WIRE"
-        ? `Bank Wire (${bankName})`
-        : "Stripe Visa/Mastercard";
-
-    const totalInv = activeInvoiceToPay.netAmount || ((activeInvoiceToPay.paidAmount || 0) + (activeInvoiceToPay.balanceDue || 0));
-    const cumulativePaid = (activeInvoiceToPay.paidAmount || 0) + numericPay;
-    const is70OrFull = totalInv > 0 && (cumulativePaid / totalInv) >= 0.70;
-
-    const paymentRecord = {
-      id: `REC-${Date.now()}`,
-      receiptNumber: `RCT-${Math.floor(10000 + Math.random() * 90000)}`,
-      studentName: sName,
-      studentClass: sClass,
-      indexNumber: sIndex,
-      amountPaid: numericPay,
-      paymentMethod: pMethod,
-      accountDetails: paymentMethod === "MOMO" ? `MoMo: ${momoNumber} (${momoNetwork})` : paymentMethod === "BANK_WIRE" ? `Bank A/C: ${bankAccountNumber} (${bankName})` : "Card Ending: •••• 4242",
-      transactionRef: `${sName} - ${sClass} (Index: ${sIndex}) - Inv #${activeInvoiceToPay.invoiceNumber || activeInvoiceToPay.id}`,
-      gatewayRef: `GW-${Date.now()}`,
-      paidAt: new Date().toLocaleString(),
-      verifiedBy: "GBS Automated Gateway Reconciliation",
-      gatewayStatus: "CONFIRMED_SUCCESS",
-      clearanceStatus: is70OrFull ? "ACADEMIC & EXAM CLEARANCE GRANTED (≥70% Settled)" : "PARTIAL PAYMENT (Clearance Pending 70% Settlement)",
-      balanceRemaining: Math.max(0, (activeInvoiceToPay.balanceDue || 0) - numericPay)
-    };
-
-    try {
-      await apiClient.post("/finance/payments", {
-        invoiceId: activeInvoiceToPay.id,
-        amountPaid: numericPay,
-        paymentMethod,
-        momoNumber: paymentMethod === "MOMO" ? momoNumber : undefined,
-        bankAccountNumber: paymentMethod === "BANK_WIRE" ? bankAccountNumber : undefined,
-        studentName: sName,
-        studentClass: sClass,
-        indexNumber: sIndex,
-        transactionRef: paymentRecord.transactionRef
+      const res = await apiClient.post(`/parents/archived-meetings/${encodeURIComponent(meeting.id)}/archive`, {
+        id: meeting.id,
+        title: meeting.title,
+        platform: meeting.platform,
+        hostName: meeting.hostName,
+        startTime: meeting.startTime,
+        durationMinutes: meeting.durationMinutes,
+        agenda: meeting.agenda,
+        meetingUrl: meeting.meetingUrl,
+        meetingId: meeting.meetingId,
+        passcode: meeting.passcode
       });
-
-      trackDemoEntryCreated("finance");
-
-      // 1. Save payment into accountant reconciled ledger
-      try {
-        const existingReconciled = JSON.parse(localStorage.getItem("gbs_reconciled_payments") || "[]");
-        localStorage.setItem("gbs_reconciled_payments", JSON.stringify([paymentRecord, ...existingReconciled]));
-      } catch { }
-
-      // 2. REQUIREMENT: Automatically grant academic clearance when paid by 70% or full
-      if (is70OrFull) {
-        try {
-          localStorage.setItem("gbs_student_fee_arrears", "0");
-          localStorage.setItem("gbs_financial_clearance_status", "GRANTED");
-          window.dispatchEvent(new Event("gbs_payment_made"));
-        } catch { }
-      }
-
-      // 3. Set active receipt for interactive print preview
-      setCurrentReceipt(paymentRecord);
-      setShowReceiptModal(true);
-
-      // Update invoice list locally with exact amount paid in status
-      const totalAmt = activeInvoiceToPay.amount || ((activeInvoiceToPay.paidAmount || 0) + activeInvoiceToPay.balanceDue);
-      const newPaid = (activeInvoiceToPay.paidAmount || 0) + numericPay;
-      const newBal = Math.max(0, totalAmt - newPaid);
-      const statusLabel = newBal === 0 ? `PAID: ${currencyCode} ${newPaid.toLocaleString()}` : `PARTIAL: ${currencyCode} ${newPaid.toLocaleString()} (Bal: ${currencyCode} ${newBal.toLocaleString()})`;
-
-      const updatedInvoices = childInvoices.map((inv) => {
-        if (inv.id === activeInvoiceToPay.id) {
-          return {
-            ...inv,
-            paidAmount: newPaid,
-            balanceDue: newBal,
-            status: statusLabel
-          };
-        }
-        return inv;
-      });
-
-      setChildInvoices(updatedInvoices);
-      localStorage.setItem("gbs_parent_invoices", JSON.stringify(updatedInvoices));
-      setFeedback({
-        type: "success",
-        message: `✓ Payment of ${currencySymbol}${payAmount} for ${sName} confirmed (${statusLabel})! Receipt #${paymentRecord.receiptNumber} generated.${is70OrFull ? " Academic Results and Registration automatically unlocked!" : ""}`
-      });
-      setActiveInvoiceToPay(null);
-      setPayAmount("");
+      const saved = res.data?.data?.meeting || { ...meeting, archivedAt: new Date().toISOString(), status: "CONCLUDED_ARCHIVED" };
+      setMeetings((prev) => prev.filter((m) => String(m.id) !== String(meeting.id)));
+      setArchivedMeetings((prev) => [saved, ...prev.filter((m) => String(m.id) !== String(meeting.id))]);
+      setFeedback({ type: "success", message: `Meeting "${meeting.title}" archived across all devices.` });
     } catch (err) {
-      setFeedback({
-        type: "error",
-        message: err.response?.data?.message || err.message || "Payment reconciliation failed."
-      });
-    } finally {
-      setLoading(false);
+      if (handleSessionExpiry(err)) return;
+      setFeedback({ type: "error", message: err.response?.data?.message || "Failed to archive meeting on server." });
     }
   };
 
-  // Direct Communication to Class Teacher / Administrator
+  const handleRestoreMeeting = async (meeting) => {
+    try {
+      const res = await apiClient.delete(`/parents/archived-meetings/${encodeURIComponent(meeting.id)}`);
+      const restored = res.data?.data?.meeting || { ...meeting, status: "SCHEDULED" };
+      setArchivedMeetings((prev) => prev.filter((m) => String(m.id) !== String(meeting.id)));
+      setMeetings((prev) => [restored, ...prev.filter((m) => String(m.id) !== String(meeting.id))]);
+      setFeedback({ type: "success", message: `Meeting "${meeting.title}" restored to active schedule.` });
+    } catch (err) {
+      if (handleSessionExpiry(err)) return;
+      setFeedback({ type: "error", message: err.response?.data?.message || "Failed to restore archived meeting." });
+    }
+  };
+
+  // Direct Communication to Class Teacher or Headmaster / Administration
   const handleSendTeacherMessage = async (e) => {
     e.preventDefault();
     if (!teacherMsg.trim()) return;
@@ -847,51 +755,43 @@ export default function ParentDashboard() {
     setFeedback(null);
 
     const isToAdmin = messageRecipientType === "ADMIN";
-    const targetRecipientName = isToAdmin ? "School Administration & Headmaster" : (facultyList.find((f) => f.id === selectedTeacherId)?.name || facultyList[0]?.name || "Class Teacher");
+    const targetRecipientName = isToAdmin
+      ? "Headmaster & School Administration"
+      : (facultyList.find((f) => String(f.id) === String(selectedTeacherId))?.name || facultyList[0]?.name || "Classroom Faculty");
     const childDisplayName = selectedChild?.firstName
       ? `${selectedChild.firstName} ${selectedChild.lastName || ""}`.trim()
-      : (isDemoTenant ? "Julian Doe" : "Enrolled Ward");
+      : "Registered Ward";
 
     try {
-      await apiClient.post("/communication/messages", {
-        recipientType: messageRecipientType,
-        recipientId: isToAdmin ? "ADMIN" : selectedTeacherId,
-        content: `[Child: ${childDisplayName} | To: ${targetRecipientName}]: ${teacherMsg.trim()}`,
-        priority: "NORMAL"
-      });
-
-      const newMsgObj = {
-        id: Date.now(),
-        senderName: `${currentUser.firstName} ${currentUser.lastName} (Parent / Guardian)`,
-        studentName: `${childDisplayName} (${selectedChild?.grade || "Enrolled"})`,
-        recipientType: messageRecipientType,
-        recipientTeacher: targetRecipientName,
-        subject: teacherMsgSubject.trim() || `Inquiry regarding ${childDisplayName}`,
-        content: teacherMsg.trim(),
-        timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-        replies: []
-      };
-
-      const updatedThread = [newMsgObj, ...teacherThread];
-      setTeacherThread(updatedThread);
-
-      try {
-        if (isToAdmin) {
-          const existingAdmin = JSON.parse(localStorage.getItem("gbs_parent_admin_messages") || "[]");
-          localStorage.setItem("gbs_parent_admin_messages", JSON.stringify([newMsgObj, ...existingAdmin]));
-        } else {
-          localStorage.setItem("gbs_parent_teacher_messages", JSON.stringify(updatedThread));
-        }
-      } catch { }
+      if (isToAdmin) {
+        await apiClient.post("/headmaster-ops/parent-inquiries", {
+          studentName: childDisplayName,
+          subject: teacherMsgSubject.trim() || `Parent Inquiry regarding ${childDisplayName}`,
+          message: teacherMsg.trim(),
+          parentPhone: currentUser.phone || selectedChild?.emergencyPhone || ""
+        });
+      } else {
+        await apiClient.post("/communication/messages", {
+          recipientType: "TEACHER",
+          recipientId: selectedTeacherId || null,
+          recipientName: targetRecipientName,
+          studentName: childDisplayName,
+          subject: teacherMsgSubject.trim() || `Inquiry regarding ${childDisplayName}`,
+          content: `[Ward: ${childDisplayName} | To: ${targetRecipientName}]: ${teacherMsg.trim()}`,
+          priority: "NORMAL"
+        });
+      }
 
       trackDemoEntryCreated("communication");
       setTeacherMsg("");
       setTeacherMsgSubject("");
+      await fetchParentCommunications();
       setFeedback({
         type: "success",
-        message: `💬 Message dispatched directly to ${targetRecipientName}! Feedback and replies will reflect directly in your message thread below.`
+        message: `Message persisted and delivered directly to ${targetRecipientName}. Replies will sync here across all devices.`
       });
     } catch (err) {
+      if (handleSessionExpiry(err)) return;
       setFeedback({
         type: "error",
         message: err.response?.data?.message || err.message || "Failed to dispatch message."
@@ -901,53 +801,47 @@ export default function ParentDashboard() {
     }
   };
 
-  const handleSendParentVoiceNote = (voiceNoteData) => {
+  const handleSendParentVoiceNote = async (voiceNoteData) => {
     const gate = checkDemoEntryLimit("communication", "voice notes", teacherThread.length);
     if (!gate.allowed) {
       setFeedback({ type: "error", message: gate.message });
       return;
     }
     const isToAdmin = messageRecipientType === "ADMIN";
-    const targetRecipientName = isToAdmin ? "School Administration & Headmaster" : (facultyList.find((f) => f.id === selectedTeacherId)?.name || facultyList[0]?.name || "Class Teacher");
+    const targetRecipientName = isToAdmin
+      ? "Headmaster & School Administration"
+      : (facultyList.find((f) => String(f.id) === String(selectedTeacherId))?.name || facultyList[0]?.name || "Classroom Faculty");
     const childDisplayName = selectedChild?.firstName
       ? `${selectedChild.firstName} ${selectedChild.lastName || ""}`.trim()
-      : (isDemoTenant ? "Julian Doe" : "Enrolled Ward");
+      : "Registered Ward";
 
-    const newMsgObj = {
-      id: voiceNoteData.id || `PAR-VN-${Date.now()}`,
-      senderName: `${currentUser.firstName} ${currentUser.lastName} (Parent / Guardian)`,
+    const payload = {
+      senderName: `${currentUser.firstName || ""} ${currentUser.lastName || ""} (Parent / Guardian)`.trim(),
       studentName: `${childDisplayName} (${selectedChild?.grade || "Enrolled"})`,
       recipientType: messageRecipientType,
       recipientTeacher: targetRecipientName,
       subject: teacherMsgSubject.trim() || `Voice Inquiry regarding ${childDisplayName}`,
-      content: `🎙️ Audio Voice Message (${voiceNoteData.durationLabel || voiceNoteData.duration + "s"})`,
-      voiceNote: voiceNoteData,
-      timestamp: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
-      replies: []
+      content: `Audio Voice Message (${voiceNoteData.durationLabel || `${voiceNoteData.duration || 1}s`})`,
+      voiceNote: voiceNoteData
     };
 
-    const updatedThread = [newMsgObj, ...teacherThread].slice(0, 20);
-    setTeacherThread(updatedThread);
-    trackDemoEntryCreated("communication");
-
     try {
-      if (isToAdmin) {
-        const existingAdmin = JSON.parse(localStorage.getItem("gbs_parent_admin_messages") || "[]");
-        localStorage.setItem("gbs_parent_admin_messages", JSON.stringify([newMsgObj, ...existingAdmin].slice(0, 15)));
-      } else {
-        localStorage.setItem("gbs_parent_teacher_messages", JSON.stringify(updatedThread));
-      }
-      const universal = JSON.parse(localStorage.getItem("gbs_universal_voice_notes") || "[]");
-      localStorage.setItem("gbs_universal_voice_notes", JSON.stringify([newMsgObj, ...universal].slice(0, 15)));
-    } catch { }
-
-    apiClient.post("/communication/voice-notes", newMsgObj).catch(() => { });
-
-    setTeacherMsgSubject("");
-    setFeedback({
-      type: "success",
-      message: `🎙️ Voice Note (${voiceNoteData.durationLabel}) dispatched directly to ${targetRecipientName}!`
-    });
+      const res = await apiClient.post("/communication/voice-notes", payload);
+      const saved = res.data?.data || payload;
+      setUniversalVoiceNotes((prev) => [saved, ...prev]);
+      trackDemoEntryCreated("communication");
+      setTeacherMsgSubject("");
+      setFeedback({
+        type: "success",
+        message: `Voice Note (${voiceNoteData.durationLabel || `${voiceNoteData.duration || 1}s`}) persisted and delivered to ${targetRecipientName}.`
+      });
+    } catch (err) {
+      if (handleSessionExpiry(err)) return;
+      setFeedback({
+        type: "error",
+        message: err.response?.data?.message || "Failed to upload voice note to server."
+      });
+    }
   };
 
   const handleLogout = () => {
@@ -956,13 +850,69 @@ export default function ParentDashboard() {
     navigate("/login/parent");
   };
 
-  const totalDueSum = (childInvoices || []).reduce(
-    (acc, inv) => acc + Math.max(0, Number(inv.balanceDue ?? (Number(inv.netAmount || inv.amount || 0) - Number(inv.paidAmount || 0)))),
-    0
-  );
-  const attendancePctLabel = childAttendance.length > 0
-    ? `${Math.round((childAttendance.filter((a) => String(a.status || "").toUpperCase() === "PRESENT").length / childAttendance.length) * 1000) / 10}%`
-    : "Ready";
+  const totalDueSum = wardFeeStatement?.feeSummary?.outstandingBalance !== undefined
+    ? Number(wardFeeStatement.feeSummary.outstandingBalance)
+    : (childInvoices || []).reduce(
+        (acc, inv) => acc + Math.max(0, Number(inv.balanceDue ?? (Number(inv.netAmount || inv.amount || 0) - Number(inv.paidAmount || 0)))),
+        0
+      );
+
+  const attendancePctValue = childAttendance.length > 0
+    ? Math.round((childAttendance.filter((a) => ["PRESENT", "LATE"].includes(String(a.status || "").toUpperCase())).length / childAttendance.length) * 1000) / 10
+    : (selectedChild?.metrics?.attendanceRate ?? childOverview?.attendance?.attendanceRate ?? null);
+
+  const attendancePctLabel = attendancePctValue !== null && attendancePctValue !== undefined
+    ? `${attendancePctValue}%`
+    : "No Records Yet";
+
+  const computedGpa = (() => {
+    if (selectedChild?.gpa !== undefined && selectedChild?.gpa !== null) return Number(selectedChild.gpa).toFixed(2);
+    if (childOverview?.gpa !== undefined && childOverview?.gpa !== null) return Number(childOverview.gpa).toFixed(2);
+    const nums = (childGrades || []).map((g) => Number(g.totalMark)).filter((n) => Number.isFinite(n) && n >= 0);
+    if (nums.length === 0) return null;
+    const avg = nums.reduce((a, b) => a + b, 0) / nums.length;
+    return Math.min(4.0, Math.max(0, (avg / 100) * 4.0)).toFixed(2);
+  })();
+
+  const normalizedSearch = searchQuery.trim().toLowerCase();
+  const filteredAttendance = normalizedSearch
+    ? childAttendance.filter((r) => `${r.date || ""} ${r.status || ""} ${r.remarks || ""}`.toLowerCase().includes(normalizedSearch))
+    : childAttendance;
+  const filteredGrades = normalizedSearch
+    ? childGrades.filter((g) => `${g.subject || ""} ${g.instructor || ""} ${g.letterGrade || ""} ${g.teacherFeedback || ""}`.toLowerCase().includes(normalizedSearch))
+    : childGrades;
+  const filteredInvoices = normalizedSearch
+    ? childInvoices.filter((inv) => `${inv.invoiceNumber || ""} ${inv.title || ""} ${inv.academicTerm || inv.term || ""} ${inv.status || ""}`.toLowerCase().includes(normalizedSearch))
+    : childInvoices;
+  const filteredApplications = normalizedSearch
+    ? parentApplications.filter((a) => `${a.applicationNumber || ""} ${a.studentFirstName || ""} ${a.studentLastName || ""} ${a.stage || a.status || ""}`.toLowerCase().includes(normalizedSearch))
+    : parentApplications;
+  const filteredThreads = normalizedSearch
+    ? teacherThread.filter((t) => `${t.subject || ""} ${t.content || ""} ${t.recipientTeacher || ""} ${t.studentName || ""}`.toLowerCase().includes(normalizedSearch))
+    : teacherThread;
+  const filteredMeetings = normalizedSearch
+    ? meetings.filter((m) => `${m.title || ""} ${m.hostName || ""} ${m.agenda || ""}`.toLowerCase().includes(normalizedSearch))
+    : meetings;
+
+  // Group real server invoices by Academic Term for honest Term-by-Term cards
+  const termFeeSummaries = (() => {
+    const groups = new Map();
+    (childInvoices || []).forEach((inv) => {
+      const termKey = inv.academicTerm || inv.term || "Current Academic Term";
+      const gross = Number(inv.netAmount ?? inv.amount ?? 0);
+      const paid = Number(inv.paidAmount ?? 0);
+      const due = Math.max(0, Number(inv.balanceDue ?? (gross - paid)));
+      if (!groups.has(termKey)) {
+        groups.set(termKey, { term: termKey, totalBilled: 0, totalPaid: 0, balanceDue: 0, items: [] });
+      }
+      const g = groups.get(termKey);
+      g.totalBilled += gross;
+      g.totalPaid += paid;
+      g.balanceDue += due;
+      g.items.push(inv);
+    });
+    return Array.from(groups.values());
+  })();
 
   const parentMenuItems = [
     { id: "children", label: "Child Profile & Overview", icon: "👨‍👩‍👧", group: "Ward Academics & Care", badge: children.length || null, description: "Switch wards & inspect overall scholar standing" },
@@ -983,28 +933,28 @@ export default function ParentDashboard() {
     {
       label: "Linked Children",
       value: `${children.length} Linked`,
-      meta: selectedChild ? `Active: ${selectedChild.firstName || "Ward"}` : "Family ward switcher",
+      meta: selectedChild ? `Active: ${selectedChild.firstName || "Ward"}` : "No ward linked yet",
       icon: "👨‍👩‍👧",
       onClick: () => setActiveTab("children")
     },
     {
       label: "Term Attendance",
       value: attendancePctLabel,
-      meta: "Verified roll-call & campus gate",
+      meta: childAttendance.length > 0 ? `${childAttendance.length} verified session(s)` : "Awaiting teacher roll-call",
       icon: "📊",
       onClick: () => setActiveTab("attendance")
     },
     {
       label: `Tuition Balance (${currencyCode})`,
-      value: `${currencySymbol} ${totalDueSum.toLocaleString()}`,
-      meta: totalDueSum > 0 ? "Settle via MoMo / Card" : "Fees fully cleared",
+      value: `${currencySymbol} ${totalDueSum.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`,
+      meta: totalDueSum > 0 ? "Settle via MoMo / Card / Bank" : "No unpaid balance",
       icon: "💳",
       onClick: () => setActiveTab("fees")
     },
     {
       label: "Child Academic GPA",
-      value: `${selectedChild?.gpa || "3.88"} / 4.0`,
-      meta: "View verified report card",
+      value: computedGpa ? `${computedGpa} / 4.0` : "Pending",
+      meta: childGrades.length > 0 ? `${childGrades.length} published score(s)` : "Awaiting published results",
       icon: "⭐",
       onClick: () => setActiveTab("grades")
     }
@@ -1023,7 +973,9 @@ export default function ParentDashboard() {
         menuItems={parentMenuItems}
         activeTab={activeTab}
         onSelectTab={(id) => setActiveTab(id)}
-        searchPlaceholder="Search children, attendance, grades, fees, bus GPS, teachers..."
+        searchQuery={searchQuery}
+        onSearchChange={setSearchQuery}
+        searchPlaceholder="Search children, attendance, grades, fees, applications, messages..."
         notificationCount={admissionStatusNotice ? 1 : 0}
         onNotificationsClick={() => setActiveTab("admissions")}
         onMessagesClick={() => setActiveTab("communications")}
@@ -1050,6 +1002,30 @@ export default function ParentDashboard() {
         }
       >
         <main className="role-main" style={{ padding: 0, maxWidth: "100%" }}>
+
+          {/* Server Load Error Banner with Retry */}
+          {loadError && (
+            <div
+              style={{
+                padding: "12px 18px",
+                borderRadius: "10px",
+                marginBottom: "1rem",
+                backgroundColor: "rgba(239, 68, 68, 0.15)",
+                border: "1px solid rgba(239, 68, 68, 0.45)",
+                color: "#fca5a5",
+                display: "flex",
+                justifyContent: "space-between",
+                alignItems: "center",
+                gap: "12px",
+                flexWrap: "wrap"
+              }}
+            >
+              <span>⚠️ {loadError}</span>
+              <button type="button" className="btn-secondary" style={{ padding: "5px 12px", fontSize: "0.8rem" }} onClick={hydrateAllParentData}>
+                🔄 Retry Sync
+              </button>
+            </div>
+          )}
 
           {/* Feedback Alert */}
           {feedback && (
@@ -1122,14 +1098,11 @@ export default function ParentDashboard() {
                     <button
                       type="button"
                       onClick={() => {
-                        const target = parentApplications.find((a) => a.status === "APPROVED") || {
-                          studentFirstName: admissionStatusNotice.studentName?.split(" ")[0] || "Student",
-                          studentLastName: admissionStatusNotice.studentName?.split(" ")[1] || "Candidate",
-                          applicationNumber: admissionStatusNotice.appNumber || "ADM-2026-001",
-                          classApplied: "Lower Primary 1",
-                          academicYear: "2026/2027",
-                          status: "APPROVED"
-                        };
+                        const target = admissionStatusNotice.application || parentApplications.find((a) => ["APPROVED", "ENROLLED"].includes(String(a.stage || a.status || "").toUpperCase()));
+                        if (!target) {
+                          setFeedback({ type: "error", message: "No formally approved admission application is currently on file." });
+                          return;
+                        }
                         setSelectedAdmissionForLetter(target);
                         setShowAdmissionLetterModal(true);
                       }}
@@ -1446,14 +1419,11 @@ export default function ParentDashboard() {
                   className="btn-primary"
                   style={{ background: "linear-gradient(135deg, #0284c7, #0369a1)", fontSize: "0.85rem", padding: "6px 14px" }}
                   onClick={() => {
-                    const approvedApp = parentApplications.find((a) => a.status === "APPROVED" || a.status === "ENROLLED") || {
-                      applicationNumber: `ADM-${selectedChild?.id ? String(selectedChild.id).substring(0, 6) : "2026-0891"}`.toUpperCase(),
-                      studentFirstName: selectedChild?.firstName || "Julian",
-                      studentLastName: selectedChild?.lastName || "Doe",
-                      classApplied: selectedChild?.grade || "Grade 10A Science",
-                      academicYear: "2026/2027",
-                      status: "APPROVED"
-                    };
+                    const approvedApp = parentApplications.find((a) => ["APPROVED", "ENROLLED"].includes(String(a.stage || a.status || "").toUpperCase()));
+                    if (!approvedApp) {
+                      setFeedback({ type: "error", message: "An official admission letter becomes available once the Headmaster approves a submitted application." });
+                      return;
+                    }
                     setSelectedAdmissionForLetter(approvedApp);
                     setShowAdmissionLetterModal(true);
                   }}
@@ -1476,21 +1446,22 @@ export default function ParentDashboard() {
                     </tr>
                   </thead>
                   <tbody>
-                    {parentApplications.length === 0 ? (
+                    {filteredApplications.length === 0 ? (
                       <tr>
                         <td colSpan="7" style={{ textAlign: "center", padding: "1.5rem", color: "#94a3b8" }}>
                           No admission applications submitted yet. Use the intake form above to apply.
                         </td>
                       </tr>
                     ) : (
-                      parentApplications.map((app) => {
-                        const isApproved = app.status === "APPROVED" || app.status === "ENROLLED" || app.stage === "APPROVED";
-                        const isRejected = app.status === "REJECTED" || app.status === "DENIED" || app.stage === "DENIED";
+                      filteredApplications.map((app) => {
+                        const rawSt = String(app.stage || app.status || "PENDING_REVIEW").toUpperCase();
+                        const isApproved = rawSt === "APPROVED" || rawSt === "ENROLLED";
+                        const isRejected = rawSt === "REJECTED" || rawSt === "DENIED";
                         return (
                           <tr key={app.id}>
                             <td>
                               <span style={{ fontFamily: "monospace", color: "#f59e0b", fontWeight: "700" }}>
-                                {app.applicationNumber || `ADM-2026-${app.id}`}
+                                {app.applicationNumber || `ADM-${app.id}`}
                               </span>
                             </td>
                             <td>
@@ -1498,17 +1469,17 @@ export default function ParentDashboard() {
                             </td>
                             <td>
                               <span className="role-portal-badge" style={{ color: "#38bdf8" }}>
-                                {app.targetClassTier || `Grade Level ${app.targetGradeLevel}`}
+                                {app.targetClass?.name || app.targetClassTier || `Grade Level ${app.targetGradeLevel || "—"}`}
                               </span>
                             </td>
-                            <td>{new Date(app.createdAt).toLocaleDateString()}</td>
+                            <td>{app.createdAt ? new Date(app.createdAt).toLocaleDateString() : "—"}</td>
                             <td>
                               <span className={`badge-status ${isApproved ? "badge-present" : isRejected ? "badge-absent" : "badge-late"}`}>
-                                {isApproved ? "APPROVED" : isRejected ? "DENIED" : (app.status || "PENDING_REVIEW")}
+                                {isApproved ? rawSt : isRejected ? "DENIED" : rawSt}
                               </span>
                             </td>
                             <td style={{ fontSize: "0.85rem", color: isRejected ? "#fca5a5" : "#cbd5e1" }}>
-                              {app.rejectionReason || app.notes || (isApproved ? "Formally admitted. Class placement verified." : isRejected ? "Application declined by Headmaster executive board." : "Under administrative scrutiny by Headmaster.")}
+                              {app.rejectionReason || app.reviewerNotes || app.notes || (isApproved ? "Formally admitted. Class placement verified." : isRejected ? "Application declined by Headmaster executive board." : "Under administrative review by Headmaster.")}
                             </td>
                             <td>
                               <div style={{ display: "flex", gap: "6px", alignItems: "center", flexWrap: "wrap" }}>
@@ -1573,9 +1544,9 @@ export default function ParentDashboard() {
                     type="button"
                     className="role-action-btn logout"
                     onClick={handleTriggerEmergencyAlert}
-                    disabled={emergencyAlertSent}
+                    disabled={emergencyDispatching}
                   >
-                    {emergencyAlertSent ? "🚨 Alert Broadcasted" : "🚨 Dispatch Security Alert"}
+                    {emergencyDispatching ? "🚨 Transmitting Alert..." : emergencyAlertSent ? "🚨 Send Follow-Up Alert" : "🚨 Dispatch Security Alert"}
                   </button>
                 </div>
               </div>
@@ -1583,88 +1554,117 @@ export default function ParentDashboard() {
               <GBSLiveMapMobileTracker systemContext="GBS Parent Guardian Live Map" compact={true} />
 
               <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(320px, 1fr))", gap: "1.5rem" }}>
-                {/* Left: Live Google Maps Embed */}
+                {/* Left: Live Google Maps Embed (Rendered only from genuine device/persisted GPS coordinates) */}
                 <div style={{ background: "rgba(15, 23, 42, 0.7)", borderRadius: "12px", border: "1px solid rgba(255, 255, 255, 0.08)", overflow: "hidden" }}>
                   <div style={{ padding: "12px 16px", background: "rgba(2, 6, 23, 0.8)", borderBottom: "1px solid rgba(255, 255, 255, 0.08)", display: "flex", justifyContent: "space-between", alignItems: "center" }}>
                     <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
                       <span className="ticker-dot"></span>
                       <strong style={{ fontSize: "0.85rem", color: "#f8fafc" }}>LIVE GOOGLE MAP INTERACTIVE FEED</strong>
                     </div>
-                    <span style={{ fontSize: "0.75rem", color: "#34d399", fontWeight: "700" }}>GPS: ±2.5m ACCURACY</span>
-                  </div>
-
-                  {/* Real Live Google Map Iframe */}
-                  <div style={{ position: "relative", width: "100%", height: "420px" }}>
-                    <iframe
-                      aria-label="Google Map Live Guardian Locator"
-                      width="100%"
-                      height="100%"
-                      style={{ border: 0 }}
-                      loading="lazy"
-                      allowFullScreen
-                      referrerPolicy="no-referrer-when-downgrade"
-                      src={`https://maps.google.com/maps?q=${guardianCoords.lat},${guardianCoords.lng}&hl=en&z=15&output=embed`}
-                    ></iframe>
-                  </div>
-
-                  <div style={{ padding: "12px 16px", background: "rgba(2, 6, 23, 0.9)", display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "8px" }}>
-                    <span style={{ fontSize: "0.8rem", color: "#94a3b8" }}>
-                      Lat: <strong>{guardianCoords.lat.toFixed(4)}</strong>, Lng: <strong>{guardianCoords.lng.toFixed(4)}</strong>
+                    <span style={{ fontSize: "0.75rem", color: guardianCoords.lat !== null ? "#34d399" : "#fbbf24", fontWeight: "700" }}>
+                      {guardianCoords.lat !== null ? "VERIFIED GPS LOCK" : "AWAITING GPS FIX"}
                     </span>
-                    <div style={{ display: "flex", gap: "8px" }}>
-                      <a
-                        href={`https://www.google.com/maps/search/?api=1&query=${guardianCoords.lat},${guardianCoords.lng}`}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="btn-secondary"
-                        style={{ padding: "4px 10px", fontSize: "0.75rem", textDecoration: "none" }}
-                      >
-                        🗺️ Open in Google Maps
-                      </a>
-                      <a
-                        href={`https://www.google.com/maps/dir/?api=1&destination=${guardianCoords.lat},${guardianCoords.lng}`}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="btn-secondary"
-                        style={{ padding: "4px 10px", fontSize: "0.75rem", textDecoration: "none", borderColor: "#38bdf8", color: "#38bdf8" }}
-                      >
-                        🧭 Get Route Directions
-                      </a>
-                    </div>
                   </div>
+
+                  {guardianCoords.lat !== null && guardianCoords.lng !== null ? (
+                    <>
+                      <div style={{ position: "relative", width: "100%", height: "420px" }}>
+                        <iframe
+                          aria-label="Google Map Live Guardian Locator"
+                          width="100%"
+                          height="100%"
+                          style={{ border: 0 }}
+                          loading="lazy"
+                          allowFullScreen
+                          referrerPolicy="no-referrer-when-downgrade"
+                          src={`https://maps.google.com/maps?q=${guardianCoords.lat},${guardianCoords.lng}&hl=en&z=15&output=embed`}
+                        ></iframe>
+                      </div>
+
+                      <div style={{ padding: "12px 16px", background: "rgba(2, 6, 23, 0.9)", display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "8px" }}>
+                        <span style={{ fontSize: "0.8rem", color: "#94a3b8" }}>
+                          Lat: <strong>{Number(guardianCoords.lat).toFixed(4)}</strong>, Lng: <strong>{Number(guardianCoords.lng).toFixed(4)}</strong>
+                        </span>
+                        <div style={{ display: "flex", gap: "8px" }}>
+                          <a
+                            href={`https://www.google.com/maps/search/?api=1&query=${guardianCoords.lat},${guardianCoords.lng}`}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="btn-secondary"
+                            style={{ padding: "4px 10px", fontSize: "0.75rem", textDecoration: "none" }}
+                          >
+                            🗺️ Open in Google Maps
+                          </a>
+                          <a
+                            href={`https://www.google.com/maps/dir/?api=1&destination=${guardianCoords.lat},${guardianCoords.lng}`}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="btn-secondary"
+                            style={{ padding: "4px 10px", fontSize: "0.75rem", textDecoration: "none", borderColor: "#38bdf8", color: "#38bdf8" }}
+                          >
+                            🧭 Get Route Directions
+                          </a>
+                        </div>
+                      </div>
+                    </>
+                  ) : (
+                    <div style={{ padding: "3rem 1.5rem", textAlign: "center", color: "#94a3b8" }}>
+                      <div style={{ fontSize: "2.4rem", marginBottom: "10px" }}>📡</div>
+                      <strong style={{ display: "block", color: "#f8fafc", marginBottom: "6px" }}>No Device GPS Coordinates Shared Yet</strong>
+                      <p style={{ fontSize: "0.85rem", maxWidth: "420px", margin: "0 auto 1rem" }}>
+                        Click <strong>"Locate My Real GPS Beacon"</strong> above to share your genuine device GPS fix with the Headmaster Emergency Locator.
+                      </p>
+                      <button type="button" className="btn-primary" onClick={handleDetectLiveGPS} disabled={guardianCoords.isLocating}>
+                        {guardianCoords.isLocating ? "📡 Acquiring GPS..." : "📡 Acquire Live Device GPS"}
+                      </button>
+                    </div>
+                  )}
                 </div>
 
                 {/* Right: Location Details & Guardian Metadata */}
                 <div style={{ display: "flex", flexDirection: "column", gap: "1rem" }}>
                   <div className="item-card" style={{ height: "auto" }}>
-                    <div style={{ display: "flex", justifyContent: "space-between", marginBottom: "8px" }}>
+                    <div style={{ display: "flex", justifyContent: "space-between", marginBottom: "8px", gap: "8px", flexWrap: "wrap" }}>
                       <span className="role-portal-badge" style={{ color: "#38bdf8" }}>{guardianCoords.status}</span>
-                      <span style={{ fontSize: "0.75rem", color: "#94a3b8" }}>Updated: {new Date().toLocaleTimeString()}</span>
+                      <span style={{ fontSize: "0.75rem", color: "#94a3b8" }}>
+                        {guardianCoords.updatedAt ? `Synced: ${new Date(guardianCoords.updatedAt).toLocaleString()}` : "Not yet synced"}
+                      </span>
                     </div>
                     <h3 style={{ margin: "4px 0", color: "#f8fafc" }}>{currentUser.firstName} {currentUser.lastName}</h3>
                     <p style={{ fontSize: "0.85rem", color: "#94a3b8", marginBottom: "12px" }}>Primary Verified Guardian / Registered Parent</p>
 
                     <div style={{ display: "flex", flexDirection: "column", gap: "8px", fontSize: "0.85rem" }}>
-                      <div style={{ display: "flex", justifyContent: "space-between", borderBottom: "1px solid rgba(255, 255, 255, 0.05)", paddingBottom: "6px" }}>
-                        <span style={{ color: "#94a3b8" }}>📍 Physical Address:</span>
-                        <strong style={{ color: "#f8fafc" }}>{guardianCoords.address}</strong>
+                      <div style={{ display: "flex", justifyContent: "space-between", borderBottom: "1px solid rgba(255, 255, 255, 0.05)", paddingBottom: "6px", gap: "10px" }}>
+                        <span style={{ color: "#94a3b8" }}>📍 Physical Address / GPS:</span>
+                        <strong style={{ color: "#f8fafc", textAlign: "right" }}>{guardianCoords.address}</strong>
                       </div>
                       <div style={{ display: "flex", justifyContent: "space-between", borderBottom: "1px solid rgba(255, 255, 255, 0.05)", paddingBottom: "6px" }}>
                         <span style={{ color: "#94a3b8" }}>📞 Emergency Mobile:</span>
-                        <strong style={{ color: "#34d399" }}>+1-555-0199</strong>
+                        <strong style={{ color: "#34d399" }}>{selectedChild?.emergencyPhone || currentUser?.phone || "Not provided on profile"}</strong>
                       </div>
                       <div style={{ display: "flex", justifyContent: "space-between", borderBottom: "1px solid rgba(255, 255, 255, 0.05)", paddingBottom: "6px" }}>
                         <span style={{ color: "#94a3b8" }}>🎓 Linked Ward / Student:</span>
-                        <strong style={{ color: "#f8fafc" }}>{selectedChild ? `${selectedChild.firstName} ${selectedChild.lastName} (${selectedChild.grade || "Grade 10"})` : "Julian Doe"}</strong>
+                        <strong style={{ color: "#f8fafc" }}>
+                          {selectedChild ? `${selectedChild.firstName} ${selectedChild.lastName} (${selectedChild.grade || "Enrolled"})` : "No ward linked yet"}
+                        </strong>
                       </div>
                       <div style={{ display: "flex", justifyContent: "space-between", borderBottom: "1px solid rgba(255, 255, 255, 0.05)", paddingBottom: "6px" }}>
-                        <span style={{ color: "#94a3b8" }}>🛡️ Safety Perimeter:</span>
-                        <strong style={{ color: "#38bdf8" }}>GBS Zone 4 Academic District</strong>
+                        <span style={{ color: "#94a3b8" }}>🛡️ Institution Campus:</span>
+                        <strong style={{ color: "#38bdf8" }}>{reportSchoolName || getActiveSchoolName()}</strong>
                       </div>
                     </div>
 
+                    {emergencyAlertHistory.length > 0 && (
+                      <div style={{ marginTop: "1rem", padding: "10px", background: "rgba(239, 68, 68, 0.1)", borderRadius: "8px", border: "1px solid rgba(239, 68, 68, 0.3)", fontSize: "0.8rem", color: "#fca5a5" }}>
+                        <strong>🚨 Logged Security Alerts ({emergencyAlertHistory.length}):</strong>
+                        <div style={{ marginTop: "4px", color: "#f8fafc" }}>
+                          Latest: {emergencyAlertHistory[0].id} — {new Date(emergencyAlertHistory[0].dispatchedAt).toLocaleString()} ({emergencyAlertHistory[0].status})
+                        </div>
+                      </div>
+                    )}
+
                     <div style={{ marginTop: "1.25rem", padding: "10px", background: "rgba(56, 189, 248, 0.1)", borderRadius: "8px", border: "1px solid rgba(56, 189, 248, 0.2)", fontSize: "0.8rem", color: "#7dd3fc" }}>
-                      ℹ️ <strong>Guardian GPS Transparency Notice:</strong> Live Google Map location is accessible during campus emergency incidents by the Headmaster and Security Command for student handover protocols.
+                      ℹ️ <strong>Guardian GPS Transparency Notice:</strong> Live Google Map location is shared strictly when authorized and is accessible during campus emergency incidents by the Headmaster and Security Command for student handover protocols.
                     </div>
                   </div>
                 </div>
@@ -1673,12 +1673,30 @@ export default function ParentDashboard() {
           )}
 
           {/* TAB 1: CHILD OVERVIEW */}
+          {activeTab === "children" && !selectedChild && (
+            <div className="role-workspace-card" style={{ textAlign: "center", padding: "3rem 1.5rem" }}>
+              <div style={{ fontSize: "2.6rem", marginBottom: "0.75rem" }}>👨‍👩‍👧</div>
+              <h2 style={{ margin: "0 0 8px", color: "#f8fafc" }}>No Linked Ward Found Yet</h2>
+              <p style={{ color: "#94a3b8", maxWidth: "560px", margin: "0 auto 1.25rem", fontSize: "0.92rem" }}>
+                Your parent account is active for <strong>{reportSchoolName || getActiveSchoolName()}</strong>, but no enrolled student has been formally linked by the Admissions Office yet. Submit a new student admission application or ask the School Secretary / Headmaster to link your existing ward.
+              </p>
+              <div style={{ display: "flex", justifyContent: "center", gap: "10px", flexWrap: "wrap" }}>
+                <button type="button" className="btn-primary" onClick={() => setActiveTab("admissions")}>
+                  📝 Submit Admission Application
+                </button>
+                <button type="button" className="btn-secondary" onClick={() => setActiveTab("communications")}>
+                  💬 Message School Administration
+                </button>
+              </div>
+            </div>
+          )}
+
           {activeTab === "children" && selectedChild && (
             <div className="role-workspace-card">
               <div className="workspace-title-row">
                 <div>
-                  <h2><span>👨‍👩‍👧</span> ACADEMIC RECORD: {selectedChild.firstName.toUpperCase()} {selectedChild.lastName.toUpperCase()}</h2>
-                  <p>Comprehensive enrollment record, current class, and academic status</p>
+                  <h2><span>👨‍👩‍👧</span> ACADEMIC RECORD: {String(selectedChild.firstName || "").toUpperCase()} {String(selectedChild.lastName || "").toUpperCase()}</h2>
+                  <p>Comprehensive enrollment record, current class, and verified academic standing</p>
                 </div>
               </div>
 
@@ -1691,28 +1709,45 @@ export default function ParentDashboard() {
                     overflow: "hidden",
                     border: "2px solid #a855f7",
                     flexShrink: 0,
-                    boxShadow: "0 0 15px rgba(168, 85, 247, 0.35)"
+                    boxShadow: "0 0 15px rgba(168, 85, 247, 0.35)",
+                    background: "linear-gradient(135deg, #6366f1, #a855f7)",
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "center",
+                    color: "#fff",
+                    fontSize: "1.9rem",
+                    fontWeight: 900
                   }}>
-                    <img
-                      src={selectedChild.photo || localStorage.getItem("gbs_student_avatar") || "https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=200&h=200&fit=crop"}
-                      alt={`${selectedChild.firstName} ${selectedChild.lastName}`}
-                      style={{ width: "100%", height: "100%", objectFit: "cover" }}
-                    />
+                    {selectedChild.photo ? (
+                      <img
+                        src={selectedChild.photo}
+                        alt={`${selectedChild.firstName} ${selectedChild.lastName}`}
+                        style={{ width: "100%", height: "100%", objectFit: "cover" }}
+                      />
+                    ) : (
+                      <span>{`${(selectedChild.firstName || "W").charAt(0)}${(selectedChild.lastName || "").charAt(0)}`.toUpperCase()}</span>
+                    )}
                   </div>
                   <div>
-                    <span className="role-portal-badge" style={{ color: "#34d399" }}>Enrolled Student (Verified Photo)</span>
+                    <span className="role-portal-badge" style={{ color: "#34d399" }}>Verified Linked Ward</span>
                     <h3 style={{ margin: "4px 0" }}>{selectedChild.firstName} {selectedChild.lastName}</h3>
-                    <p style={{ fontSize: "0.85rem", color: "#94a3b8", margin: "2px 0" }}>Class: <strong>{selectedChild.grade || "Grade 10-A"}</strong></p>
-                    <p style={{ fontSize: "0.85rem", color: "#94a3b8", margin: "2px 0" }}>Student ID: <strong style={{ color: "#38bdf8", fontFamily: "monospace" }}>{selectedChild.studentId || "STU-2026-001"}</strong></p>
-                    <p style={{ fontSize: "0.85rem", color: "#94a3b8", margin: "2px 0" }}>Current Status: <strong style={{ color: "#10b981" }}>GOOD STANDING (UNIFORM VERIFIED)</strong></p>
+                    <p style={{ fontSize: "0.85rem", color: "#94a3b8", margin: "2px 0" }}>Class: <strong>{selectedChild.grade || selectedChild.class?.name || "Unassigned"}</strong></p>
+                    <p style={{ fontSize: "0.85rem", color: "#94a3b8", margin: "2px 0" }}>Student ID: <strong style={{ color: "#38bdf8", fontFamily: "monospace" }}>{wardFeeStatement?.student?.studentCode || `STU-${selectedChild.id || selectedChild.studentId}`}</strong></p>
+                    <p style={{ fontSize: "0.85rem", color: "#94a3b8", margin: "2px 0" }}>Relationship: <strong style={{ color: "#10b981" }}>{selectedChild.relationship || "GUARDIAN"}</strong></p>
                   </div>
                 </div>
 
                 <div className="item-card">
                   <span className="role-portal-badge" style={{ color: "#3b82f6" }}>Classroom Faculty</span>
-                  <h3 style={{ margin: "4px 0" }}>Dr. Robert Vance</h3>
-                  <p style={{ fontSize: "0.85rem", color: "#94a3b8" }}>Designation: <strong>Head of Grade 10 Science</strong></p>
-                  <p style={{ fontSize: "0.85rem", color: "#94a3b8" }}>Class Room: <strong>Hall 204</strong></p>
+                  <h3 style={{ margin: "4px 0" }}>
+                    {selectedChild.classTeacher?.name || facultyList[0]?.name || "Assigned Class Faculty"}
+                  </h3>
+                  <p style={{ fontSize: "0.85rem", color: "#94a3b8" }}>
+                    Assigned Class: <strong>{selectedChild.grade || selectedChild.class?.name || "Pending Class Assignment"}</strong>
+                  </p>
+                  <p style={{ fontSize: "0.85rem", color: "#94a3b8" }}>
+                    Faculty Contact: <strong>{selectedChild.classTeacher?.email || `${facultyList.length} Active Teacher(s) in Directory`}</strong>
+                  </p>
                   <button
                     type="button"
                     className="btn-secondary"
@@ -1724,9 +1759,17 @@ export default function ParentDashboard() {
                 </div>
 
                 <div className="item-card">
-                  <span className="role-portal-badge" style={{ color: "#f59e0b" }}>Billing Snapshot</span>
-                  <h3 style={{ margin: "4px 0" }}>Tuition: $1,300 Due</h3>
-                  <p style={{ fontSize: "0.85rem", color: "#94a3b8" }}>Next Term Installment due on Nov 15</p>
+                  <span className="role-portal-badge" style={{ color: "#f59e0b" }}>Billing Snapshot ({currencyCode})</span>
+                  <h3 style={{ margin: "4px 0" }}>
+                    {totalDueSum > 0
+                      ? `Balance Due: ${currencySymbol} ${totalDueSum.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+                      : `Cleared (${currencySymbol} 0.00)`}
+                  </h3>
+                  <p style={{ fontSize: "0.85rem", color: "#94a3b8" }}>
+                    {childInvoices.length > 0
+                      ? `${childInvoices.length} official invoice(s) on file${childInvoices[0]?.dueDate ? ` • Latest due: ${new Date(childInvoices[0].dueDate).toLocaleDateString()}` : ""}`
+                      : "No outstanding invoices issued for this ward."}
+                  </p>
                   <button
                     type="button"
                     className="btn-primary"
@@ -1746,9 +1789,9 @@ export default function ParentDashboard() {
               <div className="workspace-title-row">
                 <div>
                   <h2><span>📋</span> DAILY ATTENDANCE & PUNCTUALITY LOG</h2>
-                  <p>Daily classroom check-in records for {selectedChild?.firstName}</p>
+                  <p>Daily classroom check-in records for {selectedChild ? `${selectedChild.firstName} ${selectedChild.lastName}` : "your linked ward"}</p>
                 </div>
-                <span className="badge-status badge-present">Attendance Rate: 98.5% Present</span>
+                <span className="badge-status badge-present">Attendance Rate: {attendancePctLabel}</span>
               </div>
 
               <div className="role-table-responsive">
@@ -1763,7 +1806,7 @@ export default function ParentDashboard() {
                     </tr>
                   </thead>
                   <tbody>
-                    {childAttendance.length === 0 ? (
+                    {filteredAttendance.length === 0 ? (
                       <tr>
                         <td colSpan="5" style={{ textAlign: "center", padding: "2.5rem", color: "#94a3b8" }}>
                           <div style={{ fontSize: "1.8rem", marginBottom: "0.4rem" }}>📅</div>
@@ -1772,12 +1815,12 @@ export default function ParentDashboard() {
                         </td>
                       </tr>
                     ) : (
-                      childAttendance.map((r) => (
+                      filteredAttendance.map((r) => (
                         <tr key={r.id}>
-                          <td><strong>{new Date(r.date).toLocaleDateString()}</strong></td>
-                          <td>Full Day Roster</td>
-                          <td><span className={`badge-status badge-${r.status.toLowerCase()}`}>{r.status}</span></td>
-                          <td>{r.markedBy ? `${r.markedBy.firstName} ${r.markedBy.lastName}` : "Faculty"}</td>
+                          <td><strong>{r.date ? new Date(r.date).toLocaleDateString() : "—"}</strong></td>
+                          <td>{r.subject?.name || "Full Day Roster"}</td>
+                          <td><span className={`badge-status badge-${String(r.status || "present").toLowerCase()}`}>{r.status || "PRESENT"}</span></td>
+                          <td>{r.markedBy ? `${r.markedBy.firstName || ""} ${r.markedBy.lastName || ""}`.trim() : "Faculty"}</td>
                           <td>{r.remarks || "Regular session"}</td>
                         </tr>
                       ))
@@ -1794,7 +1837,7 @@ export default function ParentDashboard() {
               <div className="workspace-title-row">
                 <div>
                   <h2><span>📄</span> SUBJECT GRADES, PERFORMANCE & OFFICIAL RESULTS SLIP</h2>
-                  <p>Official verified term grades, cumulative GPA, and authenticated results slip for {selectedChild?.firstName || selectedChild?.student?.firstName || "Julian"}</p>
+                  <p>Official verified term grades, cumulative GPA, and authenticated results slip for {selectedChild ? `${selectedChild.firstName} ${selectedChild.lastName}` : "your linked ward"}</p>
                 </div>
                 <div style={{ display: "flex", gap: "10px", flexWrap: "wrap" }}>
                   <button
@@ -1821,13 +1864,13 @@ export default function ParentDashboard() {
                 <div>
                   <span style={{ fontSize: "0.78rem", color: "#94a3b8" }}>Class Enrolled (Headmaster Assigned):</span>
                   <div style={{ fontWeight: "700", color: "#34d399", fontSize: "0.95rem" }}>
-                    {selectedChild?.grade || selectedChild?.class?.name || "Grade 10A Mathematics & Science"}
+                    {selectedChild?.grade || selectedChild?.class?.name || "Unassigned (Pending Placement)"}
                   </div>
                 </div>
-                <div style={{ display: "flex", gap: "20px", fontSize: "0.85rem" }}>
+                <div style={{ display: "flex", gap: "20px", fontSize: "0.85rem", flexWrap: "wrap" }}>
                   <span>Term Status: <strong style={{ color: "#38bdf8" }}>{selectedChild?.termStatus || "CURRENT TERM ACTIVE"}</strong></span>
-                  <span>Cumulative GPA: <strong style={{ color: "#34d399" }}>{selectedChild?.gpa || "—"}</strong></span>
-                  <span>Class Standing: <strong style={{ color: "#fbbf24" }}>{selectedChild?.rank || "Evaluation Ongoing"}</strong></span>
+                  <span>Cumulative GPA: <strong style={{ color: "#34d399" }}>{computedGpa ? `${computedGpa} / 4.00` : "—"}</strong></span>
+                  <span>Published Subjects: <strong style={{ color: "#fbbf24" }}>{childGrades.length}</strong></span>
                 </div>
               </div>
 
@@ -1845,14 +1888,14 @@ export default function ParentDashboard() {
                     </tr>
                   </thead>
                   <tbody>
-                    {selectedChild?.grades && selectedChild.grades.length > 0 ? (
-                      selectedChild.grades.map((g, idx) => (
-                        <tr key={idx}>
+                    {filteredGrades.length > 0 ? (
+                      filteredGrades.map((g, idx) => (
+                        <tr key={g.id || idx}>
                           <td><strong>{g.subject || g.courseName}</strong></td>
                           <td>{g.instructor || "Faculty Instructor"}</td>
-                          <td>{g.caScore || "—"}</td>
-                          <td>{g.examScore || "—"}</td>
-                          <td><strong>{g.totalMark || "—"}%</strong></td>
+                          <td>{g.caScore ?? "—"}</td>
+                          <td>{g.examScore ?? "—"}</td>
+                          <td><strong>{g.totalMark !== null && g.totalMark !== undefined ? `${g.totalMark}%` : "—"}</strong></td>
                           <td><strong style={{ color: "#10b981" }}>{g.letterGrade || "—"}</strong></td>
                           <td>{g.teacherFeedback || "Term performance logged."}</td>
                         </tr>
@@ -1862,7 +1905,7 @@ export default function ParentDashboard() {
                         <td colSpan="7" style={{ textAlign: "center", padding: "2.5rem", color: "#94a3b8" }}>
                           <div style={{ fontSize: "2rem", marginBottom: "0.5rem" }}>📊</div>
                           <strong style={{ display: "block", color: "#f8fafc", fontSize: "1rem" }}>No Terminal Exam Records Available Yet</strong>
-                          <span style={{ fontSize: "0.85rem" }}>Official continuous assessment and end-of-term examination scores uploaded by teachers will be reflected here upon publication.</span>
+                          <span style={{ fontSize: "0.85rem" }}>Official continuous assessment and end-of-term examination scores uploaded and published by teachers will appear here automatically.</span>
                         </td>
                       </tr>
                     )}
@@ -1998,124 +2041,65 @@ export default function ParentDashboard() {
                 </div>
               </div>
 
-              {/* Term-by-Term Status Cards */}
-              <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(280px, 1fr))", gap: "1rem", marginBottom: "1.75rem" }}>
-                {/* Term 1 Card */}
-                <div style={{ background: "rgba(16, 185, 129, 0.08)", border: "1.5px solid rgba(16, 185, 129, 0.4)", borderRadius: "12px", padding: "1.25rem", position: "relative" }}>
-                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "8px" }}>
-                    <span style={{ fontWeight: "800", color: "#34d399", fontSize: "1rem" }}>TERM 1 (First Semester)</span>
-                    <span style={{ background: "#10b981", color: "#022c22", padding: "3px 10px", borderRadius: "999px", fontSize: "0.75rem", fontWeight: "800" }}>
-                      ✅ 100% CLEARED
-                    </span>
-                  </div>
-                  <p style={{ fontSize: "0.8rem", color: "#94a3b8", margin: "0 0 10px" }}>Academic Year 2025/2026 • Oct - Dec</p>
-                  <div style={{ display: "flex", justifyContent: "space-between", fontSize: "0.85rem", color: "#cbd5e1", marginBottom: "4px" }}>
-                    <span>Tuition & Instructional:</span>
-                    <strong>{currencySymbol}2,500.00 (Paid)</strong>
-                  </div>
-                  <div style={{ display: "flex", justifyContent: "space-between", fontSize: "0.85rem", color: "#cbd5e1", marginBottom: "4px" }}>
-                    <span>Hostel Accommodation:</span>
-                    <strong>{currencySymbol}1,200.00 (Paid)</strong>
-                  </div>
-                  <div style={{ display: "flex", justifyContent: "space-between", fontSize: "0.85rem", color: "#cbd5e1", marginBottom: "8px" }}>
-                    <span>Lab & Library Amenities:</span>
-                    <strong>{currencySymbol}450.00 (Paid)</strong>
-                  </div>
-                  <hr style={{ borderColor: "rgba(16, 185, 129, 0.2)", margin: "8px 0" }} />
-                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                    <span style={{ fontSize: "0.85rem", color: "#94a3b8" }}>Term 1 Balance Due:</span>
-                    <strong style={{ fontSize: "1.1rem", color: "#34d399" }}>{currencySymbol}0.00</strong>
-                  </div>
+              {/* Dynamic Term-by-Term Fee Breakdown (Strictly computed from real server invoices — zero hardcoded arrears) */}
+              {termFeeSummaries.length > 0 ? (
+                <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(280px, 1fr))", gap: "1rem", marginBottom: "1.75rem" }}>
+                  {termFeeSummaries.map((tg) => {
+                    const isCleared = tg.balanceDue <= 0;
+                    return (
+                      <div
+                        key={tg.term}
+                        style={{
+                          background: isCleared ? "rgba(16, 185, 129, 0.08)" : "rgba(239, 68, 68, 0.08)",
+                          border: `1.5px solid ${isCleared ? "rgba(16, 185, 129, 0.45)" : "rgba(239, 68, 68, 0.65)"}`,
+                          borderRadius: "12px",
+                          padding: "1.25rem",
+                          position: "relative"
+                        }}
+                      >
+                        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "8px", gap: "8px", flexWrap: "wrap" }}>
+                          <span style={{ fontWeight: "800", color: isCleared ? "#34d399" : "#f87171", fontSize: "0.95rem" }}>{tg.term}</span>
+                          <span style={{ background: isCleared ? "#10b981" : "#ef4444", color: isCleared ? "#022c22" : "#ffffff", padding: "3px 10px", borderRadius: "999px", fontSize: "0.72rem", fontWeight: "800" }}>
+                            {isCleared ? "✅ CLEARED" : "⚠️ BALANCE DUE"}
+                          </span>
+                        </div>
+                        <div style={{ display: "flex", justifyContent: "space-between", fontSize: "0.85rem", color: "#cbd5e1", marginBottom: "4px" }}>
+                          <span>Total Billed ({tg.items.length} invoice{tg.items.length === 1 ? "" : "s"}):</span>
+                          <strong>{currencySymbol}{tg.totalBilled.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</strong>
+                        </div>
+                        <div style={{ display: "flex", justifyContent: "space-between", fontSize: "0.85rem", color: "#cbd5e1", marginBottom: "8px" }}>
+                          <span>Total Paid:</span>
+                          <strong style={{ color: "#34d399" }}>{currencySymbol}{tg.totalPaid.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</strong>
+                        </div>
+                        <hr style={{ borderColor: isCleared ? "rgba(16, 185, 129, 0.2)" : "rgba(239, 68, 68, 0.3)", margin: "8px 0" }} />
+                        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: isCleared ? "0" : "10px" }}>
+                          <span style={{ fontSize: "0.85rem", color: isCleared ? "#94a3b8" : "#fca5a5" }}>Term Balance Due:</span>
+                          <strong style={{ fontSize: "1.15rem", color: isCleared ? "#34d399" : "#f87171" }}>
+                            {currencySymbol}{tg.balanceDue.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                          </strong>
+                        </div>
+                        {!isCleared && (
+                          <button
+                            type="button"
+                            className="btn-primary"
+                            style={{ width: "100%", padding: "8px 14px", fontSize: "0.85rem", background: "linear-gradient(135deg, #ef4444, #dc2626)", border: "none" }}
+                            onClick={() => {
+                              const openInv = tg.items.find((i) => Number(i.balanceDue || 0) > 0) || tg.items[0];
+                              if (openInv) setGatewayPaymentTarget(openInv);
+                            }}
+                          >
+                            💳 Settle {tg.term} Balance ({currencySymbol}{tg.balanceDue.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })})
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })}
                 </div>
-
-                {/* Term 2 Card */}
-                <div style={{ background: "rgba(239, 68, 68, 0.08)", border: "2px solid #ef4444", borderRadius: "12px", padding: "1.25rem", position: "relative" }}>
-                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "8px" }}>
-                    <span style={{ fontWeight: "800", color: "#f87171", fontSize: "1rem" }}>TERM 2 (Second Semester)</span>
-                    <span style={{ background: "#ef4444", color: "#ffffff", padding: "3px 10px", borderRadius: "999px", fontSize: "0.75rem", fontWeight: "800" }}>
-                      ⚠️ OVERDUE ARREARS
-                    </span>
-                  </div>
-                  <p style={{ fontSize: "0.8rem", color: "#fca5a5", margin: "0 0 10px" }}>Academic Year 2025/2026 • Jan - Apr (CURRENT)</p>
-                  <div style={{ display: "flex", justifyContent: "space-between", fontSize: "0.85rem", color: "#cbd5e1", marginBottom: "4px" }}>
-                    <span>Tuition & Instructional:</span>
-                    <strong style={{ color: "#34d399" }}>{currencySymbol}2,500.00 (Paid)</strong>
-                  </div>
-                  <div style={{ display: "flex", justifyContent: "space-between", fontSize: "0.85rem", color: "#fca5a5", marginBottom: "4px" }}>
-                    <span>Hostel Accommodation:</span>
-                    <strong style={{ color: "#f87171" }}>{currencySymbol}600.00 UNPAID ARREARS</strong>
-                  </div>
-                  <div style={{ display: "flex", justifyContent: "space-between", fontSize: "0.85rem", color: "#cbd5e1", marginBottom: "8px" }}>
-                    <span>Lab & Library Amenities:</span>
-                    <strong style={{ color: "#34d399" }}>{currencySymbol}450.00 (Paid)</strong>
-                  </div>
-                  <hr style={{ borderColor: "rgba(239, 68, 68, 0.3)", margin: "8px 0" }} />
-                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "10px" }}>
-                    <span style={{ fontSize: "0.85rem", color: "#fca5a5", fontWeight: "700" }}>Term 2 Arrears Due:</span>
-                    <strong style={{ fontSize: "1.2rem", color: "#f87171" }}>{currencySymbol}600.00</strong>
-                  </div>
-                  <button
-                    type="button"
-                    className="btn-primary"
-                    style={{ width: "100%", padding: "8px 14px", fontSize: "0.85rem", background: "linear-gradient(135deg, #ef4444, #dc2626)", border: "none" }}
-                    onClick={() => {
-                      setActiveInvoiceToPay({
-                        id: 102,
-                        invoiceNumber: "INV-2026-H102",
-                        title: "Term 2 Campus Hostel Accommodation Arrears",
-                        balanceDue: 600
-                      });
-                      setPayAmount("600.00");
-                    }}
-                  >
-                    💳 Settle Term 2 Hostel Arrears ({currencySymbol}600.00)
-                  </button>
+              ) : (
+                <div style={{ background: "rgba(15, 23, 42, 0.5)", border: "1px dashed rgba(148, 163, 184, 0.3)", borderRadius: "12px", padding: "1.25rem", marginBottom: "1.5rem", textAlign: "center", color: "#94a3b8", fontSize: "0.88rem" }}>
+                  No term invoices have been issued yet for <strong>{selectedChild ? `${selectedChild.firstName} ${selectedChild.lastName}` : "your linked ward"}</strong>. Official bills issued by the School Accountant will appear here automatically.
                 </div>
-
-                {/* Term 3 Card */}
-                <div style={{ background: "rgba(245, 158, 11, 0.08)", border: "1.5px solid rgba(245, 158, 11, 0.4)", borderRadius: "12px", padding: "1.25rem", position: "relative" }}>
-                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "8px" }}>
-                    <span style={{ fontWeight: "800", color: "#fbbf24", fontSize: "1rem" }}>TERM 3 (Third Semester)</span>
-                    <span style={{ background: "#f59e0b", color: "#022c22", padding: "3px 10px", borderRadius: "999px", fontSize: "0.75rem", fontWeight: "800" }}>
-                      ⏳ UNPAID / UPCOMING
-                    </span>
-                  </div>
-                  <p style={{ fontSize: "0.8rem", color: "#94a3b8", margin: "0 0 10px" }}>Academic Year 2025/2026 • May - Jul</p>
-                  <div style={{ display: "flex", justifyContent: "space-between", fontSize: "0.85rem", color: "#cbd5e1", marginBottom: "4px" }}>
-                    <span>Tuition & Instructional:</span>
-                    <strong style={{ color: "#fbbf24" }}>{currencySymbol}2,500.00 (Unpaid)</strong>
-                  </div>
-                  <div style={{ display: "flex", justifyContent: "space-between", fontSize: "0.85rem", color: "#cbd5e1", marginBottom: "4px" }}>
-                    <span>Hostel Accommodation:</span>
-                    <strong style={{ color: "#fbbf24" }}>{currencySymbol}1,200.00 (Unpaid)</strong>
-                  </div>
-                  <div style={{ display: "flex", justifyContent: "space-between", fontSize: "0.85rem", color: "#cbd5e1", marginBottom: "8px" }}>
-                    <span>Lab & Library Amenities:</span>
-                    <strong style={{ color: "#94a3b8" }}>{currencySymbol}0.00 (Waived)</strong>
-                  </div>
-                  <hr style={{ borderColor: "rgba(245, 158, 11, 0.3)", margin: "8px 0" }} />
-                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "10px" }}>
-                    <span style={{ fontSize: "0.85rem", color: "#94a3b8" }}>Term 3 Total Due:</span>
-                    <strong style={{ fontSize: "1.1rem", color: "#fbbf24" }}>{currencySymbol}3,700.00</strong>
-                  </div>
-                  <button
-                    type="button"
-                    className="btn-secondary"
-                    style={{ width: "100%", padding: "8px 14px", fontSize: "0.85rem" }}
-                    onClick={() => {
-                      setActiveInvoiceToPay({
-                        id: 105,
-                        invoiceNumber: "INV-2026-T301",
-                        title: "Term 3 Tuition & Boarding Advance Payment",
-                        balanceDue: 3700
-                      });
-                      setPayAmount("3700.00");
-                    }}
-                  >
-                    💳 Pay Term 3 Advance ({currencySymbol}3,700.00)
-                  </button>
-                </div>
-              </div>
+              )}
 
               {/* Official School Receiving Account & School MoMo Banner */}
               {wardFeeStatement?.schoolReceivingAccounts && (
@@ -2160,9 +2144,11 @@ export default function ParentDashboard() {
               )}
 
               {/* Comprehensive Invoice Ledger */}
-              <div style={{ marginBottom: "1rem", display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+              <div style={{ marginBottom: "1rem", display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "8px" }}>
                 <h3 style={{ fontSize: "1rem", color: "#f8fafc", margin: 0 }}>📋 Detailed Invoices & Receipts Ledger</h3>
-                <span style={{ fontSize: "0.8rem", color: "#94a3b8" }}>Filtered for: {selectedChild?.firstName || "Julian"} ({selectedChild?.grade || "Grade 10A"})</span>
+                <span style={{ fontSize: "0.8rem", color: "#94a3b8" }}>
+                  Filtered for: {selectedChild ? `${selectedChild.firstName} ${selectedChild.lastName} (${selectedChild.grade || "Enrolled"})` : "Registered Ward"}
+                </span>
               </div>
 
               <div className="role-table-responsive">
@@ -2181,7 +2167,7 @@ export default function ParentDashboard() {
                     </tr>
                   </thead>
                   <tbody>
-                    {childInvoices.length === 0 ? (
+                    {filteredInvoices.length === 0 ? (
                       <tr>
                         <td colSpan="9" style={{ textAlign: "center", padding: "2.5rem 1rem", color: "#94a3b8" }}>
                           <div style={{ fontSize: "1.5rem", marginBottom: "0.5rem" }}>💳</div>
@@ -2190,20 +2176,24 @@ export default function ParentDashboard() {
                         </td>
                       </tr>
                     ) : (
-                      childInvoices.map((inv) => (
+                      filteredInvoices.map((inv) => {
+                        const grossAmt = Number(inv.netAmount ?? inv.amount ?? 0);
+                        const paidAmt = Number(inv.paidAmount ?? 0);
+                        const balDue = Math.max(0, Number(inv.balanceDue ?? (grossAmt - paidAmt)));
+                        return (
                         <tr key={inv.id}>
-                          <td><strong style={{ fontFamily: "monospace" }}>{inv.invoiceNumber}</strong></td>
-                          <td><span className="role-portal-badge">{inv.term || "Term 2"}</span></td>
-                          <td>{inv.title}</td>
-                          <td>{currencySymbol}{inv.amount}</td>
-                          <td style={{ color: "#10b981" }}>{currencySymbol}{inv.paidAmount}</td>
-                          <td style={{ color: inv.balanceDue > 0 ? "#f87171" : "#94a3b8", fontWeight: "800" }}>
-                            {currencySymbol}{inv.balanceDue}
+                          <td><strong style={{ fontFamily: "monospace" }}>{inv.invoiceNumber || `INV-${inv.id}`}</strong></td>
+                          <td><span className="role-portal-badge">{inv.academicTerm || inv.term || "Current Term"}</span></td>
+                          <td>{inv.title || "School Tuition & Fees"}</td>
+                          <td>{currencySymbol}{grossAmt.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>
+                          <td style={{ color: "#10b981" }}>{currencySymbol}{paidAmt.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>
+                          <td style={{ color: balDue > 0 ? "#f87171" : "#94a3b8", fontWeight: "800" }}>
+                            {currencySymbol}{balDue.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                           </td>
-                          <td>{inv.dueDate}</td>
+                          <td>{inv.dueDate ? new Date(inv.dueDate).toLocaleDateString() : "—"}</td>
                           <td>
-                            <span className={`badge-status ${inv.balanceDue === 0 ? "badge-present" : "badge-absent"}`} style={{ fontWeight: 800, fontSize: "0.78rem" }}>
-                              {inv.status || (inv.balanceDue === 0 ? `PAID: ${currencySymbol}${inv.paidAmount || inv.amount}` : `UNPAID: ${currencySymbol}${inv.balanceDue}`)}
+                            <span className={`badge-status ${balDue === 0 ? "badge-present" : "badge-absent"}`} style={{ fontWeight: 800, fontSize: "0.78rem" }}>
+                              {inv.status || (balDue === 0 ? `PAID` : `UNPAID`)}
                             </span>
                           </td>
                           <td>
@@ -2216,12 +2206,12 @@ export default function ParentDashboard() {
                               >
                                 🔍 View
                               </button>
-                              {inv.balanceDue > 0 ? (
+                              {balDue > 0 ? (
                                 <button
                                   type="button"
                                   className="btn-primary"
                                   style={{ padding: "6px 12px", fontSize: "0.78rem" }}
-                                  onClick={() => { setActiveInvoiceToPay(inv); setPayAmount(inv.balanceDue); }}
+                                  onClick={() => setGatewayPaymentTarget({ ...inv, balanceDue: balDue })}
                                 >
                                   💳 Settle Balance
                                 </button>
@@ -2238,7 +2228,8 @@ export default function ParentDashboard() {
                             </div>
                           </td>
                         </tr>
-                      ))
+                      );
+                      })
                     )}
                   </tbody>
                 </table>
@@ -2372,24 +2363,65 @@ export default function ParentDashboard() {
                   </div>
                 </div>
 
+                <div style={{ display: "flex", gap: "8px", marginBottom: "1rem", flexWrap: "wrap" }}>
+                  <button
+                    type="button"
+                    onClick={() => setMessageRecipientType("TEACHER")}
+                    style={{
+                      padding: "6px 14px",
+                      borderRadius: "8px",
+                      fontSize: "0.8rem",
+                      fontWeight: 700,
+                      cursor: "pointer",
+                      background: messageRecipientType === "TEACHER" ? "rgba(16, 185, 129, 0.2)" : "rgba(15, 23, 42, 0.6)",
+                      border: `1px solid ${messageRecipientType === "TEACHER" ? "#10b981" : "rgba(255, 255, 255, 0.12)"}`,
+                      color: messageRecipientType === "TEACHER" ? "#34d399" : "#cbd5e1"
+                    }}
+                  >
+                    👨‍🏫 Class Teacher / Faculty
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setMessageRecipientType("ADMIN")}
+                    style={{
+                      padding: "6px 14px",
+                      borderRadius: "8px",
+                      fontSize: "0.8rem",
+                      fontWeight: 700,
+                      cursor: "pointer",
+                      background: messageRecipientType === "ADMIN" ? "rgba(245, 158, 11, 0.2)" : "rgba(15, 23, 42, 0.6)",
+                      border: `1px solid ${messageRecipientType === "ADMIN" ? "#f59e0b" : "rgba(255, 255, 255, 0.12)"}`,
+                      color: messageRecipientType === "ADMIN" ? "#fbbf24" : "#cbd5e1"
+                    }}
+                  >
+                    🏛️ Headmaster &amp; School Admin Desk
+                  </button>
+                </div>
+
                 <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(280px, 1fr))", gap: "1rem", marginBottom: "1rem" }}>
-                  <div>
-                    <label style={{ display: "block", fontSize: "0.8rem", color: "#94a3b8", marginBottom: "4px" }}>
-                      Select Educator / Faculty Member *
-                    </label>
-                    <select
-                      className="filter-select"
-                      style={{ width: "100%", padding: "9px 12px", background: "rgba(15, 23, 42, 0.9)", border: "1px solid rgba(255, 255, 255, 0.15)", color: "#f8fafc", borderRadius: "8px" }}
-                      value={selectedTeacherId}
-                      onChange={(e) => setSelectedTeacherId(e.target.value)}
-                    >
-                      {facultyList.map((f) => (
-                        <option key={f.id} value={f.id}>
-                          {f.name} — {f.role}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
+                  {messageRecipientType === "TEACHER" && (
+                    <div>
+                      <label style={{ display: "block", fontSize: "0.8rem", color: "#94a3b8", marginBottom: "4px" }}>
+                        Select Educator / Faculty Member *
+                      </label>
+                      <select
+                        className="filter-select"
+                        style={{ width: "100%", padding: "9px 12px", background: "rgba(15, 23, 42, 0.9)", border: "1px solid rgba(255, 255, 255, 0.15)", color: "#f8fafc", borderRadius: "8px" }}
+                        value={selectedTeacherId}
+                        onChange={(e) => setSelectedTeacherId(e.target.value)}
+                      >
+                        {facultyList.length === 0 ? (
+                          <option value="">School Faculty Inbox</option>
+                        ) : (
+                          facultyList.map((f) => (
+                            <option key={f.id} value={f.id}>
+                              {f.name} — {f.role}
+                            </option>
+                          ))
+                        )}
+                      </select>
+                    </div>
+                  )}
 
                   <div>
                     <label style={{ display: "block", fontSize: "0.8rem", color: "#94a3b8", marginBottom: "4px" }}>
@@ -2418,12 +2450,12 @@ export default function ParentDashboard() {
                   <form onSubmit={handleSendTeacherMessage}>
                     <div style={{ marginBottom: "1rem" }}>
                       <label style={{ display: "block", fontSize: "0.8rem", color: "#94a3b8", marginBottom: "4px" }}>
-                        Message Content regarding {selectedChild?.firstName || "Julian"} *
+                        Message Content regarding {selectedChild?.firstName || "your ward"} *
                       </label>
                       <textarea
                         rows={4}
                         required
-                        placeholder={`Write your inquiry or question for the educator regarding ${selectedChild?.firstName || "Julian"}...`}
+                        placeholder={`Write your inquiry or question regarding ${selectedChild?.firstName || "your ward"}...`}
                         className="filter-input"
                         style={{ width: "100%", padding: "10px 14px", background: "rgba(15, 23, 42, 0.9)", border: "1px solid rgba(255, 255, 255, 0.15)", color: "#f8fafc", borderRadius: "8px", resize: "vertical" }}
                         value={teacherMsg}
@@ -2433,10 +2465,10 @@ export default function ParentDashboard() {
 
                     <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "10px" }}>
                       <span style={{ fontSize: "0.78rem", color: "#94a3b8" }}>
-                        🔒 Messages are delivered instantly to the teacher's dashboard inbox.
+                        🔒 Messages are persisted on the server and synced across all devices.
                       </span>
                       <button type="submit" className="btn-primary" disabled={loading} style={{ padding: "9px 22px", fontSize: "0.9rem" }}>
-                        📤 Dispatch Message to Teacher
+                        {messageRecipientType === "ADMIN" ? "📤 Dispatch Inquiry to Headmaster" : "📤 Dispatch Message to Teacher"}
                       </button>
                     </div>
                   </form>
@@ -2474,16 +2506,16 @@ export default function ParentDashboard() {
               {/* Conversation Threads History */}
               <div>
                 <h3 style={{ fontSize: "1.05rem", color: "#f8fafc", margin: "0 0 1rem", display: "flex", alignItems: "center", gap: "8px" }}>
-                  <span>📬</span> Message History & Teacher Responses ({teacherThread.length})
+                  <span>📬</span> Message History & Responses ({filteredThreads.length})
                 </h3>
 
-                {teacherThread.length === 0 ? (
+                {filteredThreads.length === 0 ? (
                   <div style={{ padding: "2rem", textAlign: "center", background: "rgba(15, 23, 42, 0.4)", borderRadius: "10px", color: "#94a3b8" }}>
-                    No messages sent yet. Use the composer above to communicate directly with your ward's teachers.
+                    No messages sent yet. Use the composer above to communicate directly with your ward's teachers or the Headmaster.
                   </div>
                 ) : (
                   <div style={{ display: "flex", flexDirection: "column", gap: "1.25rem" }}>
-                    {teacherThread.map((thread) => (
+                    {filteredThreads.map((thread) => (
                       <div
                         key={thread.id}
                         style={{
@@ -2624,14 +2656,14 @@ export default function ParentDashboard() {
               </div>
 
               {meetingViewMode === "ACTIVE" ? (
-                meetings.length === 0 ? (
+                filteredMeetings.length === 0 ? (
                   <div style={{ padding: "2.5rem", textAlign: "center", background: "rgba(15, 23, 42, 0.4)", borderRadius: "12px", color: "#94a3b8" }}>
                     <p style={{ margin: 0, fontSize: "0.95rem" }}>No active conferences currently scheduled. Check back or view archived sessions.</p>
                   </div>
                 ) : (
                   <div className="card-grid-3">
-                    {meetings.map((m) => {
-                      const safeUrl = formatMeetingUrl(m.meetingUrl || "https://zoom.us/j/84939201849", m.passcode || "GBS2026", m.meetingId);
+                    {filteredMeetings.map((m) => {
+                      const safeUrl = formatMeetingUrl(m.meetingUrl, m.passcode, m.meetingId);
                       return (
                         <div
                           key={m.id}
@@ -2670,42 +2702,48 @@ export default function ParentDashboard() {
                           )}
 
                           <div style={{ background: "rgba(0, 0, 0, 0.3)", padding: "8px 12px", borderRadius: "6px", fontSize: "0.78rem", color: "#94a3b8" }}>
-                            <div>Meeting ID: <strong style={{ color: "#f8fafc", fontFamily: "monospace" }}>{m.meetingId || "849 3920 1849"}</strong></div>
-                            <div>Passcode: <strong style={{ color: "#f8fafc", fontFamily: "monospace" }}>{m.passcode || "GBS2026"}</strong></div>
+                            <div>Meeting ID: <strong style={{ color: "#f8fafc", fontFamily: "monospace" }}>{m.meetingId || "Provided via direct link"}</strong></div>
+                            <div>Passcode: <strong style={{ color: "#f8fafc", fontFamily: "monospace" }}>{m.passcode || "None required"}</strong></div>
                           </div>
 
                           <div style={{ display: "flex", gap: "8px", marginTop: "auto", paddingTop: "8px", flexWrap: "wrap" }}>
-                            <a
-                              href={safeUrl}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="btn-primary"
-                              style={{
-                                flex: 1,
-                                textDecoration: "none",
-                                textAlign: "center",
-                                padding: "8px 12px",
-                                fontSize: "0.85rem",
-                                display: "flex",
-                                alignItems: "center",
-                                justifyContent: "center",
-                                gap: "6px"
-                              }}
-                            >
-                              <span>🚀</span> 1-Click Join Zoom
-                            </a>
+                            {safeUrl ? (
+                              <a
+                                href={safeUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="btn-primary"
+                                style={{
+                                  flex: 1,
+                                  textDecoration: "none",
+                                  textAlign: "center",
+                                  padding: "8px 12px",
+                                  fontSize: "0.85rem",
+                                  display: "flex",
+                                  alignItems: "center",
+                                  justifyContent: "center",
+                                  gap: "6px"
+                                }}
+                              >
+                                <span>🚀</span> Join Conference
+                              </a>
+                            ) : (
+                              <span style={{ flex: 1, fontSize: "0.78rem", color: "#fbbf24", alignSelf: "center" }}>Link pending host publish</span>
+                            )}
 
-                            <button
-                              type="button"
-                              className="btn-secondary"
-                              style={{ padding: "8px 12px", fontSize: "0.8rem" }}
-                              onClick={() => {
-                                copyTextSafely(safeUrl);
-                                setFeedback({ type: "success", message: `📋 Conference URL copied to clipboard: ${safeUrl}` });
-                              }}
-                            >
-                              📋 Copy
-                            </button>
+                            {safeUrl && (
+                              <button
+                                type="button"
+                                className="btn-secondary"
+                                style={{ padding: "8px 12px", fontSize: "0.8rem" }}
+                                onClick={() => {
+                                  copyTextSafely(safeUrl);
+                                  setFeedback({ type: "success", message: `Conference URL copied to clipboard.` });
+                                }}
+                              >
+                                📋 Copy
+                              </button>
+                            )}
 
                             <button
                               type="button"
@@ -2805,252 +2843,6 @@ export default function ParentDashboard() {
         </main>
       </GBSDashboardBlueprintShell>
 
-      {/* Pay Invoice Modal */}
-      {activeInvoiceToPay && (
-        <div className="invoice-pay-modal-overlay">
-          <div className="invoice-pay-modal">
-            <h3 style={{ margin: "0 0 0.5rem", color: "#f59e0b" }}>SETTLE STUDENT BILLING INVOICE</h3>
-            <p style={{ fontSize: "0.85rem", color: "#94a3b8", marginBottom: "1rem" }}>
-              Invoice: <strong>{activeInvoiceToPay.invoiceNumber}</strong> • Total Due: <strong>{currencySymbol}{activeInvoiceToPay.balanceDue}</strong>
-            </p>
-
-            <form onSubmit={handleProcessPayment}>
-              <div style={{ marginBottom: "1rem" }}>
-                <label style={{ display: "block", fontSize: "0.8rem", color: "#94a3b8", marginBottom: "4px" }}>Payment Amount ({currencySymbol}) *</label>
-                <input
-                  type="number"
-                  step="0.01"
-                  required
-                  max={activeInvoiceToPay.balanceDue}
-                  className="filter-input"
-                  style={{ width: "100%" }}
-                  value={payAmount}
-                  onChange={(e) => setPayAmount(e.target.value)}
-                />
-              </div>
-
-              <div style={{ marginBottom: "1.25rem" }}>
-                <label style={{ display: "block", fontSize: "0.8rem", color: "#94a3b8", marginBottom: "8px", fontWeight: 700 }}>
-                  Select Verified Payment Gateway / Settlement Channel *
-                </label>
-                <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(130px, 1fr))", gap: "10px", marginBottom: "12px" }}>
-                  {/* MTN MoMo Option */}
-                  <div
-                    onClick={() => {
-                      setPaymentMethod("MOMO");
-                      setMomoNetwork("MTN_MOMO");
-                    }}
-                    style={{
-                      border: paymentMethod === "MOMO" && momoNetwork === "MTN_MOMO" ? "2px solid #ffcc00" : "1px solid rgba(255,255,255,0.1)",
-                      background: paymentMethod === "MOMO" && momoNetwork === "MTN_MOMO" ? "rgba(255, 204, 0, 0.15)" : "rgba(15, 23, 42, 0.8)",
-                      borderRadius: "10px",
-                      padding: "10px",
-                      textAlign: "center",
-                      cursor: "pointer",
-                      boxShadow: paymentMethod === "MOMO" && momoNetwork === "MTN_MOMO" ? "0 4px 14px rgba(255, 204, 0, 0.25)" : "none"
-                    }}
-                  >
-                    <div style={{ width: "42px", height: "42px", borderRadius: "50%", background: "#ffcc00", color: "#000", fontWeight: 900, display: "flex", alignItems: "center", justifyContent: "center", margin: "0 auto 6px", fontSize: "0.82rem", border: "2px solid #000" }}>
-                      MTN
-                    </div>
-                    <strong style={{ display: "block", fontSize: "0.78rem", color: "#ffcc00" }}>MTN MoMo</strong>
-                    <span style={{ fontSize: "0.68rem", color: "#94a3b8" }}>Instant Pay</span>
-                  </div>
-
-                  {/* Telecel Cash Option */}
-                  <div
-                    onClick={() => {
-                      setPaymentMethod("MOMO");
-                      setMomoNetwork("TELECEL_CASH");
-                    }}
-                    style={{
-                      border: paymentMethod === "MOMO" && momoNetwork === "TELECEL_CASH" ? "2px solid #ef4444" : "1px solid rgba(255,255,255,0.1)",
-                      background: paymentMethod === "MOMO" && momoNetwork === "TELECEL_CASH" ? "rgba(239, 68, 68, 0.15)" : "rgba(15, 23, 42, 0.8)",
-                      borderRadius: "10px",
-                      padding: "10px",
-                      textAlign: "center",
-                      cursor: "pointer",
-                      boxShadow: paymentMethod === "MOMO" && momoNetwork === "TELECEL_CASH" ? "0 4px 14px rgba(239, 68, 68, 0.25)" : "none"
-                    }}
-                  >
-                    <div style={{ width: "42px", height: "42px", borderRadius: "50%", background: "#e11d48", color: "#fff", fontWeight: 900, display: "flex", alignItems: "center", justifyContent: "center", margin: "0 auto 6px", fontSize: "0.75rem", border: "2px solid #fff" }}>
-                      telecel
-                    </div>
-                    <strong style={{ display: "block", fontSize: "0.78rem", color: "#f87171" }}>Telecel Cash</strong>
-                    <span style={{ fontSize: "0.68rem", color: "#94a3b8" }}>Vodafone Pay</span>
-                  </div>
-
-                  {/* AirtelTigo (AT Money) Option */}
-                  <div
-                    onClick={() => {
-                      setPaymentMethod("MOMO");
-                      setMomoNetwork("AT_MONEY");
-                    }}
-                    style={{
-                      border: paymentMethod === "MOMO" && momoNetwork === "AT_MONEY" ? "2px solid #38bdf8" : "1px solid rgba(255,255,255,0.1)",
-                      background: paymentMethod === "MOMO" && momoNetwork === "AT_MONEY" ? "rgba(56, 189, 248, 0.15)" : "rgba(15, 23, 42, 0.8)",
-                      borderRadius: "10px",
-                      padding: "10px",
-                      textAlign: "center",
-                      cursor: "pointer",
-                      boxShadow: paymentMethod === "MOMO" && momoNetwork === "AT_MONEY" ? "0 4px 14px rgba(56, 189, 248, 0.25)" : "none"
-                    }}
-                  >
-                    <div style={{ width: "42px", height: "42px", borderRadius: "50%", background: "linear-gradient(135deg, #0284c7, #e11d48)", color: "#fff", fontWeight: 900, display: "flex", alignItems: "center", justifyContent: "center", margin: "0 auto 6px", fontSize: "0.82rem", border: "2px solid #fff" }}>
-                      at
-                    </div>
-                    <strong style={{ display: "block", fontSize: "0.78rem", color: "#38bdf8" }}>AT Money</strong>
-                    <span style={{ fontSize: "0.68rem", color: "#94a3b8" }}>AirtelTigo Pay</span>
-                  </div>
-
-                  {/* Visa & Mastercard Option */}
-                  <div
-                    onClick={() => setPaymentMethod("STRIPE")}
-                    style={{
-                      border: paymentMethod === "STRIPE" ? "2px solid #a855f7" : "1px solid rgba(255,255,255,0.1)",
-                      background: paymentMethod === "STRIPE" ? "rgba(168, 85, 247, 0.15)" : "rgba(15, 23, 42, 0.8)",
-                      borderRadius: "10px",
-                      padding: "10px",
-                      textAlign: "center",
-                      cursor: "pointer",
-                      boxShadow: paymentMethod === "STRIPE" ? "0 4px 14px rgba(168, 85, 247, 0.25)" : "none"
-                    }}
-                  >
-                    <div style={{ width: "42px", height: "42px", borderRadius: "8px", background: "#1e1b4b", color: "#fbbf24", fontWeight: 900, display: "flex", alignItems: "center", justifyContent: "center", margin: "0 auto 6px", fontSize: "0.74rem", border: "1.5px solid #a855f7" }}>
-                      💳 VISA
-                    </div>
-                    <strong style={{ display: "block", fontSize: "0.78rem", color: "#c084fc" }}>Card Pay</strong>
-                    <span style={{ fontSize: "0.68rem", color: "#94a3b8" }}>Visa / Master</span>
-                  </div>
-
-                  {/* Direct Bank Wire Option */}
-                  <div
-                    onClick={() => setPaymentMethod("BANK_WIRE")}
-                    style={{
-                      border: paymentMethod === "BANK_WIRE" ? "2px solid #10b981" : "1px solid rgba(255,255,255,0.1)",
-                      background: paymentMethod === "BANK_WIRE" ? "rgba(16, 185, 129, 0.15)" : "rgba(15, 23, 42, 0.8)",
-                      borderRadius: "10px",
-                      padding: "10px",
-                      textAlign: "center",
-                      cursor: "pointer",
-                      boxShadow: paymentMethod === "BANK_WIRE" ? "0 4px 14px rgba(16, 185, 129, 0.25)" : "none"
-                    }}
-                  >
-                    <div style={{ width: "42px", height: "42px", borderRadius: "8px", background: "#064e3b", color: "#34d399", fontWeight: 900, display: "flex", alignItems: "center", justifyContent: "center", margin: "0 auto 6px", fontSize: "0.9rem", border: "1.5px solid #10b981" }}>
-                      🏛️
-                    </div>
-                    <strong style={{ display: "block", fontSize: "0.78rem", color: "#34d399" }}>Bank Wire</strong>
-                    <span style={{ fontSize: "0.68rem", color: "#94a3b8" }}>GHIPSS Direct</span>
-                  </div>
-                </div>
-              </div>
-
-              {/* Mobile Money Details Entry */}
-              {paymentMethod === "MOMO" && (
-                <div style={{ marginBottom: "1rem", background: "rgba(245, 158, 11, 0.08)", padding: "14px", borderRadius: "10px", border: "1.5px solid rgba(245, 158, 11, 0.35)" }}>
-                  <div style={{ display: "flex", alignItems: "center", gap: "10px", marginBottom: "8px" }}>
-                    <div style={{
-                      padding: "4px 10px",
-                      borderRadius: "6px",
-                      background: momoNetwork === "MTN_MOMO" ? "#ffcc00" : momoNetwork === "TELECEL_CASH" ? "#e11d48" : "#0284c7",
-                      color: momoNetwork === "MTN_MOMO" ? "#000" : "#fff",
-                      fontWeight: 900,
-                      fontSize: "0.78rem"
-                    }}>
-                      {momoNetwork === "MTN_MOMO" ? "MTN MoMo" : momoNetwork === "TELECEL_CASH" ? "Telecel Cash" : "AT Money"}
-                    </div>
-                    <span style={{ fontSize: "0.78rem", color: "#34d399", fontWeight: 700 }}>
-                      ✓ Official Network Gateway Connected
-                    </span>
-                  </div>
-                  <label style={{ display: "block", fontSize: "0.8rem", color: "#fbbf24", marginBottom: "4px", fontWeight: "700" }}>
-                    Mobile Money (MoMo) Number * (Required for Transaction Settlement)
-                  </label>
-                  <input
-                    type="tel"
-                    required
-                    placeholder="e.g. 0244123456 or +233 24 412 8990"
-                    className="filter-input"
-                    style={{ width: "100%", marginBottom: "8px" }}
-                    value={momoNumber}
-                    onChange={(e) => setMomoNumber(e.target.value)}
-                  />
-                  <div style={{ fontSize: "0.72rem", color: "#94a3b8" }}>
-                    A direct network prompt will be dispatched to your phone to approve the transaction.
-                  </div>
-                </div>
-              )}
-
-              {/* REQUIREMENT: Payment through Bank requests for Account Number */}
-              {paymentMethod === "BANK_WIRE" && (
-                <div style={{ marginBottom: "1rem", background: "rgba(56, 189, 248, 0.08)", padding: "12px", borderRadius: "8px", border: "1px solid rgba(56, 189, 248, 0.3)" }}>
-                  <label style={{ display: "block", fontSize: "0.8rem", color: "#38bdf8", marginBottom: "4px", fontWeight: "700" }}>
-                    Bank Account Number / IBAN * (Required for Complete Wire Transaction)
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    placeholder="e.g. 1048291048019 / GH89ECOB1048291048019"
-                    className="filter-input"
-                    style={{ width: "100%", marginBottom: "8px" }}
-                    value={bankAccountNumber}
-                    onChange={(e) => setBankAccountNumber(e.target.value)}
-                  />
-                  <label style={{ display: "block", fontSize: "0.75rem", color: "#94a3b8", marginBottom: "4px" }}>
-                    Issuing Commercial Bank:
-                  </label>
-                  <select
-                    className="filter-select"
-                    style={{ width: "100%" }}
-                    value={bankName}
-                    onChange={(e) => setBankName(e.target.value)}
-                  >
-                    <option value="Ecobank Ghana Ltd">Ecobank Ghana Ltd</option>
-                    <option value="GCB Bank Plc">GCB Bank Plc</option>
-                    <option value="Standard Chartered Bank">Standard Chartered Bank</option>
-                    <option value="Absa Bank Ghana">Absa Bank Ghana</option>
-                    <option value="Fidelity Bank">Fidelity Bank</option>
-                  </select>
-                </div>
-              )}
-
-              {/* REQUIREMENT: 70% or full clearance policy note */}
-              <div style={{ background: "rgba(16, 185, 129, 0.1)", border: "1px solid rgba(16, 185, 129, 0.3)", padding: "8px 12px", borderRadius: "8px", marginBottom: "1rem", fontSize: "0.8rem", color: "#34d399" }}>
-                🛡️ <strong>Automatic Academic Clearance Policy:</strong> When payments reach 70% or full invoice value, the student is automatically granted academic and exam registration clearance.
-              </div>
-
-              {/* Automatic Reference Format: Student Name & Class */}
-              <div style={{ marginBottom: "1.25rem", background: "rgba(15, 23, 42, 0.7)", padding: "10px", borderRadius: "8px", border: "1px solid rgba(255, 255, 255, 0.1)" }}>
-                <span style={{ fontSize: "0.75rem", color: "#94a3b8", display: "block" }}>Transaction Reference (Mandatory):</span>
-                <strong style={{ fontSize: "0.85rem", color: "#38bdf8" }}>
-                  {selectedChild ? `${selectedChild.firstName} ${selectedChild.lastName} - ${selectedChild.grade || "Grade 10A"}` : "Julian Doe - Grade 10A Mathematics"}
-                </strong>
-                <span style={{ display: "block", fontSize: "0.7rem", color: "#64748b", marginTop: "2px" }}>
-                  This reference will be automatically indexed on the Bursar / Accountant ledger.
-                </span>
-              </div>
-
-              <div style={{ display: "flex", gap: "10px", justifyContent: "flex-end" }}>
-                <button
-                  type="button"
-                  className="btn-secondary"
-                  onClick={() => setActiveInvoiceToPay(null)}
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  className="btn-primary"
-                  disabled={loading}
-                >
-                  {loading ? "Reconciling Payment..." : `Confirm Payment of ${currencySymbol}${payAmount || "0"}`}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
-
       <OfficialPaymentGatewayModal
         isOpen={Boolean(gatewayPaymentTarget)}
         onClose={() => setGatewayPaymentTarget(null)}
@@ -3064,7 +2856,7 @@ export default function ParentDashboard() {
         title={gatewayPaymentTarget?.title || "School Tuition & Fee Settlement"}
         onSuccess={({ transaction, receipt }) => {
           const sid = selectedChild?.id || selectedChild?.studentId || children[0]?.id;
-          if (sid) loadChildDetails(sid);
+          if (sid) loadChildDetails(sid, selectedChild);
           setFeedback({
             type: "success",
             message: `Verified payment confirmed & reflected on Accountant Ledger! Receipt ${receipt?.receiptNumber || transaction?.receiptNumber} (${transaction?.payeeReference || "Parent Payment"}). Remaining balance: ${receipt?.currency || currencyCode} ${Number(receipt?.balanceAfter ?? 0).toFixed(2)}.`
@@ -3150,62 +2942,48 @@ export default function ParentDashboard() {
             </div>
 
             <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "8px", fontSize: "0.85rem", background: "rgba(15, 23, 42, 0.6)", padding: "12px", borderRadius: "8px", marginBottom: "16px" }}>
-              <div>Student Name: <strong style={{ color: "#f8fafc" }}>{selectedChild?.firstName} {selectedChild?.lastName}</strong></div>
-              <div>Student ID: <strong style={{ color: "#38bdf8", fontFamily: "monospace" }}>GBS-STU-2026-{selectedChild?.id || 101}</strong></div>
-              <div>Class Enrolled: <strong style={{ color: "#f8fafc" }}>{selectedChild?.grade || "Grade 10A Mathematics & Science"}</strong></div>
-              <div>Academic Session: <strong style={{ color: "#fbbf24" }}>2026/2027 • Term 1 Complete</strong></div>
+              <div>Student Name: <strong style={{ color: "#f8fafc" }}>{selectedChild ? `${selectedChild.firstName} ${selectedChild.lastName}` : "Registered Ward"}</strong></div>
+              <div>Student ID: <strong style={{ color: "#38bdf8", fontFamily: "monospace" }}>{wardFeeStatement?.student?.studentCode || (selectedChild?.id ? `STU-${selectedChild.id}` : "—")}</strong></div>
+              <div>Class Enrolled: <strong style={{ color: "#f8fafc" }}>{selectedChild?.grade || selectedChild?.class?.name || "Unassigned"}</strong></div>
+              <div>Issued Date: <strong style={{ color: "#fbbf24" }}>{new Date().toLocaleDateString()}</strong></div>
             </div>
 
             <table className="role-table" style={{ fontSize: "0.82rem", marginBottom: "16px" }}>
               <thead>
                 <tr>
                   <th>Course Subject</th>
-                  <th>CA (40%)</th>
-                  <th>Exam (60%)</th>
+                  <th>CA</th>
+                  <th>Exam</th>
                   <th>Total</th>
                   <th>Grade</th>
                   <th>Remark</th>
                 </tr>
               </thead>
               <tbody>
-                <tr>
-                  <td>Advanced Mathematics</td>
-                  <td>38</td>
-                  <td>56</td>
-                  <td><strong>94%</strong></td>
-                  <td><strong style={{ color: "#10b981" }}>A+</strong></td>
-                  <td>Excellent Mastery</td>
-                </tr>
-                <tr>
-                  <td>Physics & Mechanics</td>
-                  <td>36</td>
-                  <td>53</td>
-                  <td><strong>89%</strong></td>
-                  <td><strong style={{ color: "#10b981" }}>A</strong></td>
-                  <td>Commendable</td>
-                </tr>
-                <tr>
-                  <td>World History & Literature</td>
-                  <td>37</td>
-                  <td>54</td>
-                  <td><strong>91%</strong></td>
-                  <td><strong style={{ color: "#10b981" }}>A</strong></td>
-                  <td>Strong Analysis</td>
-                </tr>
-                <tr>
-                  <td>Computer Science & AI</td>
-                  <td>40</td>
-                  <td>58</td>
-                  <td><strong>98%</strong></td>
-                  <td><strong style={{ color: "#10b981" }}>A+</strong></td>
-                  <td>Top of Cohort</td>
-                </tr>
+                {childGrades.length === 0 ? (
+                  <tr>
+                    <td colSpan="6" style={{ textAlign: "center", padding: "1.5rem", color: "#94a3b8" }}>
+                      No published subject marks recorded yet for this ward. Published grades from course teachers appear here automatically.
+                    </td>
+                  </tr>
+                ) : (
+                  childGrades.map((g, idx) => (
+                    <tr key={g.id || idx}>
+                      <td>{g.subject || g.courseName}</td>
+                      <td>{g.caScore ?? "—"}</td>
+                      <td>{g.examScore ?? "—"}</td>
+                      <td><strong>{g.totalMark !== null && g.totalMark !== undefined ? `${g.totalMark}%` : "—"}</strong></td>
+                      <td><strong style={{ color: "#10b981" }}>{g.letterGrade || "—"}</strong></td>
+                      <td>{g.teacherFeedback || "Verified"}</td>
+                    </tr>
+                  ))
+                )}
               </tbody>
             </table>
 
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", background: "rgba(2, 6, 23, 0.7)", padding: "12px", borderRadius: "8px", marginBottom: "16px", fontSize: "0.85rem" }}>
-              <div>Cumulative GPA: <strong style={{ color: "#34d399", fontSize: "1rem" }}>3.92 / 4.00 (Distinction)</strong></div>
-              <div style={{ color: "#94a3b8" }}>Official Stamp: <strong style={{ color: "#38bdf8" }}>✓ GBS ACADEMIC BOARD SEALED</strong></div>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", background: "rgba(2, 6, 23, 0.7)", padding: "12px", borderRadius: "8px", marginBottom: "16px", fontSize: "0.85rem", flexWrap: "wrap", gap: "8px" }}>
+              <div>Cumulative GPA: <strong style={{ color: "#34d399", fontSize: "1rem" }}>{computedGpa ? `${computedGpa} / 4.00` : "Pending Published Grades"}</strong></div>
+              <div style={{ color: "#94a3b8" }}>Official Stamp: <strong style={{ color: "#38bdf8" }}>✓ {reportSchoolName.toUpperCase()} REGISTRY</strong></div>
             </div>
 
             <div style={{ display: "flex", justifyContent: "flex-end", gap: "10px" }}>
@@ -3235,40 +3013,45 @@ export default function ParentDashboard() {
               <button type="button" className="btn-secondary" style={{ padding: "4px 8px" }} onClick={() => setShowTranscriptModal(false)}>✕</button>
             </div>
 
-            <form onSubmit={(e) => {
+            <form onSubmit={async (e) => {
               e.preventDefault();
-              setTranscriptSubmitting(true);
-              const trackId = `GBS-TRN-${Date.now().toString().slice(-6)}`;
-              const newReq = {
-                id: Date.now(),
-                trackingNumber: trackId,
-                studentName: `${selectedChild?.firstName || "Julian"} ${selectedChild?.lastName || "Doe"}`,
-                studentGrade: selectedChild?.grade || "Grade 10A Mathematics & Science",
-                parentName: `${currentUser?.firstName || "Marcus"} ${currentUser?.lastName || "Doe"} (Guardian)`,
-                purpose: transcriptForm.purpose || "University Admission",
-                institutionName: transcriptForm.institutionName || "Higher Education Registry",
-                deliveryType: transcriptForm.deliveryType || "DIGITAL_SEALED",
-                notes: transcriptForm.notes || "Official academic transcript requested by guardian",
-                status: "PENDING_HEAD_OF_ACADEMICS_RELEASE",
-                requestedAt: `${new Date().toISOString().split("T")[0]} ${new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`
-              };
-              try {
-                const existing = JSON.parse(localStorage.getItem("gbs_parent_transcript_requests") || "[]");
-                const updated = [newReq, ...existing];
-                localStorage.setItem("gbs_parent_transcript_requests", JSON.stringify(updated));
-                setParentTranscriptRequests(updated);
-                window.dispatchEvent(new Event("gbs_transcript_requested"));
-              } catch (err) {
-                console.error("Transcript save error:", err);
+              if (!transcriptForm.institutionName.trim()) {
+                setFeedback({ type: "error", message: "Recipient institution / address is required." });
+                return;
               }
-              setTimeout(() => {
-                setTranscriptSubmitting(false);
+              setTranscriptSubmitting(true);
+              setFeedback(null);
+              try {
+                const res = await apiClient.post("/parents/transcript-requests", {
+                  studentId: selectedChild?.id || selectedChild?.studentId || null,
+                  studentName: selectedChild ? `${selectedChild.firstName || ""} ${selectedChild.lastName || ""}`.trim() : "Registered Ward",
+                  studentGrade: selectedChild?.grade || selectedChild?.class?.name || "Enrolled Class",
+                  purpose: transcriptForm.purpose || "University Admission",
+                  institutionName: transcriptForm.institutionName.trim(),
+                  deliveryType: transcriptForm.deliveryType || "DIGITAL_SEALED",
+                  notes: transcriptForm.notes || "Official academic transcript requested by guardian"
+                });
+                const savedReq = res.data?.data?.request;
+                if (savedReq) {
+                  setParentTranscriptRequests((prev) => [savedReq, ...prev]);
+                } else {
+                  await fetchParentTranscriptRequests();
+                }
                 setShowTranscriptModal(false);
+                setTranscriptForm((prev) => ({ ...prev, institutionName: "", notes: "" }));
                 setFeedback({
                   type: "success",
-                  message: `✅ Official Academic Transcript Request for ${selectedChild?.firstName || "Julian"} dispatched to Head of Academics for digital release! Tracking No: ${trackId}`
+                  message: res.data?.message || `Official Academic Transcript Request submitted to Head of Academics!`
                 });
-              }, 600);
+              } catch (err) {
+                if (handleSessionExpiry(err)) return;
+                setFeedback({
+                  type: "error",
+                  message: err.response?.data?.message || err.message || "Failed to submit transcript request."
+                });
+              } finally {
+                setTranscriptSubmitting(false);
+              }
             }}>
               <div style={{ marginBottom: "12px" }}>
                 <label style={{ display: "block", fontSize: "0.8rem", color: "#94a3b8", marginBottom: "4px" }}>Ward / Student Name</label>
@@ -3277,7 +3060,7 @@ export default function ParentDashboard() {
                   disabled
                   className="filter-input"
                   style={{ width: "100%", opacity: 0.7 }}
-                  value={`${selectedChild?.firstName} ${selectedChild?.lastName} (${selectedChild?.grade || "Grade 10"})`}
+                  value={selectedChild ? `${selectedChild.firstName} ${selectedChild.lastName} (${selectedChild.grade || "Enrolled"})` : "Registered Ward"}
                 />
               </div>
 
@@ -3386,39 +3169,28 @@ export default function ParentDashboard() {
                   </tr>
                 </thead>
                 <tbody>
-                  <tr>
-                    <td>2026/2027 • Term 1</td>
-                    <td>Advanced Mathematics</td>
-                    <td>94%</td>
-                    <td><strong style={{ color: "#10b981" }}>A+</strong></td>
-                    <td>Distinction</td>
-                  </tr>
-                  <tr>
-                    <td>2026/2027 • Term 1</td>
-                    <td>Physics & Mechanics</td>
-                    <td>89%</td>
-                    <td><strong style={{ color: "#10b981" }}>A</strong></td>
-                    <td>Honors</td>
-                  </tr>
-                  <tr>
-                    <td>2026/2027 • Term 1</td>
-                    <td>World History & Literature</td>
-                    <td>91%</td>
-                    <td><strong style={{ color: "#10b981" }}>A</strong></td>
-                    <td>Honors</td>
-                  </tr>
-                  <tr>
-                    <td>2026/2027 • Term 1</td>
-                    <td>Computer Science & AI</td>
-                    <td>98%</td>
-                    <td><strong style={{ color: "#10b981" }}>A+</strong></td>
-                    <td>Distinction</td>
-                  </tr>
+                  {childGrades.length === 0 ? (
+                    <tr>
+                      <td colSpan="5" style={{ textAlign: "center", padding: "1.25rem", color: "#94a3b8" }}>
+                        No published scholastic records available yet for this scholar.
+                      </td>
+                    </tr>
+                  ) : (
+                    childGrades.map((g, idx) => (
+                      <tr key={g.id || idx}>
+                        <td>{g.term || "Current Term"}</td>
+                        <td>{g.subject || g.courseName}</td>
+                        <td>{g.totalMark !== null && g.totalMark !== undefined ? `${g.totalMark}%` : "—"}</td>
+                        <td><strong style={{ color: "#10b981" }}>{g.letterGrade || "—"}</strong></td>
+                        <td>{g.teacherFeedback || "Verified"}</td>
+                      </tr>
+                    ))
+                  )}
                 </tbody>
               </table>
 
               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", borderTop: "1px solid rgba(255, 255, 255, 0.1)", paddingTop: "10px", fontSize: "0.8rem", color: "#94a3b8" }}>
-                <div>Cumulative Grade Point Average (GPA): <strong style={{ color: "#34d399", fontSize: "0.95rem" }}>3.92 / 4.00</strong></div>
+                <div>Cumulative Grade Point Average (GPA): <strong style={{ color: "#34d399", fontSize: "0.95rem" }}>{computedGpa ? `${computedGpa} / 4.00` : "Pending"}</strong></div>
                 <div style={{ color: "#10b981", fontWeight: "700" }}>✓ VERIFIED & DIGITALLY RELEASED BY HEAD OF ACADEMICS</div>
               </div>
             </div>
@@ -3495,29 +3267,11 @@ export default function ParentDashboard() {
 
                     <div style={{ background: "rgba(15, 23, 42, 0.8)", padding: "14px 20px", borderRadius: "8px", margin: "1rem 0", borderLeft: "4px solid #10b981", display: "grid", gridTemplateColumns: "1fr 1fr", gap: "8px" }}>
                       <div>Candidate Name: <strong style={{ color: "#f8fafc" }}>{selectedAdmissionForLetter.studentFirstName} {selectedAdmissionForLetter.studentLastName}</strong></div>
-                      <div>Application Index: <strong style={{ color: "#38bdf8", fontFamily: "monospace" }}>{selectedAdmissionForLetter.applicationNumber || "GBS-ADM-2026-092"}</strong></div>
-
-                      {isUniversity ? (
-                        <>
-                          <div>Faculty / School: <strong style={{ color: "#38bdf8" }}>School of Engineering & Applied Sciences</strong></div>
-                          <div>Degree Program: <strong style={{ color: "#fbbf24" }}>B.Sc. Computer Engineering (4-Year Honours)</strong></div>
-                          <div>Hall of Residence: <strong style={{ color: "#34d399" }}>Valco Royal Enclave Hall</strong></div>
-                          <div>Matriculation Date: <strong style={{ color: "#cbd5e1" }}>November 14, 2026</strong></div>
-                        </>
-                      ) : isSHS ? (
-                        <>
-                          <div>Academic Track: <strong style={{ color: "#38bdf8" }}>General Science (Physics, Chemistry, Elective Math)</strong></div>
-                          <div>Residential Status: <strong style={{ color: "#fbbf24" }}>Boarding Student</strong></div>
-                          <div>House of Residence: <strong style={{ color: "#34d399" }}>House 3 (Aggrey Memorial Hall)</strong></div>
-                          <div>CSSPS Placement Code: <strong style={{ color: "#cbd5e1" }}>CSSPS-2026-GH-8902</strong></div>
-                        </>
-                      ) : (
-                        <>
-                          <div>Curriculum Tier: <strong style={{ color: "#38bdf8" }}>Upper Basic / Primary 6</strong></div>
-                          <div>Class Teacher Allocation: <strong style={{ color: "#fbbf24" }}>Mr. David K. Mensah</strong></div>
-                          <div>Session: <strong style={{ color: "#34d399" }}>2026 / 2027 Academic Year</strong></div>
-                        </>
-                      )}
+                      <div>Application Index: <strong style={{ color: "#38bdf8", fontFamily: "monospace" }}>{selectedAdmissionForLetter.applicationNumber || `ADM-${selectedAdmissionForLetter.id}`}</strong></div>
+                      <div>Assigned Class / Level: <strong style={{ color: "#38bdf8" }}>{selectedAdmissionForLetter.targetClass?.name || selectedAdmissionForLetter.classApplied || selectedAdmissionForLetter.targetClassTier || `Grade Level ${selectedAdmissionForLetter.targetGradeLevel || "—"}`}</strong></div>
+                      <div>Guardian on File: <strong style={{ color: "#fbbf24" }}>{selectedAdmissionForLetter.guardianName || `${currentUser.firstName || ""} ${currentUser.lastName || ""}`.trim()}</strong></div>
+                      <div>Admission Stage: <strong style={{ color: "#34d399" }}>{String(selectedAdmissionForLetter.stage || selectedAdmissionForLetter.status || "APPROVED").toUpperCase()}</strong></div>
+                      <div>Issued On: <strong style={{ color: "#cbd5e1" }}>{selectedAdmissionForLetter.updatedAt ? new Date(selectedAdmissionForLetter.updatedAt).toLocaleDateString() : new Date().toLocaleDateString()}</strong></div>
                     </div>
                   </div>
                 );

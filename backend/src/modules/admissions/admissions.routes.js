@@ -22,6 +22,7 @@ const ADMISSIONS_VIEW_ROLES = [
   'ADMIN', 'SUPER_ADMIN', 'HEADMASTER', 'PRINCIPAL',
   'SECRETARY', 'HR', 'ACCOUNTANT', 'DEVELOPER'
 ];
+const ADMISSIONS_LIST_AND_SELF_ROLES = [...ADMISSIONS_VIEW_ROLES, 'PARENT'];
 const ADMISSIONS_MANAGE_ROLES = [
   'ADMIN', 'SUPER_ADMIN', 'HEADMASTER', 'PRINCIPAL',
   'SECRETARY', 'DEVELOPER'
@@ -32,13 +33,13 @@ const ADMISSIONS_DECISION_ROLES = [
 
 // 2. Applications Pipeline Query & Analytics
 router.get('/analytics', restrictTo(...ADMISSIONS_VIEW_ROLES), controller.getAnalytics);
-router.get('/', restrictTo(...ADMISSIONS_VIEW_ROLES), controller.getApplications);
+router.get('/', restrictTo(...ADMISSIONS_LIST_AND_SELF_ROLES), controller.getApplications);
 
 router.post('/batch-delete', restrictTo(...ADMISSIONS_DECISION_ROLES), controller.batchDeleteApplications);
 
 // 3. Application Lifecycle Actions
 router.route('/:id')
-  .get(restrictTo(...ADMISSIONS_VIEW_ROLES), controller.getApplicationById)
+  .get(restrictTo(...ADMISSIONS_LIST_AND_SELF_ROLES), controller.getApplicationById)
   .patch(restrictTo(...ADMISSIONS_MANAGE_ROLES), controller.updateApplication)
   .put(restrictTo(...ADMISSIONS_MANAGE_ROLES), controller.updateApplication);
 

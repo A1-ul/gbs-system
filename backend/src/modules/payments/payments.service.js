@@ -259,7 +259,7 @@ async function resolveStudentInTenant(tenantId, studentIdentifier, requestingUse
     if (!student && requestingUser?.email) {
       const parentEmail = String(requestingUser.email).trim().toLowerCase();
       const adm = await prisma.admissionApplication.findFirst({
-        where: { tenantId: tid, parentEmail }
+        where: { tenantId: tid, guardianEmail: parentEmail }
       }).catch(() => null);
       if (adm?.enrolledUserId) {
         student = await prisma.user.findFirst({
@@ -267,10 +267,12 @@ async function resolveStudentInTenant(tenantId, studentIdentifier, requestingUse
         }).catch(() => null);
       }
     }
-    if (!student) {
+    // NEVER hand an unlinked live parent a random unrelated student's financial account
+    if (!student && tid === 1 && String(requestingUser?.email || '').toLowerCase() === 'parent@gbs.com') {
       student = await prisma.user.findFirst({
         where: { tenantId: tid, role: 'STUDENT', isDeleted: false }
       }).catch(() => null);
+      if (student) resolvedViaTenant1DemoAlias = true;
     }
   } else if (!rawId && ['ADMIN', 'SUPER_ADMIN', 'HEADMASTER', 'PRINCIPAL', 'DEVELOPER', 'TEACHER', 'SECRETARY', 'STAFF', 'HR', 'ALUMNI'].includes(String(requestingUser?.role || '').toUpperCase())) {
     student = await prisma.user.findFirst({
@@ -310,6 +312,37 @@ async function resolveStudentInTenant(tenantId, studentIdentifier, requestingUse
     (!requestingUser.email || String(requestingUser.email).toLowerCase() !== String(student.email || '').toLowerCase())
   ) {
     throw new AppError('Access denied: You can only view or pay your own school fee account.', 403);
+  }
+
+  // Enforce parent role isolation: Parents may ONLY view or pay fee accounts of their own linked children
+  if (requestingUser && String(requestingUser.role || '').toUpperCase() === 'PARENT' && !resolvedViaTenant1DemoAlias) {
+    const pid = parseInt(requestingUser.id, 10);
+    const linkedStudentIds = new Set();
+    if (Number.isInteger(pid) && pid > 0) {
+      const links = await prisma.parentStudentLink.findMany({
+        where: { tenantId: tid, parentId: pid },
+        select: { studentId: true }
+      }).catch(() => []);
+      links.forEach((l) => linkedStudentIds.add(Number(l.studentId)));
+
+      const regProf = await prisma.userRegistrationProfile.findFirst({
+        where: { userId: pid },
+        select: { linkedStudentId: true }
+      }).catch(() => null);
+      if (regProf?.linkedStudentId && Number.isFinite(parseInt(regProf.linkedStudentId, 10))) {
+        linkedStudentIds.add(parseInt(regProf.linkedStudentId, 10));
+      }
+    }
+    if (requestingUser.email) {
+      const admLinks = await prisma.admissionApplication.findMany({
+        where: { tenantId: tid, guardianEmail: { equals: String(requestingUser.email).trim(), mode: 'insensitive' }, enrolledUserId: { not: null } },
+        select: { enrolledUserId: true }
+      }).catch(() => []);
+      admLinks.forEach((a) => linkedStudentIds.add(Number(a.enrolledUserId)));
+    }
+    if (!linkedStudentIds.has(Number(student.id))) {
+      throw new AppError('Access denied: Parents can only view or pay school fee accounts for their own linked children.', 403);
+    }
   }
 
   return student;

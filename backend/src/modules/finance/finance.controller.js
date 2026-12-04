@@ -108,7 +108,7 @@ const getInvoices = async (req, res, next) => {
       }
     } else if (role === 'PARENT') {
       const linkedIds = await resolveParentLinkedStudentIds(tenantId, req.user);
-      if (filters.studentId && linkedIds.length > 0 && !linkedIds.includes(parseInt(filters.studentId, 10))) {
+      if (filters.studentId && !linkedIds.includes(parseInt(filters.studentId, 10))) {
         return res.status(403).json({
           status: 'fail',
           message: 'Access denied: Parents can only view fee invoices for their own linked children.'

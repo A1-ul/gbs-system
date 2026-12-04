@@ -50,6 +50,17 @@ router.get('/messages', (req, res) => {
         rType === 'STUDENT'
       );
     });
+  } else if (role === 'PARENT') {
+    messages = messages.filter((m) => {
+      const rType = String(m.recipientType || '').toUpperCase();
+      return (
+        (uid && String(m.senderId || '') === uid) ||
+        (uid && String(m.recipientId || '') === uid) ||
+        rType === 'ALL' ||
+        rType === 'PARENTS' ||
+        rType === 'PARENT'
+      );
+    });
   }
   res.status(200).json({
     status: 'success',

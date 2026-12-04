@@ -58,9 +58,19 @@ async function createInquiry(tenantId, payload, user) {
     notes
   } = payload;
 
-  const effGuardianName = guardianName || payload.parentName || 'Parent / Guardian';
-  const effGuardianEmail = guardianEmail || payload.email || payload.parentEmail || 'guardian@gbs.edu';
-  const effGuardianPhone = guardianPhone || payload.phone || payload.parentPhone || '+233244000000';
+  const effGuardianName =
+    guardianName ||
+    payload.parentName ||
+    (user ? `${user.firstName || ''} ${user.lastName || ''}`.trim() : '') ||
+    'Parent / Guardian';
+  const effGuardianEmail =
+    (String(user?.role || '').toUpperCase() === 'PARENT' && user?.email ? user.email : null) ||
+    guardianEmail ||
+    payload.email ||
+    payload.parentEmail ||
+    user?.email ||
+    'guardian@gbs.edu';
+  const effGuardianPhone = guardianPhone || payload.phone || payload.parentPhone || user?.phone || '';
 
   if (!studentFirstName || !studentLastName) {
     throw new AppError('Student first and last names are required.', 400);
@@ -583,11 +593,17 @@ async function rejectApplication(tenantId, applicationId, payload, adminUser) {
 /**
  * List Applications with filtering
  */
-async function getApplications(tenantId, query = {}) {
+async function getApplications(tenantId, query = {}, actorUser = null) {
   const tid = parseInt(tenantId, 10);
   const { stage, targetGradeLevel, targetClassId, search } = query;
 
   const where = { tenantId: tid };
+  const role = String(actorUser?.role || '').trim().toUpperCase();
+  if (role === 'PARENT') {
+    const parentEmail = String(actorUser?.email || '').trim().toLowerCase();
+    if (!parentEmail) return [];
+    where.guardianEmail = { equals: parentEmail, mode: 'insensitive' };
+  }
   if (stage) where.stage = stage.toUpperCase();
   if (targetGradeLevel) where.targetGradeLevel = parseInt(targetGradeLevel, 10);
   if (targetClassId) where.targetClassId = parseInt(targetClassId, 10);
@@ -596,7 +612,7 @@ async function getApplications(tenantId, query = {}) {
       { studentFirstName: { contains: search, mode: 'insensitive' } },
       { studentLastName: { contains: search, mode: 'insensitive' } },
       { applicationNumber: { contains: search, mode: 'insensitive' } },
-      { guardianEmail: { contains: search, mode: 'insensitive' } }
+      ...(role === 'PARENT' ? [] : [{ guardianEmail: { contains: search, mode: 'insensitive' } }])
     ];
   }
 
@@ -616,7 +632,7 @@ async function getApplications(tenantId, query = {}) {
 /**
  * Get Application by ID
  */
-async function getApplicationById(tenantId, applicationId) {
+async function getApplicationById(tenantId, applicationId, actorUser = null) {
   const tid = parseInt(tenantId, 10);
   const aid = parseInt(applicationId, 10);
 
@@ -630,6 +646,15 @@ async function getApplicationById(tenantId, applicationId) {
 
   if (!application) {
     throw new AppError(`Application ID ${applicationId} not found.`, 404);
+  }
+
+  const role = String(actorUser?.role || '').trim().toUpperCase();
+  if (role === 'PARENT') {
+    const parentEmail = String(actorUser?.email || '').trim().toLowerCase();
+    const appEmail = String(application.guardianEmail || '').trim().toLowerCase();
+    if (!parentEmail || parentEmail !== appEmail) {
+      throw new AppError('Access denied: Parents can only view their own submitted admission applications.', 403);
+    }
   }
 
   return application;

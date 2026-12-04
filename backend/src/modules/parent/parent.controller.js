@@ -16,10 +16,31 @@ async function linkParentStudent(req, res, next) {
   }
 }
 
+const STAFF_PARENT_VIEW_ROLES = new Set([
+  'SUPER_ADMIN', 'ADMIN', 'HEADMASTER', 'PRINCIPAL',
+  'TEACHER', 'SECRETARY', 'HR', 'ACCOUNTANT', 'DEVELOPER'
+]);
+
 async function getMyChildren(req, res, next) {
   try {
-    // If user is PARENT, use their ID; else allow parentId param
-    const parentId = req.user.role === 'PARENT' ? req.user.id : (req.query.parentId || req.user.id);
+    const role = String(req.user?.role || '').trim().toUpperCase();
+    if (role === 'STUDENT' || role === 'ALUMNI') {
+      return res.status(403).json({
+        success: false,
+        status: 'fail',
+        code: 'AUTH_FORBIDDEN',
+        message: 'Access denied: Only parents/guardians and authorized school personnel may inspect parent ward links.'
+      });
+    }
+    if (req.query.parentId && role !== 'PARENT' && !STAFF_PARENT_VIEW_ROLES.has(role)) {
+      return res.status(403).json({
+        success: false,
+        status: 'fail',
+        code: 'AUTH_FORBIDDEN',
+        message: 'Access denied: You are not permitted to inspect another parent account.'
+      });
+    }
+    const parentId = role === 'PARENT' ? req.user.id : (req.query.parentId || req.user.id);
     const children = await service.getParentChildren(req.tenantId, parentId, {
       isDemo: isDemoSandboxRequest(req),
       actorUser: req.user
@@ -89,11 +110,143 @@ async function getAllParentLinks(req, res, next) {
   }
 }
 
+async function getMyLiveLocation(req, res, next) {
+  try {
+    const tenantId = req.tenantId || req.user?.tenantId || 1;
+    const location = await service.getMyLiveLocation(tenantId, req.user);
+    res.status(200).json({
+      status: 'success',
+      data: { location }
+    });
+  } catch (error) {
+    next(error);
+  }
+}
+
+async function getTranscriptRequests(req, res, next) {
+  try {
+    const requests = await service.getTranscriptRequests(req.tenantId, req.user);
+    res.status(200).json({
+      status: 'success',
+      results: requests.length,
+      data: { requests }
+    });
+  } catch (error) {
+    next(error);
+  }
+}
+
+async function createTranscriptRequest(req, res, next) {
+  try {
+    const request = await service.createTranscriptRequest(req.tenantId, req.user, req.body);
+    res.status(201).json({
+      status: 'success',
+      message: `Official Academic Transcript request (${request.trackingNumber}) submitted to Head of Academics.`,
+      data: { request }
+    });
+  } catch (error) {
+    next(error);
+  }
+}
+
+async function releaseTranscriptRequest(req, res, next) {
+  try {
+    const request = await service.releaseTranscriptRequest(req.tenantId, req.params.id, req.user, req.body);
+    res.status(200).json({
+      status: 'success',
+      message: `Transcript request ${request.trackingNumber} released digitally to guardian.`,
+      data: { request }
+    });
+  } catch (error) {
+    next(error);
+  }
+}
+
+async function getArchivedMeetings(req, res, next) {
+  try {
+    const meetings = await service.getArchivedMeetings(req.tenantId, req.user);
+    res.status(200).json({
+      status: 'success',
+      results: meetings.length,
+      data: { meetings }
+    });
+  } catch (error) {
+    next(error);
+  }
+}
+
+async function archiveMeeting(req, res, next) {
+  try {
+    const meeting = await service.archiveMeeting(req.tenantId, req.user, req.params.meetingId, req.body);
+    res.status(200).json({
+      status: 'success',
+      message: `Meeting "${meeting.title}" archived across devices.`,
+      data: { meeting }
+    });
+  } catch (error) {
+    next(error);
+  }
+}
+
+async function restoreArchivedMeeting(req, res, next) {
+  try {
+    const meeting = await service.restoreArchivedMeeting(req.tenantId, req.user, req.params.meetingId);
+    res.status(200).json({
+      status: 'success',
+      message: `Meeting "${meeting.title}" restored to active schedule.`,
+      data: { meeting }
+    });
+  } catch (error) {
+    next(error);
+  }
+}
+
+async function dispatchEmergencyAlert(req, res, next) {
+  try {
+    const alert = await service.dispatchEmergencyAlert(req.tenantId, req.user, req.body);
+    try {
+      const io = req.app && typeof req.app.get === 'function' ? req.app.get('io') : null;
+      if (io) {
+        io.to(`tenant_${req.tenantId}`).emit('parent:emergency_alert', { alert });
+      }
+    } catch { }
+    res.status(201).json({
+      status: 'success',
+      message: `Emergency security alert (${alert.id}) transmitted to Headmaster & Campus Security Command.`,
+      data: { alert }
+    });
+  } catch (error) {
+    next(error);
+  }
+}
+
+async function getEmergencyAlerts(req, res, next) {
+  try {
+    const alerts = await service.getEmergencyAlerts(req.tenantId, req.user);
+    res.status(200).json({
+      status: 'success',
+      results: alerts.length,
+      data: { alerts }
+    });
+  } catch (error) {
+    next(error);
+  }
+}
+
 module.exports = {
   linkParentStudent,
   getMyChildren,
   getChildOverview,
   searchEmergencyContact,
   getAllParentLinks,
-  updateLiveLocation
+  updateLiveLocation,
+  getMyLiveLocation,
+  getTranscriptRequests,
+  createTranscriptRequest,
+  releaseTranscriptRequest,
+  getArchivedMeetings,
+  archiveMeeting,
+  restoreArchivedMeeting,
+  dispatchEmergencyAlert,
+  getEmergencyAlerts
 };

@@ -1,6 +1,7 @@
 'use strict';
 
 const attendanceService = require('./attendance.service');
+const prisma = require('../../core/database/prisma.client');
 
 const getStatus = async (req, res, next) => {
   try {
@@ -77,6 +78,25 @@ const getStudentAttendance = async (req, res, next) => {
         code: 'AUTH_FORBIDDEN',
         message: 'Access denied: Students can only view their own attendance history.'
       });
+    }
+    if (role === 'PARENT') {
+      const tid = parseInt(req.tenantId || req.user?.tenantId || 1, 10) || 1;
+      const pid = parseInt(req.user?.id, 10);
+      const sid = parseInt(resolvedStudentId, 10);
+      const link = (Number.isInteger(pid) && Number.isInteger(sid))
+        ? await prisma.parentStudentLink.findFirst({
+            where: { tenantId: tid, parentId: pid, studentId: sid },
+            select: { id: true }
+          }).catch(() => null)
+        : null;
+      if (!link) {
+        return res.status(403).json({
+          success: false,
+          status: 'fail',
+          code: 'AUTH_FORBIDDEN',
+          message: 'Access denied: Parents can only view attendance history for their own linked children.'
+        });
+      }
     }
     const data = await attendanceService.getStudentAttendance(req.tenantId, resolvedStudentId, req.query, req.user);
     res.status(200).json({

@@ -31,3 +31,18 @@ Whenever you finish and verify any upgrade, bug fix, architectural change, or de
 - **Universal Request & HTTP Status Code Accuracy:** Every legitimate request must be processed accurately and return exact HTTP status codes according to real meaning (`200`, `201`, `202`, `204`, `400`, `401`, `403`, `404`, `405` with `Allow` header, `408`, `409`, `422`, `423`, `429`, `500`, `501`, `502`, `503`, `504`). NEVER mask Prisma, database, authentication, validation, or missing-resource errors as fake `200 OK` or synthetic UI success toasts.
 - **Original Production Developer Dashboard:** The Developer Control Center (`/developer-control-center/*` and `/api/v1/dev-control/*`) MUST always operate strictly in original `LIVE_PRODUCTION` mode with real authenticated Developer JWTs (`protect` + `restrictTo('DEVELOPER')`, NEVER bypassable by institutional or demo accounts), ZERO Demo Mode widgets, ZERO hardcoded fake phone numbers/emails/passwords/biometric hashes/backup filenames, and ZERO fake-success catch fallbacks.
 - **Root-Cause Error Resolution & Honest Local vs Live Reporting:** Inspect server logs, Prisma queries, network responses, and browser console errors for real root causes (never silence errors); always distinguish clearly between localhost testing and live Render production verification (`https://gbs-system.onrender.com`).
+
+## 5. Mandatory Deeper-Deepest Dashboard Cross-Check Milestone Tracker & Standing Reminder Notice
+- **Always Display a Clear Milestone Notice:** Whenever building, upgrading, auditing, or resuming work on the GBS School Management System in any session, ALWAYS include a concise **Milestone Progress Notice** showing exactly which dashboards have completed the 100% Deeper-Deepest Full-Stack Cross-Check & Hardening campaign, which dashboard is active/next, and which remain, synced directly with `dashboardDeepHardeningTracker` in `backend/data/gbs_system_memory_snapshot.json`:
+  1. **Headmaster / Chancellor Dashboard** — ✅ DONE (`v3.2.10` + `v3.2.12`, commits `7abd787` / `137aa75`, incl. Subscription Renewal MoMo `0554594193` — `GABRIEL KUBI OSEI-APPIAH` + Call Verification)
+  2. **Teacher Dashboard** — ✅ DONE (`v3.2.11` + `v3.2.12` cross-check, commit `3b69405`)
+  3. **Developer Control Center** — ✅ DONE (`v3.2.12`, commit `137aa75`, incl. Dedicated New-Page Tab Navigation & 10-issue landlord/security hardening)
+  4. **Secretary Dashboard** — ✅ DONE (`v3.2.13`, commit `1d6401e`, 9-issue privacy shield, cross-portal circulars & front-office CRUD)
+  5. **Student Dashboard** — ✅ DONE (`v3.2.14`, commit `c0720be`, 12-issue exam anti-cheat, proctoring & IDOR privacy shield, self-service library & cross-device `/api/v1/student-ops`)
+  6. **Parent Dashboard** — ✅ DONE (`v3.2.15`, 15-issue cross-family IDOR/privacy shield, Admissions/Grades/Clinic/Fees/GPS scoping, zero fabricated data & cross-device Parent operations)
+  7. **Accountant Dashboard** — 🔄 NEXT TARGET (7 of 11)
+  8. **HR Dashboard** — ⏳ PENDING
+  9. **School Clinic Dashboard (Doctor & Nurse)** — ⏳ PENDING
+  10. **Staff Dashboard** — ⏳ PENDING
+  11. **Alumni Dashboard** — ⏳ PENDING
+- **Keep Tracker Updated Automatically:** Every time another dashboard finishes its 100% Deeper-Deepest Hardening, local E2E, and live Render verification, update BOTH this Section 5 list in `AGENTS.md` AND `dashboardDeepHardeningTracker` in `backend/data/gbs_system_memory_snapshot.json` (plus `SYSTEM_MEMORY_AND_DIAGNOSTIC_REGISTRY.md` & `MASTER_SYSTEM_MEMORY_LEDGER.md`) before finishing the response.

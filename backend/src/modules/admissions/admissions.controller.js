@@ -106,7 +106,7 @@ async function rejectApplication(req, res, next) {
 
 async function getApplications(req, res, next) {
   try {
-    const applications = await service.getApplications(req.tenantId, req.query);
+    const applications = await service.getApplications(req.tenantId, req.query, req.user);
     res.status(200).json({
       status: 'success',
       results: applications.length,
@@ -119,7 +119,7 @@ async function getApplications(req, res, next) {
 
 async function getApplicationById(req, res, next) {
   try {
-    const application = await service.getApplicationById(req.tenantId, req.params.id);
+    const application = await service.getApplicationById(req.tenantId, req.params.id, req.user);
     res.status(200).json({
       status: 'success',
       data: { application }

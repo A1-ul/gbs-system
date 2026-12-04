@@ -44,8 +44,37 @@ function matchesCallerIdentity(profileRecord, user) {
   return false;
 }
 
-function matchesParentWardProfile(profileRecord, user) {
+async function resolveParentLinkedWards(tidNum, user) {
+  const ids = new Set();
+  const emails = new Set();
+  const names = new Set();
+  const pid = parseInt(user?.id, 10);
+  if (!Number.isInteger(pid) || pid <= 0) return { ids, emails, names };
+  try {
+    const links = await prisma.parentStudentLink.findMany({
+      where: { tenantId: tidNum, parentId: pid },
+      include: { student: { select: { id: true, email: true, firstName: true, lastName: true } } }
+    });
+    for (const l of links) {
+      if (l.studentId) ids.add(String(l.studentId));
+      if (l.student?.email) emails.add(normalizeEmail(l.student.email));
+      const full = `${l.student?.firstName || ''} ${l.student?.lastName || ''}`.trim().toLowerCase();
+      if (full) names.add(full);
+    }
+  } catch { }
+  return { ids, emails, names };
+}
+
+function matchesParentWardProfile(profileRecord, user, linkedWards = null) {
   if (!profileRecord || !user) return false;
+  if (linkedWards) {
+    const pid = String(profileRecord.personId || '').trim();
+    const pEmail = normalizeEmail(profileRecord.email);
+    const pName = String(profileRecord.fullName || '').trim().toLowerCase();
+    if (pid && linkedWards.ids.has(pid)) return true;
+    if (pEmail && linkedWards.emails.has(pEmail)) return true;
+    if (pName && linkedWards.names.has(pName)) return true;
+  }
   const callerEmail = normalizeEmail(user.email);
   const callerPhone = String(user.phone || '').replace(/\D+/g, '');
   const emergencyPhone = String(profileRecord.emergencyContactPhone || '').replace(/\D+/g, '');
@@ -284,7 +313,8 @@ async function listClinicProfiles(req) {
 
   // Strictly personal read-only health status visibility for all non-Clinic roles (never expose school-wide clinic operations)
   if (role === 'PARENT') {
-    const parentMatches = allProfiles.filter((p) => matchesParentWardProfile(p, req.user));
+    const linkedWards = await resolveParentLinkedWards(tidNum, req.user);
+    const parentMatches = allProfiles.filter((p) => matchesParentWardProfile(p, req.user, linkedWards));
     if (parentMatches.length > 0) return parentMatches;
     const isDemo = String(req.headers?.['x-system-mode'] || '').toUpperCase() === 'DEMO_SANDBOX';
     return isDemo ? allProfiles.filter((p) => p.personRole === 'STUDENT').slice(0, 1) : [];
@@ -333,8 +363,12 @@ async function listClinicVisits(req) {
 
   if (!isClinicOperatorView) {
     if (role === 'PARENT') {
+      const linkedWards = await resolveParentLinkedWards(parseInt(tidStr, 10) || 1, req.user);
       visits = visits.filter((v) => {
         if (v.patientRole !== 'STUDENT') return false;
+        if (v.patientId && linkedWards.ids.has(String(v.patientId))) return true;
+        if (v.patientEmail && linkedWards.emails.has(normalizeEmail(v.patientEmail))) return true;
+        if (v.patientName && linkedWards.names.has(String(v.patientName).trim().toLowerCase())) return true;
         if (callerEmail && normalizeEmail(v.guardianEmail) === callerEmail) return true;
         const emDigits = String(v.emergencyPhone || '').replace(/\D+/g, '');
         return callerPhoneDigits.length >= 6 && emDigits.includes(callerPhoneDigits.slice(-8));
@@ -679,13 +713,21 @@ async function listHospitalReferrals(req) {
     const callerName = `${req.user?.firstName || ''} ${req.user?.lastName || ''}`.trim().toLowerCase();
     const callerPhone = String(req.user?.phone || '').replace(/\D+/g, '');
 
+    const linkedWards = role === 'PARENT' ? await resolveParentLinkedWards(parseInt(tidStr, 10) || 1, req.user) : null;
     const ownReferrals = tenantReferrals.filter((r) => {
       if (callerEmail && normalizeEmail(r.patientEmail) === callerEmail) return true;
       if (callerId && String(r.patientId || '').trim() === callerId) return true;
       if (callerName && String(r.patientName || '').trim().toLowerCase() === callerName) return true;
-      if (role === 'PARENT' && callerPhone.length >= 6) {
-        const emPhone = String(r.emergencyContactPhone || '').replace(/\D+/g, '');
-        if (emPhone && emPhone.includes(callerPhone.slice(-8))) return true;
+      if (role === 'PARENT') {
+        if (linkedWards) {
+          if (r.patientId && linkedWards.ids.has(String(r.patientId).trim())) return true;
+          if (r.patientEmail && linkedWards.emails.has(normalizeEmail(r.patientEmail))) return true;
+          if (r.patientName && linkedWards.names.has(String(r.patientName).trim().toLowerCase())) return true;
+        }
+        if (callerPhone.length >= 6) {
+          const emPhone = String(r.emergencyContactPhone || '').replace(/\D+/g, '');
+          if (emPhone && emPhone.includes(callerPhone.slice(-8))) return true;
+        }
       }
       return false;
     });
