@@ -7,10 +7,10 @@ const { protect } = require('../../middleware/auth.middleware');
 const { restrictTo } = require('../../middleware/rbac.middleware');
 const { tenantStatusGuard, tenantIsolationGuard } = require('../../middleware/tenant.middleware');
 
-const HR_ADMIN_ROLES = ['HR', 'ADMIN', 'SUPER_ADMIN', 'HEADMASTER', 'PRINCIPAL', 'DEVELOPER'];
-const HR_FINANCE_ROLES = ['HR', 'ACCOUNTANT', 'ADMIN', 'SUPER_ADMIN', 'HEADMASTER', 'PRINCIPAL', 'DEVELOPER'];
+const HR_ADMIN_ROLES = ['HR', 'ADMIN', 'SUPER_ADMIN', 'HEADMASTER', 'PRINCIPAL', 'CHANCELLOR', 'DEVELOPER'];
+const HR_FINANCE_ROLES = ['HR', 'ACCOUNTANT', 'ADMIN', 'SUPER_ADMIN', 'HEADMASTER', 'PRINCIPAL', 'CHANCELLOR', 'DEVELOPER'];
 const INSTITUTION_STAFF_ROLES = [
-  'HR', 'ADMIN', 'SUPER_ADMIN', 'HEADMASTER', 'PRINCIPAL',
+  'HR', 'ADMIN', 'SUPER_ADMIN', 'HEADMASTER', 'PRINCIPAL', 'CHANCELLOR',
   'TEACHER', 'SECRETARY', 'ACCOUNTANT', 'STAFF',
   'CLINIC_DOCTOR', 'CLINIC_NURSE', 'DEVELOPER'
 ];
@@ -23,8 +23,9 @@ router.use(tenantIsolationGuard);
 
 router.get('/stats', restrictTo(...HR_FINANCE_ROLES), controller.getStats);
 
-// Staff Directory & Profiles (restricted to institutional staff/HR/leadership — blocked for Student/Parent/Alumni)
+// Staff Directory & Profiles (restricted to institutional staff/HR/leadership — salary fields masked for non-HR/Finance callers)
 router.get('/staff', restrictTo(...INSTITUTION_STAFF_ROLES), controller.getStaff);
+router.patch('/staff/:id', restrictTo(...HR_ADMIN_ROLES), controller.updateStaffMember);
 
 // Salary Grouping Evaluator (HR / Finance / Leadership only)
 router.post('/salary-grouping/calculate', restrictTo(...HR_FINANCE_ROLES), controller.calculateSalary);

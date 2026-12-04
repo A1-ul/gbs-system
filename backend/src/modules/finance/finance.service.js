@@ -832,6 +832,10 @@ const createSalaryGrade = async (data) => {
   if (!gradeCode || !name || Number.isNaN(minSalary) || Number.isNaN(maxSalary) || minSalary < 0 || maxSalary < minSalary) {
     throw new AppError('Valid gradeCode, name, and non-negative minSalary <= maxSalary are required.', 400);
   }
+  const existing = await prisma.salaryGrade.findUnique({ where: { gradeCode }, select: { id: true } }).catch(() => null);
+  if (existing) {
+    throw new AppError(`Salary grade code '${gradeCode}' already exists.`, 409);
+  }
   return await prisma.salaryGrade.create({
     data: { gradeCode, name, minSalary, maxSalary }
   });

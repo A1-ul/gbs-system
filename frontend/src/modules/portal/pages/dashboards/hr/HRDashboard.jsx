@@ -21,19 +21,39 @@ const GOLD = "#D4AF37";
 const INK = "#161925";
 const MUTED = "#475569";
 
+const computePayloadDigest = async (payload) => {
+  const raw = typeof payload === "string" ? payload : JSON.stringify(payload || {});
+  try {
+    if (typeof window !== "undefined" && window.crypto?.subtle) {
+      const encoded = new TextEncoder().encode(raw);
+      const buf = await window.crypto.subtle.digest("SHA-256", encoded);
+      return `SHA256:${Array.from(new Uint8Array(buf)).map((b) => b.toString(16).padStart(2, "0")).join("")}`;
+    }
+  } catch { }
+  let h1 = 0x811c9dc5;
+  for (let i = 0; i < raw.length; i++) {
+    h1 ^= raw.charCodeAt(i);
+    h1 = Math.imul(h1, 0x01000193);
+  }
+  return `DIGEST:${(h1 >>> 0).toString(16).padStart(8, "0").toUpperCase()}`;
+};
+
 export default function HRDashboard() {
   const navigate = useNavigate();
   const [showHRGuideModal, setShowHRGuideModal] = useState(false);
   const [showMyIdCardModal, setShowMyIdCardModal] = useState(false);
   const [staffSearch, setStaffSearch] = useState("");
   const [departmentFilter, setDepartmentFilter] = useState("ALL");
+  const [hydrating, setHydrating] = useState(true);
+  const [loadError, setLoadError] = useState(null);
+  const [submitting, setSubmitting] = useState(false);
 
   const currentUser = useMemo(() => {
     try {
       const parsed = JSON.parse(localStorage.getItem("gbs_user") || "{}");
       if (parsed && (parsed.email || parsed.firstName)) return parsed;
     } catch { }
-    return { id: "usr_hr_1", firstName: "Grace", lastName: "HR Officer", email: "hr@gbs.com", role: "HR" };
+    return { firstName: "School", lastName: "HR Officer", email: "", role: "HR" };
   }, []);
 
   // Tab & Full-Page Display Preservation
@@ -94,105 +114,158 @@ export default function HRDashboard() {
     };
   }, []);
 
-  // Staff Employees State
-  const [employees, setEmployees] = useState(() => {
-    try {
-      const stored = localStorage.getItem("gbs_hr_employees");
-      if (stored) return JSON.parse(stored);
-    } catch { }
-    return [];
-  });
+  // Staff Employees State (Hydrated from /hr/staff)
+  const [employees, setEmployees] = useState([]);
+  const [leaveRequests, setLeaveRequests] = useState([]);
+  const [hrAuditRequests, setHrAuditRequests] = useState([]);
+  const [hrPositions, setHrPositions] = useState([]);
+  const [staffAssignments, setStaffAssignments] = useState([]);
+  const [attendanceRecords, setAttendanceRecords] = useState([]);
+  const [salaryGrades, setSalaryGrades] = useState([]);
+  const [hrStats, setHrStats] = useState({ totalStaff: 0, onLeaveCount: 0, pendingLeaveRequests: 0, approvedLeavesTotal: 0, monthlyPayrollObligation: 0 });
 
-  // Leave Requests State
-  const [leaveRequests, setLeaveRequests] = useState(() => {
-    try {
-      const stored = localStorage.getItem("gbs_hr_leave_requests");
-      if (stored) return JSON.parse(stored);
-    } catch { }
-    return [];
+  const [editingStaff, setEditingStaff] = useState(null);
+  const [newLeaveForm, setNewLeaveForm] = useState({
+    staffId: "",
+    leaveType: "ANNUAL",
+    startDate: "",
+    endDate: "",
+    reason: ""
   });
-
-  // HR Audit Requests from Headmaster State
-  const [hrAuditRequests, setHrAuditRequests] = useState(() => {
-    try {
-      const stored = localStorage.getItem("gbs_hr_audit_requests");
-      if (stored) return JSON.parse(stored);
-    } catch { }
-    return [];
+  const [salaryCalcForm, setSalaryCalcForm] = useState({
+    baseStepAmount: "3000",
+    qualificationRatio: "1.15",
+    yearsOfService: "5",
+    branchAllowance: "400",
+    responsibilityAllowance: "250",
+    housingTransportAllowance: "350",
+    performanceBonus: "200"
   });
+  const [salaryCalcResult, setSalaryCalcResult] = useState(null);
+  const [newGradeForm, setNewGradeForm] = useState({ gradeCode: "", name: "", minSalary: "", maxSalary: "" });
+  const [newPositionForm, setNewPositionForm] = useState({ title: "", department: "Academic Directorate", schoolTier: "ALL", responsibilities: "" });
+  const [assignPosForm, setAssignPosForm] = useState({ staffId: "", positionTitle: "", schoolTier: "ALL", department: "Academics" });
 
-  // Sync Staff, Leaves, and Headmaster Audit Directives from Backend APIs
-  useEffect(() => {
-    const fetchHRBackend = async () => {
-      try {
-        const [staffRes, leaveRes, hrAudRes] = await Promise.all([
-          apiClient.get("/hr/staff").catch(() => null),
-          apiClient.get("/hr/leaves").catch(() => null),
-          apiClient.get("/headmaster-ops/hr-audits").catch(() => null)
+  const handleAuthError = (err) => {
+    if (err?.response?.status === 401) {
+      clearAuthStorage();
+      navigate("/login/hr");
+      return true;
+    }
+    return false;
+  };
+
+  const hydrateHrData = async () => {
+    setHydrating(true);
+    setLoadError(null);
+    const settled = await Promise.allSettled([
+      apiClient.get("/hr/staff"),
+      apiClient.get("/hr/leaves"),
+      apiClient.get("/headmaster-ops/hr-audits"),
+      apiClient.get("/hr/stats"),
+      apiClient.get("/hr/positions"),
+      apiClient.get("/hr/staff-assignments"),
+      apiClient.get("/staff-attendance/all"),
+      apiClient.get("/finance/salary-grades")
+    ]);
+
+    if (settled.some((r) => r.status === "rejected" && r.reason?.response?.status === 401)) {
+      clearAuthStorage();
+      navigate("/login/hr");
+      return;
+    }
+
+    const coreFailed = [0, 1, 2].every((idx) => settled[idx].status === "rejected");
+    if (coreFailed) {
+      const firstErr = settled[0].reason;
+      setLoadError(firstErr?.response?.data?.message || firstErr?.message || "Could not load HR server workspace.");
+    }
+
+    const [staffRes, leaveRes, hrAudRes, statsRes, posRes, assignRes, attRes, gradesRes] = settled;
+
+    if (staffRes.status === "fulfilled") {
+      const backendStaff = staffRes.value?.data?.data?.staff || staffRes.value?.data?.data?.records || staffRes.value?.data?.data || [];
+      if (Array.isArray(backendStaff) && (backendStaff.length > 0 || !isDemoMode)) {
+        const normalized = backendStaff.map((s) => ({
+          id: s.id || s.staffId,
+          name: s.name || `${s.firstName || ""} ${s.lastName || ""}`.trim() || s.email || "Staff Member",
+          role: s.role || "STAFF",
+          jobTitle: s.jobTitle || s.role || "STAFF",
+          department: s.department || "Faculty & Operations",
+          email: s.email || "",
+          phone: s.phone || "On File",
+          qualification: s.qualification || "Verified Staff",
+          salary: Number(s.baseSalary ?? s.grossSalary ?? s.salary ?? 0),
+          status: s.isActive === false ? "INACTIVE" : "ACTIVE",
+          compliance: s.verificationStatus || (s.isActive === false ? "INACTIVE" : "VERIFIED"),
+          hireDate: s.hireDate ? String(s.hireDate).split("T")[0] : (s.createdAt ? String(s.createdAt).split("T")[0] : "—")
+        }));
+        setEmployees(normalized);
+      } else if (isDemoMode) {
+        setEmployees([
+          { id: "EMP-1001", name: "Demo Academic Lead", role: "TEACHER", jobTitle: "Head of Academics", department: "Academic Directorate", email: "demo.lead@school.local", phone: "On File", salary: 5200, status: "ACTIVE", compliance: "DEMO", hireDate: "2025-09-01" },
+          { id: "EMP-1002", name: "Demo Science Educator", role: "TEACHER", jobTitle: "Senior Science Teacher", department: "Science Faculty", email: "demo.science@school.local", phone: "On File", salary: 3900, status: "ACTIVE", compliance: "DEMO", hireDate: "2025-01-12" }
         ]);
-        const serverHrReqs = hrAudRes?.data?.data?.requests;
-        if (Array.isArray(serverHrReqs) && serverHrReqs.length > 0) {
-          setHrAuditRequests(serverHrReqs);
-          try { localStorage.setItem("gbs_hr_audit_requests", JSON.stringify(serverHrReqs)); } catch { }
-        }
-        const backendStaff = staffRes?.data?.data?.staff || staffRes?.data?.data?.records || staffRes?.data?.data || [];
-        if (Array.isArray(backendStaff) && backendStaff.length > 0) {
-          const normalized = backendStaff.map((s) => ({
-            id: s.id || s.staffId || `EMP-${Date.now()}`,
-            name: s.name || `${s.firstName || ""} ${s.lastName || ""}`.trim() || s.email || "Staff Member",
-            role: s.role || "STAFF",
-            department: s.department || "Faculty & Operations",
-            email: s.email || "",
-            phone: s.phone || "On File",
-            salary: Number(s.baseSalary || s.salary || 3200),
-            status: s.isActive === false ? "INACTIVE" : "ACTIVE",
-            compliance: "100%",
-            hireDate: s.createdAt ? String(s.createdAt).split("T")[0] : new Date().toISOString().split("T")[0]
-          }));
-          setEmployees(normalized);
-          localStorage.setItem("gbs_hr_employees", JSON.stringify(normalized));
-        } else if (isDemoMode && employees.length === 0) {
-          setEmployees([
-            { id: "EMP-1001", name: "Dr. Robert Vance", role: "Head of Academics", department: "Academic Directorate", email: "robert.vance@gbs.edu", phone: "+233 24 100 1001", salary: 5200, status: "ACTIVE", compliance: "100%", hireDate: "2024-09-01" },
-            { id: "EMP-1002", name: "Prof. Eleanor Sterling", role: "Senior Science Teacher", department: "Science Faculty", email: "eleanor.s@gbs.edu", phone: "+233 24 100 1002", salary: 3900, status: "ACTIVE", compliance: "100%", hireDate: "2025-01-12" }
-          ]);
-        }
-
-        const backendLeaves = leaveRes?.data?.data?.records || leaveRes?.data?.data || [];
-        if (Array.isArray(backendLeaves) && backendLeaves.length > 0) {
-          const mappedLeaves = backendLeaves.map((lv) => ({
-            id: lv.id,
-            employeeName: lv.staff_name || lv.employeeName || "Faculty Member",
-            type: lv.leave_type || lv.type || "ANNUAL",
-            days: Number(lv.days_count || lv.days || 1),
-            from: lv.start_date ? String(lv.start_date).split("T")[0] : (lv.from || ""),
-            to: lv.end_date ? String(lv.end_date).split("T")[0] : (lv.to || ""),
-            status: lv.status || "PENDING"
-          }));
-          setLeaveRequests(mappedLeaves);
-          localStorage.setItem("gbs_hr_leave_requests", JSON.stringify(mappedLeaves));
-        } else if (isDemoMode && leaveRequests.length === 0) {
-          setLeaveRequests([
-            { id: "LV-DEMO-1", employeeName: "Prof. Eleanor Sterling", type: "RESEARCH_CONFERENCE", days: 3, from: "2026-11-18", to: "2026-11-20", status: "PENDING" }
-          ]);
-        }
-      } catch (err) {
-        console.warn("HR backend hydration warning:", err?.message || err);
       }
-    };
-    fetchHRBackend();
+    }
 
+    if (leaveRes.status === "fulfilled") {
+      const backendLeaves = leaveRes.value?.data?.data?.records || leaveRes.value?.data?.data || [];
+      if (Array.isArray(backendLeaves) && (backendLeaves.length > 0 || !isDemoMode)) {
+        const mappedLeaves = backendLeaves.map((lv) => ({
+          id: lv.id,
+          employeeName: lv.staff_name || lv.employeeName || "Staff Member",
+          type: lv.leave_type || lv.type || "ANNUAL",
+          days: Number(lv.days_count || lv.days || 1),
+          from: lv.start_date ? String(lv.start_date).split("T")[0] : (lv.from || ""),
+          to: lv.end_date ? String(lv.end_date).split("T")[0] : (lv.to || ""),
+          reason: lv.reason || "",
+          status: lv.status || "PENDING"
+        }));
+        setLeaveRequests(mappedLeaves);
+      } else if (isDemoMode) {
+        setLeaveRequests([
+          { id: "LV-DEMO-1", employeeName: "Demo Science Educator", type: "RESEARCH_CONFERENCE", days: 3, from: "2026-11-18", to: "2026-11-20", reason: "STEM conference demo sample", status: "PENDING" }
+        ]);
+      }
+    }
+
+    if (hrAudRes.status === "fulfilled") {
+      const serverHrReqs = hrAudRes.value?.data?.data?.requests;
+      if (Array.isArray(serverHrReqs)) {
+        setHrAuditRequests(serverHrReqs);
+      }
+    }
+    if (statsRes.status === "fulfilled" && statsRes.value?.data?.data) {
+      setHrStats(statsRes.value.data.data);
+    }
+    if (posRes.status === "fulfilled") {
+      setHrPositions(posRes.value?.data?.data?.positions || []);
+    }
+    if (assignRes.status === "fulfilled") {
+      setStaffAssignments(assignRes.value?.data?.data?.assignments || []);
+    }
+    if (attRes.status === "fulfilled") {
+      setAttendanceRecords(attRes.value?.data?.data?.records || []);
+    }
+    if (gradesRes.status === "fulfilled") {
+      setSalaryGrades(gradesRes.value?.data?.data?.grades || gradesRes.value?.data?.data?.salaryGrades || []);
+    }
+
+    setHydrating(false);
+  };
+
+  // Sync Staff, Leaves, Positions, Attendance, Salary Grades & Headmaster Audit Directives
+  useEffect(() => {
+    hydrateHrData();
     const handleSync = () => {
-      try {
-        const stored = localStorage.getItem("gbs_hr_audit_requests");
-        if (stored) setHrAuditRequests(JSON.parse(stored));
-      } catch { }
+      hydrateHrData();
     };
     window.addEventListener("gbs_hr_audit_request_updated", handleSync);
-    window.addEventListener("storage", handleSync);
+    window.addEventListener("gbs_staff_attendance_updated", handleSync);
     return () => {
       window.removeEventListener("gbs_hr_audit_request_updated", handleSync);
-      window.removeEventListener("storage", handleSync);
+      window.removeEventListener("gbs_staff_attendance_updated", handleSync);
     };
   }, [isDemoMode]);
 
@@ -200,7 +273,8 @@ export default function HRDashboard() {
   const [showAddStaffModal, setShowAddStaffModal] = useState(false);
   const [newStaff, setNewStaff] = useState({
     name: "",
-    role: "Subject Teacher",
+    role: "TEACHER",
+    jobTitle: "Subject Teacher",
     department: "Academic Faculty",
     email: "",
     phone: "",
@@ -215,127 +289,279 @@ export default function HRDashboard() {
       return;
     }
     const parts = newStaff.name.trim().split(/\s+/);
-    const firstName = parts[0] || "Staff";
+    const firstName = parts[0] || "";
     const lastName = parts.slice(1).join(" ") || "Member";
-    const localRecord = {
-      id: `EMP-${Date.now().toString().slice(-4)}`,
-      name: newStaff.name.trim(),
-      role: newStaff.role,
-      department: newStaff.department,
-      email: newStaff.email.trim(),
-      phone: newStaff.phone.trim(),
-      salary: parseFloat(newStaff.salary) || 3000,
-      status: "ACTIVE",
-      compliance: "100%",
-      hireDate: new Date().toISOString().split("T")[0]
-    };
+    if (!firstName || !newStaff.email?.trim()) {
+      showToast("error", "Validation Error", "Full name and valid email address are required.");
+      return;
+    }
 
+    const salaryNum = parseFloat(newStaff.salary || 0);
+    if (Number.isNaN(salaryNum) || salaryNum < 0) {
+      showToast("error", "Validation Error", "Monthly salary must be a valid non-negative number.");
+      return;
+    }
+
+    const allowedRoles = ["TEACHER", "STAFF", "SECRETARY", "ACCOUNTANT", "HR", "CLINIC_DOCTOR", "CLINIC_NURSE"];
+    const selectedRole = allowedRoles.includes(String(newStaff.role || "").toUpperCase())
+      ? String(newStaff.role).toUpperCase()
+      : (String(newStaff.role || "").toUpperCase().includes("TEACH") ? "TEACHER" : "STAFF");
+
+    setSubmitting(true);
     try {
       const res = await apiClient.post("/users/register-staff-direct", {
         firstName,
         lastName,
-        email: localRecord.email,
-        phone: localRecord.phone,
-        role: String(newStaff.role || "").toUpperCase().includes("TEACH") ? "TEACHER" : "STAFF",
-        department: localRecord.department,
-        baseSalary: localRecord.salary,
-        jobTitle: localRecord.role
+        email: newStaff.email.trim(),
+        phone: newStaff.phone.trim(),
+        role: selectedRole,
+        department: newStaff.department.trim() || "Academic Faculty",
+        baseSalary: salaryNum,
+        jobTitle: newStaff.jobTitle?.trim() || selectedRole
       });
       const createdFromApi = res.data?.data?.user || res.data?.data;
-      const finalRecord = createdFromApi?.id ? { ...localRecord, id: createdFromApi.id } : localRecord;
-      const updated = [finalRecord, ...employees];
-      setEmployees(updated);
-      localStorage.setItem("gbs_hr_employees", JSON.stringify(updated));
       trackDemoEntryCreated("users");
       setShowAddStaffModal(false);
-      setNewStaff({ name: "", role: "Subject Teacher", department: "Academic Faculty", email: "", phone: "", salary: "3000" });
-      showToast("success", "Staff Member Activated", `Successfully onboarded and committed ${finalRecord.name} (${finalRecord.role}) to the system ledger.`);
+      setNewStaff({ name: "", role: "TEACHER", jobTitle: "Subject Teacher", department: "Academic Faculty", email: "", phone: "", salary: "3000" });
+      await hydrateHrData();
+      showToast("success", "Staff Member Activated", `Successfully onboarded ${createdFromApi?.firstName || firstName} ${createdFromApi?.lastName || lastName} (${selectedRole}) to PostgreSQL.`);
     } catch (err) {
+      if (handleAuthError(err)) return;
       const errCode = err.response?.data?.code;
-      if (!isDemoMode || err.response?.status === 403 || errCode === "DEMO_TRIAL_LIMIT_REACHED") {
-        showToast("error", errCode === "DEMO_TRIAL_LIMIT_REACHED" ? "Demo Trial Limit (10/10)" : "Staff Onboarding Error", err.response?.data?.message || "Failed to register staff member to institutional database.");
-        return;
-      }
-      const updated = [localRecord, ...employees];
-      setEmployees(updated);
-      localStorage.setItem("gbs_hr_employees", JSON.stringify(updated));
-      trackDemoEntryCreated("users");
-      setShowAddStaffModal(false);
-      setNewStaff({ name: "", role: "Subject Teacher", department: "Academic Faculty", email: "", phone: "", salary: "3000" });
-      showToast("success", "Staff Member Activated (Demo Sandbox)", `Successfully onboarded ${localRecord.name} (${localRecord.role}) in Demo Sandbox.`);
+      showToast("error", errCode === "DEMO_TRIAL_LIMIT_REACHED" ? "Demo Trial Limit (10/10)" : "Staff Onboarding Error", err.response?.data?.message || "Failed to register staff member to institutional database.");
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleUpdateStaff = async (e) => {
+    e.preventDefault();
+    if (!editingStaff) return;
+    const salaryNum = parseFloat(editingStaff.salary);
+    if (Number.isNaN(salaryNum) || salaryNum < 0) {
+      showToast("error", "Validation Error", "Base salary must be a valid non-negative number.");
+      return;
+    }
+    setSubmitting(true);
+    try {
+      await apiClient.patch(`/hr/staff/${encodeURIComponent(editingStaff.id)}`, {
+        department: editingStaff.department,
+        jobTitle: editingStaff.jobTitle,
+        phone: editingStaff.phone,
+        qualification: editingStaff.qualification,
+        baseSalary: salaryNum,
+        isActive: editingStaff.status === "ACTIVE"
+      });
+      setEditingStaff(null);
+      await hydrateHrData();
+      showToast("success", "Staff Updated", "Staff compensation, department & status updated in live HR ledger.");
+    } catch (err) {
+      if (handleAuthError(err)) return;
+      showToast("error", "Update Failed", err.response?.data?.message || "Could not update staff member profile.");
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleCreateLeave = async (e) => {
+    e.preventDefault();
+    if (!newLeaveForm.startDate || !newLeaveForm.endDate || !newLeaveForm.reason?.trim()) {
+      showToast("error", "Missing Leave Fields", "Start date, end date, and reason are required.");
+      return;
+    }
+    setSubmitting(true);
+    try {
+      const sel = employees.find((emp) => String(emp.id) === String(newLeaveForm.staffId));
+      await apiClient.post("/hr/leaves", {
+        staffId: newLeaveForm.staffId || undefined,
+        staffName: sel?.name,
+        staffRole: sel?.role,
+        leaveType: newLeaveForm.leaveType,
+        startDate: newLeaveForm.startDate,
+        endDate: newLeaveForm.endDate,
+        reason: newLeaveForm.reason.trim()
+      });
+      setNewLeaveForm({ staffId: "", leaveType: "ANNUAL", startDate: "", endDate: "", reason: "" });
+      await hydrateHrData();
+      showToast("success", "Leave Recorded", "Staff leave request recorded and queued for adjudication.");
+    } catch (err) {
+      if (handleAuthError(err)) return;
+      showToast("error", "Leave Submission Error", err.response?.data?.message || "Could not submit leave request.");
+    } finally {
+      setSubmitting(false);
     }
   };
 
   // Handle Leave Approval / Decline
   const handleUpdateLeaveStatus = async (id, nextStatus) => {
+    setSubmitting(true);
     try {
       await apiClient.patch(`/hr/leaves/${encodeURIComponent(id)}/status`, { status: nextStatus });
-      const updated = leaveRequests.map((l) => (l.id === id ? { ...l, status: nextStatus } : l));
-      setLeaveRequests(updated);
-      localStorage.setItem("gbs_hr_leave_requests", JSON.stringify(updated));
-      showToast("success", `Leave ${nextStatus}`, `Leave request ${id} has been marked ${nextStatus} in the institutional HR ledger.`);
+      await hydrateHrData();
+      showToast("success", `Leave ${nextStatus}`, `Leave request ${id} marked ${nextStatus} in the institutional HR ledger.`);
     } catch (err) {
-      if (!isDemoMode) {
-        showToast("error", "Leave Status Error", err.response?.data?.message || "Could not update leave request on server.");
-        return;
-      }
-      const updated = leaveRequests.map((l) => (l.id === id ? { ...l, status: nextStatus } : l));
-      setLeaveRequests(updated);
-      localStorage.setItem("gbs_hr_leave_requests", JSON.stringify(updated));
-      showToast("success", `Leave ${nextStatus} (Demo)`, `Leave request ${id} marked ${nextStatus} in Demo Sandbox.`);
+      if (handleAuthError(err)) return;
+      showToast("error", "Leave Status Error", err.response?.data?.message || "Could not update leave request on server.");
+    } finally {
+      setSubmitting(false);
     }
   };
 
+  // Real dynamic workforce compliance rate derived from active/verified roster & attendance
+  const dynamicCompliancePct = useMemo(() => {
+    if (attendanceRecords.length > 0) {
+      const presentCount = attendanceRecords.filter((r) => r.status !== "ABSENT").length;
+      return `${Math.round((presentCount / attendanceRecords.length) * 1000) / 10}%`;
+    }
+    if (employees.length === 0) return "0.0%";
+    const activeCount = employees.filter((e) => e.status === "ACTIVE").length;
+    return `${Math.round((activeCount / employees.length) * 1000) / 10}%`;
+  }, [employees, attendanceRecords]);
+
   // Compile & Send Official HR Audit Report to Headmaster
-  const handleCompileAndSendAudit = (requestId) => {
+  const handleCompileAndSendAudit = async (requestId) => {
+    const reqObj = hrAuditRequests.find((r) => String(r.id) === String(requestId));
     const activeStaff = employees.filter((e) => e.status === "ACTIVE").length;
     const totalPayroll = employees.reduce((acc, e) => acc + (parseFloat(e.salary) || 0), 0);
 
-    const auditReport = {
+    const baseReport = {
       id: `HR-REPORT-${Date.now()}`,
       requestId,
-      compiledBy: "Director of Human Resources & Institutional Compliance",
+      title: `HR Institutional Audit Report: ${reqObj?.title || requestId}`,
+      compiledBy: `${currentUser.firstName || "School"} ${currentUser.lastName || "HR Officer"} (${currentUser.role || "HR"})`,
       compiledAt: new Date().toISOString(),
       schoolName,
       currencyCode: activeCurrency.code,
       currencySymbol,
-      period: "January 1, 2026 to December 31, 2026",
+      period: reqObj?.period || `Current Academic Term (${new Date().getFullYear()})`,
       metrics: {
         totalEmployees: employees.length,
         activeEmployees: activeStaff,
-        academicFacultyCount: employees.filter((e) => e.department.toLowerCase().includes("academic") || e.department.toLowerCase().includes("science")).length,
-        administrativeStaffCount: employees.filter((e) => !e.department.toLowerCase().includes("academic") && !e.department.toLowerCase().includes("science")).length,
+        academicFacultyCount: employees.filter((e) => String(e.department || "").toLowerCase().includes("academic") || String(e.department || "").toLowerCase().includes("science") || e.role === "TEACHER").length,
+        administrativeStaffCount: employees.filter((e) => e.role !== "TEACHER").length,
         totalMonthlyPayrollBudget: totalPayroll,
         annualizedPayrollCommitment: totalPayroll * 12,
-        overallStaffComplianceRate: "98.4%",
-        totalLeaveDaysUtilized: leaveRequests.filter((l) => l.status === "APPROVED").reduce((acc, l) => acc + l.days, 0),
+        overallStaffComplianceRate: dynamicCompliancePct,
+        totalLeaveDaysUtilized: leaveRequests.filter((l) => l.status === "APPROVED").reduce((acc, l) => acc + Number(l.days || 0), 0),
         pendingLeaveRequests: leaveRequests.filter((l) => l.status === "PENDING").length
       },
-      findings: "All faculty academic qualifications, background checks, and professional registrations have been verified. Attendance and salary tiers are aligned with the Accountant ledger.",
-      cryptographicSeal: `SHA256:${Date.now().toString(36).toUpperCase()}•HR•AUDIT•VERIFIED`,
+      findings: `Verified ${employees.length} personnel (${activeStaff} active), ${attendanceRecords.length} logged workplace clock-ins, and ${activeCurrency.code} ${totalPayroll.toLocaleString()} monthly compensation baseline.`,
       status: "SUBMITTED_TO_HEADMASTER"
     };
+    const seal = await computePayloadDigest(baseReport);
+    const auditReport = { ...baseReport, cryptographicSeal: seal };
 
-    apiClient.post("/headmaster-ops/hr-audits/reports", {
-      ...auditReport,
-      requestId
-    }).catch(() => {});
+    setSubmitting(true);
+    try {
+      await apiClient.post("/headmaster-ops/hr-audits/reports", auditReport);
+      await hydrateHrData();
+      window.dispatchEvent(new CustomEvent("gbs_hr_audit_submitted", { detail: { auditReport } }));
+      showToast("success", "Audit Report Dispatched to Headmaster", `HR Audit Report "${auditReport.id}" compiled, sealed (${seal.slice(0, 18)}), and delivered to the Headmaster.`);
+    } catch (err) {
+      if (handleAuthError(err)) return;
+      showToast("error", "Audit Submission Failed", err.response?.data?.message || "Could not deliver HR Audit Report to Headmaster.");
+    } finally {
+      setSubmitting(false);
+    }
+  };
 
-    const existingReports = JSON.parse(localStorage.getItem("gbs_hr_audit_reports") || "[]");
-    localStorage.setItem("gbs_hr_audit_reports", JSON.stringify([auditReport, ...existingReports]));
+  const handleRunSalaryCalc = async (e) => {
+    e.preventDefault();
+    setSubmitting(true);
+    try {
+      const res = await apiClient.post("/hr/salary-grouping/calculate", {
+        baseStepAmount: parseFloat(salaryCalcForm.baseStepAmount),
+        qualificationRatio: parseFloat(salaryCalcForm.qualificationRatio),
+        yearsOfService: parseFloat(salaryCalcForm.yearsOfService),
+        branchAllowance: parseFloat(salaryCalcForm.branchAllowance),
+        responsibilityAllowance: parseFloat(salaryCalcForm.responsibilityAllowance),
+        housingTransportAllowance: parseFloat(salaryCalcForm.housingTransportAllowance),
+        performanceBonus: parseFloat(salaryCalcForm.performanceBonus)
+      });
+      setSalaryCalcResult(res.data?.data || null);
+      showToast("success", "Salary Progression Calculated", `Computed gross salary in ${activeCurrency.code} (${currencySymbol}).`);
+    } catch (err) {
+      if (handleAuthError(err)) return;
+      showToast("error", "Salary Calculation Error", err.response?.data?.message || "Invalid salary calculation parameters.");
+    } finally {
+      setSubmitting(false);
+    }
+  };
 
-    const updatedRequests = hrAuditRequests.map((r) => (r.id === requestId ? { ...r, status: "AUDIT_SUBMITTED", auditReportId: auditReport.id } : r));
-    setHrAuditRequests(updatedRequests);
-    localStorage.setItem("gbs_hr_audit_requests", JSON.stringify(updatedRequests));
+  const handleCreateSalaryGrade = async (e) => {
+    e.preventDefault();
+    setSubmitting(true);
+    try {
+      await apiClient.post("/finance/salary-grades", {
+        gradeCode: newGradeForm.gradeCode,
+        name: newGradeForm.name,
+        minSalary: parseFloat(newGradeForm.minSalary),
+        maxSalary: parseFloat(newGradeForm.maxSalary)
+      });
+      setNewGradeForm({ gradeCode: "", name: "", minSalary: "", maxSalary: "" });
+      await hydrateHrData();
+      showToast("success", "Salary Grade Saved", "Official salary grade synced to Accountant & HR ledgers.");
+    } catch (err) {
+      if (handleAuthError(err)) return;
+      showToast("error", "Salary Grade Error", err.response?.data?.message || "Could not create salary grade.");
+    } finally {
+      setSubmitting(false);
+    }
+  };
 
-    window.dispatchEvent(new CustomEvent("gbs_hr_audit_submitted", { detail: { auditReport } }));
-    window.dispatchEvent(new Event("storage"));
+  const handleCreatePosition = async (e) => {
+    e.preventDefault();
+    if (!newPositionForm.title.trim()) return;
+    setSubmitting(true);
+    try {
+      await apiClient.post("/hr/positions", newPositionForm);
+      setNewPositionForm({ title: "", department: "Academic Directorate", schoolTier: "ALL", responsibilities: "" });
+      await hydrateHrData();
+      showToast("success", "Position Created", "New HR institutional role registered.");
+    } catch (err) {
+      if (handleAuthError(err)) return;
+      showToast("error", "Position Error", err.response?.data?.message || "Failed to create position.");
+    } finally {
+      setSubmitting(false);
+    }
+  };
 
-    showToast("success", "Audit Report Dispatched to Headmaster", `HR Audit Report "${auditReport.id}" compiled, sealed, and delivered to the Headmaster.`);
+  const handleAssignPosition = async (e) => {
+    e.preventDefault();
+    if (!assignPosForm.staffId || !assignPosForm.positionTitle) {
+      showToast("error", "Validation Error", "Select both staff member and position title.");
+      return;
+    }
+    setSubmitting(true);
+    try {
+      await apiClient.post("/hr/assign-position", assignPosForm);
+      setAssignPosForm({ staffId: "", positionTitle: "", schoolTier: "ALL", department: "Academics" });
+      await hydrateHrData();
+      showToast("success", "Position Assigned", "Staff governance assignment saved across devices.");
+    } catch (err) {
+      if (handleAuthError(err)) return;
+      showToast("error", "Assignment Error", err.response?.data?.message || "Could not assign staff position.");
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleDeleteHrPosition = async (posId) => {
+    setSubmitting(true);
+    try {
+      await apiClient.delete(`/hr/positions/${encodeURIComponent(posId)}`);
+      await hydrateHrData();
+      showToast("success", "Position Removed", "HR position deleted from directory.");
+    } catch (err) {
+      if (handleAuthError(err)) return;
+      showToast("error", "Delete Failed", err.response?.data?.message || "Could not delete position.");
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   const totalMonthlyPayroll = employees.reduce((acc, e) => acc + (parseFloat(e.salary) || 0), 0);
-  const pendingAuditsCount = hrAuditRequests.filter((r) => r.status === "PENDING_HR_SUBMISSION").length;
+  const pendingAuditsCount = hrAuditRequests.filter((r) => ["PENDING_HR_SUBMISSION", "PENDING_HR_ACTION"].includes(r.status)).length;
   const pendingLeavesCount = leaveRequests.filter((l) => l.status === "PENDING").length;
 
   const uniqueDepartments = useMemo(() => {
@@ -343,22 +569,44 @@ export default function HRDashboard() {
     return ["ALL", ...Array.from(set)];
   }, [employees]);
 
+  const qNormalized = staffSearch.trim().toLowerCase();
+
   const filteredEmployees = useMemo(() => {
-    const q = staffSearch.trim().toLowerCase();
     return employees.filter((e) => {
       const deptOk = departmentFilter === "ALL" || e.department === departmentFilter;
       const qOk =
-        !q ||
-        `${e.name} ${e.role} ${e.department} ${e.email} ${e.id}`.toLowerCase().includes(q);
+        !qNormalized ||
+        `${e.name} ${e.role} ${e.jobTitle || ""} ${e.department} ${e.email} ${e.id}`.toLowerCase().includes(qNormalized);
       return deptOk && qOk;
     });
-  }, [employees, staffSearch, departmentFilter]);
+  }, [employees, qNormalized, departmentFilter]);
+
+  const filteredLeaves = useMemo(() => {
+    if (!qNormalized) return leaveRequests;
+    return leaveRequests.filter((lv) =>
+      `${lv.id} ${lv.employeeName} ${lv.type} ${lv.reason || ""} ${lv.status}`.toLowerCase().includes(qNormalized)
+    );
+  }, [leaveRequests, qNormalized]);
+
+  const filteredAuditRequests = useMemo(() => {
+    if (!qNormalized) return hrAuditRequests;
+    return hrAuditRequests.filter((r) =>
+      `${r.id} ${r.title} ${r.requestedBy} ${r.period} ${r.scope || ""} ${r.status}`.toLowerCase().includes(qNormalized)
+    );
+  }, [hrAuditRequests, qNormalized]);
+
+  const filteredAttendance = useMemo(() => {
+    if (!qNormalized) return attendanceRecords;
+    return attendanceRecords.filter((rec) =>
+      `${rec.staffName || ""} ${rec.designation || ""} ${rec.shiftDate || ""} ${rec.status || ""} ${rec.verificationStatus || ""}`.toLowerCase().includes(qNormalized)
+    );
+  }, [attendanceRecords, qNormalized]);
 
   const hrMenuItems = [
-    { id: "staff_roster", label: "Staff & Faculty Directory", icon: "👥", group: "Personnel Management", badge: employees.length || null, description: "Organized directory of teaching faculty, administrative officers & campus staff" },
-    { id: "leaves", label: "Leave & Absence Desk", icon: "🏖️", group: "Personnel Management", badge: pendingLeavesCount || null, description: "Approve or decline staff annual, medical, maternity & study leave requests" },
-    { id: "hr_audits", label: "Headmaster Audit Directives", icon: "⚖️", group: "Governance & Payroll", badge: pendingAuditsCount || null, description: "Compile and submit verified HR compliance audits to the Headmaster" },
-    { id: "payroll_structure", label: "Payroll & Salary Tiers", icon: "💰", group: "Governance & Payroll", description: `Configure staff grade tiers in ${activeCurrency.code} (${currencySymbol}) synced to Accountant` },
+    { id: "staff_roster", label: "Staff & Faculty Directory", icon: "👥", group: "Personnel Management", badge: employees.length || null, description: "Organized directory of teaching faculty, administrative officers, governance roles & campus staff" },
+    { id: "leaves", label: "Leave & Absence Desk", icon: "🏖️", group: "Personnel Management", badge: pendingLeavesCount || null, description: "Submit, approve or decline staff annual, medical, maternity & study leave requests" },
+    { id: "hr_audits", label: "Attendance & Headmaster Audits", icon: "⚖️", group: "Governance & Payroll", badge: pendingAuditsCount || null, description: "Audit campus clock-ins and submit verified HR compliance reports to Headmaster" },
+    { id: "payroll_structure", label: "Payroll & Salary Tiers", icon: "💰", group: "Governance & Payroll", description: `Configure staff grade tiers & progression in ${activeCurrency.code} (${currencySymbol}) synced to Accountant` },
     { id: "calls", label: "Live Interviews & Calls", icon: "🎥", group: "Comms & Welfare", description: "Two-way video and voice interviews with applicants, Headmaster & staff" },
     { id: "clinic", label: "My Health Status", icon: "🩺", group: "Comms & Welfare", description: "Read-only personal health summary and hospital referral notice" }
   ];
@@ -372,9 +620,9 @@ export default function HRDashboard() {
       onClick: () => setActiveTab("staff_roster")
     },
     {
-      label: "Audit Directives",
+      label: "Attendance & Audits",
       value: `${pendingAuditsCount} Pending`,
-      meta: `${hrAuditRequests.length} total directives`,
+      meta: `${attendanceRecords.length} clock-in logs • ${dynamicCompliancePct}`,
       icon: "⚖️",
       onClick: () => setActiveTab("hr_audits")
     },
@@ -402,12 +650,14 @@ export default function HRDashboard() {
         currentUser={currentUser}
         schoolNameOverride={schoolName}
         schoolLogoOverride={customSchoolLogo}
-        heroSubtitle={`Workforce & Personnel Operations • ${employees.length} Active Personnel • Currency: ${activeCurrency.code} (${currencySymbol})`}
+        heroSubtitle={`Workforce & Personnel Operations • ${employees.length} Personnel • Compliance: ${dynamicCompliancePct} • Currency: ${activeCurrency.code} (${currencySymbol})`}
         kpis={hrKpis}
         menuItems={hrMenuItems}
         activeTab={activeTab}
         onSelectTab={(id) => setActiveTab(id)}
-        searchPlaceholder="Search staff, departments, leave requests, salary tiers..."
+        searchPlaceholder="Search staff, departments, leave requests, clock-ins, salary tiers..."
+        searchValue={staffSearch}
+        onSearchChange={setStaffSearch}
         notificationCount={pendingAuditsCount + pendingLeavesCount}
         onNotificationsClick={() => setActiveTab("leaves")}
         onMessagesClick={() => setActiveTab("calls")}
@@ -436,6 +686,41 @@ export default function HRDashboard() {
               currentUser={currentUser}
               onFeedback={(msg, isErr) => showToast(isErr ? "error" : "success", "Live Conference", msg)}
             />
+            {loadError && (
+              <div
+                data-testid="hr-load-error-banner"
+                style={{
+                  background: "#FEF2F2",
+                  border: "1.5px solid #DC2626",
+                  borderRadius: "12px",
+                  padding: "12px 16px",
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  gap: "12px",
+                  color: "#991B1B"
+                }}
+              >
+                <span style={{ fontSize: "0.86rem", fontWeight: 700 }}>⚠️ {loadError}</span>
+                <button
+                  type="button"
+                  disabled={hydrating}
+                  onClick={hydrateHrData}
+                  style={{
+                    background: "#DC2626",
+                    color: "#FFFFFF",
+                    border: "none",
+                    borderRadius: "8px",
+                    padding: "6px 12px",
+                    fontSize: "0.78rem",
+                    fontWeight: 800,
+                    cursor: "pointer"
+                  }}
+                >
+                  {hydrating ? "Retrying..." : "↻ Retry"}
+                </button>
+              </div>
+            )}
             {notification && (
               <div
                 style={{
@@ -583,23 +868,42 @@ export default function HRDashboard() {
                           </span>
                         </td>
                         <td>
-                          <button
-                            type="button"
-                            onClick={() => navigateToDetail(navigate, "staff", emp.id, emp, { returnTab: activeTab })}
-                            style={{
-                              background: "#F8FAFC",
-                              border: `1px solid ${MAROON}`,
-                              color: MAROON,
-                              borderRadius: "8px",
-                              padding: "6px 11px",
-                              fontSize: "0.76rem",
-                              fontWeight: 800,
-                              cursor: "pointer"
-                            }}
-                            aria-label="View full staff profile"
-                          >
-                            🔍 Profile
-                          </button>
+                          <div style={{ display: "flex", gap: "6px", flexWrap: "wrap" }}>
+                            <button
+                              type="button"
+                              onClick={() => setEditingStaff({ ...emp })}
+                              style={{
+                                background: MAROON,
+                                border: `1px solid ${GOLD}`,
+                                color: "#FFFFFF",
+                                borderRadius: "8px",
+                                padding: "6px 10px",
+                                fontSize: "0.74rem",
+                                fontWeight: 800,
+                                cursor: "pointer"
+                              }}
+                              aria-label="Edit staff compensation, role or active status"
+                            >
+                              ✏️ Edit
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => navigateToDetail(navigate, "staff", emp.id, emp, { returnTab: activeTab })}
+                              style={{
+                                background: "#F8FAFC",
+                                border: `1px solid ${MAROON}`,
+                                color: MAROON,
+                                borderRadius: "8px",
+                                padding: "6px 10px",
+                                fontSize: "0.74rem",
+                                fontWeight: 800,
+                                cursor: "pointer"
+                              }}
+                              aria-label="View full staff profile"
+                            >
+                              🔍 Profile
+                            </button>
+                          </div>
                         </td>
                       </tr>
                     ))
@@ -607,33 +911,146 @@ export default function HRDashboard() {
                 </tbody>
               </table>
             </div>
+
+            {/* Governance Positions & Staff Role Assignments */}
+            <div style={{ marginTop: "22px", borderTop: "1.5px solid #E2E8F0", paddingTop: "18px", display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(290px, 1fr))", gap: "16px" }}>
+              <div style={{ background: "#F8FAFC", border: "1px solid #E2E8F0", borderRadius: "12px", padding: "14px" }}>
+                <h4 style={{ margin: "0 0 8px", color: MAROON, fontWeight: 900, fontSize: "0.95rem" }}>
+                  🏛️ Institutional Governance Positions ({hrPositions.length})
+                </h4>
+                <form onSubmit={handleCreatePosition} style={{ display: "grid", gap: "8px", marginBottom: "12px" }}>
+                  <input
+                    type="text"
+                    placeholder="Position title (e.g. Head of Science)"
+                    value={newPositionForm.title}
+                    onChange={(e) => setNewPositionForm({ ...newPositionForm, title: e.target.value })}
+                    style={{ padding: "8px", borderRadius: "8px", border: "1px solid #CBD5E1" }}
+                  />
+                  <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "8px" }}>
+                    <input
+                      type="text"
+                      placeholder="Department"
+                      value={newPositionForm.department}
+                      onChange={(e) => setNewPositionForm({ ...newPositionForm, department: e.target.value })}
+                      style={{ padding: "8px", borderRadius: "8px", border: "1px solid #CBD5E1" }}
+                    />
+                    <select
+                      value={newPositionForm.schoolTier}
+                      onChange={(e) => setNewPositionForm({ ...newPositionForm, schoolTier: e.target.value })}
+                      style={{ padding: "8px", borderRadius: "8px", border: "1px solid #CBD5E1" }}
+                    >
+                      <option value="ALL">All School Tiers</option>
+                      <option value="BASIC">Basic School</option>
+                      <option value="JHS">Junior High</option>
+                      <option value="SHS">Senior High</option>
+                      <option value="UNIVERSITY">University</option>
+                    </select>
+                  </div>
+                  <button
+                    type="submit"
+                    disabled={submitting}
+                    style={{ background: MAROON, color: "#FFFFFF", border: `1px solid ${GOLD}`, borderRadius: "8px", padding: "7px 12px", fontWeight: 800, cursor: "pointer", fontSize: "0.8rem" }}
+                  >
+                    ➕ Add Governance Position
+                  </button>
+                </form>
+                <div style={{ display: "flex", flexDirection: "column", gap: "6px", maxHeight: "200px", overflowY: "auto" }}>
+                  {hrPositions.length === 0 ? (
+                    <span style={{ fontSize: "0.8rem", color: MUTED }}>No HR governance positions defined yet.</span>
+                  ) : (
+                    hrPositions.slice(0, 12).map((pos) => (
+                      <div key={pos.id} style={{ background: "#FFFFFF", border: "1px solid #E2E8F0", borderRadius: "8px", padding: "8px 10px", display: "flex", justifyContent: "space-between", alignItems: "center", gap: "8px" }}>
+                        <div>
+                          <strong style={{ fontSize: "0.82rem", color: INK }}>{pos.title}</strong>
+                          <span style={{ display: "block", fontSize: "0.72rem", color: MUTED }}>{pos.department} • {pos.tierLabel || pos.schoolTier}</span>
+                        </div>
+                        {pos.source !== "INSTITUTIONAL_POSITIONS" && (
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteHrPosition(pos.id)}
+                            style={{ background: "#FEF2F2", color: "#B91C1C", border: "1px solid #FECACA", borderRadius: "6px", padding: "3px 8px", fontSize: "0.72rem", fontWeight: 800, cursor: "pointer" }}
+                          >
+                            Remove
+                          </button>
+                        )}
+                      </div>
+                    ))
+                  )}
+                </div>
+              </div>
+
+              <div style={{ background: "#F8FAFC", border: "1px solid #E2E8F0", borderRadius: "12px", padding: "14px" }}>
+                <h4 style={{ margin: "0 0 8px", color: MAROON, fontWeight: 900, fontSize: "0.95rem" }}>
+                  📌 Assigned Officeholders ({staffAssignments.length})
+                </h4>
+                <form onSubmit={handleAssignPosition} style={{ display: "grid", gap: "8px", marginBottom: "12px" }}>
+                  <select
+                    value={assignPosForm.staffId}
+                    onChange={(e) => setAssignPosForm({ ...assignPosForm, staffId: e.target.value })}
+                    style={{ padding: "8px", borderRadius: "8px", border: "1px solid #CBD5E1" }}
+                  >
+                    <option value="">-- Select Staff Member --</option>
+                    {employees.map((emp) => (
+                      <option key={emp.id} value={emp.id}>{emp.name} ({emp.role})</option>
+                    ))}
+                  </select>
+                  <input
+                    type="text"
+                    placeholder="Position title to assign"
+                    value={assignPosForm.positionTitle}
+                    onChange={(e) => setAssignPosForm({ ...assignPosForm, positionTitle: e.target.value })}
+                    style={{ padding: "8px", borderRadius: "8px", border: "1px solid #CBD5E1" }}
+                  />
+                  <button
+                    type="submit"
+                    disabled={submitting}
+                    style={{ background: "#0F172A", color: "#FFFFFF", border: `1px solid ${GOLD}`, borderRadius: "8px", padding: "7px 12px", fontWeight: 800, cursor: "pointer", fontSize: "0.8rem" }}
+                  >
+                    ✓ Assign Staff Position
+                  </button>
+                </form>
+                <div style={{ display: "flex", flexDirection: "column", gap: "6px", maxHeight: "200px", overflowY: "auto" }}>
+                  {staffAssignments.length === 0 ? (
+                    <span style={{ fontSize: "0.8rem", color: MUTED }}>No governance officeholders assigned yet.</span>
+                  ) : (
+                    staffAssignments.slice(0, 12).map((a, i) => (
+                      <div key={a.id || `${a.staffId}-${i}`} style={{ background: "#FFFFFF", border: "1px solid #E2E8F0", borderRadius: "8px", padding: "8px 10px" }}>
+                        <strong style={{ fontSize: "0.82rem", color: INK }}>{a.staffName}</strong>
+                        <span style={{ display: "block", fontSize: "0.74rem", color: MAROON, fontWeight: 700 }}>{a.positionTitle}</span>
+                        <span style={{ display: "block", fontSize: "0.7rem", color: MUTED }}>{a.department} • {a.assignedDate || "Active"}</span>
+                      </div>
+                    ))
+                  )}
+                </div>
+              </div>
+            </div>
           </div>
         )}
 
-        {/* TAB 2: HEADMASTER AUDIT DIRECTIVES & COMPILATION */}
+        {/* TAB 2: HEADMASTER AUDIT DIRECTIVES & CAMPUS CLOCK-IN AUDITS */}
         {activeTab === "hr_audits" && (
           <div className="role-workspace-card">
             <div style={{ marginBottom: "1rem" }}>
               <h3 style={{ margin: 0, fontSize: "1.1rem", fontWeight: 900, color: MAROON }}>
-                ⚖️ HEADMASTER HR AUDIT DIRECTIVES &amp; CERTIFIED REPORTS
+                ⚖️ HEADMASTER HR AUDIT DIRECTIVES &amp; WORKPLACE ATTENDANCE AUDITS
               </h3>
               <p style={{ margin: "3px 0 0", color: MUTED, fontSize: "0.83rem" }}>
-                Receive official audit requests from the Headmaster, aggregate live workforce &amp; payroll metrics, and submit verified reports.
+                Receive official audit requests from the Headmaster, inspect live staff clock-ins, and submit SHA-256 sealed HR compliance reports.
               </p>
             </div>
 
-            <div style={{ display: "flex", flexDirection: "column", gap: "14px" }}>
-              {hrAuditRequests.length === 0 ? (
-                <div style={{ padding: "28px", textAlign: "center", color: MUTED, background: "#F8FAFC", borderRadius: "12px", border: "1px dashed #CBD5E1" }}>
-                  📋 No pending HR audit directives from the Headmaster. Executive audit inquiries appear here in real time.
+            <div style={{ display: "flex", flexDirection: "column", gap: "14px", marginBottom: "24px" }}>
+              {filteredAuditRequests.length === 0 ? (
+                <div style={{ padding: "24px", textAlign: "center", color: MUTED, background: "#F8FAFC", borderRadius: "12px", border: "1px dashed #CBD5E1" }}>
+                  📋 No matching HR audit directives from the Headmaster. Executive audit inquiries appear here in real time.
                 </div>
               ) : (
-                hrAuditRequests.map((req) => (
+                filteredAuditRequests.map((req) => (
                   <div
                     key={req.id}
                     style={{
                       background: "#FFFFFF",
-                      border: req.status === "PENDING_HR_SUBMISSION" ? `2px solid ${GOLD}` : "1px solid #E2E8F0",
+                      border: ["PENDING_HR_SUBMISSION", "PENDING_HR_ACTION"].includes(req.status) ? `2px solid ${GOLD}` : "1px solid #E2E8F0",
                       borderLeft: `5px solid ${MAROON}`,
                       borderRadius: "12px",
                       padding: "16px"
@@ -647,8 +1064,8 @@ export default function HRDashboard() {
                           Requested by <strong>{req.requestedBy}</strong> • Period: <strong>{req.period}</strong>
                         </div>
                       </div>
-                      <span className={`gbs-bp-badge ${req.status === "PENDING_HR_SUBMISSION" ? "pending" : "approved"}`}>
-                        {req.status === "PENDING_HR_SUBMISSION" ? "⏳ ACTION REQUIRED" : "✓ SUBMITTED"}
+                      <span className={`gbs-bp-badge ${["PENDING_HR_SUBMISSION", "PENDING_HR_ACTION"].includes(req.status) ? "pending" : "approved"}`}>
+                        {["PENDING_HR_SUBMISSION", "PENDING_HR_ACTION"].includes(req.status) ? "⏳ ACTION REQUIRED" : "✓ SUBMITTED"}
                       </span>
                     </div>
 
@@ -659,21 +1076,22 @@ export default function HRDashboard() {
                     <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(175px, 1fr))", gap: "10px", marginBottom: "14px" }}>
                       <div style={{ background: "#F8FAFC", border: "1px solid #E2E8F0", padding: "10px 12px", borderRadius: "8px" }}>
                         <span style={{ fontSize: "0.72rem", color: MUTED, display: "block" }}>Total Active Staff</span>
-                        <strong style={{ fontSize: "1.05rem", color: MAROON }}>{employees.length} Personnel</strong>
+                        <strong style={{ fontSize: "1.05rem", color: MAROON }}>{employees.filter((e) => e.status === "ACTIVE").length} Personnel</strong>
                       </div>
                       <div style={{ background: "#F8FAFC", border: "1px solid #E2E8F0", padding: "10px 12px", borderRadius: "8px" }}>
                         <span style={{ fontSize: "0.72rem", color: MUTED, display: "block" }}>Monthly Payroll ({activeCurrency.code})</span>
                         <strong style={{ fontSize: "1.05rem", color: "#047857" }}>{currencySymbol}{totalMonthlyPayroll.toLocaleString()}</strong>
                       </div>
                       <div style={{ background: "#F8FAFC", border: "1px solid #E2E8F0", padding: "10px 12px", borderRadius: "8px" }}>
-                        <span style={{ fontSize: "0.72rem", color: MUTED, display: "block" }}>Compliance Rating</span>
-                        <strong style={{ fontSize: "1.05rem", color: INK }}>98.4% Certified</strong>
+                        <span style={{ fontSize: "0.72rem", color: MUTED, display: "block" }}>Live Compliance Rate</span>
+                        <strong style={{ fontSize: "1.05rem", color: INK }}>{dynamicCompliancePct}</strong>
                       </div>
                     </div>
 
-                    {req.status === "PENDING_HR_SUBMISSION" ? (
+                    {["PENDING_HR_SUBMISSION", "PENDING_HR_ACTION"].includes(req.status) ? (
                       <button
                         type="button"
+                        disabled={submitting}
                         onClick={() => handleCompileAndSendAudit(req.id)}
                         style={{
                           background: MAROON,
@@ -697,6 +1115,53 @@ export default function HRDashboard() {
                 ))
               )}
             </div>
+
+            {/* Live Campus Staff Workplace Attendance Roll-Call */}
+            <div style={{ borderTop: "1.5px solid #E2E8F0", paddingTop: "16px" }}>
+              <h4 style={{ margin: "0 0 10px", fontSize: "1rem", fontWeight: 900, color: MAROON }}>
+                🕒 LIVE CAMPUS WORKPLACE CLOCK-IN &amp; ATTENDANCE AUDIT ({filteredAttendance.length})
+              </h4>
+              <div className="gbs-bp-table-wrap">
+                <table className="role-table">
+                  <thead>
+                    <tr>
+                      <th>Staff Member</th>
+                      <th>Role / Designation</th>
+                      <th>Shift Date</th>
+                      <th>Clock-In / Out</th>
+                      <th>Punctuality</th>
+                      <th>Verification</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {filteredAttendance.length === 0 ? (
+                      <tr>
+                        <td colSpan={6} style={{ padding: "20px", textAlign: "center", color: MUTED }}>
+                          No workplace attendance logs recorded yet for {schoolName}. Staff clock-ins appear here live.
+                        </td>
+                      </tr>
+                    ) : (
+                      filteredAttendance.slice(0, 30).map((att, idx) => (
+                        <tr key={att.id || idx}>
+                          <td><strong>{att.staffName || "Staff Member"}</strong></td>
+                          <td>{att.designation || att.role || "STAFF"}</td>
+                          <td>{att.shiftDate || "—"}</td>
+                          <td style={{ fontFamily: "monospace", fontSize: "0.78rem" }}>
+                            {att.clockInTimeLabel || "—"} {att.clockOutTimeLabel ? `→ ${att.clockOutTimeLabel}` : ""}
+                          </td>
+                          <td>
+                            <span className={`gbs-bp-badge ${att.status === "LATE" ? "pending" : att.status === "ABSENT" ? "rejected" : "approved"}`}>
+                              {att.status || "PRESENT"}
+                            </span>
+                          </td>
+                          <td>{att.verificationStatus || "RECORDED"}</td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
           </div>
         )}
 
@@ -705,12 +1170,61 @@ export default function HRDashboard() {
           <div className="role-workspace-card">
             <div style={{ marginBottom: "1rem" }}>
               <h3 style={{ margin: 0, fontSize: "1.1rem", fontWeight: 900, color: MAROON }}>
-                🏖️ STAFF LEAVE &amp; ABSENCE APPLICATIONS ({leaveRequests.length})
+                🏖️ STAFF LEAVE &amp; ABSENCE APPLICATIONS ({filteredLeaves.length})
               </h3>
               <p style={{ margin: "3px 0 0", color: MUTED, fontSize: "0.83rem" }}>
-                Adjudicate Annual, Medical, Maternity, and Research leave requests across faculty and campus staff.
+                Submit and adjudicate Annual, Medical, Maternity, and Study leave requests across faculty and campus staff.
               </p>
             </div>
+
+            <form onSubmit={handleCreateLeave} style={{ background: "#F8FAFC", border: "1px solid #E2E8F0", borderRadius: "12px", padding: "14px", marginBottom: "16px", display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(170px, 1fr))", gap: "10px", alignItems: "end" }}>
+              <div>
+                <label style={{ display: "block", fontSize: "0.74rem", fontWeight: 800, color: MAROON, marginBottom: "3px" }}>Staff Member</label>
+                <select
+                  value={newLeaveForm.staffId}
+                  onChange={(e) => setNewLeaveForm({ ...newLeaveForm, staffId: e.target.value })}
+                  style={{ width: "100%", padding: "8px", borderRadius: "8px", border: "1px solid #CBD5E1" }}
+                >
+                  <option value="">-- Current HR / Self --</option>
+                  {employees.map((emp) => (
+                    <option key={emp.id} value={emp.id}>{emp.name} ({emp.role})</option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label style={{ display: "block", fontSize: "0.74rem", fontWeight: 800, color: MAROON, marginBottom: "3px" }}>Leave Type</label>
+                <select
+                  value={newLeaveForm.leaveType}
+                  onChange={(e) => setNewLeaveForm({ ...newLeaveForm, leaveType: e.target.value })}
+                  style={{ width: "100%", padding: "8px", borderRadius: "8px", border: "1px solid #CBD5E1" }}
+                >
+                  <option value="ANNUAL">Annual Paid Leave</option>
+                  <option value="SICK">Medical / Sick Leave</option>
+                  <option value="MATERNITY">Maternity / Parental</option>
+                  <option value="STUDY">Study / Conference</option>
+                  <option value="CASUAL">Casual Leave</option>
+                </select>
+              </div>
+              <div>
+                <label style={{ display: "block", fontSize: "0.74rem", fontWeight: 800, color: MAROON, marginBottom: "3px" }}>Start Date *</label>
+                <input type="date" required value={newLeaveForm.startDate} onChange={(e) => setNewLeaveForm({ ...newLeaveForm, startDate: e.target.value })} style={{ width: "100%", padding: "8px", borderRadius: "8px", border: "1px solid #CBD5E1", boxSizing: "border-box" }} />
+              </div>
+              <div>
+                <label style={{ display: "block", fontSize: "0.74rem", fontWeight: 800, color: MAROON, marginBottom: "3px" }}>End Date *</label>
+                <input type="date" required value={newLeaveForm.endDate} onChange={(e) => setNewLeaveForm({ ...newLeaveForm, endDate: e.target.value })} style={{ width: "100%", padding: "8px", borderRadius: "8px", border: "1px solid #CBD5E1", boxSizing: "border-box" }} />
+              </div>
+              <div>
+                <label style={{ display: "block", fontSize: "0.74rem", fontWeight: 800, color: MAROON, marginBottom: "3px" }}>Reason *</label>
+                <input type="text" required placeholder="Reason for absence" value={newLeaveForm.reason} onChange={(e) => setNewLeaveForm({ ...newLeaveForm, reason: e.target.value })} style={{ width: "100%", padding: "8px", borderRadius: "8px", border: "1px solid #CBD5E1", boxSizing: "border-box" }} />
+              </div>
+              <button
+                type="submit"
+                disabled={submitting}
+                style={{ background: MAROON, color: "#FFFFFF", border: `1.5px solid ${GOLD}`, borderRadius: "8px", padding: "9px 14px", fontWeight: 800, cursor: "pointer", fontSize: "0.8rem" }}
+              >
+                ➕ Record Leave Request
+              </button>
+            </form>
 
             <div className="gbs-bp-table-wrap">
               <table className="role-table">
@@ -725,17 +1239,20 @@ export default function HRDashboard() {
                   </tr>
                 </thead>
                 <tbody>
-                  {leaveRequests.length === 0 ? (
+                  {filteredLeaves.length === 0 ? (
                     <tr>
                       <td colSpan={6} style={{ padding: "28px 16px", textAlign: "center", color: MUTED }}>
-                        No staff leave requests submitted yet.
+                        No staff leave requests matching this view.
                       </td>
                     </tr>
                   ) : (
-                    leaveRequests.map((lv) => (
+                    filteredLeaves.map((lv) => (
                       <tr key={lv.id}>
                         <td style={{ fontFamily: "monospace", fontWeight: 800, color: MAROON }}>{lv.id}</td>
-                        <td style={{ fontWeight: 800, color: INK }}>{lv.employeeName}</td>
+                        <td>
+                          <strong style={{ color: INK, display: "block" }}>{lv.employeeName}</strong>
+                          {lv.reason && <span style={{ fontSize: "0.74rem", color: MUTED }}>{lv.reason}</span>}
+                        </td>
                         <td>{lv.type}</td>
                         <td>{lv.days} Days ({lv.from} to {lv.to})</td>
                         <td>
@@ -748,6 +1265,7 @@ export default function HRDashboard() {
                             <div style={{ display: "flex", gap: "6px", flexWrap: "wrap" }}>
                               <button
                                 type="button"
+                                disabled={submitting}
                                 onClick={() => handleUpdateLeaveStatus(lv.id, "APPROVED")}
                                 style={{ background: "#059669", border: "none", color: "#FFFFFF", padding: "5px 11px", borderRadius: "7px", cursor: "pointer", fontWeight: 800, fontSize: "0.75rem" }}
                               >
@@ -755,6 +1273,7 @@ export default function HRDashboard() {
                               </button>
                               <button
                                 type="button"
+                                disabled={submitting}
                                 onClick={() => handleUpdateLeaveStatus(lv.id, "REJECTED")}
                                 style={{ background: "#B91C1C", border: "none", color: "#FFFFFF", padding: "5px 11px", borderRadius: "7px", cursor: "pointer", fontWeight: 800, fontSize: "0.75rem" }}
                               >
@@ -774,7 +1293,7 @@ export default function HRDashboard() {
           </div>
         )}
 
-        {/* TAB 4: PAYROLL STRUCTURE & SALARY TIERS */}
+        {/* TAB 4: PAYROLL STRUCTURE, PROGRESSION CALCULATOR & SALARY GRADES */}
         {activeTab === "payroll_structure" && (
           <div className="role-workspace-card">
             <div style={{ marginBottom: "1rem" }}>
@@ -782,34 +1301,34 @@ export default function HRDashboard() {
                 💰 INSTITUTIONAL SALARY TIERS &amp; PAYROLL GROUPING ({activeCurrency.code} {currencySymbol})
               </h3>
               <p style={{ margin: "3px 0 0", color: MUTED, fontSize: "0.83rem" }}>
-                Automatically synced with the school&apos;s official currency and Accountant Payroll disbursement desk.
+                Automatically synced with {schoolName}&apos;s official currency and the Accountant Payroll disbursement desk.
               </p>
             </div>
-            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(240px, 1fr))", gap: "14px" }}>
+            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: "14px", marginBottom: "22px" }}>
               {[
                 {
                   tier: "Tier 1: Executive & Directorate",
                   base: `${currencySymbol}4,500+`,
-                  count: `${employees.filter((e) => Number(e.salary) >= 4500).length} Active Staff`,
-                  allowance: "+15% Medical & Transit Allowance"
+                  count: `${employees.filter((e) => Number(e.salary) >= 4500).length} Staff`,
+                  allowance: "15% Executive & Medical Band"
                 },
                 {
                   tier: "Tier 2: Senior Faculty Educators",
                   base: `${currencySymbol}3,500 – ${currencySymbol}4,499`,
-                  count: `${employees.filter((e) => Number(e.salary) >= 3500 && Number(e.salary) < 4500).length} Active Staff`,
-                  allowance: "+10% Academic & STEM Research"
+                  count: `${employees.filter((e) => Number(e.salary) >= 3500 && Number(e.salary) < 4500).length} Staff`,
+                  allowance: "10% Academic & STEM Research"
                 },
                 {
-                  tier: "Tier 3: Form Masters & Teachers",
-                  base: `${currencySymbol}2,800 – ${currencySymbol}3,499`,
-                  count: `${employees.filter((e) => Number(e.salary) >= 2800 && Number(e.salary) < 3500).length} Active Staff`,
-                  allowance: "+8% Classroom Responsibility Bonus"
+                  tier: "Tier 3: Educators & Officers",
+                  base: `${currencySymbol}2,500 – ${currencySymbol}3,499`,
+                  count: `${employees.filter((e) => Number(e.salary) >= 2500 && Number(e.salary) < 3500).length} Staff`,
+                  allowance: "8% Responsibility Allowance"
                 },
                 {
-                  tier: "Tier 4: Administrative & Operations",
-                  base: `Under ${currencySymbol}2,800`,
-                  count: `${employees.filter((e) => Number(e.salary) < 2800).length} Active Staff`,
-                  allowance: "+5% Transport & Duty Stipend"
+                  tier: "Tier 4: Support & Pending Payroll",
+                  base: `Under ${currencySymbol}2,500`,
+                  count: `${employees.filter((e) => Number(e.salary) < 2500).length} Staff`,
+                  allowance: "5% Transport & Duty Stipend"
                 }
               ].map((tier, idx) => (
                 <div
@@ -830,6 +1349,77 @@ export default function HRDashboard() {
                   <div style={{ fontSize: "0.76rem", color: MUTED, marginTop: "4px" }}>Benefits: {tier.allowance}</div>
                 </div>
               ))}
+            </div>
+
+            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(290px, 1fr))", gap: "16px" }}>
+              {/* Live Salary Grouping Progression Calculator */}
+              <form onSubmit={handleRunSalaryCalc} style={{ background: "#F8FAFC", border: "1px solid #E2E8F0", borderRadius: "12px", padding: "14px", display: "grid", gap: "10px" }}>
+                <h4 style={{ margin: 0, color: MAROON, fontWeight: 900, fontSize: "0.95rem" }}>
+                  📐 Long-Service Salary Grouping Evaluator ({currencySymbol})
+                </h4>
+                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "8px" }}>
+                  <div>
+                    <label style={{ display: "block", fontSize: "0.72rem", fontWeight: 800, color: MUTED }}>Base Step ({currencySymbol})</label>
+                    <input type="number" min="0" required value={salaryCalcForm.baseStepAmount} onChange={(e) => setSalaryCalcForm({ ...salaryCalcForm, baseStepAmount: e.target.value })} style={{ width: "100%", padding: "7px", borderRadius: "7px", border: "1px solid #CBD5E1", boxSizing: "border-box" }} />
+                  </div>
+                  <div>
+                    <label style={{ display: "block", fontSize: "0.72rem", fontWeight: 800, color: MUTED }}>Qualification Ratio</label>
+                    <select value={salaryCalcForm.qualificationRatio} onChange={(e) => setSalaryCalcForm({ ...salaryCalcForm, qualificationRatio: e.target.value })} style={{ width: "100%", padding: "7px", borderRadius: "7px", border: "1px solid #CBD5E1" }}>
+                      <option value="0.90">Diploma (0.90x)</option>
+                      <option value="1.00">Bachelor&apos;s (1.00x)</option>
+                      <option value="1.15">Master&apos;s (1.15x)</option>
+                      <option value="1.30">Doctorate (1.30x)</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label style={{ display: "block", fontSize: "0.72rem", fontWeight: 800, color: MUTED }}>Years of Service</label>
+                    <input type="number" min="0" step="0.5" value={salaryCalcForm.yearsOfService} onChange={(e) => setSalaryCalcForm({ ...salaryCalcForm, yearsOfService: e.target.value })} style={{ width: "100%", padding: "7px", borderRadius: "7px", border: "1px solid #CBD5E1", boxSizing: "border-box" }} />
+                  </div>
+                  <div>
+                    <label style={{ display: "block", fontSize: "0.72rem", fontWeight: 800, color: MUTED }}>Allowances ({currencySymbol})</label>
+                    <input type="number" min="0" value={salaryCalcForm.branchAllowance} onChange={(e) => setSalaryCalcForm({ ...salaryCalcForm, branchAllowance: e.target.value })} style={{ width: "100%", padding: "7px", borderRadius: "7px", border: "1px solid #CBD5E1", boxSizing: "border-box" }} />
+                  </div>
+                </div>
+                <button type="submit" disabled={submitting} style={{ background: MAROON, color: "#FFFFFF", border: `1px solid ${GOLD}`, borderRadius: "8px", padding: "8px 12px", fontWeight: 800, cursor: "pointer", fontSize: "0.82rem" }}>
+                  ⚡ Calculate Progression Package
+                </button>
+                {salaryCalcResult && (
+                  <div style={{ background: "#ECFDF5", border: "1px solid #059669", borderRadius: "8px", padding: "10px", fontSize: "0.82rem", color: "#065F46" }}>
+                    <div><strong>{salaryCalcResult.serviceBand?.bandName}</strong> • Adjusted Base: {currencySymbol}{Number(salaryCalcResult.adjustedBase || 0).toLocaleString()}</div>
+                    <div style={{ fontSize: "0.96rem", fontWeight: 900, marginTop: "3px" }}>
+                      Computed Gross Salary: {currencySymbol}{Number(salaryCalcResult.grossSalary || 0).toLocaleString()}
+                    </div>
+                  </div>
+                )}
+              </form>
+
+              {/* Official Salary Grades Registry Synced to Finance */}
+              <div style={{ background: "#F8FAFC", border: "1px solid #E2E8F0", borderRadius: "12px", padding: "14px" }}>
+                <h4 style={{ margin: "0 0 8px", color: MAROON, fontWeight: 900, fontSize: "0.95rem" }}>
+                  🏷️ Official Salary Grades ({salaryGrades.length})
+                </h4>
+                <form onSubmit={handleCreateSalaryGrade} style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "8px", marginBottom: "10px" }}>
+                  <input type="text" required placeholder="Grade Code (e.g. G-05)" value={newGradeForm.gradeCode} onChange={(e) => setNewGradeForm({ ...newGradeForm, gradeCode: e.target.value })} style={{ padding: "7px", borderRadius: "7px", border: "1px solid #CBD5E1" }} />
+                  <input type="text" required placeholder="Grade Name" value={newGradeForm.name} onChange={(e) => setNewGradeForm({ ...newGradeForm, name: e.target.value })} style={{ padding: "7px", borderRadius: "7px", border: "1px solid #CBD5E1" }} />
+                  <input type="number" min="0" required placeholder={`Min (${currencySymbol})`} value={newGradeForm.minSalary} onChange={(e) => setNewGradeForm({ ...newGradeForm, minSalary: e.target.value })} style={{ padding: "7px", borderRadius: "7px", border: "1px solid #CBD5E1" }} />
+                  <input type="number" min="0" required placeholder={`Max (${currencySymbol})`} value={newGradeForm.maxSalary} onChange={(e) => setNewGradeForm({ ...newGradeForm, maxSalary: e.target.value })} style={{ padding: "7px", borderRadius: "7px", border: "1px solid #CBD5E1" }} />
+                  <button type="submit" disabled={submitting} style={{ gridColumn: "1 / -1", background: "#0F172A", color: "#FFFFFF", border: `1px solid ${GOLD}`, borderRadius: "8px", padding: "8px", fontWeight: 800, cursor: "pointer", fontSize: "0.8rem" }}>
+                    💾 Save Salary Grade &amp; Sync to Accountant
+                  </button>
+                </form>
+                <div style={{ display: "flex", flexDirection: "column", gap: "6px", maxHeight: "170px", overflowY: "auto" }}>
+                  {salaryGrades.length === 0 ? (
+                    <span style={{ fontSize: "0.8rem", color: MUTED }}>No institutional salary grades saved yet.</span>
+                  ) : (
+                    salaryGrades.map((g) => (
+                      <div key={g.id || g.gradeCode} style={{ background: "#FFFFFF", border: "1px solid #E2E8F0", borderRadius: "8px", padding: "7px 10px", display: "flex", justifyContent: "space-between", fontSize: "0.8rem" }}>
+                        <span><strong>{g.gradeCode}</strong> — {g.name}</span>
+                        <span style={{ color: "#047857", fontWeight: 800 }}>{currencySymbol}{Number(g.minSalary || 0).toLocaleString()} – {currencySymbol}{Number(g.maxSalary || 0).toLocaleString()}</span>
+                      </div>
+                    ))
+                  )}
+                </div>
+              </div>
             </div>
           </div>
         )}
@@ -915,27 +1505,43 @@ export default function HRDashboard() {
 
               <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(190px, 1fr))", gap: "10px" }}>
                 <div>
-                  <label style={{ display: "block", fontSize: "0.78rem", fontWeight: 800, color: MAROON, marginBottom: "4px" }}>Job Role *</label>
+                  <label style={{ display: "block", fontSize: "0.78rem", fontWeight: 800, color: MAROON, marginBottom: "4px" }}>System Role *</label>
+                  <select
+                    value={newStaff.role}
+                    onChange={(e) => setNewStaff({ ...newStaff, role: e.target.value })}
+                    style={{ width: "100%", padding: "10px", background: "#FFFFFF", border: "1.5px solid #CBD5E1", borderRadius: "8px", color: INK, boxSizing: "border-box" }}
+                  >
+                    <option value="TEACHER">Teacher / Lecturer</option>
+                    <option value="STAFF">General Staff</option>
+                    <option value="SECRETARY">School Secretary</option>
+                    <option value="ACCOUNTANT">Accountant / Bursar</option>
+                    <option value="HR">HR Officer</option>
+                    <option value="CLINIC_DOCTOR">School Clinic Doctor</option>
+                    <option value="CLINIC_NURSE">School Clinic Nurse</option>
+                  </select>
+                </div>
+                <div>
+                  <label style={{ display: "block", fontSize: "0.78rem", fontWeight: 800, color: MAROON, marginBottom: "4px" }}>Job Title *</label>
                   <input
                     type="text"
                     required
                     placeholder="e.g. Senior Physics Teacher"
-                    value={newStaff.role}
-                    onChange={(e) => setNewStaff({ ...newStaff, role: e.target.value })}
+                    value={newStaff.jobTitle}
+                    onChange={(e) => setNewStaff({ ...newStaff, jobTitle: e.target.value })}
                     style={{ width: "100%", padding: "10px", background: "#FFFFFF", border: "1.5px solid #CBD5E1", borderRadius: "8px", color: INK, boxSizing: "border-box" }}
                   />
                 </div>
-                <div>
-                  <label style={{ display: "block", fontSize: "0.78rem", fontWeight: 800, color: MAROON, marginBottom: "4px" }}>Department *</label>
-                  <input
-                    type="text"
-                    required
-                    placeholder="e.g. Science Faculty"
-                    value={newStaff.department}
-                    onChange={(e) => setNewStaff({ ...newStaff, department: e.target.value })}
-                    style={{ width: "100%", padding: "10px", background: "#FFFFFF", border: "1.5px solid #CBD5E1", borderRadius: "8px", color: INK, boxSizing: "border-box" }}
-                  />
-                </div>
+              </div>
+              <div>
+                <label style={{ display: "block", fontSize: "0.78rem", fontWeight: 800, color: MAROON, marginBottom: "4px" }}>Department *</label>
+                <input
+                  type="text"
+                  required
+                  placeholder="e.g. Science Faculty"
+                  value={newStaff.department}
+                  onChange={(e) => setNewStaff({ ...newStaff, department: e.target.value })}
+                  style={{ width: "100%", padding: "10px", background: "#FFFFFF", border: "1.5px solid #CBD5E1", borderRadius: "8px", color: INK, boxSizing: "border-box" }}
+                />
               </div>
 
               <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(190px, 1fr))", gap: "10px" }}>
@@ -990,6 +1596,61 @@ export default function HRDashboard() {
                   style={{ background: MAROON, border: `1.5px solid ${GOLD}`, color: "#FFFFFF", padding: "9px 18px", borderRadius: "8px", cursor: "pointer", fontWeight: 900 }}
                 >
                   ✅ Confirm &amp; Activate
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* EDIT STAFF COMPENSATION & STATUS MODAL */}
+      {editingStaff && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Edit Staff Profile"
+          onClick={() => setEditingStaff(null)}
+          style={{ position: "fixed", inset: 0, background: "rgba(22, 25, 37, 0.72)", backdropFilter: "blur(6px)", display: "flex", alignItems: "center", justifyContent: "center", zIndex: 99999, padding: "14px" }}
+        >
+          <div onClick={(e) => e.stopPropagation()} style={{ background: "#FFFFFF", border: `2px solid ${GOLD}`, borderRadius: "16px", overflow: "hidden", maxWidth: "500px", width: "100%", color: INK }}>
+            <div style={{ background: `linear-gradient(135deg, ${MAROON}, ${MAROON_DARK})`, color: "#FFFFFF", padding: "14px 18px", borderBottom: `3px solid ${GOLD}`, display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+              <h3 style={{ margin: 0, fontSize: "1rem", fontWeight: 900, color: "#FFFFFF" }}>
+                ✏️ UPDATE STAFF: {editingStaff.name}
+              </h3>
+              <button type="button" aria-label="Close edit staff modal" onClick={() => setEditingStaff(null)} style={{ background: "rgba(255,255,255,0.15)", border: "none", color: "#FFFFFF", borderRadius: "8px", width: "30px", height: "30px", fontWeight: 900, cursor: "pointer" }}>
+                ✕
+              </button>
+            </div>
+            <form onSubmit={handleUpdateStaff} style={{ padding: "18px", display: "grid", gap: "10px" }}>
+              <div>
+                <label style={{ display: "block", fontSize: "0.78rem", fontWeight: 800, color: MAROON }}>Job Title</label>
+                <input type="text" value={editingStaff.jobTitle || ""} onChange={(e) => setEditingStaff({ ...editingStaff, jobTitle: e.target.value })} style={{ width: "100%", padding: "9px", borderRadius: "8px", border: "1px solid #CBD5E1", boxSizing: "border-box" }} />
+              </div>
+              <div>
+                <label style={{ display: "block", fontSize: "0.78rem", fontWeight: 800, color: MAROON }}>Department</label>
+                <input type="text" value={editingStaff.department || ""} onChange={(e) => setEditingStaff({ ...editingStaff, department: e.target.value })} style={{ width: "100%", padding: "9px", borderRadius: "8px", border: "1px solid #CBD5E1", boxSizing: "border-box" }} />
+              </div>
+              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "10px" }}>
+                <div>
+                  <label style={{ display: "block", fontSize: "0.78rem", fontWeight: 800, color: MAROON }}>Monthly Base Salary ({currencySymbol})</label>
+                  <input type="number" min="0" step="0.01" required value={editingStaff.salary ?? 0} onChange={(e) => setEditingStaff({ ...editingStaff, salary: e.target.value })} style={{ width: "100%", padding: "9px", borderRadius: "8px", border: "1px solid #CBD5E1", boxSizing: "border-box" }} />
+                </div>
+                <div>
+                  <label style={{ display: "block", fontSize: "0.78rem", fontWeight: 800, color: MAROON }}>Employment Status</label>
+                  <select value={editingStaff.status} onChange={(e) => setEditingStaff({ ...editingStaff, status: e.target.value })} style={{ width: "100%", padding: "9px", borderRadius: "8px", border: "1px solid #CBD5E1" }}>
+                    <option value="ACTIVE">ACTIVE</option>
+                    <option value="INACTIVE">INACTIVE</option>
+                  </select>
+                </div>
+              </div>
+              <div>
+                <label style={{ display: "block", fontSize: "0.78rem", fontWeight: 800, color: MAROON }}>Phone Number</label>
+                <input type="text" value={editingStaff.phone || ""} onChange={(e) => setEditingStaff({ ...editingStaff, phone: e.target.value })} style={{ width: "100%", padding: "9px", borderRadius: "8px", border: "1px solid #CBD5E1", boxSizing: "border-box" }} />
+              </div>
+              <div style={{ display: "flex", gap: "10px", justifyContent: "flex-end", marginTop: "6px" }}>
+                <button type="button" onClick={() => setEditingStaff(null)} style={{ background: "#F8FAFC", border: "1px solid #CBD5E1", color: INK, padding: "8px 14px", borderRadius: "8px", fontWeight: 800, cursor: "pointer" }}>Cancel</button>
+                <button type="submit" disabled={submitting} style={{ background: MAROON, border: `1.5px solid ${GOLD}`, color: "#FFFFFF", padding: "8px 16px", borderRadius: "8px", fontWeight: 900, cursor: "pointer" }}>
+                  💾 Save Staff Changes
                 </button>
               </div>
             </form>

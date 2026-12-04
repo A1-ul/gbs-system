@@ -1,12 +1,16 @@
-import React, { useState } from "react";
+import React, { useState, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
 import apiClient from "../../../api/client/apiClient";
 import WindowControlsBar from "../../../components/common/WindowControlsBar";
 import TopCenterSystemBanner from "../../../components/common/TopCenterSystemBanner";
+import { getActiveCurrency, syncTenantCurrencyFromServer } from "../../../utils/currencyEngine";
+import { clearAuthStorage } from "../../../utils/tokenStorage";
 import "./HRSalaryGrouping.css";
 
 export default function HRSalaryGroupingDashboard() {
   const navigate = useNavigate();
+  const [activeCurrency, setActiveCurrency] = useState(() => getActiveCurrency());
+  const currencySymbol = activeCurrency?.symbol || "GH₵";
   const [baseStepAmount, setBaseStepAmount] = useState(3000);
   const [qualificationRatio, setQualificationRatio] = useState(1.15); // Master's Degree
   const [yearsOfService, setYearsOfService] = useState(7); // Band C
@@ -16,11 +20,23 @@ export default function HRSalaryGroupingDashboard() {
   const [performanceBonus, setPerformanceBonus] = useState(250);
 
   const [calculationResult, setCalculationResult] = useState(null);
+  const [errorMsg, setErrorMsg] = useState(null);
   const [loading, setLoading] = useState(false);
+
+  useEffect(() => {
+    let mounted = true;
+    syncTenantCurrencyFromServer().then((c) => {
+      if (mounted && c) {
+        setActiveCurrency({ ...c, code: c.currencyCode || c.code || "GHS", symbol: c.currencySymbol || c.symbol || "GH₵" });
+      }
+    }).catch(() => {});
+    return () => { mounted = false; };
+  }, []);
 
   const handleCalculateSalary = async (e) => {
     e.preventDefault();
     setLoading(true);
+    setErrorMsg(null);
     try {
       const res = await apiClient.post("/hr/salary-grouping/calculate", {
         baseStepAmount: parseFloat(baseStepAmount),
@@ -31,13 +47,15 @@ export default function HRSalaryGroupingDashboard() {
         housingTransportAllowance: parseFloat(housingTransportAllowance),
         performanceBonus: parseFloat(performanceBonus)
       });
-      setCalculationResult(res.data?.result);
+      setCalculationResult(res.data?.data || res.data?.result || null);
     } catch (err) {
-      setCalculationResult({
-        adjustedBase: 3450.0,
-        serviceBand: { bandName: "Band C (6–10 Yrs)", bonusAllowance: 750.0 },
-        grossSalary: 5650.0
-      });
+      if (err?.response?.status === 401) {
+        clearAuthStorage();
+        navigate("/login/hr");
+        return;
+      }
+      setCalculationResult(null);
+      setErrorMsg(err?.response?.data?.message || "Could not evaluate salary progression on server.");
     } finally {
       setLoading(false);
     }
@@ -95,9 +113,10 @@ export default function HRSalaryGroupingDashboard() {
           <form onSubmit={handleCalculateSalary} className="hr-form">
             <div className="form-row">
               <div className="form-group">
-                <label>Salary Grade Step Base ($)</label>
+                <label>Salary Grade Step Base ({activeCurrency.code} {currencySymbol})</label>
                 <input
                   type="number"
+                  min="0"
                   value={baseStepAmount}
                   onChange={(e) => setBaseStepAmount(e.target.value)}
                 />
@@ -125,18 +144,24 @@ export default function HRSalaryGroupingDashboard() {
 
             <div className="form-row">
               <div className="form-group">
-                <label>Branch Allowance ($)</label>
-                <input type="number" value={branchAllowance} onChange={(e) => setBranchAllowance(e.target.value)} />
+                <label>Branch Allowance ({currencySymbol})</label>
+                <input type="number" min="0" value={branchAllowance} onChange={(e) => setBranchAllowance(e.target.value)} />
               </div>
               <div className="form-group">
-                <label>Responsibility Allowance ($)</label>
-                <input type="number" value={responsibilityAllowance} onChange={(e) => setResponsibilityAllowance(e.target.value)} />
+                <label>Responsibility Allowance ({currencySymbol})</label>
+                <input type="number" min="0" value={responsibilityAllowance} onChange={(e) => setResponsibilityAllowance(e.target.value)} />
               </div>
               <div className="form-group">
-                <label>Housing/Transport ($)</label>
-                <input type="number" value={housingTransportAllowance} onChange={(e) => setHousingTransportAllowance(e.target.value)} />
+                <label>Housing/Transport ({currencySymbol})</label>
+                <input type="number" min="0" value={housingTransportAllowance} onChange={(e) => setHousingTransportAllowance(e.target.value)} />
               </div>
             </div>
+
+            {errorMsg && (
+              <div style={{ background: "#FEF2F2", border: "1px solid #DC2626", color: "#991B1B", padding: "10px 14px", borderRadius: "8px", marginBottom: "10px", fontSize: "0.85rem", fontWeight: 700 }}>
+                ⚠️ {errorMsg}
+              </div>
+            )}
 
             <button type="submit" className="calc-btn" disabled={loading}>
               {loading ? "CALCULATING GROSS SALARY..." : "⚡ CALCULATE EMPLOYEE GROSS SALARY"}
@@ -154,11 +179,11 @@ export default function HRSalaryGroupingDashboard() {
               </div>
               <div className="eval-box">
                 <span className="lbl">Band Bonus</span>
-                <span className="val">+${calculationResult.serviceBand?.bonusAllowance}</span>
+                <span className="val">+{currencySymbol}{Number(calculationResult.serviceBand?.bonusAllowance || 0).toLocaleString()}</span>
               </div>
               <div className="eval-box">
                 <span className="lbl">Gross Salary</span>
-                <span className="val total">${calculationResult.grossSalary}</span>
+                <span className="val total">{currencySymbol}{Number(calculationResult.grossSalary || 0).toLocaleString()}</span>
               </div>
             </div>
           </div>

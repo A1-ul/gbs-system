@@ -42,7 +42,7 @@ router.post('/expenses/:id/archive', restrictTo(...BURSAR_OPS_ROLES), financeCon
 
 // 7. HR Salary Grading & Loans
 router.get('/salary-grades', restrictTo(...BURSAR_OPS_ROLES, 'HR'), financeController.getSalaryGrades);
-router.post('/salary-grades', restrictTo(...BURSAR_OPS_ROLES), financeController.createSalaryGrade);
+router.post('/salary-grades', restrictTo(...BURSAR_OPS_ROLES, 'HR'), financeController.createSalaryGrade);
 router.get('/salary-profiles', restrictTo(...BURSAR_OPS_ROLES, 'HR'), financeController.getEmployeeSalaryProfiles);
 router.get('/loans', restrictTo(...BURSAR_OPS_ROLES, 'HR', 'TEACHER', 'STAFF', 'SECRETARY', 'CLINIC_DOCTOR', 'CLINIC_NURSE'), financeController.getLoanApplications);
 router.post('/loans', restrictTo(...BURSAR_OPS_ROLES, 'HR', 'TEACHER', 'STAFF', 'SECRETARY', 'CLINIC_DOCTOR', 'CLINIC_NURSE'), financeController.createLoanApplication);

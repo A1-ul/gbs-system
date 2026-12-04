@@ -1,4 +1,5 @@
 const userService = require('./user.service');
+const { AppError } = require('../../middleware/error.middleware');
 
 const getUsers = async (req, res, next) => {
   try {
@@ -163,7 +164,8 @@ const removeUser = async (req, res, next) => {
  */
 const createUser = async (req, res, next) => {
   try {
-    const tenantId = req.user && (req.user.role === 'SUPER_ADMIN' || req.user.role === 'DEVELOPER')
+    const callerRole = String(req.user?.role || '').trim().toUpperCase();
+    const tenantId = callerRole === 'DEVELOPER'
       ? (req.body.tenantId || req.user.tenantId)
       : (req.tenantId || req.user?.tenantId);
 
@@ -174,6 +176,35 @@ const createUser = async (req, res, next) => {
     });
   } catch (error) {
     next(error);
+  }
+};
+
+const HR_ALLOWED_DIRECT_STAFF_ROLES = new Set([
+  'TEACHER', 'STAFF', 'SECRETARY', 'ACCOUNTANT', 'HR', 'CLINIC_DOCTOR', 'CLINIC_NURSE'
+]);
+
+const registerStaffDirect = async (req, res, next) => {
+  try {
+    const callerRole = String(req.user?.role || '').trim().toUpperCase();
+    const requestedRole = String(req.body?.role || 'STAFF').trim().toUpperCase();
+    const isExecutive = ['DEVELOPER', 'SUPER_ADMIN', 'ADMIN', 'HEADMASTER', 'PRINCIPAL', 'CHANCELLOR'].includes(callerRole);
+
+    if (!isExecutive && !HR_ALLOWED_DIRECT_STAFF_ROLES.has(requestedRole)) {
+      return next(new AppError(`Forbidden: HR cannot provision privileged or non-staff role '${requestedRole}'.`, 403));
+    }
+
+    const tenantId = callerRole === 'DEVELOPER'
+      ? (req.body?.tenantId || req.user?.tenantId)
+      : (req.tenantId || req.user?.tenantId);
+
+    const payload = { ...req.body, role: requestedRole };
+    const user = await userService.createUser(payload, tenantId);
+    return res.status(201).json({
+      status: 'success',
+      data: { user }
+    });
+  } catch (error) {
+    return next(error);
   }
 };
 
@@ -612,6 +643,7 @@ module.exports = {
   updateStatus,
   removeUser,
   createUser,
+  registerStaffDirect,
   initiateStaffRegistration,
   verifyStaffRegistration,
   getPendingStaff,

@@ -522,6 +522,11 @@ const removeUserAccount = async (userId, adminUser, reason) => {
 /**
  * Create user (administrative creation)
  */
+const VALID_USER_ROLES = new Set([
+  'SUPER_ADMIN', 'ADMIN', 'TEACHER', 'SECRETARY', 'STUDENT', 'PARENT',
+  'ACCOUNTANT', 'STAFF', 'HR', 'ALUMNI', 'CLINIC_DOCTOR', 'CLINIC_NURSE', 'DEVELOPER'
+]);
+
 const createUser = async (data, currentTenantId) => {
   const cleanEmail = String(data?.email || '').trim().toLowerCase();
   const cleanFirstName = String(data?.firstName || (data?.fullName ? String(data.fullName).split(' ')[0] : '')).trim();
@@ -533,9 +538,22 @@ const createUser = async (data, currentTenantId) => {
     throw new AppError('First name is required to create a user account.', 400);
   }
 
+  const roleVal = String(data.role || 'STUDENT').trim().toUpperCase();
+  if (!VALID_USER_ROLES.has(roleVal)) {
+    throw new AppError(`Invalid user role '${roleVal}'.`, 400);
+  }
+
+  let parsedBaseSalary = null;
+  if (data.baseSalary !== undefined && data.baseSalary !== null && String(data.baseSalary).trim() !== '') {
+    const sal = parseFloat(data.baseSalary);
+    if (!Number.isFinite(sal) || sal < 0) {
+      throw new AppError('Base salary must be a valid non-negative number.', 400);
+    }
+    parsedBaseSalary = Number(sal.toFixed(2));
+  }
+
   const hashedPassword = await bcrypt.hash(data.password || 'GbsPassword123!', 10);
   const tenantId = data.tenantId ? parseInt(data.tenantId, 10) : parseInt(currentTenantId, 10) || 1;
-  const roleVal = String(data.role || 'STUDENT').trim().toUpperCase();
 
   // Check duplicate email cleanly so callers receive exact 409 Conflict
   const existingEmail = await prisma.user.findUnique({ where: { email: cleanEmail }, select: { id: true } }).catch(() => null);
@@ -575,28 +593,70 @@ const createUser = async (data, currentTenantId) => {
     }
   });
 
-  // Create verified registration profile so direct Headmaster-appointed staff login seamlessly
+  const cleanPhone = data.phone ? String(data.phone).trim() : null;
+  const cleanDept = data.department ? String(data.department).trim() : null;
+  const cleanQual = data.highestQualification ? String(data.highestQualification).trim() : null;
+  const cleanJobTitle = data.jobTitle ? String(data.jobTitle).trim() : null;
+
+  // Create verified registration profile cleanly matching UserRegistrationProfile schema (requires role, no tenantId column)
   await prisma.userRegistrationProfile.upsert({
     where: { userId: created.id },
     update: {
-      phone: data.phone ? String(data.phone).trim() : null,
-      department: data.department ? String(data.department).trim() : null,
-      highestQualification: data.highestQualification ? String(data.highestQualification).trim() : null,
+      role: created.role,
+      phone: cleanPhone,
+      department: cleanDept,
+      highestQualification: cleanQual,
       verificationStatus: 'VERIFIED',
       verifiedAt: new Date()
     },
     create: {
       userId: created.id,
-      tenantId,
-      phone: data.phone ? String(data.phone).trim() : null,
-      department: data.department ? String(data.department).trim() : null,
-      highestQualification: data.highestQualification ? String(data.highestQualification).trim() : null,
+      role: created.role,
+      phone: cleanPhone,
+      department: cleanDept,
+      highestQualification: cleanQual,
       verificationStatus: 'VERIFIED',
       verifiedAt: new Date()
     }
   }).catch(() => {});
 
-  return created;
+  // Persist HR staff metadata (baseSalary, jobTitle, department, phone) per tenant for cross-device HR/Accountant alignment
+  if (parsedBaseSalary !== null || cleanJobTitle || cleanDept || cleanPhone) {
+    try {
+      const { writePersistentStore } = require('../../core/database/persistentStore');
+      const nowIso = new Date().toISOString();
+      writePersistentStore((curr) => {
+        const prevMap = curr && typeof curr.hrStaffMetaByTenant === 'object' && curr.hrStaffMetaByTenant ? curr.hrStaffMetaByTenant : {};
+        const tKey = String(tenantId);
+        const prevTenantMap = prevMap[tKey] && typeof prevMap[tKey] === 'object' ? prevMap[tKey] : {};
+        return {
+          ...curr,
+          hrStaffMetaByTenant: {
+            ...prevMap,
+            [tKey]: {
+              ...prevTenantMap,
+              [String(created.id)]: {
+                ...(prevTenantMap[String(created.id)] || {}),
+                ...(parsedBaseSalary !== null ? { baseSalary: parsedBaseSalary } : {}),
+                ...(cleanJobTitle ? { jobTitle: cleanJobTitle } : {}),
+                ...(cleanDept ? { department: cleanDept } : {}),
+                ...(cleanPhone ? { phone: cleanPhone } : {}),
+                updatedAt: nowIso
+              }
+            }
+          }
+        };
+      });
+    } catch { }
+  }
+
+  return {
+    ...created,
+    ...(parsedBaseSalary !== null ? { baseSalary: parsedBaseSalary } : {}),
+    ...(cleanJobTitle ? { jobTitle: cleanJobTitle } : {}),
+    ...(cleanDept ? { department: cleanDept } : {}),
+    ...(cleanPhone ? { phone: cleanPhone } : {})
+  };
 };
 
 // In-memory pending staff registration cache

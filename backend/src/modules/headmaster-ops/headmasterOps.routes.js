@@ -387,9 +387,10 @@ router.post('/hr-audits/requests', restrictTo(...HEADMASTER_ROLES), (req, res, n
 
 router.post('/hr-audits/reports', restrictTo(...HR_AUDIT_ROLES), (req, res, next) => {
   const body = req.body || {};
-  const title = String(body.title || body.reportTitle || '').trim();
+  const fallbackTitle = body.requestId ? `HR Institutional Audit Report (${body.requestId})` : '';
+  const title = String(body.title || body.reportTitle || fallbackTitle).trim();
   if (!title) {
-    return next(new AppError('HR audit report title is required.', 400));
+    return next(new AppError('HR audit report title or requestId is required.', 400));
   }
   const now = new Date().toISOString();
   const report = {

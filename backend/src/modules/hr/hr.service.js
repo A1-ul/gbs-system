@@ -2,6 +2,12 @@
 
 const prisma = require('../../core/database/prisma.client');
 const logger = require('../../utils/logger') || console;
+const { readPersistentStore, writePersistentStore } = require('../../core/database/persistentStore');
+
+const HR_ADMIN_ROLE_SET = new Set(['HR', 'ADMIN', 'SUPER_ADMIN', 'HEADMASTER', 'PRINCIPAL', 'CHANCELLOR', 'DEVELOPER']);
+const HR_FINANCE_ROLE_SET = new Set(['HR', 'ACCOUNTANT', 'ADMIN', 'SUPER_ADMIN', 'HEADMASTER', 'PRINCIPAL', 'CHANCELLOR', 'DEVELOPER']);
+const HR_ALLOWED_MUTATION_ROLES = new Set(['TEACHER', 'STAFF', 'SECRETARY', 'ACCOUNTANT', 'HR', 'CLINIC_DOCTOR', 'CLINIC_NURSE']);
+const STAFF_USER_ROLES = ['TEACHER', 'ACCOUNTANT', 'STAFF', 'ADMIN', 'SUPER_ADMIN', 'HR', 'SECRETARY', 'CLINIC_DOCTOR', 'CLINIC_NURSE'];
 
 function success(data = null, message = null) {
   return {
@@ -11,27 +17,55 @@ function success(data = null, message = null) {
   };
 }
 
-function failure(message) {
+function failure(message, statusCode = 400) {
   return {
     success: false,
+    statusCode,
     message,
     data: null
   };
 }
 
-async function getStaffProfiles(tenantId = 1) {
+function getTenantHrMeta(store, tid) {
+  const map = store && typeof store.hrStaffMetaByTenant === 'object' && store.hrStaffMetaByTenant ? store.hrStaffMetaByTenant : {};
+  const bucket = map[String(tid)];
+  return bucket && typeof bucket === 'object' ? bucket : {};
+}
+
+function saveTenantHrMeta(tid, staffId, patch) {
+  writePersistentStore((curr) => {
+    const prevMap = curr && typeof curr.hrStaffMetaByTenant === 'object' && curr.hrStaffMetaByTenant ? curr.hrStaffMetaByTenant : {};
+    const tKey = String(tid);
+    const prevBucket = prevMap[tKey] && typeof prevMap[tKey] === 'object' ? prevMap[tKey] : {};
+    const sKey = String(staffId);
+    return {
+      ...curr,
+      hrStaffMetaByTenant: {
+        ...prevMap,
+        [tKey]: {
+          ...prevBucket,
+          [sKey]: {
+            ...(prevBucket[sKey] || {}),
+            ...patch,
+            updatedAt: new Date().toISOString()
+          }
+        }
+      }
+    };
+  });
+}
+
+async function getStaffProfiles(tenantId = 1, actorUser = null) {
   try {
     const tid = parseInt(tenantId, 10) || 1;
-    // Fetch all institutional staff roles across the school
+    const callerRole = String(actorUser?.role || '').trim().toUpperCase();
+    const canViewCompensation = HR_FINANCE_ROLE_SET.has(callerRole);
+
     const users = await prisma.user.findMany({
       where: {
         tenantId: tid,
-        role: {
-          in: [
-            'TEACHER', 'ACCOUNTANT', 'STAFF', 'ADMIN', 'SUPER_ADMIN',
-            'HR', 'SECRETARY', 'CLINIC_DOCTOR', 'CLINIC_NURSE'
-          ]
-        }
+        isDeleted: false,
+        role: { in: STAFF_USER_ROLES }
       },
       select: {
         id: true,
@@ -46,47 +80,213 @@ async function getStaffProfiles(tenantId = 1) {
       orderBy: { id: 'asc' }
     });
 
-    const formatted = users.map(u => ({
-      id: u.id,
-      name: `${u.firstName || ''} ${u.lastName || ''}`.trim() || u.email,
-      email: u.email,
-      role: u.role,
-      isActive: u.isActive,
-      qualification: u.registrationProfile?.highestQualification || (u.role === 'ADMIN' ? "Master's in Educational Leadership" : "Bachelor's of Education"),
-      grade: u.role === 'ADMIN' ? 'Grade 5 - Senior Executive' : (u.role === 'TEACHER' ? 'Grade 3 - Professional' : 'Grade 2 - Associate'),
-      step: 2,
-      serviceBand: 'Band B (3–5 Yrs)',
-      yearsOfService: u.registrationProfile?.experienceYears || 4.0,
-      grossSalary: u.role === 'ADMIN' ? 6450.0 : (u.role === 'TEACHER' ? 4950.0 : (u.role === 'ACCOUNTANT' ? 5250.0 : 3850.0)),
-      hireDate: u.createdAt
-    }));
+    const userIds = users.map((u) => u.id);
+    const salaryProfiles = userIds.length > 0
+      ? await prisma.employeeSalaryProfile.findMany({
+          where: { userId: { in: userIds } },
+          include: { grade: true, step: true, serviceBand: true, qualificationLevel: true }
+        }).catch(() => [])
+      : [];
+    const salaryMap = new Map(salaryProfiles.map((sp) => [sp.userId, sp]));
+
+    const store = readPersistentStore();
+    const metaMap = getTenantHrMeta(store, tid);
+
+    const formatted = users.map((u) => {
+      const sp = salaryMap.get(u.id);
+      const meta = metaMap[String(u.id)] || {};
+      const resolvedSalary =
+        meta.baseSalary !== undefined && meta.baseSalary !== null
+          ? Number(meta.baseSalary)
+          : sp?.grossSalary !== undefined && sp?.grossSalary !== null
+            ? Number(sp.grossSalary)
+            : 0;
+      const department = meta.department || u.registrationProfile?.department || 'Faculty & Operations';
+      const jobTitle = meta.jobTitle || u.role;
+      const fullName = `${u.firstName || ''} ${u.lastName || ''}`.trim() || u.email;
+
+      if (!canViewCompensation) {
+        return {
+          id: u.id,
+          name: fullName,
+          role: u.role,
+          jobTitle,
+          department,
+          isActive: u.isActive,
+          hireDate: u.createdAt
+        };
+      }
+
+      return {
+        id: u.id,
+        name: fullName,
+        email: u.email,
+        phone: meta.phone || u.registrationProfile?.phone || '',
+        role: u.role,
+        jobTitle,
+        department,
+        isActive: u.isActive,
+        qualification: u.registrationProfile?.highestQualification || sp?.qualificationLevel?.name || 'Not Recorded',
+        grade: sp?.grade?.name || (resolvedSalary > 0 ? 'Custom Payroll Rate' : 'Unassigned'),
+        step: sp?.step?.stepNumber || null,
+        serviceBand: sp?.serviceBand?.name || 'Standard Service Band',
+        yearsOfService: sp?.yearsOfService ?? u.registrationProfile?.experienceYears ?? 0,
+        baseSalary: resolvedSalary,
+        salary: resolvedSalary,
+        grossSalary: resolvedSalary,
+        verificationStatus: u.registrationProfile?.verificationStatus || (u.isActive ? 'VERIFIED' : 'PENDING'),
+        hireDate: u.createdAt
+      };
+    });
 
     return success({ count: formatted.length, records: formatted });
   } catch (error) {
     if (logger.error) logger.error('HR_GET_STAFF_PROFILES_ERROR', { error: error.message });
-    return failure('Failed to retrieve HR staff profiles');
+    return failure('Failed to retrieve HR staff profiles', 500);
   }
 }
 
-async function calculateSalaryGrouping(payload) {
+async function updateStaffMember(staffId, payload = {}, tenantId = 1, actorUser = null) {
   try {
-    const {
-      baseStepAmount = 3000,
-      qualificationRatio = 1.15,
-      yearsOfService = 5,
-      branchAllowance = 500,
-      responsibilityAllowance = 300,
-      housingTransportAllowance = 450,
-      performanceBonus = 250
-    } = payload;
+    const tid = parseInt(tenantId, 10) || 1;
+    const sid = parseInt(staffId, 10);
+    if (!Number.isInteger(sid) || sid <= 0) {
+      return failure('Valid numeric staff ID is required.', 400);
+    }
 
-    const base = parseFloat(baseStepAmount) || 3000;
-    const qRatio = parseFloat(qualificationRatio) || 1.0;
-    const years = parseFloat(yearsOfService) || 0;
-    const branch = parseFloat(branchAllowance) || 0;
-    const resp = parseFloat(responsibilityAllowance) || 0;
-    const housing = parseFloat(housingTransportAllowance) || 0;
-    const bonus = parseFloat(performanceBonus) || 0;
+    const target = await prisma.user.findFirst({
+      where: { id: sid, tenantId: tid, isDeleted: false },
+      include: { registrationProfile: true }
+    });
+    if (!target) {
+      return failure('Staff member not found in this institution.', 404);
+    }
+
+    const callerRole = String(actorUser?.role || '').trim().toUpperCase();
+    const isExecutive = ['DEVELOPER', 'ADMIN', 'SUPER_ADMIN', 'HEADMASTER', 'PRINCIPAL', 'CHANCELLOR'].includes(callerRole);
+    const targetCurrRole = String(target.role || '').trim().toUpperCase();
+
+    if (!isExecutive && ['ADMIN', 'SUPER_ADMIN', 'DEVELOPER'].includes(targetCurrRole)) {
+      return failure('Forbidden: HR cannot modify executive or administrator accounts.', 403);
+    }
+
+    let nextRole = null;
+    if (payload.role !== undefined && payload.role !== null && String(payload.role).trim() !== '') {
+      const candidateRole = String(payload.role).trim().toUpperCase();
+      if (!STAFF_USER_ROLES.includes(candidateRole)) {
+        return failure(`Invalid staff role '${candidateRole}'.`, 400);
+      }
+      if (!isExecutive && !HR_ALLOWED_MUTATION_ROLES.has(candidateRole)) {
+        return failure(`Forbidden: HR cannot elevate or assign privileged role '${candidateRole}'.`, 403);
+      }
+      nextRole = candidateRole;
+    }
+
+    let nextBaseSalary = undefined;
+    if (payload.baseSalary !== undefined && payload.baseSalary !== null && String(payload.baseSalary).trim() !== '') {
+      const parsedSal = parseFloat(payload.baseSalary);
+      if (!Number.isFinite(parsedSal) || parsedSal < 0) {
+        return failure('Base salary must be a valid non-negative number.', 400);
+      }
+      nextBaseSalary = Number(parsedSal.toFixed(2));
+    }
+
+    const userUpdateData = {};
+    if (nextRole) userUpdateData.role = nextRole;
+    if (typeof payload.isActive === 'boolean') {
+      if (Number(actorUser?.id) === sid && payload.isActive === false) {
+        return failure('You cannot deactivate your own active HR account.', 400);
+      }
+      userUpdateData.isActive = payload.isActive;
+    }
+
+    const updatedUser = Object.keys(userUpdateData).length > 0
+      ? await prisma.user.update({ where: { id: sid }, data: userUpdateData })
+      : target;
+
+    const cleanDept = payload.department !== undefined ? String(payload.department || '').trim() : undefined;
+    const cleanPhone = payload.phone !== undefined ? String(payload.phone || '').trim() : undefined;
+    const cleanQual = payload.qualification !== undefined || payload.highestQualification !== undefined
+      ? String(payload.qualification ?? payload.highestQualification ?? '').trim()
+      : undefined;
+    const cleanJobTitle = payload.jobTitle !== undefined ? String(payload.jobTitle || '').trim() : undefined;
+
+    await prisma.userRegistrationProfile.upsert({
+      where: { userId: sid },
+      update: {
+        role: updatedUser.role,
+        ...(cleanDept !== undefined ? { department: cleanDept || null } : {}),
+        ...(cleanPhone !== undefined ? { phone: cleanPhone || null } : {}),
+        ...(cleanQual !== undefined ? { highestQualification: cleanQual || null } : {})
+      },
+      create: {
+        userId: sid,
+        role: updatedUser.role,
+        department: cleanDept || target.registrationProfile?.department || null,
+        phone: cleanPhone || target.registrationProfile?.phone || null,
+        highestQualification: cleanQual || target.registrationProfile?.highestQualification || null,
+        verificationStatus: 'VERIFIED',
+        verifiedAt: new Date()
+      }
+    }).catch(() => {});
+
+    const metaPatch = {};
+    if (nextBaseSalary !== undefined) metaPatch.baseSalary = nextBaseSalary;
+    if (cleanJobTitle !== undefined) metaPatch.jobTitle = cleanJobTitle;
+    if (cleanDept !== undefined) metaPatch.department = cleanDept;
+    if (cleanPhone !== undefined) metaPatch.phone = cleanPhone;
+    metaPatch.updatedBy = `${actorUser?.firstName || ''} ${actorUser?.lastName || ''}`.trim() || actorUser?.email || 'HR';
+
+    if (Object.keys(metaPatch).length > 0) {
+      saveTenantHrMeta(tid, sid, metaPatch);
+    }
+
+    await prisma.auditLog.create({
+      data: {
+        tenantId: tid,
+        userId: Number.isInteger(Number(actorUser?.id)) ? Number(actorUser.id) : null,
+        module: 'HR',
+        action: 'STAFF_PROFILE_UPDATED',
+        details: `Updated staff #${sid} (${updatedUser.email}): role=${updatedUser.role}, active=${updatedUser.isActive}${nextBaseSalary !== undefined ? `, baseSalary=${nextBaseSalary}` : ''}`
+      }
+    }).catch(() => {});
+
+    const refreshed = await getStaffProfiles(tid, actorUser);
+    const updatedRec = (refreshed.data?.records || []).find((r) => Number(r.id) === sid) || {
+      id: sid,
+      role: updatedUser.role,
+      isActive: updatedUser.isActive,
+      ...(nextBaseSalary !== undefined ? { baseSalary: nextBaseSalary, salary: nextBaseSalary } : {})
+    };
+
+    return success(updatedRec, 'Staff profile updated in institutional HR ledger.');
+  } catch (error) {
+    if (logger.error) logger.error('HR_UPDATE_STAFF_ERROR', { error: error.message });
+    return failure('Failed to update staff member profile', 500);
+  }
+}
+
+async function calculateSalaryGrouping(payload = {}) {
+  try {
+    const parseNonNeg = (val, def, label) => {
+      if (val === undefined || val === null || String(val).trim() === '') return def;
+      const n = parseFloat(val);
+      if (!Number.isFinite(n) || n < 0) {
+        throw new Error(`${label} must be a valid non-negative number.`);
+      }
+      return n;
+    };
+
+    const base = parseNonNeg(payload.baseStepAmount, 3000, 'baseStepAmount');
+    const qRatio = parseNonNeg(payload.qualificationRatio, 1.0, 'qualificationRatio');
+    if (qRatio <= 0) {
+      return failure('qualificationRatio must be greater than zero.', 400);
+    }
+    const years = parseNonNeg(payload.yearsOfService, 0, 'yearsOfService');
+    const branch = parseNonNeg(payload.branchAllowance, 0, 'branchAllowance');
+    const resp = parseNonNeg(payload.responsibilityAllowance, 0, 'responsibilityAllowance');
+    const housing = parseNonNeg(payload.housingTransportAllowance, 0, 'housingTransportAllowance');
+    const bonus = parseNonNeg(payload.performanceBonus, 0, 'performanceBonus');
 
     const adjustedBase = Math.round(base * qRatio * 100) / 100;
 
@@ -103,7 +303,7 @@ async function calculateSalaryGrouping(payload) {
       bandBonus = 450.0;
     }
 
-    const totalAllowances = branch + resp + housing + bonus + bandBonus;
+    const totalAllowances = Math.round((branch + resp + housing + bonus + bandBonus) * 100) / 100;
     const grossSalary = Math.round((adjustedBase + totalAllowances) * 100) / 100;
 
     return success({
@@ -113,20 +313,21 @@ async function calculateSalaryGrouping(payload) {
       grossSalary
     }, 'Salary progression evaluated');
   } catch (error) {
+    if (error.message && error.message.includes('must be')) {
+      return failure(error.message, 400);
+    }
     if (logger.error) logger.error('HR_CALCULATE_SALARY_ERROR', { error: error.message });
-    return failure('Failed to calculate salary progression');
+    return failure('Failed to calculate salary progression', 400);
   }
 }
 
 function readTenantLeavesFromStore(tid) {
-  const { readPersistentStore } = require('../../core/database/persistentStore');
   const store = readPersistentStore();
   const list = store.hrLeaveRequests?.[String(tid)];
   return Array.isArray(list) ? list : [];
 }
 
 function writeTenantLeavesToStore(tid, nextList) {
-  const { writePersistentStore } = require('../../core/database/persistentStore');
   writePersistentStore((curr) => ({
     ...curr,
     hrLeaveRequests: {
@@ -136,7 +337,7 @@ function writeTenantLeavesToStore(tid, nextList) {
   }));
 }
 
-async function getLeaveRequests(tenantId = 1) {
+async function getLeaveRequests(tenantId = 1, actorUser = null) {
   const tid = parseInt(tenantId, 10) || 1;
   try {
     let pgRows = [];
@@ -152,42 +353,100 @@ async function getLeaveRequests(tenantId = 1) {
 
     const storeRows = readTenantLeavesFromStore(tid);
     const seen = new Set((pgRows || []).map((r) => String(r.id)));
-    const merged = [...(pgRows || []), ...storeRows.filter((r) => !seen.has(String(r.id)))];
+    let merged = [...(pgRows || []), ...storeRows.filter((r) => !seen.has(String(r.id)))];
+
+    const callerRole = String(actorUser?.role || '').trim().toUpperCase();
+    const canViewAllLeaves = !actorUser || HR_ADMIN_ROLE_SET.has(callerRole);
+    if (!canViewAllLeaves) {
+      const uid = Number(actorUser?.id);
+      const uEmail = String(actorUser?.email || '').trim().toLowerCase();
+      merged = merged.filter((lv) => {
+        if (Number.isInteger(uid) && uid > 0 && Number(lv.staff_id ?? lv.staffId) === uid) return true;
+        if (uEmail && String(lv.staff_email || lv.staffEmail || '').trim().toLowerCase() === uEmail) return true;
+        return false;
+      });
+    }
 
     return success({ count: merged.length, records: merged });
   } catch (error) {
     if (logger.error) logger.error('HR_GET_LEAVE_REQUESTS_ERROR', { error: error.message });
-    const fallback = readTenantLeavesFromStore(tid);
-    return success({ count: fallback.length, records: fallback });
+    return failure('Failed to retrieve leave requests', 500);
   }
 }
 
-async function createLeaveRequest(payload, tenantId = 1) {
+async function createLeaveRequest(payload = {}, tenantId = 1, actorUser = null) {
   const tid = parseInt(tenantId, 10) || 1;
   try {
-    const { staffId, staffName, staffRole, leaveType, startDate, endDate, daysCount, reason } = payload;
+    const leaveType = String(payload.leaveType || '').trim().toUpperCase();
+    const startDate = String(payload.startDate || '').trim();
+    const endDate = String(payload.endDate || '').trim();
+    const reason = String(payload.reason || '').trim();
+
     if (!leaveType || !startDate || !endDate || !reason) {
-      return failure('Leave type, start date, end date, and reason are required');
+      return failure('Leave type, start date, end date, and reason are required.', 400);
     }
 
-    let sid = staffId ? parseInt(staffId, 10) : null;
-    if (sid) {
-      try {
-        const userExists = await prisma.user.findUnique({ where: { id: sid } });
-        if (!userExists) sid = null;
-      } catch (_) {
-        sid = null;
+    const startDt = new Date(startDate);
+    const endDt = new Date(endDate);
+    if (Number.isNaN(startDt.getTime()) || Number.isNaN(endDt.getTime())) {
+      return failure('Valid ISO dates are required for startDate and endDate.', 400);
+    }
+    if (endDt < startDt) {
+      return failure('Leave endDate cannot be earlier than startDate.', 400);
+    }
+
+    const computedDays = Math.max(1, Math.round((endDt.getTime() - startDt.getTime()) / 86400000) + 1);
+    const days = payload.daysCount !== undefined && payload.daysCount !== null && String(payload.daysCount).trim() !== ''
+      ? parseInt(payload.daysCount, 10)
+      : computedDays;
+    if (!Number.isInteger(days) || days <= 0 || days > 365) {
+      return failure('Leave daysCount must be a positive integer between 1 and 365.', 400);
+    }
+
+    const callerRole = String(actorUser?.role || '').trim().toUpperCase();
+    const isHrOrExec = HR_ADMIN_ROLE_SET.has(callerRole);
+    const actorFullName = `${actorUser?.firstName || ''} ${actorUser?.lastName || ''}`.trim() || actorUser?.email || 'Staff Member';
+
+    let sid = null;
+    let resolvedStaffName = actorFullName;
+    let resolvedStaffRole = callerRole || 'STAFF';
+    let resolvedStaffEmail = actorUser?.email || '';
+
+    if (isHrOrExec && (payload.staffId || payload.staffName)) {
+      if (payload.staffId) {
+        const candidateId = parseInt(payload.staffId, 10);
+        if (!Number.isInteger(candidateId) || candidateId <= 0) {
+          return failure('Provided staffId must be a valid positive user ID.', 400);
+        }
+        const targetUser = await prisma.user.findFirst({
+          where: { id: candidateId, isDeleted: false },
+          select: { id: true, tenantId: true, firstName: true, lastName: true, email: true, role: true }
+        }).catch(() => null);
+        if (!targetUser) {
+          return failure('Target staff member not found.', 404);
+        }
+        if (Number(targetUser.tenantId) !== tid) {
+          return failure('Forbidden: Cannot submit leave for a staff member in another institution.', 403);
+        }
+        sid = targetUser.id;
+        resolvedStaffName = String(payload.staffName || '').trim() || `${targetUser.firstName || ''} ${targetUser.lastName || ''}`.trim() || targetUser.email;
+        resolvedStaffRole = targetUser.role || String(payload.staffRole || 'STAFF').trim().toUpperCase();
+        resolvedStaffEmail = targetUser.email || '';
+      } else {
+        resolvedStaffName = String(payload.staffName || '').trim() || actorFullName;
+        resolvedStaffRole = String(payload.staffRole || 'STAFF').trim().toUpperCase();
       }
+    } else if (actorUser) {
+      sid = Number.isInteger(Number(actorUser.id)) ? Number(actorUser.id) : null;
     }
 
-    const days = parseInt(daysCount, 10) || 1;
     let created = null;
     try {
       const result = await prisma.$queryRawUnsafe(`
         INSERT INTO staff_leave_requests (tenant_id, staff_id, staff_name, staff_role, leave_type, start_date, end_date, days_count, reason, status)
         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'PENDING')
         RETURNING *;
-      `, tid, sid, staffName || 'Staff Member', staffRole || 'STAFF', leaveType, new Date(startDate), new Date(endDate), days, reason);
+      `, tid, sid, resolvedStaffName, resolvedStaffRole, leaveType, startDt, endDt, days, reason);
       if (result && result[0]) created = result[0];
     } catch (_) {
       created = null;
@@ -199,8 +458,9 @@ async function createLeaveRequest(payload, tenantId = 1) {
         tenant_id: tid,
         tenantId: tid,
         staff_id: sid,
-        staff_name: staffName || 'Staff Member',
-        staff_role: staffRole || 'STAFF',
+        staff_email: resolvedStaffEmail,
+        staff_name: resolvedStaffName,
+        staff_role: resolvedStaffRole,
         leave_type: leaveType,
         start_date: startDate,
         end_date: endDate,
@@ -216,19 +476,24 @@ async function createLeaveRequest(payload, tenantId = 1) {
     return success(created, 'Leave request submitted successfully for administrative review');
   } catch (error) {
     if (logger.error) logger.error('HR_CREATE_LEAVE_REQUEST_ERROR', { error: error.message });
-    return failure('Failed to submit leave request');
+    return failure('Failed to submit leave request', 500);
   }
 }
 
-async function updateLeaveStatus(requestId, payload, tenantId = 1) {
+async function updateLeaveStatus(requestId, payload = {}, tenantId = 1, actorUser = null) {
   const tid = parseInt(tenantId, 10) || 1;
   try {
     const ridNum = parseInt(requestId, 10);
-    const { status, reviewedBy, rejectionReason } = payload;
+    let status = String(payload.status || '').trim().toUpperCase();
+    if (status === 'DECLINED') status = 'REJECTED';
+    const rejectionReason = payload.rejectionReason ? String(payload.rejectionReason).trim() : null;
+    const reviewedBy = payload.reviewedBy || (Number.isInteger(Number(actorUser?.id)) ? Number(actorUser.id) : null);
+    const reviewedByName = `${actorUser?.firstName || ''} ${actorUser?.lastName || ''}`.trim() || actorUser?.email || 'HR Officer';
+    const reviewedByLabel = payload.reviewedBy ? String(payload.reviewedBy).trim() : (reviewedByName || (reviewedBy ? String(reviewedBy) : 'HR Officer'));
 
     const valid = ['PENDING', 'APPROVED', 'REJECTED'];
     if (!valid.includes(status)) {
-      return failure('Invalid leave status');
+      return failure('Invalid leave status. Must be PENDING, APPROVED, or REJECTED.', 400);
     }
 
     let updatedRow = null;
@@ -238,19 +503,18 @@ async function updateLeaveStatus(requestId, payload, tenantId = 1) {
           UPDATE staff_leave_requests
           SET status = $1,
               reviewed_by = $2,
-              reviewed_at = NOW(),
               rejection_reason = $3,
               updated_at = NOW()
           WHERE id = $4 AND tenant_id = $5
           RETURNING *;
-        `, status, reviewedBy ? (parseInt(reviewedBy, 10) || null) : null, rejectionReason || null, ridNum, tid);
+        `, status, reviewedByLabel, rejectionReason, ridNum, tid);
         if (updated && updated.length > 0) updatedRow = updated[0];
-      } catch (_) {
+      } catch (pgErr) {
+        if (logger?.warn) logger.warn('HR_LEAVE_PG_UPDATE_WARN', { error: pgErr.message });
         updatedRow = null;
       }
     }
 
-    // Update persistent store if stored in fallback or synchronize store record
     const existingStore = readTenantLeavesFromStore(tid);
     const storeIdx = existingStore.findIndex((r) => String(r.id) === String(requestId));
     if (storeIdx >= 0) {
@@ -258,7 +522,8 @@ async function updateLeaveStatus(requestId, payload, tenantId = 1) {
         ...existingStore[storeIdx],
         status,
         reviewed_by: reviewedBy || null,
-        rejection_reason: rejectionReason || null,
+        reviewed_by_name: reviewedByName,
+        rejection_reason: rejectionReason,
         reviewed_at: new Date().toISOString(),
         updated_at: new Date().toISOString()
       };
@@ -267,30 +532,26 @@ async function updateLeaveStatus(requestId, payload, tenantId = 1) {
     }
 
     if (!updatedRow) {
-      return failure('Leave request not found');
+      return failure('Leave request not found for this institution.', 404);
     }
 
     return success(updatedRow, `Leave request status updated to ${status}`);
   } catch (error) {
     if (logger.error) logger.error('HR_UPDATE_LEAVE_STATUS_ERROR', { error: error.message });
-    return failure('Failed to update leave request status');
+    return failure('Failed to update leave request status', 500);
   }
 }
 
 async function getStats(tenantId = 1) {
   const tid = parseInt(tenantId, 10) || 1;
   try {
-    let staffCount = 0;
-    try {
-      staffCount = await prisma.user.count({
-        where: {
-          tenantId: tid,
-          role: { in: ['TEACHER', 'ACCOUNTANT', 'STAFF', 'ADMIN', 'HR'] }
-        }
-      });
-    } catch (_) {
-      staffCount = 0;
-    }
+    const profilesRes = await getStaffProfiles(tid, { role: 'HR' });
+    const records = profilesRes.success ? (profilesRes.data?.records || []) : [];
+    const activeRecords = records.filter((r) => r.isActive !== false);
+    const staffCount = activeRecords.length;
+    const realPayrollSum = Number(
+      activeRecords.reduce((sum, r) => sum + (parseFloat(r.baseSalary ?? r.salary ?? 0) || 0), 0).toFixed(2)
+    );
 
     let leaveStats = [];
     try {
@@ -309,22 +570,22 @@ async function getStats(tenantId = 1) {
     const storeRows = readTenantLeavesFromStore(tid);
     const pendingStore = storeRows.filter((r) => r.status === 'PENDING').length;
     const approvedStore = storeRows.filter((r) => r.status === 'APPROVED').length;
-    const estimatedPayroll = staffCount * 4750.00;
 
     return success({
       totalStaff: staffCount,
+      totalRegisteredStaff: records.length,
       onLeaveCount: leaveStats[0]?.on_leave_now || 0,
       pendingLeaveRequests: (leaveStats[0]?.pending_leaves || 0) + pendingStore,
       approvedLeavesTotal: (leaveStats[0]?.approved_leaves || 0) + approvedStore,
-      monthlyPayrollObligation: estimatedPayroll
+      monthlyPayrollObligation: realPayrollSum
     });
   } catch (error) {
     if (logger.error) logger.error('HR_GET_STATS_ERROR', { error: error.message });
-    return failure('Failed to retrieve HR telemetry');
+    return failure('Failed to retrieve HR telemetry', 500);
   }
 }
 
-// Default positions template for Demo Sovereign Tenant (#1) or initial governance setup
+// Default positions template strictly for Sovereign Tenant (#1) initial governance setup
 const DEFAULT_POSITIONS_TEMPLATE = [
   { id: 'pos-1', title: 'Head of Academics', department: 'Academic Directorate', schoolTier: 'ALL', tierLabel: 'Institution-Wide', responsibilities: 'Curriculum oversight, academic quality audits, and syllabus delivery across all tiers.' },
   { id: 'pos-2', title: 'Vice Chancellor', department: 'Executive Governance', schoolTier: 'UNIVERSITY', tierLabel: 'University', responsibilities: 'Executive oversight of university academic planning, research governance, and collegiate boards.' },
@@ -340,16 +601,9 @@ const DEFAULT_POSITIONS_TEMPLATE = [
   { id: 'pos-12', title: 'Registrar', department: 'Registry & Records', schoolTier: 'UNIVERSITY', tierLabel: 'University', responsibilities: 'Academic transcripts, matriculation, congregation, student records custody, and council minutes.' }
 ];
 
-const DEMO_ASSIGNMENTS_TEMPLATE = [
-  { staffId: 1, staffName: 'Dr. Robert Vance', staffEmail: 'robert.vance@gbs.edu', positionTitle: 'Head of Academics', schoolTier: 'ALL', department: 'Academic Directorate', assignedDate: '2026-01-15' },
-  { staffId: 2, staffName: 'Prof. Eleanor Sterling', staffEmail: 'eleanor.sterling@gbs.edu', positionTitle: 'Head of Department (Science & STEM)', schoolTier: 'SHS', department: 'Faculty of Natural Sciences', assignedDate: '2026-02-01' },
-  { staffId: 3, staffName: 'Claire Montgomery', staffEmail: 'claire.m@gbs.edu', positionTitle: 'Head of Basic School', schoolTier: 'BASIC', department: 'Primary Directorate', assignedDate: '2026-02-10' }
-];
-
 async function getPositions(tenantId = 1) {
   try {
     const tid = parseInt(tenantId, 10) || 1;
-    const { readPersistentStore } = require('../../core/database/persistentStore');
     const store = readPersistentStore();
 
     // Unify Headmaster/Chancellor Institutional Positions with HR Positions directory
@@ -373,7 +627,7 @@ async function getPositions(tenantId = 1) {
     const byTenant = store.hrPositions?.[String(tid)];
     const legacyList = Array.isArray(byTenant)
       ? byTenant
-      : (tid === 1 ? [...DEFAULT_POSITIONS_TEMPLATE] : DEFAULT_POSITIONS_TEMPLATE.slice(0, 4).map((p) => ({ ...p, id: `${p.id}-t${tid}`, tenantId: tid })));
+      : (tid === 1 ? [...DEFAULT_POSITIONS_TEMPLATE] : []);
 
     const seenKeys = new Set(institutionalPositions.map((p) => `${String(p.title || '').toLowerCase()}::${String(p.department || '').toLowerCase()}`));
     const merged = [
@@ -382,16 +636,16 @@ async function getPositions(tenantId = 1) {
     ];
     return success({ count: merged.length, positions: merged });
   } catch (error) {
-    return failure('Failed to fetch positions');
+    return failure('Failed to fetch positions', 500);
   }
 }
 
-async function createPosition(payload, tenantId = 1, creatorUser = null) {
+async function createPosition(payload = {}, tenantId = 1, creatorUser = null) {
   try {
     const tid = parseInt(tenantId, 10) || 1;
     const { title, department = 'General Faculty', schoolTier = 'ALL', responsibilities = '' } = payload;
-    if (!title || !title.trim()) {
-      return failure('Position title is required.');
+    if (!title || !String(title).trim()) {
+      return failure('Position title is required.', 400);
     }
     const tierMap = {
       BASIC: 'Basic School (KG & Primary)',
@@ -403,14 +657,13 @@ async function createPosition(payload, tenantId = 1, creatorUser = null) {
     const newPos = {
       id: `pos-${Date.now()}`,
       tenantId: tid,
-      title: title.trim(),
-      department: department.trim(),
-      schoolTier: schoolTier.toUpperCase(),
-      tierLabel: tierMap[schoolTier.toUpperCase()] || 'Institution-Wide',
-      responsibilities: responsibilities.trim(),
+      title: String(title).trim(),
+      department: String(department || 'General Faculty').trim(),
+      schoolTier: String(schoolTier || 'ALL').toUpperCase(),
+      tierLabel: tierMap[String(schoolTier || 'ALL').toUpperCase()] || 'Institution-Wide',
+      responsibilities: String(responsibilities || '').trim(),
       createdAt: new Date().toISOString()
     };
-    const { readPersistentStore, writePersistentStore } = require('../../core/database/persistentStore');
     const store = readPersistentStore();
     const existingLegacy = Array.isArray(store.hrPositions?.[String(tid)])
       ? store.hrPositions[String(tid)]
@@ -423,7 +676,7 @@ async function createPosition(payload, tenantId = 1, creatorUser = null) {
 
     // Mirror into Institutional Positions engine when created by Headmaster/Admin so it gets a real working office
     const roleUpper = String(creatorUser?.role || '').toUpperCase();
-    if (['ADMIN', 'SUPER_ADMIN', 'HEADMASTER', 'PRINCIPAL', 'DEVELOPER'].includes(roleUpper)) {
+    if (['ADMIN', 'SUPER_ADMIN', 'HEADMASTER', 'PRINCIPAL', 'CHANCELLOR', 'DEVELOPER'].includes(roleUpper)) {
       try {
         const positionsService = require('../positions/positions.service');
         positionsService.createPosition(tid, creatorUser, {
@@ -437,19 +690,20 @@ async function createPosition(payload, tenantId = 1, creatorUser = null) {
 
     return success(newPos, `Position '${newPos.title}' created successfully for ${newPos.tierLabel}.`);
   } catch (error) {
-    return failure('Failed to create staff position');
+    return failure('Failed to create staff position', 500);
   }
 }
 
 async function deletePosition(positionId, tenantId = 1) {
   try {
     const tid = parseInt(tenantId, 10) || 1;
-    const { writePersistentStore } = require('../../core/database/persistentStore');
-    const existingRes = await getPositions(tid);
-    const currentList = existingRes.success ? existingRes.data.positions : [];
-    const filtered = currentList.filter((p) => String(p.id) !== String(positionId));
-    if (filtered.length === currentList.length) {
-      return failure('Position not found');
+    const store = readPersistentStore();
+    const existingLegacy = Array.isArray(store.hrPositions?.[String(tid)])
+      ? store.hrPositions[String(tid)]
+      : (tid === 1 ? [...DEFAULT_POSITIONS_TEMPLATE] : []);
+    const filtered = existingLegacy.filter((p) => String(p.id) !== String(positionId));
+    if (filtered.length === existingLegacy.length) {
+      return failure('HR position not found for this institution.', 404);
     }
     writePersistentStore((curr) => ({
       ...curr,
@@ -457,14 +711,13 @@ async function deletePosition(positionId, tenantId = 1) {
     }));
     return success(null, 'Position deleted successfully');
   } catch (error) {
-    return failure('Failed to delete position');
+    return failure('Failed to delete position', 500);
   }
 }
 
 async function getStaffAssignments(tenantId = 1) {
   try {
     const tid = parseInt(tenantId, 10) || 1;
-    const { readPersistentStore } = require('../../core/database/persistentStore');
     const store = readPersistentStore();
 
     // Unify Headmaster/Chancellor appointed officeholders into HR Staff Assignments directory
@@ -487,7 +740,7 @@ async function getStaffAssignments(tenantId = 1) {
       }));
 
     const byTenant = store.hrAssignments?.[String(tid)];
-    const legacyList = Array.isArray(byTenant) ? byTenant : (tid === 1 ? [...DEMO_ASSIGNMENTS_TEMPLATE] : []);
+    const legacyList = Array.isArray(byTenant) ? byTenant : [];
     const seen = new Set(institutionalAssignments.map((a) => `${String(a.staffEmail || '').toLowerCase()}::${String(a.positionTitle || '').toLowerCase()}`));
     const merged = [
       ...institutionalAssignments,
@@ -495,32 +748,58 @@ async function getStaffAssignments(tenantId = 1) {
     ];
     return success({ count: merged.length, assignments: merged });
   } catch (error) {
-    return failure('Failed to fetch staff assignments');
+    return failure('Failed to fetch staff assignments', 500);
   }
 }
 
-async function assignStaffPosition(payload, tenantId = 1) {
+async function assignStaffPosition(payload = {}, tenantId = 1) {
   try {
     const tid = parseInt(tenantId, 10) || 1;
     const { staffId, staffName, staffEmail, positionTitle, schoolTier = 'ALL', department = 'Academics', notes = '' } = payload;
-    const effStaffId = staffId || (staffName ? Date.now() : null);
-    if (!effStaffId || !positionTitle) {
-      return failure('staffId and positionTitle are required.');
+    const cleanTitle = String(positionTitle || '').trim();
+    if (!cleanTitle) {
+      return failure('positionTitle is required.', 400);
     }
-    const { writePersistentStore } = require('../../core/database/persistentStore');
-    const existingRes = await getStaffAssignments(tid);
-    const list = existingRes.success ? [...existingRes.data.assignments] : [];
+
+    let resolvedId = staffId;
+    let resolvedName = String(staffName || '').trim();
+    let resolvedEmail = String(staffEmail || '').trim();
+
+    if (staffId !== undefined && staffId !== null && /^\d+$/.test(String(staffId))) {
+      const uid = parseInt(staffId, 10);
+      const userRec = await prisma.user.findFirst({
+        where: { id: uid, isDeleted: false },
+        select: { id: true, tenantId: true, firstName: true, lastName: true, email: true }
+      }).catch(() => null);
+      if (!userRec) {
+        return failure('Staff member not found.', 404);
+      }
+      if (Number(userRec.tenantId) !== tid) {
+        return failure('Forbidden: Cannot assign position to a staff member from another institution.', 403);
+      }
+      resolvedId = userRec.id;
+      if (!resolvedName) resolvedName = `${userRec.firstName || ''} ${userRec.lastName || ''}`.trim() || userRec.email;
+      if (!resolvedEmail) resolvedEmail = userRec.email;
+    }
+
+    const effStaffId = resolvedId || (resolvedName ? Date.now() : null);
+    if (!effStaffId) {
+      return failure('staffId or staffName and positionTitle are required.', 400);
+    }
+
+    const store = readPersistentStore();
+    const list = Array.isArray(store.hrAssignments?.[String(tid)]) ? [...store.hrAssignments[String(tid)]] : [];
     const existingIdx = list.findIndex((a) => String(a.staffId) === String(effStaffId));
     const record = {
       tenantId: tid,
       staffId: parseInt(effStaffId, 10) || effStaffId,
-      staffName: staffName || `Staff Member #${effStaffId}`,
-      staffEmail: staffEmail || '',
-      positionTitle,
-      schoolTier,
-      department,
+      staffName: resolvedName || `Staff Member #${effStaffId}`,
+      staffEmail: resolvedEmail,
+      positionTitle: cleanTitle,
+      schoolTier: String(schoolTier || 'ALL').toUpperCase(),
+      department: String(department || 'Academics').trim(),
       assignedDate: new Date().toISOString().split('T')[0],
-      notes
+      notes: String(notes || '').trim()
     };
     if (existingIdx >= 0) {
       list[existingIdx] = record;
@@ -531,9 +810,9 @@ async function assignStaffPosition(payload, tenantId = 1) {
       ...curr,
       hrAssignments: { ...(curr.hrAssignments || {}), [String(tid)]: list }
     }));
-    return success(record, `Staff member '${record.staffName}' successfully assigned to '${positionTitle}' (${schoolTier})!`);
+    return success(record, `Staff member '${record.staffName}' successfully assigned to '${cleanTitle}' (${record.schoolTier})!`);
   } catch (error) {
-    return failure('Failed to assign staff position');
+    return failure('Failed to assign staff position', 500);
   }
 }
 
@@ -548,6 +827,7 @@ async function getStatus() {
 
 module.exports = {
   getStaffProfiles,
+  updateStaffMember,
   calculateSalaryGrouping,
   getLeaveRequests,
   createLeaveRequest,

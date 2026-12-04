@@ -237,8 +237,8 @@ router.post(
 
 router.post(
   '/register-staff-direct',
-  restrictTo('SUPER_ADMIN', 'ADMIN', 'HR', 'DEVELOPER'),
-  userController.createUser
+  restrictTo('SUPER_ADMIN', 'ADMIN', 'HEADMASTER', 'PRINCIPAL', 'CHANCELLOR', 'HR', 'DEVELOPER'),
+  userController.registerStaffDirect
 );
 
 router.get('/locale-preferences', userController.getLocalePreferences);

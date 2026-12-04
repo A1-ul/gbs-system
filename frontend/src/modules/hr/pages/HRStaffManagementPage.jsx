@@ -2,11 +2,16 @@ import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import apiClient from '../../../api/client/apiClient';
 import { getActiveSchoolName } from '../../../utils/schoolBranding';
+import { clearAuthStorage, isDemoSandboxMode } from '../../../utils/tokenStorage';
+import { getActiveCurrency, syncTenantCurrencyFromServer } from '../../../utils/currencyEngine';
 import '../pages/HRStaffManagement.css';
 import '../../library/pages/LibraryManagement.css';
 
 export default function HRStaffManagementPage() {
   const navigate = useNavigate();
+  const isDemoMode = isDemoSandboxMode();
+  const [activeCurrency, setActiveCurrency] = useState(() => getActiveCurrency());
+  const currencySymbol = activeCurrency?.symbol || 'GH₵';
 
   const [activeTab, setActiveTab] = useState('directory'); // 'directory', 'leaves', 'calculator', 'applyLeave'
   const [staff, setStaff] = useState([]);
@@ -55,55 +60,28 @@ export default function HRStaffManagementPage() {
     assignedVehicleModel: 'Toyota HiAce 18-Seater Bus',
     assignedRoute: 'Route A - Central North Corridor',
     medicalClearanceDate: new Date().toISOString().split('T')[0],
-    emergencyContact: '+233-24-999-8877 (Spouse)',
+    emergencyContact: '',
     photoUrl: '/images/admin_login_bg.jpg'
   });
 
   const [driverProfiles, setDriverProfiles] = useState(() => {
+    if (!isDemoMode) return [];
     try {
       const stored = localStorage.getItem('gbs_driver_profiles');
       if (stored) return JSON.parse(stored);
-    } catch {
-      // fallback
-    }
+    } catch { }
     return [
       {
         id: 1,
-        fullName: 'Kwame Boateng',
-        licenseNumber: 'CDL-GH-882910',
-        phone: '+233-24-555-0101',
-        residentialAddress: 'House 42, North Ridge Avenue, Accra',
+        fullName: 'Demo Driver Sample',
+        licenseNumber: 'CDL-DEMO-01',
+        phone: 'Demo Contact',
+        residentialAddress: 'Campus Fleet Depot (Demo)',
         yearsExperience: 8,
         assignedVehicleModel: 'Toyota HiAce 18-Seater Bus',
-        assignedRoute: 'Route A - Central North Corridor',
+        assignedRoute: 'Route A - Central Corridor',
         medicalClearanceDate: '2026-01-15',
-        emergencyContact: '+233-24-999-1122 (Grace Boateng - Spouse)',
-        status: 'ACTIVE_CERTIFIED'
-      },
-      {
-        id: 2,
-        fullName: 'David Mensah',
-        licenseNumber: 'CDL-GH-441209',
-        phone: '+233-20-555-0202',
-        residentialAddress: 'Plot 18, Airport Residential, Accra',
-        yearsExperience: 12,
-        assignedVehicleModel: 'Mercedes-Benz Sprinter 32-Seater',
-        assignedRoute: 'Route B - Airport Express Corridor',
-        medicalClearanceDate: '2026-02-10',
-        emergencyContact: '+233-20-999-3344 (Janet Mensah - Sister)',
-        status: 'ACTIVE_CERTIFIED'
-      },
-      {
-        id: 3,
-        fullName: 'Emmanuel Appiah',
-        licenseNumber: 'CDL-GH-991203',
-        phone: '+233-55-555-0303',
-        residentialAddress: 'B24 East Legon Hills, Accra',
-        yearsExperience: 6,
-        assignedVehicleModel: 'Isuzu Journey 26-Seater Bus',
-        assignedRoute: 'Route C - East Legon Metro Line',
-        medicalClearanceDate: '2026-03-01',
-        emergencyContact: '+233-55-999-5566 (Peter Appiah - Brother)',
+        emergencyContact: 'Demo Next-of-Kin',
         status: 'ACTIVE_CERTIFIED'
       }
     ];
@@ -115,9 +93,8 @@ export default function HRStaffManagementPage() {
   };
 
   const handleLogout = () => {
-    localStorage.removeItem('gbs_token');
-    localStorage.removeItem('gbs_user');
-    navigate('/login/admin');
+    clearAuthStorage();
+    navigate('/login/hr');
   };
 
   const handleCreateDriverProfile = async (e) => {
@@ -173,6 +150,7 @@ export default function HRStaffManagementPage() {
       const res = await apiClient.get('/hr/stats');
       if (res.data?.success) setStats(res.data.data);
     } catch (err) {
+      if (err?.response?.status === 401) { clearAuthStorage(); navigate('/login/hr'); return; }
       console.warn('Failed to load HR stats:', err.message);
     }
   };
@@ -193,6 +171,7 @@ export default function HRStaffManagementPage() {
         }
       }
     } catch (err) {
+      if (err?.response?.status === 401) { clearAuthStorage(); navigate('/login/hr'); return; }
       console.warn('Failed to load staff profiles:', err.message);
     }
   };
@@ -202,14 +181,22 @@ export default function HRStaffManagementPage() {
       const res = await apiClient.get('/hr/leaves');
       if (res.data?.success) setLeaves(res.data.data.records || []);
     } catch (err) {
+      if (err?.response?.status === 401) { clearAuthStorage(); navigate('/login/hr'); return; }
       console.warn('Failed to load leave requests:', err.message);
     }
   };
 
   useEffect(() => {
+    let mounted = true;
+    syncTenantCurrencyFromServer().then((c) => {
+      if (mounted && c) {
+        setActiveCurrency({ ...c, code: c.currencyCode || c.code || 'GHS', symbol: c.currencySymbol || c.symbol || 'GH₵' });
+      }
+    }).catch(() => {});
     fetchStats();
     fetchStaff();
     fetchLeaves();
+    return () => { mounted = false; };
   }, []);
 
   const handleApplyLeave = async (e) => {
@@ -330,9 +317,9 @@ export default function HRStaffManagementPage() {
         <div className="stat-card">
           <span className="stat-label">Monthly Payroll Obligation</span>
           <span className="stat-value" style={{ color: '#34d399' }}>
-            ${parseFloat(stats.monthlyPayrollObligation || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+            {currencySymbol}{parseFloat(stats.monthlyPayrollObligation || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
           </span>
-          <span className="stat-desc">Estimated salary budget</span>
+          <span className="stat-desc">Configured monthly salary budget ({activeCurrency.code})</span>
         </div>
       </div>
 
@@ -426,7 +413,7 @@ export default function HRStaffManagementPage() {
                         <span style={{ fontSize: '0.82rem', color: '#fbbf24', fontWeight: 600 }}>{emp.serviceBand}</span>
                       </td>
                       <td style={{ fontWeight: 700, color: '#34d399' }}>
-                        ${parseFloat(emp.grossSalary || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                        {currencySymbol}{parseFloat(emp.grossSalary || emp.baseSalary || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                       </td>
                       <td>
                         <span className={`status-badge ${emp.isActive ? 'status-available' : 'status-overdue'}`}>
@@ -524,7 +511,7 @@ export default function HRStaffManagementPage() {
               <h3 style={{ margin: '0 0 20px 0', color: '#ffffff' }}>Salary Progression & Service Band Evaluator</h3>
               <form onSubmit={handleRunSalaryCalc}>
                 <div className="form-group">
-                  <label className="form-label">Base Step Amount (USD)</label>
+                  <label className="form-label">Base Step Amount ({activeCurrency.code} {currencySymbol})</label>
                   <input
                     type="number"
                     className="form-control"
@@ -584,7 +571,7 @@ export default function HRStaffManagementPage() {
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
                   <div style={{ display: 'flex', justifyContent: 'space-between', borderBottom: '1px solid rgba(255,255,255,0.08)', paddingBottom: '8px' }}>
                     <span style={{ color: '#94a3b8' }}>Adjusted Academic Base:</span>
-                    <span style={{ fontWeight: 700 }}>${calcResult.adjustedBase.toFixed(2)}</span>
+                    <span style={{ fontWeight: 700 }}>{currencySymbol}{calcResult.adjustedBase.toFixed(2)}</span>
                   </div>
                   <div style={{ display: 'flex', justifyContent: 'space-between', borderBottom: '1px solid rgba(255,255,255,0.08)', paddingBottom: '8px' }}>
                     <span style={{ color: '#94a3b8' }}>Service Band:</span>
@@ -592,16 +579,16 @@ export default function HRStaffManagementPage() {
                   </div>
                   <div style={{ display: 'flex', justifyContent: 'space-between', borderBottom: '1px solid rgba(255,255,255,0.08)', paddingBottom: '8px' }}>
                     <span style={{ color: '#94a3b8' }}>Band Long-Service Bonus:</span>
-                    <span style={{ fontWeight: 700, color: '#60a5fa' }}>+${calcResult.serviceBand?.bonusAllowance?.toFixed(2)}</span>
+                    <span style={{ fontWeight: 700, color: '#60a5fa' }}>+{currencySymbol}{calcResult.serviceBand?.bonusAllowance?.toFixed(2)}</span>
                   </div>
                   <div style={{ display: 'flex', justifyContent: 'space-between', borderBottom: '1px solid rgba(255,255,255,0.08)', paddingBottom: '8px' }}>
                     <span style={{ color: '#94a3b8' }}>Total Allowances:</span>
-                    <span style={{ fontWeight: 700 }}>+${calcResult.totalAllowances.toFixed(2)}</span>
+                    <span style={{ fontWeight: 700 }}>+{currencySymbol}{calcResult.totalAllowances.toFixed(2)}</span>
                   </div>
                   <div style={{ display: 'flex', justifyContent: 'space-between', paddingTop: '10px' }}>
                     <span style={{ fontSize: '1.1rem', fontWeight: 700, color: '#ffffff' }}>Computed Gross Salary:</span>
                     <span style={{ fontSize: '1.4rem', fontWeight: 800, color: '#34d399' }}>
-                      ${calcResult.grossSalary.toFixed(2)}
+                      {currencySymbol}{calcResult.grossSalary.toFixed(2)}
                     </span>
                   </div>
                 </div>
@@ -830,7 +817,12 @@ export default function HRStaffManagementPage() {
                   🚌 Verified School Transport Drivers ({driverProfiles.length})
                 </h3>
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
-                  {driverProfiles.map((driver) => (
+                  {driverProfiles.length === 0 ? (
+                    <div className="table-card" style={{ padding: '20px', textAlign: 'center', color: '#94a3b8' }}>
+                      No fleet driver profiles registered yet. Use the form on the left to onboard a driver.
+                    </div>
+                  ) : (
+                    driverProfiles.map((driver) => (
                     <div
                       key={driver.id}
                       className="table-card"
@@ -861,7 +853,8 @@ export default function HRStaffManagementPage() {
                         </div>
                       </div>
                     </div>
-                  ))}
+                  ))
+                  )}
                 </div>
               </div>
             </div>
