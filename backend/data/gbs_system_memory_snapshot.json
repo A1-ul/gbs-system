@@ -1,8 +1,35 @@
 {
   "systemName": "GBS MANAGEMENT SYSTEM (Global Brightest Stars Educational Management System)",
-  "version": "3.2.14-STUDENT-DASHBOARD-12-ISSUES-EXAM-ANTI-CHEAT-PRIVACY-SHIELD-AND-CROSS-DEVICE-PERSISTENCE",
-  "savedAt": "2026-12-04T18:10:00Z",
+  "version": "3.2.15-PARENT-DASHBOARD-15-ISSUES-CROSS-FAMILY-IDOR-SHIELD-AND-MILESTONE-TRACKER",
+  "savedAt": "2026-12-04T18:52:00Z",
   "status": "PRODUCTION_READY_VERIFIED",
+  "dashboardDeepHardeningTracker": {
+    "campaignTitle": "GBS 11-Dashboard 100% Deeper-Deepest Final Cross-Check & Production Hardening",
+    "completedCount": 6,
+    "totalDashboards": 11,
+    "nextTarget": "Accountant Dashboard (7 of 11)",
+    "remainingDashboards": [
+      "Accountant Dashboard",
+      "HR Dashboard",
+      "School Clinic Dashboard (Doctor & Nurse)",
+      "Staff Dashboard",
+      "Alumni Dashboard"
+    ],
+    "reminderNotice": "STANDING MILESTONE NOTICE: 6 of 11 dashboards are 100% Deeper-Deepest hardened, local E2E + live Render verified (Headmaster/Chancellor, Teacher, Developer, Secretary, Student, Parent). Next target: #7 Accountant Dashboard, followed by #8 HR, #9 School Clinic, #10 Staff, and #11 Alumni.",
+    "dashboards": [
+      { "order": 1, "name": "Headmaster / Chancellor Dashboard", "status": "DONE", "version": "v3.2.10 + v3.2.12", "commits": ["7abd787", "137aa75"], "highlights": "Cross-device /api/v1/headmaster-ops, zero demo leaks, dedicated Subscription Renewal MoMo 0554594193 (GABRIEL KUBI OSEI-APPIAH) + Call-to-Verify" },
+      { "order": 2, "name": "Teacher Dashboard", "status": "DONE", "version": "v3.2.11 + v3.2.12", "commits": ["3b69405"], "highlights": "Cross-device /api/v1/teacher-ops, zero fabricated exam marks, honest publish & live roster sync" },
+      { "order": 3, "name": "Developer Control Center", "status": "DONE", "version": "v3.2.12", "commits": ["137aa75"], "highlights": "Dedicated New-Page Tab Navigation + 10-issue landlord linkage & strict DEVELOPER security hardening" },
+      { "order": 4, "name": "Secretary Dashboard", "status": "DONE", "version": "v3.2.13", "commits": ["1d6401e"], "highlights": "9-issue front-office privacy shield, audience-scoped circulars -> live Announcements, CRUD & Direct SMS" },
+      { "order": 5, "name": "Student Dashboard", "status": "DONE", "version": "v3.2.14", "commits": ["c0720be"], "highlights": "12-issue exam anti-cheat answer-key stripping, proctoring SSE/anti-spoof shield, self-service library & /api/v1/student-ops" },
+      { "order": 6, "name": "Parent Dashboard", "status": "DONE", "version": "v3.2.15", "commits": ["8655e34"], "highlights": "15-issue cross-family IDOR/privacy shield (Fees/Invoices/Attendance/Assignments/Grades/Admissions/Clinic/Messages), zero fabricated data, cross-device transcripts/meetings/GPS/alerts" },
+      { "order": 7, "name": "Accountant Dashboard", "status": "NEXT_TARGET", "version": null, "commits": [], "highlights": "Pending 100% deeper-deepest cross-check" },
+      { "order": 8, "name": "HR Dashboard", "status": "PENDING", "version": null, "commits": [], "highlights": "Pending 100% deeper-deepest cross-check" },
+      { "order": 9, "name": "School Clinic Dashboard (Doctor & Nurse)", "status": "PENDING", "version": null, "commits": [], "highlights": "Pending 100% deeper-deepest cross-check" },
+      { "order": 10, "name": "Staff Dashboard", "status": "PENDING", "version": null, "commits": [], "highlights": "Pending 100% deeper-deepest cross-check" },
+      { "order": 11, "name": "Alumni Dashboard", "status": "PENDING", "version": null, "commits": [], "highlights": "Pending 100% deeper-deepest cross-check" }
+    ]
+  },
   "architecture": {
     "frontend": {
       "framework": "React 18 + Vite 7",
@@ -831,16 +858,23 @@
       "rootCause": "aiExam.service.js getExams() did not strip answer keys for students and submitAnswerSheet() injected starter templates/80% defaults; aiExam.controller.js did not lock proctoring endpoints to req.user.id for STUDENT; assignment/teacher-ops/communication endpoints returned unscoped peer entries; library.routes.js omitted STUDENT self-service loans; and StudentDashboard.jsx lacked a dedicated /api/v1/student-ops cross-device backend while retaining demo constants in live UI branches.",
       "resolution": "1) Hardened backend/src/modules/ai-exam/{aiExam.service.js,aiExam.controller.js}: stripped all answer keys/rubrics/keywords from student exam payloads, stopped injecting fake starter questions or fabricating 80% scores (empty questionBank now stays 0 / PENDING_TEACHER_REVIEW), restricted SSE proctor stream & WebRTC signals strictly to own studentId, and locked heartbeat/frame/messages/ack against studentId spoofing. 2) Closed cross-student privacy leaks in assignment.controller.js/assignment.service.js (GET /:id own submission only), teacherOps.routes.js (own written exam entries, submission grades & published grades), and communication.routes.js (own or student-broadcast messages only). 3) Enabled strict Student self-service library loans (GET /library/my-loans, POST /borrow, POST /return/:loanId with 403 ownership check). 4) Built tenant-isolated RBAC-protected backend/src/modules/student/studentOps.routes.js (/api/v1/student-ops: workspace bootstrap, registered courses, saved meetings, real 2-way peer chat & archiving, mentorship requests, parent fee settlement alerts) mounted in server.js + synced swVersion to gbs-cache-v2026.26. 5) Upgraded StudentDashboard.jsx: real Promise.allSettled cross-device hydration (workspace, attendance + daily roll-call table, assignments/submissions, published grades, PostgreSQL library, planner, passport photo via PUT /users/me/id-card/photo), live wired top Search bar & tab aliases, real dynamic GPA & studentCode, real currency & live billed 80% exam gate, removed live exam bypass/test buttons/fake bot replies/fake IDs/fake timetable/fake Alumni transcript/dead modal/undefined activeSchoolName, and real file downloads. Verified 14/14 local API + Chrome CDP E2E (0 JS errors, 0 tooltips) and 4/4 live Render HTTPS.",
       "status": "PERMANENTLY_GUARDED"
+    },
+    {
+      "issueCode": "DIAG-V3215-PARENT-DASHBOARD-15-ISSUES-CROSS-FAMILY-IDOR-SHIELD-AND-CROSS-DEVICE-OPS",
+      "symptom": "1) payments.service.js resolveStudentInTenant allowed a PARENT passing another studentId to read another family's fee statement/receipts and handed unlinked live parents a random student's account; 2) finance.controller.js skipped 403 on unlinked ?studentId when linkedIds.length === 0; 3) attendance.controller.js and assignment.controller.js did not enforce Parent-ward linkage (cross-family IDOR); 4) teacherOps.routes.js (/manual-written-exams, /published-grades, /submission-grades) returned all students' marks across the whole school to PARENT; 5) communication.routes.js GET /messages did not scope PARENT, while GET /admissions blocked PARENT with permanent 403; 6) parent.controller.js allowed STUDENT/ALUMNI to query ?parentId= on /my-children, while parent.service.js fabricated 96% / 40-of-42 attendance, fake Grade 10A class, fake Kampala/Accra coords, and completely invented fake 'Julian Doe' (STU-2026-0891) when emergency-search had 0 matches; 7) ParentDashboard.jsx hardcoded Dr. Robert Vance, Tuition: $1,300 Due, 98.5% attendance, 3.88/3.92 GPA, 3 static fake Term 1/2/3 fee cards (INV-2026-H102/T301), fake Results Slip/Transcript grades, fake Admission Letter halls/CSSPS codes, fake +1-555-0199/+233-24-412-8990 phones, fake UI-only security alert, dead duplicate payment modal, block-scoped isDemoTenant ReferenceError, event listener memory leaks, and localStorage-only transcripts/meetings.",
+      "rootCause": "Linked backend controllers checked role === 'STUDENT' isolation without analogous Prisma parentStudentLink checks for role === 'PARENT'; admissions.routes.js excluded PARENT instead of email-scoping; parent.service.js contained legacy placeholder fallbacks and volatile RAM-only GPS; and ParentDashboard.jsx lacked cross-device persistence endpoints for transcripts, archived meetings, live GPS, and security alerts while keeping demo constants in live UI branches.",
+      "resolution": "1) Closed all cross-family Parent IDOR & privacy leaks across 8 backend modules: payments.service.js (strict Parent ward verification + 403 on unlinked studentId, zero random-child fallback), finance.controller.js (always 403 on unlinked ?studentId), attendance.controller.js & assignment.controller.js (Prisma parentStudentLink 403 guard), teacherOps.routes.js (strict linked-ward filtering on manual-written-exams, published-grades & submission-grades), communication.routes.js (own + ALL/PARENTS broadcast scoping), admissions.{routes,controller,service}.js (enabled Parent GET /admissions & /:id strictly scoped to own guardianEmail with 403 on other families), and clinic.service.js (Prisma parentStudentLink ward matching across profiles/visits/referrals). 2) Hardened parent.{routes,controller,service}.js: locked /my-children against STUDENT/ALUMNI (403), eliminated all fabricated attendance/class/Kampala/Accra/'Julian Doe' fallbacks, enriched wards with real published grades, computed GPA & class teacher, validated GPS (-90..90 / -180..180 -> 400), and built cross-device persistent endpoints (/live-location GET/POST, /transcript-requests GET/POST/PATCH release with 403 ward ownership, /archived-meetings GET/POST/DELETE, /emergency-alert POST + /emergency-alerts GET with Socket.IO + AuditLog). 3) Overhauled ParentDashboard.jsx: fixed isDemoTenant scope & listener leaks, removed dead duplicate payment modal & all hardcoded fake cards/names/phones/dollars/GPAs/halls, hydrated all tabs via Promise.allSettled with 401 eviction & Retry banner, wired live top Search bar, dynamic server-grouped Term fee cards, real Headmaster vs Teacher recipient toggle, honest GPS map & real security alerts, real Results Slip & Transcript modals, and bumped SW to gbs-cache-v2026.27. Also saved permanent 11-dashboard standing Milestone Tracker to AGENTS.md & system memory. Verified 14/14 local API+IDOR+Chrome CDP E2E and 5/5 live Render HTTPS.",
+      "status": "PERMANENTLY_GUARDED"
     }
   ],
   "verificationSummary": {
-    "latestVerifiedCommit": "c0720be",
-    "latestLiveBundleHash": "index-DviSN713.js",
+    "latestVerifiedCommit": "8655e34",
+    "latestLiveBundleHash": "index-DL8TOsmG.js",
     "liveProductionUrl": "https://gbs-system.onrender.com",
     "autoMemoryRuleFile": "AGENTS.md",
-    "backendTestSuitesPassed": "8/8 local Student API, Anti-Cheat Answer-Key Strip, Empty-Bank Zero-Fabrication, Proctoring SSE/Anti-Spoof Privacy Shield, Cross-Student IDOR 403, Teacher-Ops Peer-Mark Isolation, PostgreSQL Library Self-Service Loans & /api/v1/student-ops Cross-Device Persistence checks passed",
-    "chromeE2EDashboardsVerified": "6/6 real headless Chrome CDP E2E checks passed on Student Dashboard (14/14 total, 0 uncaught JS errors, 0 tooltips, 15 sidebar tabs, wired Search, 0 fake IDs/GPA/dollars/teachers/bypass-buttons across Overview, Exams, Attendance, Report Card, Library, Fees & Peer Chat)",
-    "liveRenderHttpAuditPassed": "4/4 live Render HTTPS checks passed on https://gbs-system.onrender.com (index-DviSN713.js & StudentDashboard-DcemP_my.js 200, sw.js gbs-cache-v2026.26 200, /health & /app-version 200, 6 Student SPA routes 200, 5/5 protected Student & Video endpoints strictly 401 unauth)",
+    "backendTestSuitesPassed": "9/9 local Parent API, Unauth 401 (6/6), Cross-Family IDOR & Role Isolation 403 (8/8: Student->my-children, Parent->emergency-search/unlinked-overview/attendance/assignments/invoices/transcripts/fee-statement), Zero-Fabrication my-children & emergency-search, GPS 400 validation & persistence, Transcript 400/201 persistence, Meeting archive/restore, Real Security Alert persistence, Scoped Parent Admissions 200 & Scoped Grades/Messages checks passed",
+    "chromeE2EDashboardsVerified": "5/5 real headless Chrome CDP E2E checks passed on Parent Dashboard (14/14 total, 0 uncaught JS errors, 0 failed API calls, 0 HTML tooltips, 0 leaked fake names/phones/USD/GPAs/term cards across Overview, Fees, Grades, Locator, Communications & Admissions)",
+    "liveRenderHttpAuditPassed": "5/5 live Render HTTPS checks passed on https://gbs-system.onrender.com (index-DL8TOsmG.js & ParentDashboard-DmBzMajE.js 200 with 0 fake leaks, sw.js gbs-cache-v2026.27 200, /health & /app-version 200, Parent SPA routes 200, 6/6 protected Parent & Video endpoints strictly 401 unauth)",
     "institutionSeparationUniversityClinicVoiceVerified": "2026-11-20 Tier-Tailored School Portals (JHS/SHS/TVET/University), Separated Internships/Attachments, Clinic Privacy & Non-Disclosure Verified",
     "multiMillionSchoolDatabaseMandate": {
       "enforced": true,
