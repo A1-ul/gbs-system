@@ -634,7 +634,7 @@ export default function DeveloperLogin() {
         "gbs_developer",
         JSON.stringify({
           email: permanentEmail,
-          fullName: "Gabriel Osei",
+          fullName: "Gabriel Osei-Appiah Kubi",
           role: "DEVELOPER",
           title: "CHIEF_SYSTEM_ENGINEER",
           aiAssistant: "GBS System Operations Monitor"
@@ -699,7 +699,7 @@ export default function DeveloperLogin() {
           "gbs_developer",
           JSON.stringify({
             email: permanentEmail,
-            fullName: "Gabriel Osei",
+            fullName: "Gabriel Osei-Appiah Kubi",
             role: "DEVELOPER",
             title: "CHIEF_SYSTEM_ENGINEER",
             aiAssistant: "GBS System Operations Monitor"
@@ -797,7 +797,7 @@ export default function DeveloperLogin() {
           "gbs_developer",
           JSON.stringify({
             email: permanentEmail,
-            fullName: "Gabriel Osei",
+            fullName: "Gabriel Osei-Appiah Kubi",
             role: "DEVELOPER",
             title: "CHIEF_SYSTEM_ENGINEER",
             aiAssistant: "GBS System Operations Monitor"

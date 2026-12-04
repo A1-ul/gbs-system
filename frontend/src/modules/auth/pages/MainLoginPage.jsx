@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { Link, useLocation, useNavigate } from "react-router-dom";
 import { login } from "../api/auth.api";
 import { getServerBaseUrl } from "../../../api/client/apiConfig";
 import { getRoleBackgroundImage } from "../../../utils/userAvatars";
@@ -27,6 +27,7 @@ const ROLES = [
 
 export default function MainLoginPage() {
   const navigate = useNavigate();
+  const location = useLocation();
   const [loginMode, setLoginMode] = useState(() => {
     return localStorage.getItem("gbs_system_mode") || "LIVE_PRODUCTION";
   });
@@ -202,6 +203,7 @@ export default function MainLoginPage() {
     }
 
     // Standalone Installed Mobile/Desktop PWA Session Auto-Resume & Shortcut Role Pre-select
+    // Strictly NEVER hijacks explicit "I am already in" / "/login" navigation and NEVER auto-redirects into Developer Dashboard.
     if (typeof window !== "undefined") {
       try {
         const params = new URLSearchParams(window.location.search);
@@ -209,14 +211,20 @@ export default function MainLoginPage() {
         if (roleQuery && ROLES.some((r) => r.id === roleQuery)) {
           setSelectedRole(roleQuery);
         }
-        const isStandaloneLaunch =
-          window.matchMedia?.("(display-mode: standalone)")?.matches ||
-          window.navigator?.standalone === true ||
-          params.get("source") === "pwa";
+        const isExplicitLoginNav = Boolean(
+          location?.state?.explicitLogin ||
+          params.get("choose") === "1" ||
+          roleQuery
+        );
+        const isInitialPwaIconLaunch =
+          params.get("source") === "pwa" &&
+          !isExplicitLoginNav &&
+          sessionStorage.getItem("gbs_pwa_resumed_once") !== "true";
         const activeToken = localStorage.getItem("gbs_token");
+        const hasDevToken = Boolean(localStorage.getItem("gbs_dev_token"));
         const storedUser = JSON.parse(localStorage.getItem("gbs_user") || "null");
-        if (isStandaloneLaunch && activeToken && storedUser?.role) {
-          const userRole = String(storedUser.role).trim().toUpperCase();
+        const userRole = String(storedUser?.role || "").trim().toUpperCase();
+        if (isInitialPwaIconLaunch && activeToken && !hasDevToken && userRole && userRole !== "DEVELOPER") {
           const roleRouteMap = {
             ADMIN: "/portal/admin/dashboard",
             SUPER_ADMIN: "/portal/admin/dashboard",
@@ -230,11 +238,11 @@ export default function MainLoginPage() {
             HR: "/portal/hr/dashboard",
             CLINIC_DOCTOR: "/portal/clinic/dashboard",
             CLINIC_NURSE: "/portal/clinic/dashboard",
-            ALUMNI: "/portal/alumni/dashboard",
-            DEVELOPER: "/developer-control-center/dashboard"
+            ALUMNI: "/portal/alumni/dashboard"
           };
           const resumeTarget = roleRouteMap[userRole];
           if (resumeTarget) {
+            sessionStorage.setItem("gbs_pwa_resumed_once", "true");
             navigate(resumeTarget, { replace: true });
           }
         }
@@ -575,7 +583,7 @@ export default function MainLoginPage() {
             <Link to="/login/staff" style={{ color: "#cbd5e1", textDecoration: "none" }}>Staff</Link> •
             <Link to="/login/hr" style={{ color: "#c084fc", textDecoration: "none", fontWeight: "700" }}>HR Portal</Link> •
             <Link to="/login/clinic" style={{ color: "#34d399", textDecoration: "none", fontWeight: "700" }}>School Clinic</Link> •
-            <Link to="/portal/alumni/dashboard" style={{ color: "#06b6d4", textDecoration: "none" }}>Alumni</Link>
+            <Link to="/login/alumni" style={{ color: "#06b6d4", textDecoration: "none" }}>Alumni</Link>
           </div>
         </div>
 

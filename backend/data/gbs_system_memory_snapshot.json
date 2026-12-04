@@ -1,7 +1,7 @@
 {
   "systemName": "GBS MANAGEMENT SYSTEM (Global Brightest Stars Educational Management System)",
-  "version": "3.2.7-FULL-SYSTEM-LANGUAGE-DYNAMIC-SCHOOL-BRANDING-WELCOME-GREETING-AND-STABLE-WEBRTC-MESH",
-  "savedAt": "2026-12-04T12:46:00Z",
+  "version": "3.2.8-ALREADY-IN-MAIN-LOGIN-ZERO-DEVELOPER-AUTO-HIJACK",
+  "savedAt": "2026-12-04T13:20:00Z",
   "status": "PRODUCTION_READY_VERIFIED",
   "architecture": {
     "frontend": {
@@ -782,11 +782,18 @@
       "rootCause": "1) Shaking & Blinking: LiveInSystemCallModal.jsx called setMicLevel() inside requestAnimationFrame (60 React re-renders/sec) and passed unmemoized inline callbacks to RemoteParticipantVideoTile, causing bindMedia() to run 120 times/sec and assign vEl.srcObject = new MediaStream(targetTracks) every frame (constantly resetting the HTMLVideoElement decoder and flashing black frames). 2) Stuck Connecting: sendSignal emitted Socket.IO with 'SOCK-...' ID and HTTP POST with a different 'SIG-...' ID causing every OFFER/ANSWER to process twice concurrently without per-peer serialization; ensurePeerConnection called pc.addTrack() on answerers before setRemoteDescription(offer) creating stranded mid=null transceivers; redundant PEER_READY/call_participant_joined events rolled back fresh in-flight offers before answers returned; and Socket.IO rooms split cross-tenant/multi-role callers.",
       "resolution": "1) Unified Socket.IO call signaling under canonical call_room_${roomCode} in socketServer.js; added clientSignalId deduplication (600-signal buffer) and turns:openrelay.metered.ca:443?transport=tcp in liveCall.service.js. 2) Replaced 60fps setMicLevel state with direct DOM ref micMeterBarRef (0 React re-renders/sec), memoized RemoteParticipantVideoTile with stable useCallback handlers, guarded <video> binding so srcObject binds strictly once when live video tracks arrive (0 srcObject resets) with CSS contain: layout paint / strict, and locked tile geometry. 3) Implemented deterministic shared clientSignalId + SDP ufrag/pwd content deduplication, strict per-peer sequential async queue (peerSignalQueueRef), W3C Unified Plan JSEP transceiver reuse in syncLocalTracksToPeer (binding answerer tracks onto offer-associated mids after setRemoteDescription), fresh-offer rollback protection (<4s in-flight guard) in sendOfferToPeer, persistent single MediaStream per peer, server-clock polling, gentle 4.5s watchdog, and Headmaster conference rejoin banner in LiveCallLauncherAndReceiver.jsx. Verified in Real Headless Google Chrome CDP with 4 isolated-context peers (Headmaster+Teacher+Student+Parent): 4/4 full mesh live (3/3 remote cams each = 12 live 640x360/960x540 streams), 0/0/0/0 srcObject resets, 0/0/0/0px layout jitter, 0 uncaught JS errors.",
       "status": "PERMANENTLY_GUARDED"
+    },
+    {
+      "issueCode": "DIAG-V328-ALREADY-IN-LOGIN-NO-DEVELOPER-AUTO-HIJACK",
+      "symptom": "Clicking 'I AM ALREADY IN' on the landing page immediately redirected into the Developer Dashboard instead of opening the Main Login Page with all institutional portals.",
+      "rootCause": "MainLoginPage.jsx PWA standalone auto-resume checked window.matchMedia('(display-mode: standalone)').matches || params.get('source') === 'pwa' unconditionally and included DEVELOPER: '/developer-control-center/dashboard' in roleRouteMap. Whenever a user had previously signed in as Developer on that device/PWA window, navigating from '/' to '/login' via 'I AM ALREADY IN' triggered an immediate redirect into /developer-control-center/dashboard, trapping the user out of /login. Additionally, MainLoginPage's direct Alumni link pointed to /portal/alumni/dashboard instead of /login/alumni and DeveloperLogin still wrote 'Gabriel Osei' instead of 'Gabriel Osei-Appiah Kubi'.",
+      "resolution": "1) Updated MainLoginPage.jsx: removed DEVELOPER completely from PWA auto-resume roleRouteMap, required explicit initial icon launch (?source=pwa + !explicitLogin + !role + !choose + !gbs_pwa_resumed_once + !gbs_dev_token + userRole !== DEVELOPER) so /login NEVER redirects into Developer Dashboard and NEVER hijacks explicit 'I am already in' navigation, and fixed direct Alumni link to /login/alumni. 2) Updated TenantOnboardingFirstPage.jsx: all 'I am already in' / 'Continue to Main Login Page' buttons close the hover dropdown and navigate('/login', { state: { explicitLogin: true } }). 3) Updated DeveloperLogin.jsx stored fullName to 'Gabriel Osei-Appiah Kubi'. 4) Bumped Service Worker & /api/v1/app-version cache tag to gbs-cache-v2026.23 so installed desktop/mobile PWAs auto-refresh cleanly. Verified 5/5 in Real Headless Chrome locally (clean browser, stale Dev tokens on /, PWA launch /login?source=pwa with stale Dev tokens, and Headmaster login clearing stale gbs_dev_token; 0 tooltips, 0 JS errors).",
+      "status": "PERMANENTLY_GUARDED"
     }
   ],
   "verificationSummary": {
-    "latestVerifiedCommit": "8cf10c5",
-    "latestLiveBundleHash": "index-CQX0XXaW.js",
+    "latestVerifiedCommit": "PENDING_V328_PUSH",
+    "latestLiveBundleHash": "index-C82IUYDX.js",
     "liveProductionUrl": "https://gbs-system.onrender.com",
     "autoMemoryRuleFile": "AGENTS.md",
     "backendTestSuitesPassed": "v3.2.7 FULL-SYSTEM LANGUAGE + DYNAMIC SCHOOL BRANDING + WELCOME NAME + 4-USER WEBRTC MESH & 12-PHASE WORKING SYSTEM CERTIFIED LOCALLY & LIVE ON RENDER (2,600 backend JS files syntax OK; 0 fake catch->200; 0 HTML title tooltips; 0 unmounted API prefixes; 34/34 12-Phase + Universal HTTP Status + 13-Dashboard API E2E PASSED against live local PostgreSQL; 5/5 backend locale & voice unit tests PASSED; 11/11 Real Headless Google Chrome CDP checks PASSED including 4-user isolated-context WebRTC full mesh with 12 live simultaneous video streams, 0/0/0/0 srcObject resets, 0/0/0/0px jitter, 0 uncaught JS errors; 7/7 Live Render HTTPS + Real Chrome CDP checks PASSED on https://gbs-system.onrender.com).",

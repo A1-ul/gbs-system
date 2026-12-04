@@ -523,7 +523,11 @@ export default function TenantOnboardingFirstPage() {
           <button
             type="button"
             className="gbs-btn-already-in"
-            onClick={() => navigate("/login")}
+            data-testid="already-in-main-login-btn"
+            onClick={() => {
+              setShowInscriptionDropdown(false);
+              navigate("/login", { state: { explicitLogin: true } });
+            }}
             aria-label="Click to go directly to the Main GBS Login Page"
           >
             <span>🔐 I am already in</span>
@@ -538,7 +542,7 @@ export default function TenantOnboardingFirstPage() {
                 <span>Select your role to access your dedicated login page:</span>
               </div>
               <div className="gbs-inscription-action-list">
-                <Link to="/login" className="gbs-inscription-item-link">
+                <Link to="/login" state={{ explicitLogin: true }} className="gbs-inscription-item-link">
                   <span className="gbs-inscription-item-icon">🏛️</span>
                   <div className="gbs-inscription-item-meta">
                     <span>Main Management Gateway</span>
@@ -1455,7 +1459,7 @@ export default function TenantOnboardingFirstPage() {
                 <span>Already an approved tenant or institution user?</span>
                 <button
                   type="button"
-                  onClick={() => navigate("/login")}
+                  onClick={() => navigate("/login", { state: { explicitLogin: true } })}
                   style={{
                     background: "none",
                     border: "none",
@@ -1515,7 +1519,7 @@ export default function TenantOnboardingFirstPage() {
               type="button"
               className="gbs-btn-already-in"
               style={{ width: "100%", justifyContent: "center" }}
-              onClick={() => navigate("/login")}
+              onClick={() => navigate("/login", { state: { explicitLogin: true } })}
             >
               Continue to Main Login Page →
             </button>
