@@ -1,21 +1,20 @@
 {
   "systemName": "GBS MANAGEMENT SYSTEM (Global Brightest Stars Educational Management System)",
-  "version": "3.2.15-PARENT-DASHBOARD-15-ISSUES-CROSS-FAMILY-IDOR-SHIELD-AND-MILESTONE-TRACKER",
-  "savedAt": "2026-12-04T18:52:00Z",
+  "version": "3.2.16-ACCOUNTANT-DASHBOARD-CROSS-DEVICE-FINANCE-PRIVACY-SHIELD-AND-ZERO-FAKE-LEDGERS",
+  "savedAt": "2026-12-04T19:45:00Z",
   "status": "PRODUCTION_READY_VERIFIED",
   "dashboardDeepHardeningTracker": {
     "campaignTitle": "GBS 11-Dashboard 100% Deeper-Deepest Final Cross-Check & Production Hardening",
-    "completedCount": 6,
+    "completedCount": 7,
     "totalDashboards": 11,
-    "nextTarget": "Accountant Dashboard (7 of 11)",
+    "nextTarget": "HR Dashboard (8 of 11)",
     "remainingDashboards": [
-      "Accountant Dashboard",
       "HR Dashboard",
       "School Clinic Dashboard (Doctor & Nurse)",
       "Staff Dashboard",
       "Alumni Dashboard"
     ],
-    "reminderNotice": "STANDING MILESTONE NOTICE: 6 of 11 dashboards are 100% Deeper-Deepest hardened, local E2E + live Render verified (Headmaster/Chancellor, Teacher, Developer, Secretary, Student, Parent). Next target: #7 Accountant Dashboard, followed by #8 HR, #9 School Clinic, #10 Staff, and #11 Alumni.",
+    "reminderNotice": "STANDING MILESTONE NOTICE: 7 of 11 dashboards are 100% Deeper-Deepest hardened, local E2E + live Render verified (Headmaster/Chancellor, Teacher, Developer, Secretary, Student, Parent, Accountant). Next target: #8 HR Dashboard, followed by #9 School Clinic, #10 Staff, and #11 Alumni.",
     "dashboards": [
       { "order": 1, "name": "Headmaster / Chancellor Dashboard", "status": "DONE", "version": "v3.2.10 + v3.2.12", "commits": ["7abd787", "137aa75"], "highlights": "Cross-device /api/v1/headmaster-ops, zero demo leaks, dedicated Subscription Renewal MoMo 0554594193 (GABRIEL KUBI OSEI-APPIAH) + Call-to-Verify" },
       { "order": 2, "name": "Teacher Dashboard", "status": "DONE", "version": "v3.2.11 + v3.2.12", "commits": ["3b69405"], "highlights": "Cross-device /api/v1/teacher-ops, zero fabricated exam marks, honest publish & live roster sync" },
@@ -23,8 +22,8 @@
       { "order": 4, "name": "Secretary Dashboard", "status": "DONE", "version": "v3.2.13", "commits": ["1d6401e"], "highlights": "9-issue front-office privacy shield, audience-scoped circulars -> live Announcements, CRUD & Direct SMS" },
       { "order": 5, "name": "Student Dashboard", "status": "DONE", "version": "v3.2.14", "commits": ["c0720be"], "highlights": "12-issue exam anti-cheat answer-key stripping, proctoring SSE/anti-spoof shield, self-service library & /api/v1/student-ops" },
       { "order": 6, "name": "Parent Dashboard", "status": "DONE", "version": "v3.2.15", "commits": ["8655e34"], "highlights": "15-issue cross-family IDOR/privacy shield (Fees/Invoices/Attendance/Assignments/Grades/Admissions/Clinic/Messages), zero fabricated data, cross-device transcripts/meetings/GPS/alerts" },
-      { "order": 7, "name": "Accountant Dashboard", "status": "NEXT_TARGET", "version": null, "commits": [], "highlights": "Pending 100% deeper-deepest cross-check" },
-      { "order": 8, "name": "HR Dashboard", "status": "PENDING", "version": null, "commits": [], "highlights": "Pending 100% deeper-deepest cross-check" },
+      { "order": 7, "name": "Accountant Dashboard", "status": "DONE", "version": "v3.2.16", "commits": ["7d9bc9e"], "highlights": "Cross-device /finance/* persistence (Class Fee Matrix, Debtors/Reminders/Holds, Expense Archival, Procurements, Fiscal Year Wrap with SHA-256 digest), /headmaster-ops/fee-increments/:id/mark-applied, cross-role/cross-tenant privacy & IDOR shield, tenant currency parity, wired search, and zero fake static spreadsheets/personas" },
+      { "order": 8, "name": "HR Dashboard", "status": "NEXT_TARGET", "version": null, "commits": [], "highlights": "Next target (8 of 11) for 100% deeper-deepest cross-check" },
       { "order": 9, "name": "School Clinic Dashboard (Doctor & Nurse)", "status": "PENDING", "version": null, "commits": [], "highlights": "Pending 100% deeper-deepest cross-check" },
       { "order": 10, "name": "Staff Dashboard", "status": "PENDING", "version": null, "commits": [], "highlights": "Pending 100% deeper-deepest cross-check" },
       { "order": 11, "name": "Alumni Dashboard", "status": "PENDING", "version": null, "commits": [], "highlights": "Pending 100% deeper-deepest cross-check" }
@@ -865,16 +864,23 @@
       "rootCause": "Linked backend controllers checked role === 'STUDENT' isolation without analogous Prisma parentStudentLink checks for role === 'PARENT'; admissions.routes.js excluded PARENT instead of email-scoping; parent.service.js contained legacy placeholder fallbacks and volatile RAM-only GPS; and ParentDashboard.jsx lacked cross-device persistence endpoints for transcripts, archived meetings, live GPS, and security alerts while keeping demo constants in live UI branches.",
       "resolution": "1) Closed all cross-family Parent IDOR & privacy leaks across 8 backend modules: payments.service.js (strict Parent ward verification + 403 on unlinked studentId, zero random-child fallback), finance.controller.js (always 403 on unlinked ?studentId), attendance.controller.js & assignment.controller.js (Prisma parentStudentLink 403 guard), teacherOps.routes.js (strict linked-ward filtering on manual-written-exams, published-grades & submission-grades), communication.routes.js (own + ALL/PARENTS broadcast scoping), admissions.{routes,controller,service}.js (enabled Parent GET /admissions & /:id strictly scoped to own guardianEmail with 403 on other families), and clinic.service.js (Prisma parentStudentLink ward matching across profiles/visits/referrals). 2) Hardened parent.{routes,controller,service}.js: locked /my-children against STUDENT/ALUMNI (403), eliminated all fabricated attendance/class/Kampala/Accra/'Julian Doe' fallbacks, enriched wards with real published grades, computed GPA & class teacher, validated GPS (-90..90 / -180..180 -> 400), and built cross-device persistent endpoints (/live-location GET/POST, /transcript-requests GET/POST/PATCH release with 403 ward ownership, /archived-meetings GET/POST/DELETE, /emergency-alert POST + /emergency-alerts GET with Socket.IO + AuditLog). 3) Overhauled ParentDashboard.jsx: fixed isDemoTenant scope & listener leaks, removed dead duplicate payment modal & all hardcoded fake cards/names/phones/dollars/GPAs/halls, hydrated all tabs via Promise.allSettled with 401 eviction & Retry banner, wired live top Search bar, dynamic server-grouped Term fee cards, real Headmaster vs Teacher recipient toggle, honest GPS map & real security alerts, real Results Slip & Transcript modals, and bumped SW to gbs-cache-v2026.27. Also saved permanent 11-dashboard standing Milestone Tracker to AGENTS.md & system memory. Verified 14/14 local API+IDOR+Chrome CDP E2E and 5/5 live Render HTTPS.",
       "status": "PERMANENTLY_GUARDED"
+    },
+    {
+      "issueCode": "DIAG-V3216-ACCOUNTANT-DASHBOARD-CROSS-DEVICE-FINANCE-PRIVACY-SHIELD-AND-ZERO-FAKE-LEDGERS",
+      "symptom": "1) finance.controller.js / finance.routes.js / payments.controller.js lacked full cross-role & cross-tenant privacy enforcement (non-finance roles or cross-tenant ?tenantId= overrides, unlinked PARENT scoping on payments/receipts, and dangerous fallback req.body.studentId || 3 in invoice generation); 2) finance.service.js hardcoded 'USD', relied on volatile RAM-only classFeeMatrixStore, used 127.0.0.1 audit IP, and lacked server persistence for Debtors/Reminders/Holds, Archived Expenses, Headmaster Procurements, and Fiscal Year Wrap/Rollover; 3) headmasterOps.routes.js lacked PATCH /fee-increments/:id/mark-applied and CHANCELLOR inclusion; 4) AccountantDashboard.jsx hardcoded 'Sarah Jenkins'/'accountant@gbs.edu', 'Dr. Arthur Pendleton', 'Dr. Arthur Sterling', 'PwC', 'paypal-gbs-treasury@gbs.edu', '+233245550199', fake Zoom credentials, '$500' USD, Year 2026 banners, fake expenses EXP-2026-081/082, 3 static fake spreadsheets (898 Students / 1,295,000 payroll / 230,945 SSNIT), dead ~315-line legacy paymentGateways state, unwired top search bar, localStorage-only workflows, and c.totalPerTerm/c.totalAnnual undefined bug + hover translateY in showClassGroupingModal.",
+      "rootCause": "Legacy finance.service.js used global RAM objects and client-side localStorage keys for Bursar workflows without cross-device tenant buckets, finance/payments controllers lacked strict role-based read/loan isolation and non-Developer tenantId override guards, and AccountantDashboard.jsx retained hardcoded demo personas, static spreadsheets, legacy dead paymentGateways state, and single-line non-JSON-guarded localStorage auth parsing.",
+      "resolution": "1) Hardened backend/src/modules/finance/{finance.service.js,finance.controller.js,finance.routes.js}: resolved tenant currency dynamically via currencyService.getTenantCurrency, enforced strict 400 validation (removed studentId || 3 fallback), closed cross-role reads (TEACHER/STAFF/SECRETARY/HR/ALUMNI/CLINIC blocked 403 on invoices/payments/debtors/telemetry), closed cross-tenant salary profile & loan IDORs, replaced RAM matrix with persistentStore.accountantOpsByTenant[tid], and added cross-device endpoints for fee matrix increments, debtors/reminders/holds, archived expenses, procurements, and SHA-256 fiscal year wrap/start-next. 2) Hardened backend/src/modules/payments/{payments.controller.js,payments.routes.js}: blocked non-Developer tenantId query/body overrides (403), scoped PARENT history/receipts strictly via parentStudentLink, included CHANCELLOR RBAC. 3) Added PATCH /api/v1/headmaster-ops/fee-increments/:id/mark-applied and CHANCELLOR role in headmasterOps.routes.js. 4) Overhauled AccountantDashboard.jsx (removed dead paymentGateways & fake personas/auditor/Zoom/EXP-2026-081/static spreadsheets, wired Promise.allSettled 14-endpoint hydration + 401 eviction + Retry banner, wired /users/by-role/STUDENT selector & global top search, computed live class-tier/payroll/SSNIT ledgers with strict Demo Sandbox gating, fixed showClassGroupingModal totals & removed hover shake) and bumped SW to gbs-cache-v2026.28. Verified 18/18 local API+RBAC/IDOR+Chrome CDP E2E and 5/5 live Render HTTPS.",
+      "status": "PERMANENTLY_GUARDED"
     }
   ],
   "verificationSummary": {
-    "latestVerifiedCommit": "8655e34",
-    "latestLiveBundleHash": "index-DL8TOsmG.js",
+    "latestVerifiedCommit": "7d9bc9e",
+    "latestLiveBundleHash": "index-_zb2laJQ.js",
     "liveProductionUrl": "https://gbs-system.onrender.com",
     "autoMemoryRuleFile": "AGENTS.md",
-    "backendTestSuitesPassed": "9/9 local Parent API, Unauth 401 (6/6), Cross-Family IDOR & Role Isolation 403 (8/8: Student->my-children, Parent->emergency-search/unlinked-overview/attendance/assignments/invoices/transcripts/fee-statement), Zero-Fabrication my-children & emergency-search, GPS 400 validation & persistence, Transcript 400/201 persistence, Meeting archive/restore, Real Security Alert persistence, Scoped Parent Admissions 200 & Scoped Grades/Messages checks passed",
-    "chromeE2EDashboardsVerified": "5/5 real headless Chrome CDP E2E checks passed on Parent Dashboard (14/14 total, 0 uncaught JS errors, 0 failed API calls, 0 HTML tooltips, 0 leaked fake names/phones/USD/GPAs/term cards across Overview, Fees, Grades, Locator, Communications & Admissions)",
-    "liveRenderHttpAuditPassed": "5/5 live Render HTTPS checks passed on https://gbs-system.onrender.com (index-DL8TOsmG.js & ParentDashboard-DmBzMajE.js 200 with 0 fake leaks, sw.js gbs-cache-v2026.27 200, /health & /app-version 200, Parent SPA routes 200, 6/6 protected Parent & Video endpoints strictly 401 unauth)",
+    "backendTestSuitesPassed": "13/13 local Accountant API, Security & Persistence checks passed (8/8 unauth 401, TEACHER cross-role 403 privacy block across 5 finance endpoints, cross-tenant IDOR 403 on /payments/admin/overview?tenantId=foreign, three 400 validation guards, Class Fee Matrix 650->675 persistence, Debtors 200, Expense create+archive, real-student Invoice 201, Procurement AUDIT-SHA256 persistence, Fiscal year wrap SHA256 persistence)",
+    "chromeE2EDashboardsVerified": "5/5 real headless Chrome CDP E2E checks passed across all 8 Accountant UI routes (18/18 total, 8/8 dashboard mounts, 0 uncaught JS errors, 0 failed API calls, 0 leaked fake strings, 0 HTML tooltips)",
+    "liveRenderHttpAuditPassed": "5/5 live Render HTTPS checks passed on https://gbs-system.onrender.com (index-_zb2laJQ.js & AccountantDashboard-DmRa3KQV.js 200 with zero legacy leaks, sw.js gbs-cache-v2026.28 200, /health & /app-version 200, 4/4 Accountant SPA routes 200, 7/7 protected finance endpoints strictly 401 unauth)",
     "institutionSeparationUniversityClinicVoiceVerified": "2026-11-20 Tier-Tailored School Portals (JHS/SHS/TVET/University), Separated Internships/Attachments, Clinic Privacy & Non-Disclosure Verified",
     "multiMillionSchoolDatabaseMandate": {
       "enforced": true,
