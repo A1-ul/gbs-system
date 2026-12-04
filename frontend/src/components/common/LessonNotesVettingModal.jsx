@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from "react";
 import { createPortal } from "react-dom";
 import { printHtmlSafely } from "../../utils/safeWindow";
+import { getActiveSchoolName } from "../../utils/schoolBranding";
 import { buildPrintableLessonNoteHtml, getStatusDisplay, NACCA_SECTION_DEFINITIONS } from "../../utils/lessonPlanPrintHelper";
 
 /**
@@ -11,10 +12,11 @@ import { buildPrintableLessonNoteHtml, getStatusDisplay, NACCA_SECTION_DEFINITIO
  */
 export default function LessonNotesVettingModal({
   plan,
-  schoolName = "GBS School Management System",
+  schoolName,
   onClose,
   onCommitVetting
 }) {
+  const resolvedSchoolName = schoolName || getActiveSchoolName();
   const [decision, setDecision] = useState("VETTED_APPROVED");
   const [overallRemarks, setOverallRemarks] = useState("");
   const [sectionComments, setSectionComments] = useState({});
@@ -88,7 +90,7 @@ export default function LessonNotesVettingModal({
             </span>
             <button
               type="button"
-              onClick={() => printHtmlSafely(buildPrintableLessonNoteHtml(plan, schoolName), `${plan.title} — Vetting Copy`)}
+              onClick={() => printHtmlSafely(buildPrintableLessonNoteHtml(plan, resolvedSchoolName), `${plan.title} — Vetting Copy`)}
               style={{ background: "linear-gradient(135deg, #f6dd84, #d4af37)", color: "#081833", border: "none", borderRadius: "8px", padding: "6px 12px", fontSize: "0.76rem", fontWeight: 900, cursor: "pointer" }}
             >
               🖨️ Print / Export PDF

@@ -149,7 +149,8 @@ test('1. Headmaster Language Choice Propagates Institution-Wide to Staff/Student
     assert.equal(t3Check.json.data.languageCode, 'en');
     assert.equal(t3Check.json.data.countryCode, 'GH');
 
-    // F. Developer Control Center NEVER changes (locked to English & LTR even when requesting alongside Tenant 2)
+    // F. Developer Control Center stays strictly isolated from Tenant 2's language switch,
+    //    while allowing the Developer to switch their OWN preferred language independently!
     const devCheck = await reqJson(baseUrl, 'GET', '/api/v1/locale/tenant-preference?tenantId=2', null, {
       Authorization: `Bearer ${devToken}`,
       'X-User-Role': 'DEVELOPER'
@@ -157,21 +158,38 @@ test('1. Headmaster Language Choice Propagates Institution-Wide to Staff/Student
     assert.equal(devCheck.status, 200);
     assert.equal(devCheck.json.data.languageCode, 'en');
     assert.equal(devCheck.json.data.rtl, false);
-    assert.equal(devCheck.json.data.lockedDeveloperEnglish, true);
+    assert.equal(devCheck.json.data.inheritedFromInstitution, false);
 
     const devMutate = await reqJson(baseUrl, 'PATCH', '/api/v1/locale/tenant-preference', {
       languageCode: 'ar'
     }, { Authorization: `Bearer ${devToken}` });
-    assert.equal(devMutate.status, 403);
+    assert.equal(devMutate.status, 200);
+    assert.equal(devMutate.json.data.languageCode, 'ar');
+    assert.equal(devMutate.json.data.rtl, true);
 
-    // G. Developer login response also remains locked English while Tenant 1 Headmaster switch propagates
+    // Tenant 3 remains English and Tenant 2 remains French (Developer language never leaks to schools!)
+    const t3AfterDev = await reqJson(baseUrl, 'GET', '/api/v1/locale/tenant-preference', null, {
+      Authorization: `Bearer ${teacherTenant3}`
+    });
+    assert.equal(t3AfterDev.status, 200);
+    assert.equal(t3AfterDev.json.data.languageCode, 'en');
+
+    // Reset Developer preference back to English
+    const devReset = await reqJson(baseUrl, 'PATCH', '/api/v1/locale/tenant-preference', {
+      languageCode: 'en',
+      countryCode: 'GH'
+    }, { Authorization: `Bearer ${devToken}` });
+    assert.equal(devReset.status, 200);
+    assert.equal(devReset.json.data.languageCode, 'en');
+
+    // G. Developer login response carries Developer's own isolated locale preference
     const devLogin = await reqJson(baseUrl, 'POST', '/api/v1/auth/login', {
       email: 'gabosei48@gmail.com',
       password: '0543294615Gab'
     });
     assert.equal(devLogin.status, 200);
     assert.equal(devLogin.json.data.user.localePreferences.languageCode, 'en');
-    assert.equal(devLogin.json.data.user.localePreferences.lockedDeveloperEnglish, true);
+    assert.equal(devLogin.json.data.user.localePreferences.inheritedFromInstitution, false);
 
     // H. Headmaster of Tenant 2 reverts institution back to English (en) -> staff return to English
     const resetEn = await reqJson(baseUrl, 'PATCH', '/api/v1/locale/tenant-preference', {

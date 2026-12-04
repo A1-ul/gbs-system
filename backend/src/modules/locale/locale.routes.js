@@ -24,12 +24,12 @@ router.get('/norms', (req, res) => {
   });
 });
 
-// Fetch effective tenant/institution language & norms (Developer role always locked English)
+// Fetch effective tenant/institution or isolated Developer language & norms
 router.get('/tenant-preference', optionalProtect, (req, res) => {
   res.setHeader('Cache-Control', 'no-store');
   const headerRole = String(req.user?.role || req.headers?.['x-user-role'] || '').trim().toUpperCase();
   if (headerRole === 'DEVELOPER') {
-    const devPref = localeService.getDeveloperLockedLocale();
+    const devPref = localeService.resolveDeveloperLocalePreference();
     return res.status(200).json({
       status: 'success',
       data: { ...devPref, preferences: devPref }
@@ -56,9 +56,18 @@ router.get('/tenant-preference', optionalProtect, (req, res) => {
 function handleUpdateTenantLocale(req, res) {
   const role = String(req.user?.role || '').trim().toUpperCase();
   if (role === 'DEVELOPER') {
-    return res.status(403).json({
-      status: 'fail',
-      message: 'Developer Dashboard remains locked to Standard English. Institution language changes only apply to tenant schools.'
+    const payload = localeService.updateDeveloperLocalePreference({
+      countryCode: req.body?.countryCode || req.body?.country || null,
+      languageCode: req.body?.languageCode || req.body?.language || null,
+      actor: req.user || { role: 'DEVELOPER' }
+    });
+    return res.status(200).json({
+      status: 'success',
+      message: `Developer portal language updated to ${payload.language.nativeName} (${payload.country.flag} ${payload.country.name}). School tenant languages remain independent.`,
+      data: {
+        ...payload,
+        preferences: payload
+      }
     });
   }
   if (!localeService.HEADMASTER_ROLES.has(role)) {

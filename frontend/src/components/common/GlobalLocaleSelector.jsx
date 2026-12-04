@@ -14,60 +14,38 @@ import {
 } from "../../utils/i18nCountryEngine";
 
 /**
- * Compact Global Country & System Language Switcher
- * - On Tenant Portals: Headmaster sets the institution-wide language across the entire school (Staff, Teachers, Students, Parents, Bursar, HR, Alumni).
- * - On Developer Dashboard: Strictly locked to Standard English (excluded from institution translation).
+ * Global Multi-Language & Country Norms Switcher
+ * - Available on EVERY dashboard across the entire system (Headmaster, Teacher, Student, Parent,
+ *   Accountant, Staff, HR, Secretary, Clinic, Alumni, Position Office, AND Developer Control Center).
+ * - Translates the entire visible system into the user's preferred language (32 languages + RTL support).
+ * - Developer's language selection stays isolated to the Developer Dashboard without modifying school tenants.
  */
-export default function GlobalLocaleSelector({ compact = true, lockedDeveloperEnglish = false }) {
-  const isDevLocked = lockedDeveloperEnglish || isDeveloperPortalContext();
-  const [countryCode, setCountryCode] = useState(() => (isDevLocked ? "GH" : getPreferredCountryCode()));
-  const [languageCode, setLanguageCode] = useState(() => (isDevLocked ? "en" : getPreferredLanguageCode()));
+export default function GlobalLocaleSelector({
+  compact = true,
+  variant = "full", // "full" (Country + Language) | "topbar" (Compact Dashboard Language Multi-Switcher)
+  showCountry = true
+}) {
+  const isDevCtx = isDeveloperPortalContext();
+  const [countryCode, setCountryCode] = useState(() => getPreferredCountryCode());
+  const [languageCode, setLanguageCode] = useState(() => getPreferredLanguageCode());
 
   useEffect(() => {
-    if (isDevLocked) {
-      applyDocumentLocale("en", "GH");
-      return;
-    }
     const latestLang = getPreferredLanguageCode();
     const latestCountry = getPreferredCountryCode();
     if (latestLang !== languageCode) setLanguageCode(latestLang);
     if (latestCountry !== countryCode) setCountryCode(latestCountry);
     applyDocumentLocale(latestLang, latestCountry);
+
     const onLocaleEvent = (e) => {
-      if (isDeveloperPortalContext()) return;
       if (e?.detail?.country?.code) setCountryCode(e.detail.country.code);
       if (e?.detail?.language?.code) setLanguageCode(e.detail.language.code);
     };
     window.addEventListener("gbs_locale_changed", onLocaleEvent);
     return () => window.removeEventListener("gbs_locale_changed", onLocaleEvent);
-  }, [isDevLocked]);
+  }, [isDevCtx]);
 
-  if (isDevLocked) {
-    return (
-      <div
-        data-gbs-no-translate="true"
-        style={{
-          display: "inline-flex",
-          alignItems: "center",
-          gap: "6px",
-          padding: compact ? "4px 10px" : "6px 12px",
-          borderRadius: "10px",
-          background: "#081833",
-          color: "#93c5fd",
-          border: "1px solid rgba(56, 189, 248, 0.45)",
-          fontSize: compact ? "0.73rem" : "0.8rem",
-          fontWeight: 800
-        }}
-      >
-        <span>🌐 English (Developer Standard • Immutable)</span>
-      </div>
-    );
-  }
-
-  const country = getCountryProfile(countryCode);
-  const lang = getLanguageProfile(languageCode);
   const role = resolveCurrentUserRole();
-  const isHeadmaster = HEADMASTER_ROLES.has(role);
+  const isHeadmaster = !isDevCtx && HEADMASTER_ROLES.has(role);
 
   const handleCountryChange = async (e) => {
     const nextCountryCode = e.target.value;
@@ -89,34 +67,53 @@ export default function GlobalLocaleSelector({ compact = true, lockedDeveloperEn
     setLanguageCode(nextLang.code);
     await setGlobalLocalePreferences({
       languageCode: nextLang.code,
-      scope: isHeadmaster ? "TENANT" : "USER"
+      scope: isDevCtx ? "DEVELOPER" : (isHeadmaster ? "TENANT" : "USER")
     });
     if (window.showGBSOpenNotice) {
       window.showGBSOpenNotice(
-        isHeadmaster
-          ? `🌐 Institution-wide system language updated to ${nextLang.label} (${nextLang.rtl ? "RTL layout enabled" : "LTR layout active"}). All staff, teachers, students, parents, accountant & HR dashboards for this school now follow this language (Developer Dashboard unchanged).`
-          : `🌐 System language updated to ${nextLang.label} (${nextLang.rtl ? "RTL layout enabled" : "LTR layout active"}).`,
+        isDevCtx
+          ? `🌐 Developer Control Center language updated to ${nextLang.label} (${nextLang.rtl ? "RTL layout enabled" : "LTR layout active"}).`
+          : isHeadmaster
+            ? `🌐 Institution-wide system language updated to ${nextLang.label} (${nextLang.rtl ? "RTL layout enabled" : "LTR layout active"}). All staff, teachers, students, parents, accountant & HR dashboards for this school now follow this language.`
+            : `🌐 Entire system display language updated to ${nextLang.label} (${nextLang.rtl ? "RTL layout enabled" : "LTR layout active"}).`,
         "success",
-        isHeadmaster ? "INSTITUTION LANGUAGE UPDATED" : "SYSTEM LANGUAGE UPDATED"
+        isDevCtx ? "DEVELOPER LANGUAGE UPDATED" : (isHeadmaster ? "INSTITUTION LANGUAGE UPDATED" : "SYSTEM LANGUAGE UPDATED")
       );
     }
   };
 
-  const selectStyle = {
-    background: "#081833",
-    color: "#f5d061",
-    border: "1px solid rgba(212, 175, 55, 0.65)",
-    borderRadius: "10px",
-    padding: compact ? "4px 8px" : "6px 12px",
-    fontSize: compact ? "0.73rem" : "0.8rem",
-    fontWeight: 800,
-    cursor: "pointer",
-    maxWidth: compact ? "160px" : "220px"
-  };
+  const isTopbar = variant === "topbar";
+  const selectStyle = isTopbar
+    ? {
+        background: "#4A0404",
+        color: "#FEF3C7",
+        border: "1.5px solid #D4AF37",
+        borderRadius: "9px",
+        padding: "6px 10px",
+        fontSize: "0.78rem",
+        fontWeight: 800,
+        cursor: "pointer",
+        maxWidth: "178px",
+        lineHeight: 1.2
+      }
+    : {
+        background: "#081833",
+        color: "#f5d061",
+        border: "1px solid rgba(212, 175, 55, 0.65)",
+        borderRadius: "10px",
+        padding: compact ? "4px 8px" : "6px 12px",
+        fontSize: compact ? "0.73rem" : "0.8rem",
+        fontWeight: 800,
+        cursor: "pointer",
+        maxWidth: compact ? "165px" : "220px"
+      };
+
+  const renderCountryDropdown = showCountry && !isTopbar;
 
   return (
     <div
       data-gbs-no-translate="true"
+      data-testid={isTopbar ? "dashboard-language-switcher" : "global-locale-selector"}
       style={{
         display: "inline-flex",
         alignItems: "center",
@@ -125,21 +122,25 @@ export default function GlobalLocaleSelector({ compact = true, lockedDeveloperEn
         justifyContent: "center"
       }}
     >
-      <select
-        aria-label="Select Country and Educational Norms"
-        value={countryCode}
-        onChange={handleCountryChange}
-        style={selectStyle}
-      >
-        {GLOBAL_COUNTRIES.map((c) => (
-          <option key={c.code} value={c.code}>
-            {c.flag} {c.name} ({c.currencySymbol.trim()})
-          </option>
-        ))}
-      </select>
+      {renderCountryDropdown && (
+        <select
+          aria-label="Select Country and Educational Norms"
+          data-testid="country-norms-select"
+          value={countryCode}
+          onChange={handleCountryChange}
+          style={selectStyle}
+        >
+          {GLOBAL_COUNTRIES.map((c) => (
+            <option key={c.code} value={c.code}>
+              {c.flag} {c.name} ({c.currencySymbol.trim()})
+            </option>
+          ))}
+        </select>
+      )}
 
       <select
         aria-label="Select Preferred System Language"
+        data-testid={isTopbar ? "dashboard-language-select" : "footer-language-select"}
         value={languageCode}
         onChange={handleLanguageChange}
         style={selectStyle}

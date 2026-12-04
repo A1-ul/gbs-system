@@ -138,6 +138,14 @@ async function reconcileVerifiedOutcome({
       }
 
       const tenant = await tx.tenant.findFirst({ where: { id: freshTx.tenantId } }).catch(() => null);
+      let liveSchoolBrandName = tenant?.name || '';
+      try {
+        const reportingService = require('../reporting/reporting.service');
+        const b = await reportingService.getSchoolBranding(freshTx.tenantId);
+        if (b?.preferredSchoolName && b.preferredSchoolName !== 'GBS Registered Institution') {
+          liveSchoolBrandName = b.preferredSchoolName;
+        }
+      } catch { }
       const student = freshTx.studentId
         ? await tx.user.findFirst({ where: { id: freshTx.studentId, tenantId: freshTx.tenantId } }).catch(() => null)
         : null;
@@ -200,7 +208,7 @@ async function reconcileVerifiedOutcome({
             studentId: freshTx.studentId || null,
             studentCode: resolvedStudentCode,
             studentName: resolvedStudentName,
-            institutionName: tenant?.name || `Institution #${freshTx.tenantId}`,
+            institutionName: liveSchoolBrandName || tenant?.name || `Institution #${freshTx.tenantId}`,
             receiptNumber: receiptNum,
             transactionRef: freshTx.reference || freshTx.transactionRef || receiptNum,
             providerReference: providerReference || freshTx.providerReference || null,

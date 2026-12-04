@@ -52,7 +52,7 @@ function parseTid(req) {
 
 function formatCallerName(user = {}) {
   if (isDeveloperUser(user)) {
-    return `${user.firstName || 'Gabriel'} ${user.lastName || 'Osei-Appiah'}`.trim() + ' (System Developer)';
+    return `${user.firstName || 'Gabriel'} ${user.lastName || 'Osei-Appiah Kubi'}`.trim() + ' (System Developer)';
   }
   return (
     `${user.firstName || ''} ${user.lastName || ''}`.trim() ||
@@ -957,13 +957,15 @@ async function answerOrJoinCall(req) {
   await syncCallSessionToPrisma(updatedSession);
 
   const joinedPeerKey = resolvePeerKey(req.user);
-  socketServer.emitToRoom(`call_${tid}_${updatedSession.roomCode}`, 'call_status_changed', {
+  const statusPayload = {
     callId: updatedSession.id,
     roomCode: updatedSession.roomCode,
     status: updatedSession.status,
     participants: updatedSession.participants,
     joinedBy: { peerKey: joinedPeerKey, userId, email: userEmail, name: userName, role: userRole }
-  });
+  };
+  socketServer.emitToRoom(`call_room_${updatedSession.roomCode}`, 'call_status_changed', statusPayload);
+  socketServer.emitToRoom(`call_${tid}_${updatedSession.roomCode}`, 'call_status_changed', statusPayload);
   emitCallStreamEvent(updatedSession.id, updatedSession.roomCode, 'participant_joined', {
     status: updatedSession.status,
     participants: updatedSession.participants,
@@ -1071,12 +1073,14 @@ async function endCall(req) {
     throw new AppError(`Call session "${callId}" not found.`, 404);
   }
   await syncCallSessionToPrisma(updatedSession);
-  socketServer.emitToRoom(`call_${tid}_${updatedSession.roomCode}`, 'call_ended', {
+  const endedPayload = {
     callId: updatedSession.id,
     roomCode: updatedSession.roomCode,
     status: updatedSession.status,
     endedBy: formatCallerName(req.user)
-  });
+  };
+  socketServer.emitToRoom(`call_room_${updatedSession.roomCode}`, 'call_ended', endedPayload);
+  socketServer.emitToRoom(`call_${tid}_${updatedSession.roomCode}`, 'call_ended', endedPayload);
   emitCallStreamEvent(updatedSession.id, updatedSession.roomCode, 'call_ended', {
     status: updatedSession.status,
     endedBy: formatCallerName(req.user)
@@ -1141,11 +1145,13 @@ async function postSignalOrChat(req) {
         }
       }
 
+      const clientSigId = String(body.clientSignalId || body.signalId || '').trim();
       const sig = {
-        id: `SIG-${Date.now()}-${Math.floor(100 + Math.random() * 900)}`,
+        id: clientSigId || `SIG-${Date.now()}-${Math.floor(100 + Math.random() * 900)}`,
         senderId,
         senderEmail: String(req.user?.email || '').trim().toLowerCase() || null,
         senderKey: resolvePeerKey(req.user),
+        peerSessionId: body.peerSessionId ? String(body.peerSessionId).trim() : null,
         senderName,
         senderRole: String(req.user?.role || 'USER').toUpperCase(),
         targetUserId: body.targetUserId ? String(body.targetUserId) : null,
@@ -1158,11 +1164,13 @@ async function postSignalOrChat(req) {
         createdAt: new Date().toISOString()
       };
       recordedItem = sig;
+      const existingSignals = Array.isArray(c.signals) ? c.signals : [];
+      const alreadyStored = clientSigId && existingSignals.some((s) => s.id === clientSigId);
       updatedCall = {
         ...c,
         mediaMode: nextMediaMode,
         participants: nextParticipants,
-        signals: [...(c.signals || []), sig].slice(-400)
+        signals: (alreadyStored ? existingSignals : [...existingSignals, sig]).slice(-600)
       };
       return updatedCall;
     })
@@ -1172,12 +1180,14 @@ async function postSignalOrChat(req) {
     throw new AppError(`Call session "${callId}" not found.`, 404);
   }
 
-  socketServer.emitToRoom(`call_${tid}_${targetRoomCode}`, 'webrtc_signal', {
+  const relaySig = {
     callId: updatedCall.id,
     roomCode: targetRoomCode,
     mediaMode: updatedCall.mediaMode,
     ...recordedItem
-  });
+  };
+  socketServer.emitToRoom(`call_room_${targetRoomCode}`, 'webrtc_signal', relaySig);
+  socketServer.emitToRoom(`call_${tid}_${targetRoomCode}`, 'webrtc_signal', relaySig);
   emitCallStreamEvent(
     updatedCall.id,
     targetRoomCode,
@@ -1345,7 +1355,8 @@ async function getIceServers() {
         urls: [
           'turn:openrelay.metered.ca:80',
           'turn:openrelay.metered.ca:443',
-          'turn:openrelay.metered.ca:443?transport=tcp'
+          'turn:openrelay.metered.ca:443?transport=tcp',
+          'turns:openrelay.metered.ca:443?transport=tcp'
         ],
         username: 'openrelayproject',
         credential: 'openrelayproject'

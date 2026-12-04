@@ -122,7 +122,15 @@ async function resolveTenantRecord(tenantIdOrCode) {
     }
   }
 
-  return tenant || { id: numericId || 1, name: `GBS Institution #${numericId || 1}`, code: `GBS-${numericId || 1}` };
+  const resolvedTenant = tenant || { id: numericId || 1, name: `GBS Institution #${numericId || 1}`, code: `GBS-${numericId || 1}` };
+  try {
+    const reportingService = require('../reporting/reporting.service');
+    const branding = await reportingService.getSchoolBranding(resolvedTenant.id);
+    if (branding?.preferredSchoolName && branding.preferredSchoolName !== 'GBS Registered Institution') {
+      return { ...resolvedTenant, name: branding.preferredSchoolName, logoUrl: branding.schoolLogo || resolvedTenant.logoUrl || null };
+    }
+  } catch { }
+  return resolvedTenant;
 }
 
 /**

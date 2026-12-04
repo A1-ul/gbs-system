@@ -3,6 +3,7 @@ import apiClient from "../../api/client/apiClient";
 import { getTenantScopedRecord, setTenantScopedRecord } from "../../utils/institutionScope";
 import { isDemoSandboxMode } from "../../utils/tokenStorage";
 import { checkDemoEntryLimit, trackDemoEntryCreated } from "../../utils/demoLimitGuard";
+import { getActiveSchoolName, getActiveSchoolLogo } from "../../utils/schoolBranding";
 import StaffAttendanceClockWidget from "./StaffAttendanceClockWidget";
 
 const BLOOD_GROUPS = ["O+", "O-", "A+", "A-", "B+", "B-", "AB+", "AB-", "Pending Screening"];
@@ -415,13 +416,17 @@ export default function SchoolClinicHubPanel({
       return;
     }
     const esc = (s) => String(s || "—").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+    const officialSchoolName = getActiveSchoolName({ isDeveloper: false });
+    const officialSchoolLogo = getActiveSchoolLogo() || "/assets/gbs_crest_badge.jpg";
     win.document.write(`<!DOCTYPE html>
-<html><head><title>Hospital Referral Slip - ${esc(refItem.referralCode)}</title>
+<html><head><title>${esc(officialSchoolName)} — Hospital Referral Slip (${esc(refItem.referralCode)})</title>
 <style>
   body { font-family: 'Segoe UI', Arial, sans-serif; color: #161925; margin: 28px; line-height: 1.5; }
-  .hdr { background: #4A0404; color: #fff; padding: 18px 22px; border-bottom: 4px solid #D4AF37; border-radius: 10px 10px 0 0; }
-  .hdr h1 { margin: 0; font-size: 20px; }
-  .hdr p { margin: 4px 0 0; color: #FEF3C7; font-size: 13px; }
+  .hdr { background: #4A0404; color: #fff; padding: 18px 22px; border-bottom: 4px solid #D4AF37; border-radius: 10px 10px 0 0; display: flex; align-items: center; gap: 14px; }
+  .hdr img { width: 52px; height: 52px; border-radius: 50%; border: 2px solid #D4AF37; object-fit: cover; }
+  .hdr .inst { font-size: 13px; font-weight: 900; color: #FEF3C7; letter-spacing: 0.6px; text-transform: uppercase; }
+  .hdr h1 { margin: 2px 0 0; font-size: 19px; }
+  .hdr p { margin: 4px 0 0; color: #FEF3C7; font-size: 12.5px; }
   .box { border: 1.5px solid #CBD5E1; border-top: none; padding: 18px 22px; border-radius: 0 0 10px 10px; }
   .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-bottom: 14px; }
   .field { background: #F8FAFC; padding: 10px 12px; border-radius: 6px; border: 1px solid #E2E8F0; }
@@ -433,8 +438,12 @@ export default function SchoolClinicHubPanel({
 </style></head>
 <body>
   <div class="hdr">
-    <h1>OFFICIAL SCHOOL CLINIC HOSPITAL TRANSFER &amp; REFERRAL SLIP</h1>
-    <p>Referral Code: ${esc(refItem.referralCode)} • Urgency: ${esc(refItem.urgencyLevel)} • Dispatched: ${esc(String(refItem.transferredAt || refItem.createdAt || "").replace("T", " ").slice(0, 16))}</p>
+    <img src="${esc(officialSchoolLogo)}" alt="Institution Crest" />
+    <div>
+      <div class="inst">${esc(officialSchoolName)}</div>
+      <h1>OFFICIAL SCHOOL CLINIC HOSPITAL TRANSFER &amp; REFERRAL SLIP</h1>
+      <p>Referral Code: ${esc(refItem.referralCode)} • Urgency: ${esc(refItem.urgencyLevel)} • Dispatched: ${esc(String(refItem.transferredAt || refItem.createdAt || "").replace("T", " ").slice(0, 16))}</p>
+    </div>
   </div>
   <div class="box">
     <div class="grid">

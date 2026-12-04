@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState, useEffect } from 'react';
 import { getActiveSchoolName } from '../../utils/schoolBranding';
 
 /**
@@ -13,7 +13,19 @@ export default function OfficialInstitutionalSeal({
   certifiedBy = "Executive Headmaster",
   size = 140
 }) {
-  const effectiveSchoolName = (schoolName || getActiveSchoolName() || "OFFICIAL INSTITUTION").toUpperCase();
+  const [liveSchoolName, setLiveSchoolName] = useState(() => getActiveSchoolName());
+  useEffect(() => {
+    const sync = () => setLiveSchoolName(getActiveSchoolName());
+    window.addEventListener("gbs_school_name_updated", sync);
+    window.addEventListener("gbs_school_branding_updated", sync);
+    window.addEventListener("storage", sync);
+    return () => {
+      window.removeEventListener("gbs_school_name_updated", sync);
+      window.removeEventListener("gbs_school_branding_updated", sync);
+      window.removeEventListener("storage", sync);
+    };
+  }, []);
+  const effectiveSchoolName = (schoolName || liveSchoolName || "OFFICIAL INSTITUTION").toUpperCase();
   return (
     <div
       style={{

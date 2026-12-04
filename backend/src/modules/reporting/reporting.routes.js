@@ -31,10 +31,10 @@ router.post('/generate/enrollment-certificate', restrictTo('SUPER_ADMIN', 'ADMIN
 router.get('/documents', controller.getDocuments);
 router.get('/documents/:id', controller.getDocumentById);
 
-// 5. Official School Name & Branding for Reports / Transcripts
+// 5. Official School Name & Branding for IDs, Reports, Transcripts, Receipts & Official Documents
 router.get('/school-branding', controller.getSchoolBranding);
-router.put('/school-branding', restrictTo('SUPER_ADMIN', 'ADMIN', 'DEVELOPER'), controller.updateSchoolBranding);
-router.post('/school-branding', restrictTo('SUPER_ADMIN', 'ADMIN', 'DEVELOPER'), controller.updateSchoolBranding);
+router.put('/school-branding', restrictTo('SUPER_ADMIN', 'ADMIN', 'HEADMASTER', 'PRINCIPAL', 'CHANCELLOR', 'DEVELOPER'), controller.updateSchoolBranding);
+router.post('/school-branding', restrictTo('SUPER_ADMIN', 'ADMIN', 'HEADMASTER', 'PRINCIPAL', 'CHANCELLOR', 'DEVELOPER'), controller.updateSchoolBranding);
 
 module.exports = router;
 

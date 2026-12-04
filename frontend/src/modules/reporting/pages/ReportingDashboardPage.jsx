@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { getApiBaseUrl } from '../../../api/client/apiConfig';
-import { getActiveSchoolName, getActiveSchoolLogo } from '../../../utils/schoolBranding';
+import { getActiveSchoolName, getActiveSchoolLogo, syncSchoolBrandingFromServer } from '../../../utils/schoolBranding';
 import './ReportingDashboardPage.css';
 
 const API_BASE = getApiBaseUrl();
@@ -23,6 +23,26 @@ export default function ReportingDashboardPage() {
   // Selected document for preview modal
   const [selectedDoc, setSelectedDoc] = useState(null);
   const [showDocModal, setShowDocModal] = useState(false);
+  const [liveSchoolName, setLiveSchoolName] = useState(() => getActiveSchoolName());
+  const [liveSchoolLogo, setLiveSchoolLogo] = useState(() => getActiveSchoolLogo() || '/assets/gbs_crest_badge.jpg');
+
+  useEffect(() => {
+    const syncBrand = () => {
+      setLiveSchoolName(getActiveSchoolName());
+      setLiveSchoolLogo(getActiveSchoolLogo() || '/assets/gbs_crest_badge.jpg');
+    };
+    syncSchoolBrandingFromServer().then(syncBrand).catch(() => { });
+    window.addEventListener('gbs_school_name_updated', syncBrand);
+    window.addEventListener('gbs_school_logo_updated', syncBrand);
+    window.addEventListener('gbs_school_branding_updated', syncBrand);
+    window.addEventListener('storage', syncBrand);
+    return () => {
+      window.removeEventListener('gbs_school_name_updated', syncBrand);
+      window.removeEventListener('gbs_school_logo_updated', syncBrand);
+      window.removeEventListener('gbs_school_branding_updated', syncBrand);
+      window.removeEventListener('storage', syncBrand);
+    };
+  }, []);
 
   // Generation Form States
   const [rcForm, setRcForm] = useState({
@@ -60,7 +80,7 @@ export default function ReportingDashboardPage() {
 
   // Auth headers
   const getAuthHeaders = () => {
-    const token = localStorage.getItem('gbs_token');
+    const token = localStorage.getItem('gbs_token') || localStorage.getItem('gbs_access_token') || localStorage.getItem('gbs_dev_token') || '';
     return {
       'Content-Type': 'application/json',
       Authorization: `Bearer ${token}`
@@ -249,10 +269,10 @@ export default function ReportingDashboardPage() {
       {/* Top Header */}
       <header className="reporting-header">
         <div className="header-brand-block">
-          <img src="/assets/gbs_crest_badge.jpg" alt="GBS Logo" className="header-crest" />
+          <img src={liveSchoolLogo} alt="Institution Crest" className="header-crest" onError={(e) => { e.currentTarget.src = '/assets/gbs_crest_badge.jpg'; }} />
           <div className="brand-titles">
-            <h1>REGISTRAR & DOCUMENT GENERATION ENGINE</h1>
-            <span className="brand-subtext">MASTER BLUEPRINT BOX 11 • ACADEMIC ARCHIVES & CRYPTOGRAPHIC LEDGER</span>
+            <h1>{liveSchoolName.toUpperCase()} — REGISTRAR &amp; OFFICIAL DOCUMENTS</h1>
+            <span className="brand-subtext">OFFICIAL REPORT CARDS, TRANSCRIPTS, RECEIPTS &amp; CERTIFICATES • CRYPTOGRAPHIC LEDGER</span>
           </div>
         </div>
 
@@ -795,8 +815,8 @@ export default function ReportingDashboardPage() {
             {/* Formal Document Layout */}
             <div className="printable-document-preview">
               <div className="preview-crest-header">
-                <img src={getActiveSchoolLogo()} alt="School Crest" />
-                <h3 className="preview-school-title">{(selectedDoc.schoolName || getActiveSchoolName()).toUpperCase()}</h3>
+                <img src={selectedDoc.schoolLogo || liveSchoolLogo} alt="School Crest" onError={(e) => { e.currentTarget.src = '/assets/gbs_crest_badge.jpg'; }} />
+                <h3 className="preview-school-title">{(selectedDoc.schoolName || liveSchoolName || getActiveSchoolName()).toUpperCase()}</h3>
                 <div className="preview-doc-type">{selectedDoc.documentType.replace('_', ' ')}</div>
                 <div style={{ fontSize: '0.75rem', color: '#64748b' }}>
                   Document Ref: <strong>{selectedDoc.documentNumber}</strong> | Term: <strong>{selectedDoc.academicTerm}</strong>

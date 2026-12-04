@@ -3,6 +3,7 @@ import { io } from "socket.io-client";
 import apiClient from "../../api/client/apiClient";
 import { getServerBaseUrl } from "../../api/client/apiConfig";
 import { hasActiveAuthSession } from "../../utils/tokenStorage";
+import { saveActiveSchoolBranding } from "../../utils/schoolBranding";
 import {
   startIncomingRingtone,
   stopIncomingRingtone,
@@ -171,6 +172,14 @@ export default function LiveCallLauncherAndReceiver({
         });
         callSock.on("call_ended", () => {
           pollIncomingAndConferences();
+        });
+        callSock.on("gbs_school_branding_updated", (branding) => {
+          if (!isDeveloper && branding && (branding.preferredSchoolName || branding.schoolName)) {
+            saveActiveSchoolBranding({
+              schoolName: branding.preferredSchoolName || branding.schoolName,
+              ...(branding.schoolLogo !== undefined ? { schoolLogo: branding.schoolLogo } : {})
+            });
+          }
         });
       }
     } catch { }
@@ -708,8 +717,8 @@ export default function LiveCallLauncherAndReceiver({
         </div>
       )}
 
-      {/* Global Active Headmaster Conference Banner for Staff, Teachers, Parents, Secretary, HR, Accountant */}
-      {variant === "GLOBAL_RECEIVER" && !isDeveloper && !isHeadmaster && !isStudent && activeHeadmasterCampusConfs.length > 0 && (
+      {/* Global Active Headmaster Conference Banner for Headmaster (Rejoin), Staff, Teachers, Parents, Secretary, HR, Accountant */}
+      {variant === "GLOBAL_RECEIVER" && !isDeveloper && !isStudent && !activeModalSession && activeHeadmasterCampusConfs.length > 0 && (
         <div
           data-testid="campus-live-conference-banner"
           style={{ display: "flex", flexDirection: "column", gap: "8px", marginBottom: "12px" }}

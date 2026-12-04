@@ -22,7 +22,8 @@ const DEFAULT_ICE_CONFIG = {
       urls: [
         "turn:openrelay.metered.ca:80",
         "turn:openrelay.metered.ca:443",
-        "turn:openrelay.metered.ca:443?transport=tcp"
+        "turn:openrelay.metered.ca:443?transport=tcp",
+        "turns:openrelay.metered.ca:443?transport=tcp"
       ],
       username: "openrelayproject",
       credential: "openrelayproject"
@@ -122,9 +123,10 @@ function CallDurationClock({ startedAt }) {
 
 /**
  * Dedicated Remote Participant Camera Tile for 1-to-1 and Multi-User Conference Calls.
- * Binds each remote peer's MediaStream straight to a GPU-accelerated 30fps <video> + crisp <audio>.
+ * Memoized + track-signature guarded so <video> NEVER resets srcObject, blinks, or shakes
+ * during audio activity, roster polls, or chat updates.
  */
-function RemoteParticipantVideoTile({
+const RemoteParticipantVideoTile = React.memo(function RemoteParticipantVideoTile({
   participant,
   peerKey,
   stream,
@@ -138,67 +140,88 @@ function RemoteParticipantVideoTile({
 }) {
   const videoRef = useRef(null);
   const audioRef = useRef(null);
+  const boundVideoSigRef = useRef("");
+  const boundAudioSigRef = useRef("");
+  const onAudioUnlockRef = useRef(onAudioUnlockNeeded);
+  onAudioUnlockRef.current = onAudioUnlockNeeded;
+
   const [videoMeta, setVideoMeta] = useState("");
   const [hasPlayingVideo, setHasPlayingVideo] = useState(false);
 
   const bindMedia = useCallback(() => {
     if (!stream) return;
-    const liveVidTracks = stream.getVideoTracks().filter((t) => t.readyState === "live" && t.enabled !== false);
-    const hasVid = liveVidTracks.length > 0;
-    if (hasVid) setHasPlayingVideo(true);
+    const allTracks = typeof stream.getTracks === "function" ? stream.getTracks() : [];
+    const liveVidTracks = typeof stream.getVideoTracks === "function"
+      ? stream.getVideoTracks().filter((t) => t.readyState === "live" && t.enabled !== false)
+      : [];
+    const liveAudTracks = typeof stream.getAudioTracks === "function"
+      ? stream.getAudioTracks().filter((t) => t.readyState === "live")
+      : [];
 
+    if (liveVidTracks.length > 0) {
+      setHasPlayingVideo((prev) => (prev ? prev : true));
+    }
+
+    const audioSig = liveAudTracks.map((t) => `${t.id}:${t.readyState}`).sort().join(",");
     const aEl = audioRef.current;
-    if (aEl) {
-      if (aEl.srcObject !== stream) aEl.srcObject = stream;
+    if (aEl && liveAudTracks.length > 0) {
+      if (aEl.srcObject !== stream || boundAudioSigRef.current !== audioSig) {
+        aEl.srcObject = stream;
+        boundAudioSigRef.current = audioSig;
+      }
       aEl.muted = false;
       aEl.volume = 1.0;
-      const ap = aEl.play();
-      if (ap && typeof ap.catch === "function") {
-        ap.catch(() => {
-          if (typeof onAudioUnlockNeeded === "function") onAudioUnlockNeeded();
-        });
+      if (aEl.paused || aEl.readyState < 2) {
+        const ap = aEl.play();
+        if (ap && typeof ap.catch === "function") {
+          ap.catch(() => {
+            if (typeof onAudioUnlockRef.current === "function") onAudioUnlockRef.current();
+          });
+        }
       }
     }
 
+    const videoSig = liveVidTracks
+      .map((t) => `${t.id}:${t.readyState}`)
+      .sort()
+      .join(",");
     const vEl = videoRef.current;
-    if (vEl) {
-      const currentTracks = vEl.srcObject && typeof vEl.srcObject.getTracks === "function" ? vEl.srcObject.getTracks() : [];
-      const targetTracks = stream.getTracks();
-      const tracksDiffer =
-        vEl.srcObject !== stream ||
-        currentTracks.length !== targetTracks.length ||
-        targetTracks.some((t) => !currentTracks.includes(t));
-      if (tracksDiffer) {
-        vEl.srcObject = new MediaStream(targetTracks);
+    if (vEl && liveVidTracks.length > 0) {
+      if (vEl.srcObject !== stream || boundVideoSigRef.current !== videoSig) {
+        if (vEl.srcObject === stream) {
+          vEl.srcObject = null;
+        }
+        vEl.srcObject = stream;
+        boundVideoSigRef.current = videoSig;
       }
       vEl.playsInline = true;
       vEl.autoplay = true;
       vEl.setAttribute("playsinline", "true");
       vEl.setAttribute("webkit-playsinline", "true");
       vEl.playbackRate = 1.0;
-      vEl.muted = Boolean(aEl); // Dedicated <audio> prevents echo while letting <video> autoplay instantly at 0ms
-      const vp = vEl.play();
-      if (vp && typeof vp.catch === "function") {
-        vp.catch(() => {
-          if (videoRef.current) {
-            videoRef.current.muted = true;
-            videoRef.current.play().catch(() => { });
-          }
-        });
+      vEl.muted = Boolean(aEl); // Dedicated <audio> prevents echo while letting <video> autoplay cleanly at 0ms
+      if (vEl.paused || vEl.readyState < 2) {
+        const vp = vEl.play();
+        if (vp && typeof vp.catch === "function") {
+          vp.catch(() => {
+            if (videoRef.current) {
+              videoRef.current.muted = true;
+              videoRef.current.play().catch(() => { });
+            }
+          });
+        }
       }
     }
-  }, [stream, onAudioUnlockNeeded]);
+  }, [stream]);
 
   useEffect(() => {
     bindMedia();
-    const raf = requestAnimationFrame(bindMedia);
     const onTrackChange = () => bindMedia();
     if (stream && typeof stream.addEventListener === "function") {
       stream.addEventListener("addtrack", onTrackChange);
       stream.addEventListener("removetrack", onTrackChange);
     }
     return () => {
-      cancelAnimationFrame(raf);
       if (stream && typeof stream.removeEventListener === "function") {
         stream.removeEventListener("addtrack", onTrackChange);
         stream.removeEventListener("removetrack", onTrackChange);
@@ -207,11 +230,17 @@ function RemoteParticipantVideoTile({
   }, [bindMedia, stream, streamVersion, audioUnlockTrigger]);
 
   const iceState = peerState?.iceState || "connecting";
-  const isConnected = Boolean(peerState?.connected || iceState === "connected" || iceState === "completed" || hasPlayingVideo);
-  const hasVideoTrack = Boolean(
-    stream && stream.getVideoTracks().some((t) => t.readyState === "live" && t.enabled !== false)
+  const isConnected = Boolean(
+    peerState?.connected ||
+    iceState === "connected" ||
+    iceState === "completed" ||
+    hasPlayingVideo
   );
-  // Always show live remote face whenever an active video track or playing frame exists
+  const hasVideoTrack = Boolean(
+    stream &&
+    typeof stream.getVideoTracks === "function" &&
+    stream.getVideoTracks().some((t) => t.readyState === "live" && t.enabled !== false)
+  );
   const showVideo = Boolean(hasVideoTrack || hasPlayingVideo) && !(participant?.videoOff && !hasVideoTrack);
   const roleLabel = participant?.position || formatRolePositionLabel(participant?.role || "");
 
@@ -223,28 +252,29 @@ function RemoteParticipantVideoTile({
         border: isSpotlight ? "2px solid #38bdf8" : "1.5px solid #d4af37",
         borderRadius: "12px",
         padding: "10px",
-        minHeight: isSpotlight ? "340px" : "235px",
+        minHeight: isSpotlight ? "340px" : "245px",
         gridColumn: isSpotlight ? "1 / -1" : "span 1",
         display: "flex",
         flexDirection: "column",
         justifyContent: "space-between",
-        gap: "6px"
+        gap: "6px",
+        contain: "layout paint"
       }}
     >
-      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "6px", flexWrap: "wrap" }}>
-        <span style={{ fontSize: "0.73rem", fontWeight: 800, color: "#f6dd84" }}>
-          🎥 {participant?.name || "Participant"} ({roleLabel}) {videoMeta ? `• ${videoMeta}` : ""}
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "6px", minHeight: "24px" }}>
+        <span style={{ fontSize: "0.73rem", fontWeight: 800, color: "#f6dd84", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+          🎥 {participant?.name || "Participant"} ({roleLabel})
         </span>
-        <div style={{ display: "flex", gap: "6px", alignItems: "center" }}>
+        <div style={{ display: "flex", gap: "6px", alignItems: "center", flexShrink: 0 }}>
           <span
             style={{
               fontSize: "0.66rem",
               fontWeight: 900,
               padding: "2px 7px",
               borderRadius: "999px",
-              background: showVideo ? "rgba(16, 185, 129, 0.22)" : "rgba(245, 158, 11, 0.2)",
-              color: showVideo ? "#6ee7b7" : "#fde68a",
-              border: `1px solid ${showVideo ? "#10b981" : "#f59e0b"}`
+              background: showVideo ? "rgba(16, 185, 129, 0.22)" : isConnected ? "rgba(56, 189, 248, 0.2)" : "rgba(245, 158, 11, 0.2)",
+              color: showVideo ? "#6ee7b7" : isConnected ? "#7dd3fc" : "#fde68a",
+              border: `1px solid ${showVideo ? "#10b981" : isConnected ? "#38bdf8" : "#f59e0b"}`
             }}
           >
             {showVideo ? "⚡ LIVE CAM" : isConnected ? "🎙️ AUDIO LIVE" : "📡 CONNECTING"}
@@ -268,7 +298,7 @@ function RemoteParticipantVideoTile({
         </div>
       </div>
 
-      <div style={{ position: "relative", width: "100%", height: isSpotlight ? "300px" : "185px", borderRadius: "8px", overflow: "hidden", background: "#020617" }}>
+      <div style={{ position: "relative", width: "100%", height: isSpotlight ? "300px" : "190px", borderRadius: "8px", overflow: "hidden", background: "#020617", contain: "strict" }}>
         <audio
           ref={audioRef}
           data-testid={isPrimary ? "live-call-remote-audio" : `conference-peer-audio-${peerKey}`}
@@ -283,10 +313,12 @@ function RemoteParticipantVideoTile({
           onLoadedMetadata={(e) => {
             const v = e.currentTarget;
             v.playbackRate = 1.0;
-            v.play().catch(() => {
-              v.muted = true;
-              v.play().catch(() => { });
-            });
+            if (v.paused) {
+              v.play().catch(() => {
+                v.muted = true;
+                v.play().catch(() => { });
+              });
+            }
             if (v.videoWidth > 0) {
               setHasPlayingVideo(true);
               setVideoMeta(`${v.videoWidth}×${v.videoHeight}`);
@@ -301,16 +333,37 @@ function RemoteParticipantVideoTile({
             }
           }}
           style={{
+            position: "absolute",
+            inset: 0,
             width: "100%",
             height: "100%",
             objectFit: "cover",
             borderRadius: "8px",
             background: "#020617",
             transform: "translateZ(0)",
-            willChange: "transform",
-            opacity: showVideo ? 1 : 0
+            backfaceVisibility: "hidden",
+            opacity: showVideo ? 1 : 0,
+            transition: "opacity 0.18s ease"
           }}
         />
+        {showVideo && videoMeta && (
+          <span
+            style={{
+              position: "absolute",
+              right: "8px",
+              bottom: "8px",
+              fontSize: "0.62rem",
+              fontWeight: 800,
+              color: "#e2e8f0",
+              background: "rgba(2, 6, 23, 0.72)",
+              padding: "2px 6px",
+              borderRadius: "5px",
+              pointerEvents: "none"
+            }}
+          >
+            {videoMeta}
+          </span>
+        )}
         {!showVideo && (
           <div style={{ position: "absolute", inset: 0, display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", textAlign: "center", color: "#cbd5e1", fontSize: "0.78rem", padding: "10px", background: "#020617" }}>
             <div style={{ fontSize: "2rem", marginBottom: "5px" }}>{isConnected ? "🎙️" : "📡"}</div>
@@ -337,7 +390,7 @@ function RemoteParticipantVideoTile({
       </div>
     </div>
   );
-}
+});
 
 /**
  * Full-Mesh Instant Real-Time WebRTC Voice & Video Call / Multi-User Conference Modal.
@@ -372,25 +425,31 @@ export default function LiveInSystemCallModal({
   const [selectedMicId, setSelectedMicId] = useState("");
   const [audioUnlocked, setAudioUnlocked] = useState(true);
   const [audioUnlockTrigger, setAudioUnlockTrigger] = useState(0);
-  const [micLevel, setMicLevel] = useState(0);
   const [copiedLink, setCopiedLink] = useState(false);
   const [smsPingStatus, setSmsPingStatus] = useState("");
   const [spotlightPeerKey, setSpotlightPeerKey] = useState(null);
   const [peerStates, setPeerStates] = useState({}); // { [peerKey]: { iceState, connected, hasVideo, streamVersion } }
 
   const localVideoRef = useRef(null);
+  const micMeterBarRef = useRef(null);
   const localStreamRef = useRef(null);
   const iceConfigRef = useRef(getImmediateIceConfig());
 
-  // Multi-peer mesh connection registries
+  // Multi-peer full-mesh WebRTC connection registries (strictly serialized per peer)
   const peerConnsRef = useRef(new Map());        // peerKey -> RTCPeerConnection
-  const remoteStreamsRef = useRef(new Map());    // peerKey -> MediaStream
+  const remoteStreamsRef = useRef(new Map());    // peerKey -> MediaStream (persistent instance per peer)
   const pendingIceByPeerRef = useRef(new Map()); // peerKey -> RTCIceCandidateInit[]
   const makingOfferByPeerRef = useRef(new Map()); // peerKey -> boolean
+  const lastOfferSentAtRef = useRef(new Map());  // peerKey -> timestampMs
+  const peerCreatedAtRef = useRef(new Map());    // peerKey -> timestampMs
+  const remotePeerSessionRef = useRef(new Map()); // peerKey -> remote peerSessionId
+  const peerSignalQueueRef = useRef(new Map());  // peerKey -> Promise chain
+  const myPeerSessionIdRef = useRef(`PS-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`);
   const pendingSignalsRef = useRef([]);
   const processedSignalIdsRef = useRef(new Set());
+  const processedContentKeysRef = useRef(new Set());
   const localMediaReadyRef = useRef(false);
-  const lastSignalTimeRef = useRef(null);
+  const lastServerPollTimeRef = useRef(null);
   const liveParticipantsRef = useRef(Array.isArray(session?.participants) ? session.participants : []);
   const socketRef = useRef(null);
 
@@ -511,12 +570,21 @@ export default function LiveInSystemCallModal({
   const closeSinglePeer = useCallback((peerKey) => {
     const pc = peerConnsRef.current.get(peerKey);
     if (pc) {
-      try { pc.close(); } catch { }
+      try {
+        pc.ontrack = null;
+        pc.onicecandidate = null;
+        pc.oniceconnectionstatechange = null;
+        pc.onconnectionstatechange = null;
+        pc.close();
+      } catch { }
       peerConnsRef.current.delete(peerKey);
     }
     remoteStreamsRef.current.delete(peerKey);
     pendingIceByPeerRef.current.delete(peerKey);
     makingOfferByPeerRef.current.delete(peerKey);
+    lastOfferSentAtRef.current.delete(peerKey);
+    peerCreatedAtRef.current.delete(peerKey);
+    peerSignalQueueRef.current.delete(peerKey);
     setPeerStates((prev) => {
       if (!prev[peerKey]) return prev;
       const copy = { ...prev };
@@ -545,23 +613,39 @@ export default function LiveInSystemCallModal({
         localVideoRef.current.srcObject = null;
       }
       for (const pc of peerConnsRef.current.values()) {
-        try { pc.close(); } catch { }
+        try {
+          pc.ontrack = null;
+          pc.onicecandidate = null;
+          pc.oniceconnectionstatechange = null;
+          pc.onconnectionstatechange = null;
+          pc.close();
+        } catch { }
       }
       peerConnsRef.current.clear();
       remoteStreamsRef.current.clear();
       pendingIceByPeerRef.current.clear();
       makingOfferByPeerRef.current.clear();
+      lastOfferSentAtRef.current.clear();
+      peerCreatedAtRef.current.clear();
+      remotePeerSessionRef.current.clear();
+      peerSignalQueueRef.current.clear();
       pendingSignalsRef.current = [];
       processedSignalIdsRef.current.clear();
+      processedContentKeysRef.current.clear();
       localMediaReadyRef.current = false;
     } catch { }
   }, []);
 
+  // Direct DOM mic meter — ZERO React re-renders per second (eliminates video shaking & blinking!)
   const startMicLevelMonitor = useCallback((stream) => {
     try {
       if (!stream || stream.getAudioTracks().length === 0) return;
       const AudioCtx = window.AudioContext || window.webkitAudioContext;
       if (!AudioCtx) return;
+      if (micMeterRafRef.current) {
+        cancelAnimationFrame(micMeterRafRef.current);
+        micMeterRafRef.current = null;
+      }
       if (audioCtxRef.current) {
         audioCtxRef.current.close().catch(() => { });
       }
@@ -572,12 +656,19 @@ export default function LiveInSystemCallModal({
       analyser.fftSize = 256;
       source.connect(analyser);
       const dataArray = new Uint8Array(analyser.frequencyBinCount);
-      const loop = () => {
+      let lastPaint = 0;
+      const loop = (ts) => {
         if (!audioCtxRef.current) return;
-        analyser.getByteFrequencyData(dataArray);
-        let sum = 0;
-        for (let i = 0; i < dataArray.length; i++) sum += dataArray[i];
-        setMicLevel(Math.min(100, Math.round((sum / dataArray.length) * 2.2)));
+        if (ts - lastPaint >= 80) {
+          lastPaint = ts;
+          analyser.getByteFrequencyData(dataArray);
+          let sum = 0;
+          for (let i = 0; i < dataArray.length; i++) sum += dataArray[i];
+          const pct = Math.min(100, Math.max(8, Math.round((sum / dataArray.length) * 2.2)));
+          if (micMeterBarRef.current) {
+            micMeterBarRef.current.style.width = `${pct}%`;
+          }
+        }
         micMeterRafRef.current = requestAnimationFrame(loop);
       };
       micMeterRafRef.current = requestAnimationFrame(loop);
@@ -606,7 +697,7 @@ export default function LiveInSystemCallModal({
   const attachLocalStreamToVideo = useCallback((stream, forceRebind = false) => {
     const el = localVideoRef.current;
     if (!el || !stream) return;
-    if (forceRebind || el.srcObject !== stream) {
+    if (el.srcObject !== stream || (forceRebind && el.readyState < 2)) {
       el.srcObject = stream;
     }
     el.muted = true;
@@ -614,32 +705,39 @@ export default function LiveInSystemCallModal({
     el.playsInline = true;
     el.autoplay = true;
     el.playbackRate = 1.0;
-    const playPromise = el.play();
-    if (playPromise && typeof playPromise.catch === "function") {
-      playPromise.catch(() => {
-        setTimeout(() => {
-          if (localVideoRef.current && localVideoRef.current.srcObject === stream) {
-            localVideoRef.current.muted = true;
-            localVideoRef.current.play().catch(() => { });
-          }
-        }, 120);
-      });
+    if (el.paused || el.readyState < 2) {
+      const playPromise = el.play();
+      if (playPromise && typeof playPromise.catch === "function") {
+        playPromise.catch(() => {
+          setTimeout(() => {
+            if (localVideoRef.current && localVideoRef.current.srcObject === stream && localVideoRef.current.paused) {
+              localVideoRef.current.muted = true;
+              localVideoRef.current.play().catch(() => { });
+            }
+          }, 120);
+        });
+      }
     }
   }, []);
 
   const sendSignal = useCallback(async (signalType, payload, extra = {}) => {
     if (!callId) return;
     const cu = currentUserRef.current || {};
+    // Single deterministic signal ID shared across Socket.IO AND HTTP/SSE so peers NEVER double-process the same Offer/Answer
+    const clientSignalId = `SIG-${myPeerSessionIdRef.current}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
     const signalBody = {
+      clientSignalId,
+      peerSessionId: myPeerSessionIdRef.current,
       signalType,
       payload,
       ...extra
     };
-    // Dual ultra-fast transport: emit over Socket.IO room immediately (sub-15ms) AND persist via HTTP/SSE
     try {
       if (socketRef.current?.connected) {
         socketRef.current.emit("webrtc_signal", {
-          id: `SOCK-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+          id: clientSignalId,
+          clientSignalId,
+          peerSessionId: myPeerSessionIdRef.current,
           callId,
           roomCode,
           tenantId: callTenantId,
@@ -660,11 +758,81 @@ export default function LiveInSystemCallModal({
     } catch { }
   }, [callId, roomCode, callTenantId, myPeerKey, myUserId, myEmailLower]);
 
-  const sendOfferToPeer = useCallback(async (remotePeerKey, pc, { iceRestart = false } = {}) => {
+  /**
+   * Ensures our current local live audio & video tracks are bound cleanly onto a peer connection
+   * following W3C Unified Plan JSEP: reuses associated mid transceivers first so Answerers
+   * NEVER create stranded mid=null transceivers or break m-line ordering across N participants.
+   */
+  const syncLocalTracksToPeer = useCallback(async (pc) => {
+    if (!pc || pc.signalingState === "closed") return;
+    const localStream = localStreamRef.current;
+    if (!localStream) return;
+    const liveAud = localStream.getAudioTracks().find((t) => t.readyState === "live") || null;
+    const liveVid = activeMediaModeRef.current === "VIDEO"
+      ? (localStream.getVideoTracks().find((t) => t.readyState === "live") || null)
+      : null;
+
+    const bindTrackKind = async (kind, liveTrack) => {
+      if (!liveTrack) return;
+      const transceivers = typeof pc.getTransceivers === "function" ? pc.getTransceivers() : [];
+      const matchingTrans =
+        transceivers.find((t) => t.mid !== null && (t.receiver?.track?.kind === kind || t.sender?.track?.kind === kind)) ||
+        transceivers.find((t) => t.receiver?.track?.kind === kind || t.sender?.track?.kind === kind) ||
+        null;
+      if (matchingTrans && matchingTrans.sender) {
+        if (matchingTrans.direction === "recvonly" || matchingTrans.direction === "inactive") {
+          try { matchingTrans.direction = "sendrecv"; } catch { }
+        }
+        if (matchingTrans.sender.track !== liveTrack) {
+          await matchingTrans.sender.replaceTrack(liveTrack);
+        }
+        if (typeof matchingTrans.sender.setStreams === "function") {
+          try { matchingTrans.sender.setStreams(localStream); } catch { }
+        }
+        return;
+      }
+      const existingSender = kind === "video" ? findVideoSenderOnPc(pc) : findAudioSenderOnPc(pc);
+      if (existingSender) {
+        if (existingSender.track !== liveTrack) {
+          await existingSender.replaceTrack(liveTrack);
+        }
+        return;
+      }
+      pc.addTrack(liveTrack, localStream);
+      if (kind === "video") preferFastHardwareCodecs(pc);
+    };
+
+    try {
+      await bindTrackKind("audio", liveAud);
+      await bindTrackKind("video", liveVid);
+      tuneVideoSenderPerformance(pc, Math.max(2, liveParticipantsRef.current.length));
+    } catch { }
+  }, []);
+
+  const sendOfferToPeer = useCallback(async (remotePeerKey, pc, { iceRestart = false, force = false } = {}) => {
     if (!pc || pc.signalingState === "closed" || !remotePeerKey) return;
     if (makingOfferByPeerRef.current.get(remotePeerKey)) return;
+    // Never rollback & clobber a fresh in-flight offer while waiting for the peer's ANSWER!
+    const lastOfferAge = Date.now() - (lastOfferSentAtRef.current.get(remotePeerKey) || 0);
+    if (!force && !iceRestart && pc.signalingState === "have-local-offer" && lastOfferAge < 4000) {
+      return;
+    }
     makingOfferByPeerRef.current.set(remotePeerKey, true);
     try {
+      await syncLocalTracksToPeer(pc);
+      // Only add recvonly transceivers on the OFFERER side when missing local media, preventing duplicate m-lines on answerers
+      if (typeof pc.addTransceiver === "function") {
+        const hasAudioTrans = (pc.getTransceivers?.() || []).some(
+          (t) => t.sender?.track?.kind === "audio" || t.receiver?.track?.kind === "audio"
+        );
+        const hasVideoTrans = (pc.getTransceivers?.() || []).some(
+          (t) => t.sender?.track?.kind === "video" || t.receiver?.track?.kind === "video"
+        );
+        try {
+          if (!hasAudioTrans) pc.addTransceiver("audio", { direction: "recvonly" });
+          if (!hasVideoTrans) pc.addTransceiver("video", { direction: "recvonly" });
+        } catch { }
+      }
       if (pc.signalingState !== "stable") {
         try { await pc.setLocalDescription({ type: "rollback" }); } catch { }
       }
@@ -674,14 +842,15 @@ export default function LiveInSystemCallModal({
         iceRestart
       });
       await pc.setLocalDescription(offer);
-      await sendSignal("OFFER", offer, { targetPeerKey: remotePeerKey });
+      lastOfferSentAtRef.current.set(remotePeerKey, Date.now());
+      await sendSignal("OFFER", { type: offer.type, sdp: offer.sdp }, { targetPeerKey: remotePeerKey });
     } catch { } finally {
       makingOfferByPeerRef.current.set(remotePeerKey, false);
     }
-  }, [sendSignal]);
+  }, [sendSignal, syncLocalTracksToPeer]);
 
   const flushPendingIceForPeer = useCallback(async (remotePeerKey, pc) => {
-    if (!pc || !pc.remoteDescription) return;
+    if (!pc || !pc.remoteDescription || pc.signalingState === "closed") return;
     const queue = pendingIceByPeerRef.current.get(remotePeerKey);
     if (!queue || queue.length === 0) return;
     pendingIceByPeerRef.current.set(remotePeerKey, []);
@@ -694,7 +863,8 @@ export default function LiveInSystemCallModal({
 
   /**
    * Creates (or retrieves) an RTCPeerConnection dedicated to `remotePeerKey`,
-   * attaches all live local camera/mic tracks immediately, and configures hardware 30fps encoding.
+   * attaches all live local camera/mic tracks immediately, and maintains ONE stable
+   * persistent MediaStream per remote peer so <video> NEVER blinks or resets.
    */
   const ensurePeerConnection = useCallback((remotePeerKey) => {
     if (!remotePeerKey || remotePeerKey === myPeerKey || typeof RTCPeerConnection !== "function") return null;
@@ -705,6 +875,7 @@ export default function LiveInSystemCallModal({
 
     const pc = new RTCPeerConnection(iceConfigRef.current || DEFAULT_ICE_CONFIG);
     peerConnsRef.current.set(remotePeerKey, pc);
+    peerCreatedAtRef.current.set(remotePeerKey, Date.now());
     if (!remoteStreamsRef.current.has(remotePeerKey)) {
       remoteStreamsRef.current.set(remotePeerKey, new MediaStream());
     }
@@ -712,107 +883,109 @@ export default function LiveInSystemCallModal({
       pendingIceByPeerRef.current.set(remotePeerKey, []);
     }
 
-    let hasLocalAudio = false;
-    let hasLocalVideo = false;
-    const localStream = localStreamRef.current;
-    if (localStream) {
-      localStream.getTracks().forEach((track) => {
-        if (track.readyState !== "live") return;
-        pc.addTrack(track, localStream);
-        if (track.kind === "audio") hasLocalAudio = true;
-        if (track.kind === "video") hasLocalVideo = true;
-      });
-      preferFastHardwareCodecs(pc);
-      tuneVideoSenderPerformance(pc, Math.max(2, liveParticipantsRef.current.length));
-    }
-
-    if (typeof pc.addTransceiver === "function") {
-      try {
-        if (!hasLocalAudio) pc.addTransceiver("audio", { direction: "recvonly" });
-        if (!hasLocalVideo) pc.addTransceiver("video", { direction: "recvonly" });
-      } catch { }
-    }
+    // Tracks are attached deterministically in sendOfferToPeer (offerer) or right after
+    // setRemoteDescription(offer) in handleSignalForPeer (answerer) for strict Unified Plan alignment.
 
     pc.ontrack = (evt) => {
-      const prevStream = remoteStreamsRef.current.get(remotePeerKey);
-      const nextTracks = prevStream ? [...prevStream.getTracks()] : [];
-      const incomingTracks = evt.streams?.[0]?.getTracks?.() || (evt.track ? [evt.track] : []);
+      let targetStream = remoteStreamsRef.current.get(remotePeerKey);
+      if (!targetStream) {
+        targetStream = new MediaStream();
+        remoteStreamsRef.current.set(remotePeerKey, targetStream);
+      }
+      const incomingTracks = [
+        ...(evt.track ? [evt.track] : []),
+        ...(evt.streams?.[0]?.getTracks?.() || [])
+      ];
+      let tracksChanged = false;
       for (const track of incomingTracks) {
         if (!track) continue;
-        // Replace any older track of the same kind so fresh video/audio tracks bind cleanly
-        for (let i = nextTracks.length - 1; i >= 0; i--) {
-          if (nextTracks[i].kind === track.kind && nextTracks[i].id !== track.id) {
-            nextTracks.splice(i, 1);
+        // Remove any stale track of the same kind before adding the new one
+        const existingTracks = targetStream.getTracks();
+        for (const oldT of existingTracks) {
+          if (oldT.kind === track.kind && oldT.id !== track.id) {
+            try { targetStream.removeTrack(oldT); } catch { }
+            tracksChanged = true;
           }
         }
-        if (!nextTracks.some((t) => t.id === track.id)) {
-          nextTracks.push(track);
+        if (!targetStream.getTracks().some((t) => t.id === track.id)) {
+          try { targetStream.addTrack(track); } catch { }
+          tracksChanged = true;
         }
         track.onunmute = () => {
-          const latest = remoteStreamsRef.current.get(remotePeerKey);
-          const refreshed = new MediaStream(latest ? latest.getTracks() : nextTracks);
-          remoteStreamsRef.current.set(remotePeerKey, refreshed);
           updatePeerState(remotePeerKey, (cur) => ({
             ...cur,
             connected: true,
-            hasVideo: refreshed.getVideoTracks().some((t) => t.readyState === "live"),
+            hasVideo: targetStream.getVideoTracks().some((t) => t.readyState === "live"),
             streamVersion: (cur.streamVersion || 0) + 1
           }));
         };
         track.onended = () => {
-          const latest = remoteStreamsRef.current.get(remotePeerKey);
           updatePeerState(remotePeerKey, (cur) => ({
             ...cur,
-            hasVideo: Boolean(latest && latest.getVideoTracks().some((t) => t.readyState === "live")),
+            hasVideo: targetStream.getVideoTracks().some((t) => t.readyState === "live"),
             streamVersion: (cur.streamVersion || 0) + 1
           }));
         };
       }
-      // Always publish a brand-new MediaStream reference so <video> rebinds immediately when video arrives after audio
-      const freshStream = new MediaStream(nextTracks);
-      remoteStreamsRef.current.set(remotePeerKey, freshStream);
-      updatePeerState(remotePeerKey, (cur) => ({
-        ...cur,
-        connected: true,
-        hasVideo: freshStream.getVideoTracks().some((t) => t.readyState === "live"),
-        streamVersion: (cur.streamVersion || 0) + 1
-      }));
+      if (tracksChanged) {
+        updatePeerState(remotePeerKey, (cur) => ({
+          ...cur,
+          connected: true,
+          hasVideo: targetStream.getVideoTracks().some((t) => t.readyState === "live"),
+          streamVersion: (cur.streamVersion || 0) + 1
+        }));
+      }
     };
 
-    pc.oniceconnectionstatechange = () => {
-      const st = pc.iceConnectionState;
-      updatePeerState(remotePeerKey, (cur) => ({
-        ...cur,
-        iceState: st,
-        connected: cur.connected || st === "connected" || st === "completed"
-      }));
-      if ((st === "failed" || st === "disconnected") && myPeerKey.localeCompare(remotePeerKey) < 0) {
+    const syncConnectionStatus = () => {
+      const iceSt = pc.iceConnectionState || "new";
+      const connSt = pc.connectionState || "";
+      const effectiveState =
+        connSt === "connected" || iceSt === "connected" || iceSt === "completed"
+          ? "connected"
+          : (connSt === "failed" || iceSt === "failed" ? "failed" : iceSt);
+      const isLive = effectiveState === "connected";
+      updatePeerState(remotePeerKey, (cur) => {
+        if (cur.iceState === effectiveState && cur.connected === (isLive || cur.hasVideo)) return cur;
+        return {
+          ...cur,
+          iceState: effectiveState,
+          connected: isLive || cur.hasVideo
+        };
+      });
+      if ((effectiveState === "failed" || effectiveState === "disconnected") && myPeerKey.localeCompare(remotePeerKey) < 0) {
         setTimeout(() => {
           const livePc = peerConnsRef.current.get(remotePeerKey);
           if (livePc === pc && (pc.iceConnectionState === "failed" || pc.iceConnectionState === "disconnected")) {
             sendOfferToPeer(remotePeerKey, pc, { iceRestart: true });
           }
-        }, 1200);
+        }, 1400);
       }
     };
+
+    pc.oniceconnectionstatechange = syncConnectionStatus;
+    pc.onconnectionstatechange = syncConnectionStatus;
 
     pc.onicecandidate = (evt) => {
       if (evt.candidate) {
-        sendSignal("ICE_CANDIDATE", evt.candidate, { targetPeerKey: remotePeerKey });
+        sendSignal("ICE_CANDIDATE", evt.candidate.toJSON ? evt.candidate.toJSON() : evt.candidate, {
+          targetPeerKey: remotePeerKey
+        });
       }
     };
 
-    updatePeerState(remotePeerKey, (cur) => ({ ...cur, iceState: pc.iceConnectionState || "new" }));
+    updatePeerState(remotePeerKey, (cur) => ({ ...cur, iceState: pc.iceConnectionState || "connecting" }));
     return pc;
   }, [myPeerKey, sendSignal, sendOfferToPeer, updatePeerState]);
 
   /**
    * Synchronizes our full-mesh connections against all active participants in the call/conference.
-   * Uses deterministic lexicographical peer ordering (myPeerKey < remotePeerKey) to prevent glare
-   * and connect every camera automatically the instant any user answers or joins!
+   * Uses deterministic lexicographical peer ordering (impolite offerer: myPeerKey < remotePeerKey;
+   * polite answerer: myPeerKey > remotePeerKey) so N=2, 3, 4, 10+ users connect in a complete mesh.
    */
   const syncMeshWithParticipants = useCallback((participantList = []) => {
     const activeRemoteKeys = new Set();
+    const now = Date.now();
     for (const p of participantList) {
       const rKey = resolveParticipantKey(p);
       if (!rKey || rKey === myPeerKey) continue;
@@ -824,11 +997,18 @@ export default function LiveInSystemCallModal({
       tuneVideoSenderPerformance(pc, Math.max(2, participantList.length));
 
       const shouldInitiateOffer = myPeerKey.localeCompare(rKey) < 0;
-      const needsInitialHandshake = !alreadyHadPc || pc.iceConnectionState === "new" || (!pc.remoteDescription && pc.signalingState === "stable");
+      const isAlreadyConnected = pc.iceConnectionState === "connected" || pc.iceConnectionState === "completed" || pc.connectionState === "connected";
+      if (isAlreadyConnected) continue;
+
+      const lastOfferAt = lastOfferSentAtRef.current.get(rKey) || 0;
+      const offerTimedOut = now - lastOfferAt > 4500;
+      const needsInitialHandshake =
+        !alreadyHadPc ||
+        (pc.signalingState === "stable" && !pc.remoteDescription && offerTimedOut) ||
+        (pc.signalingState === "have-local-offer" && !pc.remoteDescription && now - lastOfferAt > 6000);
+
       if (shouldInitiateOffer && needsInitialHandshake) {
-        if (pc.signalingState === "stable") {
-          sendOfferToPeer(rKey, pc);
-        }
+        sendOfferToPeer(rKey, pc, { iceRestart: pc.iceConnectionState === "failed" || pc.iceConnectionState === "disconnected" });
       }
     }
 
@@ -844,6 +1024,7 @@ export default function LiveInSystemCallModal({
   meshHandlersRef.current = {
     sendSignal,
     sendOfferToPeer,
+    syncLocalTracksToPeer,
     ensurePeerConnection,
     flushPendingIceForPeer,
     syncMeshWithParticipants,
@@ -911,26 +1092,52 @@ export default function LiveInSystemCallModal({
     if (!callId) return undefined;
     let active = true;
 
-    const processIncomingSignal = async (sig) => {
-      if (!sig) return;
+    // Strictly serialized per-peer signal processor — zero race conditions, zero duplicate SDP resets!
+    const handleSignalForPeer = async (sig, senderKey) => {
+      if (!active || !sig) return;
       if (sig.id && processedSignalIdsRef.current.has(sig.id)) return;
-      const senderKey = resolveParticipantKey(sig);
-      if (!senderKey || senderKey === myPeerKey) return;
-      if (sig.targetPeerKey && String(sig.targetPeerKey).toLowerCase() !== myPeerKey) return;
 
-      if (!localMediaReadyRef.current) {
-        pendingSignalsRef.current.push(sig);
+      // Content-level deduplication for OFFER / ANSWER / ICE_CANDIDATE so Socket.IO + SSE + Poll never double-apply
+      let contentKey = "";
+      if (sig.signalType === "OFFER" || sig.signalType === "ANSWER") {
+        const sdpStr = String(sig.payload?.sdp || "");
+        const ufrag = sdpStr.match(/a=ice-ufrag:([^\r\n]+)/)?.[1] || "";
+        const pwd = sdpStr.match(/a=ice-pwd:([^\r\n]+)/)?.[1] || "";
+        contentKey = `${senderKey}|${sig.signalType}|${sig.peerSessionId || ""}|${ufrag}|${pwd}|${sdpStr.length}`;
+      } else if (sig.signalType === "ICE_CANDIDATE" && sig.payload?.candidate) {
+        contentKey = `${senderKey}|ICE|${sig.peerSessionId || ""}|${sig.payload.candidate}`;
+      }
+      if (contentKey && processedContentKeysRef.current.has(contentKey)) {
+        if (sig.id) processedSignalIdsRef.current.add(sig.id);
         return;
       }
 
       if (sig.id) processedSignalIdsRef.current.add(sig.id);
-      if (sig.createdAt) lastSignalTimeRef.current = sig.createdAt;
+      if (contentKey) processedContentKeysRef.current.add(contentKey);
+
+      // Detect peer reload/rejoin via peerSessionId so stale closed peer connections reset cleanly
+      if (sig.peerSessionId) {
+        const prevSession = remotePeerSessionRef.current.get(senderKey);
+        if (prevSession && prevSession !== sig.peerSessionId) {
+          meshHandlersRef.current.closeSinglePeer(senderKey);
+        }
+        remotePeerSessionRef.current.set(senderKey, sig.peerSessionId);
+      }
+
+      const isPolite = myPeerKey.localeCompare(senderKey) > 0;
 
       try {
         if (sig.signalType === "PEER_READY") {
           const pc = meshHandlersRef.current.ensurePeerConnection(senderKey);
-          if (pc && myPeerKey.localeCompare(senderKey) < 0) {
-            await meshHandlersRef.current.sendOfferToPeer(senderKey, pc, { iceRestart: pc.iceConnectionState === "failed" || pc.iceConnectionState === "disconnected" });
+          if (!pc) return;
+          const alreadyConnected =
+            pc.iceConnectionState === "connected" ||
+            pc.iceConnectionState === "completed" ||
+            pc.connectionState === "connected";
+          if (!isPolite && !alreadyConnected) {
+            await meshHandlersRef.current.sendOfferToPeer(senderKey, pc, {
+              iceRestart: pc.iceConnectionState === "failed" || pc.iceConnectionState === "disconnected"
+            });
           }
           return;
         }
@@ -945,22 +1152,27 @@ export default function LiveInSystemCallModal({
         if (!pc || pc.signalingState === "closed") return;
 
         if (sig.signalType === "OFFER") {
-          // Perfect Negotiation glare handling: rollback cleanly when receiving an offer in non-stable state
-          if (pc.signalingState !== "stable") {
+          const offerCollision = makingOfferByPeerRef.current.get(senderKey) || pc.signalingState !== "stable";
+          if (offerCollision) {
+            const lastOfferAge = Date.now() - (lastOfferSentAtRef.current.get(senderKey) || 0);
+            if (!isPolite && lastOfferAge < 2500) {
+              return; // Impolite peer keeps its fresh local offer
+            }
             try { await pc.setLocalDescription({ type: "rollback" }); } catch { }
           }
           await pc.setRemoteDescription(new RTCSessionDescription(sig.payload));
+          await meshHandlersRef.current.syncLocalTracksToPeer(pc);
           await meshHandlersRef.current.flushPendingIceForPeer(senderKey, pc);
           const ans = await pc.createAnswer();
           await pc.setLocalDescription(ans);
-          await meshHandlersRef.current.sendSignal("ANSWER", ans, { targetPeerKey: senderKey });
+          await meshHandlersRef.current.sendSignal("ANSWER", { type: ans.type, sdp: ans.sdp }, { targetPeerKey: senderKey });
           tuneVideoSenderPerformance(pc, Math.max(2, liveParticipantsRef.current.length));
-          meshHandlersRef.current.updatePeerState(senderKey, (cur) => ({ ...cur, connected: true }));
-        } else if (sig.signalType === "ANSWER" && pc.signalingState === "have-local-offer") {
-          await pc.setRemoteDescription(new RTCSessionDescription(sig.payload));
-          await meshHandlersRef.current.flushPendingIceForPeer(senderKey, pc);
-          tuneVideoSenderPerformance(pc, Math.max(2, liveParticipantsRef.current.length));
-          meshHandlersRef.current.updatePeerState(senderKey, (cur) => ({ ...cur, connected: true }));
+        } else if (sig.signalType === "ANSWER") {
+          if (pc.signalingState === "have-local-offer") {
+            await pc.setRemoteDescription(new RTCSessionDescription(sig.payload));
+            await meshHandlersRef.current.flushPendingIceForPeer(senderKey, pc);
+            tuneVideoSenderPerformance(pc, Math.max(2, liveParticipantsRef.current.length));
+          }
         } else if (sig.signalType === "ICE_CANDIDATE") {
           if (pc.remoteDescription) {
             await pc.addIceCandidate(new RTCIceCandidate(sig.payload));
@@ -971,6 +1183,26 @@ export default function LiveInSystemCallModal({
           }
         }
       } catch { }
+    };
+
+    const processIncomingSignal = (sig) => {
+      if (!active || !sig) return Promise.resolve();
+      if (sig.id && processedSignalIdsRef.current.has(sig.id)) return Promise.resolve();
+      const senderKey = resolveParticipantKey(sig);
+      if (!senderKey || senderKey === myPeerKey) return Promise.resolve();
+      if (sig.targetPeerKey && String(sig.targetPeerKey).toLowerCase() !== myPeerKey) return Promise.resolve();
+
+      if (!localMediaReadyRef.current) {
+        pendingSignalsRef.current.push(sig);
+        return Promise.resolve();
+      }
+
+      const prevQueue = peerSignalQueueRef.current.get(senderKey) || Promise.resolve();
+      const nextQueue = prevQueue
+        .then(() => handleSignalForPeer(sig, senderKey))
+        .catch(() => { });
+      peerSignalQueueRef.current.set(senderKey, nextQueue);
+      return nextQueue;
     };
 
     const getUserMediaFast = (constraints, timeoutMs = 20000) => {
@@ -1093,6 +1325,8 @@ export default function LiveInSystemCallModal({
             callId,
             roomCode,
             tenantId: callTenantId,
+            peerKey: myPeerKey,
+            peerSessionId: myPeerSessionIdRef.current,
             userId: myUserId,
             userName: cu?.fullName || cu?.firstName || cu?.name || "Participant",
             userRole: myRoleUpper,
@@ -1114,14 +1348,22 @@ export default function LiveInSystemCallModal({
             }
           }
         });
-        sock.on("call_participant_joined", () => {
-          // Immediately trigger fresh state sync + PEER_READY broadcast so late-joining students see everyone's faces right away
+        sock.on("call_participant_joined", (joinedMeta) => {
+          // Immediately trigger targeted handshake so late-joining users see every camera right away
           if (localMediaReadyRef.current) {
-            meshHandlersRef.current.sendSignal("PEER_READY", {
-              peerKey: myPeerKey,
-              mediaMode: activeMediaModeRef.current,
-              hasVideo: Boolean(localStreamRef.current?.getVideoTracks?.().length)
-            }).catch(() => { });
+            const joinedKey = String(joinedMeta?.peerKey || "").trim().toLowerCase();
+            if (joinedKey && joinedKey !== myPeerKey && myPeerKey.localeCompare(joinedKey) < 0) {
+              const pc = meshHandlersRef.current.ensurePeerConnection(joinedKey);
+              if (pc && pc.iceConnectionState !== "connected" && pc.iceConnectionState !== "completed") {
+                meshHandlersRef.current.sendOfferToPeer(joinedKey, pc).catch(() => { });
+              }
+            } else {
+              meshHandlersRef.current.sendSignal("PEER_READY", {
+                peerKey: myPeerKey,
+                mediaMode: activeMediaModeRef.current,
+                hasVideo: Boolean(localStreamRef.current?.getVideoTracks?.().length)
+              }, joinedKey ? { targetPeerKey: joinedKey } : {}).catch(() => { });
+            }
           }
         });
       }
@@ -1188,12 +1430,12 @@ export default function LiveInSystemCallModal({
       }
     } catch { }
 
-    // 3. Immediate + resilient fallback poll (t=0ms, then every 2.2s)
+    // 3. Immediate + resilient fallback poll (uses strictly server-clock timestamps so clock skew never drops signals)
     const pollOnce = async () => {
       if (!active) return;
       try {
         const res = await apiClient.get(`/video/calls/${encodeURIComponent(callId)}`, {
-          params: lastSignalTimeRef.current ? { since: lastSignalTimeRef.current } : {}
+          params: lastServerPollTimeRef.current ? { since: lastServerPollTimeRef.current } : {}
         });
         const data = res?.data?.data;
         if (!data) return;
@@ -1227,14 +1469,53 @@ export default function LiveInSystemCallModal({
         }
 
         const sigs = Array.isArray(data.signals) ? data.signals : [];
+        let maxServerTs = lastServerPollTimeRef.current;
         for (const sig of sigs) {
+          if (sig?.createdAt && (!maxServerTs || sig.createdAt > maxServerTs)) {
+            maxServerTs = sig.createdAt;
+          }
           await processIncomingSignal(sig);
         }
+        if (maxServerTs) lastServerPollTimeRef.current = maxServerTs;
       } catch { }
     };
 
     pollOnce();
-    const pollInterval = setInterval(pollOnce, 2200);
+    const pollInterval = setInterval(pollOnce, 2500);
+
+    // Gentle per-peer connection watchdog (ONLY touches peers not yet connected; NEVER interrupts live cameras!)
+    const watchdogInterval = setInterval(() => {
+      if (!active || !localMediaReadyRef.current) return;
+      const now = Date.now();
+      for (const p of liveParticipantsRef.current) {
+        const rKey = resolveParticipantKey(p);
+        if (!rKey || rKey === myPeerKey) continue;
+        const pc = meshHandlersRef.current.ensurePeerConnection(rKey);
+        if (!pc) continue;
+        const connected =
+          pc.iceConnectionState === "connected" ||
+          pc.iceConnectionState === "completed" ||
+          pc.connectionState === "connected";
+        if (connected) continue;
+
+        const isOfferer = myPeerKey.localeCompare(rKey) < 0;
+        const createdAgo = now - (peerCreatedAtRef.current.get(rKey) || now);
+        const lastOfferAgo = now - (lastOfferSentAtRef.current.get(rKey) || 0);
+        if (isOfferer) {
+          if (pc.iceConnectionState === "failed" || pc.iceConnectionState === "disconnected" || (pc.iceConnectionState === "checking" && createdAgo > 9000 && lastOfferAgo > 5000)) {
+            meshHandlersRef.current.sendOfferToPeer(rKey, pc, { iceRestart: true });
+          } else if (lastOfferAgo > 4500) {
+            meshHandlersRef.current.sendOfferToPeer(rKey, pc, { iceRestart: false });
+          }
+        } else if (createdAgo > 3000) {
+          meshHandlersRef.current.sendSignal("PEER_READY", {
+            peerKey: myPeerKey,
+            mediaMode: activeMediaModeRef.current,
+            hasVideo: Boolean(localStreamRef.current?.getVideoTracks?.().length)
+          }, { targetPeerKey: rKey }).catch(() => { });
+        }
+      }
+    }, 4500);
 
     // 4. Immediately acquire hardware camera & auto-connect full-mesh WebRTC
     const startCameraAndMesh = async () => {
@@ -1262,48 +1543,7 @@ export default function LiveInSystemCallModal({
 
       localMediaReadyRef.current = true;
 
-      // Connect immediately to everyone already in the room
-      meshHandlersRef.current.syncMeshWithParticipants(liveParticipantsRef.current);
-
-      // Ensure any peer connection created before camera finished acquiring immediately gets our live tracks
-      if (localStreamRef.current) {
-        const liveVid = localStreamRef.current.getVideoTracks().find((t) => t.readyState === "live");
-        const liveAud = localStreamRef.current.getAudioTracks().find((t) => t.readyState === "live");
-        for (const [rKey, pc] of peerConnsRef.current.entries()) {
-          if (!pc || pc.signalingState === "closed") continue;
-          let needsOffer = false;
-          try {
-            if (liveAud) {
-              const aSender = findAudioSenderOnPc(pc);
-              if (aSender) {
-                const tr = pc.getTransceivers?.().find((t) => t.sender === aSender);
-                if (tr && tr.direction === "recvonly") { tr.direction = "sendrecv"; needsOffer = true; }
-                await aSender.replaceTrack(liveAud);
-              } else {
-                pc.addTrack(liveAud, localStreamRef.current);
-                needsOffer = true;
-              }
-            }
-            if (liveVid && activeMediaModeRef.current === "VIDEO") {
-              const vSender = findVideoSenderOnPc(pc);
-              if (vSender) {
-                const tr = pc.getTransceivers?.().find((t) => t.sender === vSender);
-                if (tr && tr.direction === "recvonly") { tr.direction = "sendrecv"; needsOffer = true; }
-                await vSender.replaceTrack(liveVid);
-              } else {
-                pc.addTrack(liveVid, localStreamRef.current);
-                preferFastHardwareCodecs(pc);
-                needsOffer = true;
-              }
-            }
-            if (needsOffer && myPeerKey.localeCompare(rKey) < 0) {
-              await meshHandlersRef.current.sendOfferToPeer(rKey, pc);
-            }
-          } catch { }
-        }
-      }
-
-      // Drain any OFFERs/ICE that arrived while camera was initializing
+      // 1. First drain any OFFERs/ICE that arrived while local camera was initializing (prevents glare!)
       if (pendingSignalsRef.current.length > 0) {
         const backlog = [...pendingSignalsRef.current];
         pendingSignalsRef.current = [];
@@ -1312,28 +1552,17 @@ export default function LiveInSystemCallModal({
         }
       }
 
-      // Announce readiness to all peers so any existing offerer sends an instant targeted OFFER
-      const broadcastReady = () => {
-        if (!active) return;
+      // 2. Connect immediately to everyone already in the room
+      meshHandlersRef.current.syncMeshWithParticipants(liveParticipantsRef.current);
+
+      // 3. Announce readiness so every existing offerer in the conference sends a targeted OFFER
+      if (active) {
         meshHandlersRef.current.sendSignal("PEER_READY", {
           peerKey: myPeerKey,
           mediaMode: activeMediaModeRef.current,
           hasVideo: Boolean(localStreamRef.current?.getVideoTracks?.().length)
         }).catch(() => { });
-      };
-      broadcastReady();
-      // Resilient retry if remote video handshake takes >1.6s or >4s across mobile/NAT networks
-      setTimeout(() => {
-        if (active && Array.from(peerConnsRef.current.values()).some((pc) => pc.iceConnectionState !== "connected" && pc.iceConnectionState !== "completed")) {
-          broadcastReady();
-          meshHandlersRef.current.syncMeshWithParticipants(liveParticipantsRef.current);
-        }
-      }, 1600);
-      setTimeout(() => {
-        if (active && Array.from(peerConnsRef.current.values()).some((pc) => pc.iceConnectionState !== "connected" && pc.iceConnectionState !== "completed")) {
-          broadcastReady();
-        }
-      }, 4200);
+      }
     };
 
     startCameraAndMesh();
@@ -1341,6 +1570,7 @@ export default function LiveInSystemCallModal({
     return () => {
       active = false;
       clearInterval(pollInterval);
+      clearInterval(watchdogInterval);
       if (eventSource) {
         try { eventSource.close(); } catch { }
       }
@@ -1551,13 +1781,21 @@ export default function LiveInSystemCallModal({
     }
   };
 
-  const handleUnlockAudio = () => {
+  const handleToggleSpotlight = useCallback((k) => {
+    setSpotlightPeerKey((prev) => (prev === k ? null : k));
+  }, []);
+
+  const handleAudioUnlockNeeded = useCallback(() => {
+    setAudioUnlocked(false);
+  }, []);
+
+  const handleUnlockAudio = useCallback(() => {
     if (audioCtxRef.current && audioCtxRef.current.state === "suspended") {
       audioCtxRef.current.resume().catch(() => { });
     }
     setAudioUnlocked(true);
     setAudioUnlockTrigger((c) => c + 1);
-  };
+  }, []);
 
   const handleReconnectMedia = async () => {
     handleUnlockAudio();
@@ -1767,43 +2005,45 @@ export default function LiveInSystemCallModal({
               alignContent: "start"
             }}
           >
-            {/* Local User Live Camera Tile (Displays Instantly at 0ms) */}
-            <div style={{ background: "#050f23", border: "1.5px solid #38bdf8", borderRadius: "12px", padding: "10px", position: "relative", minHeight: "235px", display: "flex", flexDirection: "column", justifyContent: "space-between", gap: "6px" }}>
-              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "6px" }}>
-                <span style={{ fontSize: "0.72rem", fontWeight: 800, color: "#7dd3fc" }}>
-                  You ({currentUser?.firstName || currentUser?.name || "Participant"}) {localVideoMeta ? `• ${localVideoMeta}` : ""}
+            {/* Local User Live Camera Tile (Zero-Shake GPU Container, Displays Instantly at 0ms) */}
+            <div style={{ background: "#050f23", border: "1.5px solid #38bdf8", borderRadius: "12px", padding: "10px", position: "relative", minHeight: "245px", display: "flex", flexDirection: "column", justifyContent: "space-between", gap: "6px", contain: "layout paint" }}>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "6px", minHeight: "24px" }}>
+                <span style={{ fontSize: "0.72rem", fontWeight: 800, color: "#7dd3fc", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+                  You ({currentUser?.firstName || currentUser?.name || "Participant"})
                 </span>
-                {mediaMode === "VIDEO" && availableCameras.length > 1 && (
-                  <select
-                    aria-label="Switch Camera Device"
-                    value={selectedCameraId}
-                    onChange={(e) => handleSelectCamera(e.target.value)}
-                    style={{ background: "#081833", color: "#e0f2fe", border: "1px solid rgba(56,189,248,0.5)", borderRadius: "6px", padding: "2px 6px", fontSize: "0.68rem", maxWidth: "140px" }}
-                  >
-                    {availableCameras.map((cam, idx) => (
-                      <option key={cam.deviceId || idx} value={cam.deviceId}>
-                        📷 {cam.label || `Camera ${idx + 1}`}
-                      </option>
-                    ))}
-                  </select>
-                )}
-                {availableMics.length > 1 && (
-                  <select
-                    aria-label="Switch Microphone Device"
-                    value={selectedMicId}
-                    onChange={(e) => handleSelectMic(e.target.value)}
-                    style={{ background: "#081833", color: "#a7f3d0", border: "1px solid rgba(16,185,129,0.5)", borderRadius: "6px", padding: "2px 6px", fontSize: "0.68rem", maxWidth: "140px" }}
-                  >
-                    {availableMics.map((mic, idx) => (
-                      <option key={mic.deviceId || idx} value={mic.deviceId}>
-                        🎙️ {mic.label || `Microphone ${idx + 1}`}
-                      </option>
-                    ))}
-                  </select>
-                )}
+                <div style={{ display: "flex", gap: "4px", alignItems: "center", flexShrink: 0 }}>
+                  {mediaMode === "VIDEO" && availableCameras.length > 1 && (
+                    <select
+                      aria-label="Switch Camera Device"
+                      value={selectedCameraId}
+                      onChange={(e) => handleSelectCamera(e.target.value)}
+                      style={{ background: "#081833", color: "#e0f2fe", border: "1px solid rgba(56,189,248,0.5)", borderRadius: "6px", padding: "2px 6px", fontSize: "0.68rem", maxWidth: "125px" }}
+                    >
+                      {availableCameras.map((cam, idx) => (
+                        <option key={cam.deviceId || idx} value={cam.deviceId}>
+                          📷 {cam.label || `Camera ${idx + 1}`}
+                        </option>
+                      ))}
+                    </select>
+                  )}
+                  {availableMics.length > 1 && (
+                    <select
+                      aria-label="Switch Microphone Device"
+                      value={selectedMicId}
+                      onChange={(e) => handleSelectMic(e.target.value)}
+                      style={{ background: "#081833", color: "#a7f3d0", border: "1px solid rgba(16,185,129,0.5)", borderRadius: "6px", padding: "2px 6px", fontSize: "0.68rem", maxWidth: "125px" }}
+                    >
+                      {availableMics.map((mic, idx) => (
+                        <option key={mic.deviceId || idx} value={mic.deviceId}>
+                          🎙️ {mic.label || `Microphone ${idx + 1}`}
+                        </option>
+                      ))}
+                    </select>
+                  )}
+                </div>
               </div>
 
-              <div style={{ position: "relative", width: "100%", height: "185px", borderRadius: "8px", overflow: "hidden", background: "#020617" }}>
+              <div style={{ position: "relative", width: "100%", height: "190px", borderRadius: "8px", overflow: "hidden", background: "#020617", contain: "strict" }}>
                 <video
                   ref={localVideoRef}
                   data-testid="live-call-local-video"
@@ -1814,7 +2054,7 @@ export default function LiveInSystemCallModal({
                     const v = e.currentTarget;
                     v.muted = true;
                     v.playbackRate = 1.0;
-                    v.play().catch(() => { });
+                    if (v.paused) v.play().catch(() => { });
                     if (v.videoWidth > 0) setLocalVideoMeta(`${v.videoWidth}×${v.videoHeight}`);
                   }}
                   onPlaying={(e) => {
@@ -1822,17 +2062,37 @@ export default function LiveInSystemCallModal({
                     if (v.videoWidth > 0) setLocalVideoMeta(`${v.videoWidth}×${v.videoHeight}`);
                   }}
                   style={{
+                    position: "absolute",
+                    inset: 0,
                     width: "100%",
                     height: "100%",
                     objectFit: "cover",
                     borderRadius: "8px",
                     background: "#020617",
                     transform: screenSharing ? "translateZ(0)" : "scaleX(-1) translateZ(0)",
-                    willChange: "transform",
+                    backfaceVisibility: "hidden",
                     opacity: mediaMode === "VIDEO" && !cameraOff ? 1 : 0,
                     pointerEvents: "none"
                   }}
                 />
+                {mediaMode === "VIDEO" && !cameraOff && localVideoMeta && (
+                  <span
+                    style={{
+                      position: "absolute",
+                      right: "8px",
+                      bottom: "8px",
+                      fontSize: "0.62rem",
+                      fontWeight: 800,
+                      color: "#e2e8f0",
+                      background: "rgba(2, 6, 23, 0.72)",
+                      padding: "2px 6px",
+                      borderRadius: "5px",
+                      pointerEvents: "none"
+                    }}
+                  >
+                    {localVideoMeta}
+                  </span>
+                )}
                 {(mediaMode === "VOICE" || cameraOff) && (
                   <div style={{ position: "absolute", inset: 0, display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: "8px", color: "#f6dd84", background: "#020617", padding: "10px", textAlign: "center" }}>
                     <div style={{ fontSize: "2.1rem" }}>{mediaMode === "VIDEO" ? "📷" : "🎙️"}</div>
@@ -1856,7 +2116,7 @@ export default function LiveInSystemCallModal({
                 <span>{micMuted ? "🔇 Mic Muted" : "🟢 Mic Live"} {mediaMode === "VIDEO" ? (cameraOff ? "• 📷 Cam Off" : "• ⚡ 30 FPS LIVE") : "• Voice Mode"}</span>
                 {!micMuted && (
                   <div style={{ width: "54px", height: "6px", background: "rgba(255,255,255,0.12)", borderRadius: "999px", overflow: "hidden" }}>
-                    <div style={{ width: `${Math.max(8, micLevel)}%`, height: "100%", background: "#10b981", transition: "width 0.08s linear" }} />
+                    <div ref={micMeterBarRef} style={{ width: "12%", height: "100%", background: "#10b981", transition: "width 0.08s linear" }} />
                   </div>
                 )}
               </div>
@@ -1889,8 +2149,8 @@ export default function LiveInSystemCallModal({
                   peerState={peerStates[rp.peerKey]}
                   isPrimary={idx === 0}
                   isSpotlight={spotlightPeerKey === rp.peerKey}
-                  onToggleSpotlight={(k) => setSpotlightPeerKey((prev) => (prev === k ? null : k))}
-                  onAudioUnlockNeeded={() => setAudioUnlocked(false)}
+                  onToggleSpotlight={handleToggleSpotlight}
+                  onAudioUnlockNeeded={handleAudioUnlockNeeded}
                   audioUnlockTrigger={audioUnlockTrigger}
                 />
               ))

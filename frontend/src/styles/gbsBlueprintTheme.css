@@ -710,13 +710,23 @@ body.gbs-blueprint-active .role-kpi-box:active {
 }
 
 .gbs-bp-hero-title {
-  font-size: clamp(1.5rem, 2.3vw, 2.05rem);
+  font-size: clamp(1.38rem, 2.2vw, 1.98rem);
   font-weight: 900;
   color: var(--bp-gold-300);
   margin: 0;
-  line-height: 1.2;
+  line-height: 1.24;
   letter-spacing: -0.25px;
   overflow-wrap: break-word;
+}
+
+.gbs-bp-hero-welcome-label {
+  color: #ffffff;
+  font-weight: 800;
+}
+
+.gbs-bp-hero-welcome-name {
+  color: var(--bp-gold-300);
+  font-weight: 900;
 }
 
 .gbs-bp-hero-subtitle {

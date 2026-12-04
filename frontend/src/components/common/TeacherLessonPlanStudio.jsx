@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import apiClient from "../../api/client/apiClient";
 import FileUploadVerificationCard from "./FileUploadVerificationCard";
 import { printHtmlSafely } from "../../utils/safeWindow";
+import { getActiveSchoolName } from "../../utils/schoolBranding";
 import { buildPrintableLessonNoteHtml, getStatusDisplay, NACCA_SECTION_DEFINITIONS } from "../../utils/lessonPlanPrintHelper";
 
 const DEFAULT_COMPETENCIES = [
@@ -108,7 +109,7 @@ export default function TeacherLessonPlanStudio({
   facultyDirectives = [],
   currentUser = {},
   assignedStaffPosition = null,
-  schoolName = "GBS School Management System",
+  schoolName,
   classes = [],
   prefillPlan = null,
   onPrefillConsumed,
@@ -476,8 +477,9 @@ export default function TeacherLessonPlanStudio({
   };
 
   const handlePrintLessonPlan = (plan) => {
-    const html = buildPrintableLessonNoteHtml(plan, schoolName);
-    printHtmlSafely(html, `${plan.title || "Lesson Notes"} — ${schoolName}`);
+    const effectiveSchool = schoolName || getActiveSchoolName();
+    const html = buildPrintableLessonNoteHtml(plan, effectiveSchool);
+    printHtmlSafely(html, `${plan.title || "Lesson Notes"} — ${effectiveSchool}`);
   };
 
   const filteredPlans = useMemo(() => {

@@ -20,6 +20,9 @@ export { isDeveloperPortalContext };
 
 export const PREFERRED_COUNTRY_KEY = "gbs_preferred_country";
 export const PREFERRED_LANGUAGE_KEY = "gbs_preferred_language";
+export const DEVELOPER_COUNTRY_KEY = "gbs_preferred_country_dev";
+export const DEVELOPER_LANGUAGE_KEY = "gbs_preferred_language_dev";
+export const LOCAL_LOCALE_TS_KEY = "gbs_locale_local_updated_at";
 export const HEADMASTER_ROLES = new Set(["ADMIN", "SUPER_ADMIN", "HEADMASTER"]);
 
 export function resolveActiveTenantId() {
@@ -355,8 +358,10 @@ export const VOICE_PHRASES_BY_LANG = {
 };
 
 export function getPreferredCountryCode() {
-  if (isDeveloperPortalContext()) return "GH";
   try {
+    if (isDeveloperPortalContext()) {
+      return localStorage.getItem(DEVELOPER_COUNTRY_KEY) || "GH";
+    }
     const tid = resolveActiveTenantId();
     const hasAuthSession = Boolean(localStorage.getItem("gbs_user") && (localStorage.getItem("gbs_token") || localStorage.getItem("gbs_access_token")));
     if (hasAuthSession) {
@@ -375,8 +380,10 @@ export function getCountryProfile(code = null) {
 }
 
 export function getPreferredLanguageCode() {
-  if (isDeveloperPortalContext()) return "en";
   try {
+    if (isDeveloperPortalContext()) {
+      return localStorage.getItem(DEVELOPER_LANGUAGE_KEY) || "en";
+    }
     const tid = resolveActiveTenantId();
     const hasAuthSession = Boolean(localStorage.getItem("gbs_user") && (localStorage.getItem("gbs_token") || localStorage.getItem("gbs_access_token")));
     if (hasAuthSession) {
@@ -435,12 +442,6 @@ export function selectBestSpeechSynthesisVoice(voices = [], langCodeOverride = n
 
 export function applyDocumentLocale(langCode = getPreferredLanguageCode(), countryCode = getPreferredCountryCode()) {
   if (typeof document === "undefined") return;
-  if (isDeveloperPortalContext()) {
-    stopAndRestoreEnglishForDeveloper();
-    document.documentElement.setAttribute("data-gbs-country", "GH");
-    document.documentElement.setAttribute("data-gbs-currency", "GHS");
-    return;
-  }
   const lang = getLanguageProfile(langCode);
   const country = getCountryProfile(countryCode);
   document.documentElement.lang = lang.code;
@@ -471,25 +472,34 @@ export function getUiLabel(key, langCode = null) {
 }
 
 export async function setGlobalLocalePreferences({ countryCode = null, languageCode = null, syncServer = true, scope = null } = {}) {
-  if (isDeveloperPortalContext()) {
-    stopAndRestoreEnglishForDeveloper();
-    return { country: GLOBAL_COUNTRIES[0], language: GLOBAL_LANGUAGES[0], lockedDeveloperEnglish: true };
-  }
-
+  const isDevCtx = isDeveloperPortalContext();
   const tid = resolveActiveTenantId();
   const role = resolveCurrentUserRole();
-  const isHeadmasterScope = scope === "TENANT" || HEADMASTER_ROLES.has(role);
+  const isHeadmasterScope = !isDevCtx && (scope === "TENANT" || HEADMASTER_ROLES.has(role));
 
   try {
-    if (countryCode) {
-      const c = getCountryProfile(countryCode);
-      localStorage.setItem(getTenantCountryStorageKey(tid), c.code);
-      localStorage.setItem(PREFERRED_COUNTRY_KEY, c.code);
-    }
-    if (languageCode) {
-      const l = getLanguageProfile(languageCode);
-      localStorage.setItem(getTenantLanguageStorageKey(tid), l.code);
-      localStorage.setItem(PREFERRED_LANGUAGE_KEY, l.code);
+    if (isDevCtx) {
+      if (countryCode) {
+        const c = getCountryProfile(countryCode);
+        localStorage.setItem(DEVELOPER_COUNTRY_KEY, c.code);
+      }
+      if (languageCode) {
+        const l = getLanguageProfile(languageCode);
+        localStorage.setItem(DEVELOPER_LANGUAGE_KEY, l.code);
+      }
+      localStorage.setItem(`${LOCAL_LOCALE_TS_KEY}_dev`, String(Date.now()));
+    } else {
+      if (countryCode) {
+        const c = getCountryProfile(countryCode);
+        localStorage.setItem(getTenantCountryStorageKey(tid), c.code);
+        localStorage.setItem(PREFERRED_COUNTRY_KEY, c.code);
+      }
+      if (languageCode) {
+        const l = getLanguageProfile(languageCode);
+        localStorage.setItem(getTenantLanguageStorageKey(tid), l.code);
+        localStorage.setItem(PREFERRED_LANGUAGE_KEY, l.code);
+      }
+      localStorage.setItem(`${LOCAL_LOCALE_TS_KEY}_t_${tid}`, String(Date.now()));
     }
   } catch { }
 
@@ -499,7 +509,7 @@ export async function setGlobalLocalePreferences({ countryCode = null, languageC
 
   if (typeof window !== "undefined") {
     window.dispatchEvent(new CustomEvent("gbs_locale_changed", {
-      detail: { country: activeCountry, language: activeLang, tenantId: tid, isInstitutionWide: isHeadmasterScope }
+      detail: { country: activeCountry, language: activeLang, tenantId: tid, isInstitutionWide: isHeadmasterScope, isDeveloper: isDevCtx }
     }));
     window.dispatchEvent(new CustomEvent("gbs_voice_language_switched", {
       detail: { language: activeLang, voiceConfig: getVoiceLanguageConfig(activeLang.code) }
@@ -508,41 +518,88 @@ export async function setGlobalLocalePreferences({ countryCode = null, languageC
 
   if (syncServer) {
     try {
-      const token = localStorage.getItem("gbs_token") || localStorage.getItem("gbs_access_token");
-      if (token && !token.startsWith("gbs_dev_token_") && role !== "DEVELOPER") {
-        const endpoint = isHeadmasterScope ? "/locale/tenant-preference" : "/users/locale-preferences";
-        await axiosInstance.patch(endpoint, {
-          tenantId: tid,
-          countryCode: activeCountry.code,
-          languageCode: activeLang.code
-        });
+      const devToken = localStorage.getItem("gbs_dev_token");
+      const token = isDevCtx
+        ? devToken
+        : (localStorage.getItem("gbs_token") || localStorage.getItem("gbs_access_token"));
+      if (token && !token.startsWith("gbs_dev_token_")) {
+        const endpoint = isDevCtx
+          ? "/locale/tenant-preference"
+          : (isHeadmasterScope ? "/locale/tenant-preference" : "/users/locale-preferences");
+        await axiosInstance.patch(
+          endpoint,
+          {
+            tenantId: tid,
+            countryCode: activeCountry.code,
+            languageCode: activeLang.code
+          },
+          isDevCtx ? { headers: { Authorization: `Bearer ${token}` } } : undefined
+        );
       }
     } catch { }
   }
 
-  return { country: activeCountry, language: activeLang, tenantId: tid, isInstitutionWide: isHeadmasterScope };
+  return { country: activeCountry, language: activeLang, tenantId: tid, isInstitutionWide: isHeadmasterScope, isDeveloper: isDevCtx };
 }
 
 export async function syncTenantLocaleFromServer() {
   if (typeof window === "undefined") return null;
-  if (isDeveloperPortalContext()) {
-    stopAndRestoreEnglishForDeveloper();
-    return { countryCode: "GH", languageCode: "en", lockedDeveloperEnglish: true };
+  const isDevCtx = isDeveloperPortalContext();
+
+  if (isDevCtx) {
+    const devToken = localStorage.getItem("gbs_dev_token");
+    if (!devToken || devToken.startsWith("gbs_dev_token_")) return null;
+    try {
+      const localTs = Number(localStorage.getItem(`${LOCAL_LOCALE_TS_KEY}_dev`) || "0");
+      const res = await axiosInstance.get("/locale/tenant-preference", {
+        headers: { Authorization: `Bearer ${devToken}`, "X-User-Role": "DEVELOPER" }
+      });
+      const data = res?.data?.data;
+      if (!data) return null;
+      const serverTs = data.updatedAt ? new Date(data.updatedAt).getTime() : 0;
+      // Never override a fresher local choice made by Developer with an older server default
+      if (localTs > 0 && (!serverTs || localTs > serverTs)) {
+        applyDocumentLocale(getPreferredLanguageCode(), getPreferredCountryCode());
+        return data;
+      }
+      const nextLang = getLanguageProfile(data.languageCode || "en");
+      const nextCountry = getCountryProfile(data.countryCode || "GH");
+      const prevLang = localStorage.getItem(DEVELOPER_LANGUAGE_KEY);
+      const prevCountry = localStorage.getItem(DEVELOPER_COUNTRY_KEY);
+      const changed = prevLang !== nextLang.code || prevCountry !== nextCountry.code || document.documentElement.lang !== nextLang.code;
+      localStorage.setItem(DEVELOPER_LANGUAGE_KEY, nextLang.code);
+      localStorage.setItem(DEVELOPER_COUNTRY_KEY, nextCountry.code);
+      applyDocumentLocale(nextLang.code, nextCountry.code);
+      if (changed) {
+        window.dispatchEvent(new CustomEvent("gbs_locale_changed", {
+          detail: { country: nextCountry, language: nextLang, tenantId: 1, isDeveloper: true }
+        }));
+      }
+      return data;
+    } catch {
+      return null;
+    }
   }
 
   const role = resolveCurrentUserRole();
-  if (role === "DEVELOPER") {
-    return null;
-  }
+  if (role === "DEVELOPER") return null;
 
   const token = localStorage.getItem("gbs_token") || localStorage.getItem("gbs_access_token");
   if (!token || token.startsWith("gbs_dev_token_")) return null;
 
   const tid = resolveActiveTenantId();
   try {
+    const localTs = Number(localStorage.getItem(`${LOCAL_LOCALE_TS_KEY}_t_${tid}`) || "0");
     const res = await axiosInstance.get("/locale/tenant-preference", { params: { tenantId: tid } });
     const data = res?.data?.data;
-    if (!data || data.lockedDeveloperEnglish) return null;
+    if (!data) return null;
+
+    const serverTs = data.updatedAt ? new Date(data.updatedAt).getTime() : 0;
+    // If user explicitly switched language locally more recently than the server record (e.g. demo/offline), honor their choice!
+    if (localTs > 0 && (!serverTs || localTs > serverTs)) {
+      applyDocumentLocale(getPreferredLanguageCode(), getPreferredCountryCode());
+      return data;
+    }
 
     const nextLang = getLanguageProfile(data.languageCode || "en");
     const nextCountry = getCountryProfile(data.countryCode || "GH");
@@ -575,14 +632,22 @@ export async function syncTenantLocaleFromServer() {
 }
 
 export function hydrateLocaleFromLoginUser(user) {
-  if (!user || isDeveloperPortalContext()) return;
+  if (!user) return;
   const role = String(user.role || "").trim().toUpperCase();
-  if (role === "DEVELOPER") {
-    stopAndRestoreEnglishForDeveloper();
+  const pref = user.localePreferences;
+  if (role === "DEVELOPER" || isDeveloperPortalContext()) {
+    if (pref?.languageCode) {
+      const nextLang = getLanguageProfile(pref.languageCode);
+      const nextCountry = getCountryProfile(pref.countryCode || "GH");
+      try {
+        localStorage.setItem(DEVELOPER_LANGUAGE_KEY, nextLang.code);
+        localStorage.setItem(DEVELOPER_COUNTRY_KEY, nextCountry.code);
+      } catch { }
+      applyDocumentLocale(nextLang.code, nextCountry.code);
+    }
     return;
   }
   const tid = parseInt(user.tenantId || user.tenant?.id || 1, 10) || 1;
-  const pref = user.localePreferences;
   if (!pref) return;
 
   const nextLang = getLanguageProfile(pref.languageCode || "en");
@@ -716,20 +781,12 @@ export function convertCountryCurrencyToGhs(localAmount = 0, countryOrCurrency =
  * (Developer portal context is strictly locked to Standard English LTR).
  */
 export function getActiveLocaleConfig() {
-  if (isDeveloperPortalContext()) {
-    return {
-      country: "GH",
-      language: "en",
-      dir: "ltr",
-      lockedDeveloperEnglish: true
-    };
-  }
   const activeCountry = getCountryProfile();
   const activeLang = getLanguageProfile();
   return {
     country: activeCountry?.code || "GH",
     language: activeLang?.code || "en",
-    dir: activeLang?.dir || "ltr",
+    dir: activeLang?.rtl ? "rtl" : "ltr",
     countryProfile: activeCountry,
     languageProfile: activeLang,
     lockedDeveloperEnglish: false

@@ -297,7 +297,13 @@ function getCachedOrLexicon(iso, text) {
   const isoMap = DISK_CACHE.get(iso);
   if (isoMap && isoMap.has(text)) return isoMap.get(text);
   const lex = CORE_UI_LEXICON[iso] || (iso === 'tw' ? CORE_UI_LEXICON.ak : null) || (iso === 'zh' ? CORE_UI_LEXICON['zh-CN'] : null);
-  if (lex && lex[text]) return lex[text];
+  if (lex) {
+    if (lex[text]) return lex[text];
+    const lower = String(text || '').trim().toLowerCase();
+    for (const [k, v] of Object.entries(lex)) {
+      if (k.toLowerCase() === lower) return v;
+    }
+  }
   return null;
 }
 
@@ -341,10 +347,10 @@ async function translateBatchTexts(texts = [], targetIso = 'fr', translateSingle
   const seen = new Set();
   for (const item of Array.isArray(texts) ? texts : []) {
     const clean = String(item || '').trim();
-    if (!clean || clean.length > 500 || seen.has(clean)) continue;
+    if (!clean || clean.length > 1500 || seen.has(clean)) continue;
     seen.add(clean);
     uniqueTexts.push(clean);
-    if (uniqueTexts.length >= 80) break;
+    if (uniqueTexts.length >= 120) break;
   }
 
   const translations = {};

@@ -7,6 +7,37 @@ const router = express.Router();
 
 router.use(protect);
 
+// Current Tenant Official School Branding (Headmaster/Chancellor can update; all tenant members can read)
+router.get('/me/branding', async (req, res, next) => {
+  try {
+    const reportingService = require('../reporting/reporting.service');
+    const tid = req.tenantId || req.user?.tenantId || 1;
+    const branding = await reportingService.getSchoolBranding(tid);
+    res.status(200).json({ status: 'success', data: { branding } });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.put(
+  '/me/branding',
+  restrictTo('SUPER_ADMIN', 'ADMIN', 'HEADMASTER', 'PRINCIPAL', 'CHANCELLOR', 'DEVELOPER'),
+  async (req, res, next) => {
+    try {
+      const reportingService = require('../reporting/reporting.service');
+      const tid = req.tenantId || req.user?.tenantId || 1;
+      const branding = await reportingService.updateSchoolBranding(tid, req.body || {});
+      res.status(200).json({
+        status: 'success',
+        message: `Official school name updated to "${branding.preferredSchoolName}" across all dashboards and official documents.`,
+        data: { branding }
+      });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
 router.get('/stats', restrictTo('SUPER_ADMIN', 'DEVELOPER'), async (req, res, next) => {
   try {
     const devControlService = require('../dev-control/devControl.service');

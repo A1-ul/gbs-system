@@ -98,7 +98,7 @@ const BUILTIN_SYSTEM_USERS = [
     passwordHash: bcrypt.hashSync('0543294615Gab', 10),
     role: 'DEVELOPER',
     firstName: 'Gabriel',
-    lastName: 'Osei-Appiah',
+    lastName: 'Osei-Appiah Kubi',
     isActive: true,
     isLocked: false,
     permissions: ['*'],

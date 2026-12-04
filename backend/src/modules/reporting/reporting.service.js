@@ -26,23 +26,28 @@ function generateVerificationHash(data) {
   return crypto.createHash('sha256').update(str).digest('hex');
 }
 
-const { readPersistentStore } = require('../../core/database/persistentStore');
+const { readPersistentStore, writePersistentStore } = require('../../core/database/persistentStore');
+const socketServer = require('../../core/socket/socketServer');
 
 const tenantBrandingStore = {};
 
 async function resolveTenantBranding(tenantId, payload = {}) {
   const tidKey = String(tenantId || '1');
+  const tidNum = parseInt(tidKey, 10);
   let tenantRecord = null;
   try {
-    const tidNum = parseInt(tidKey, 10);
     if (!Number.isNaN(tidNum)) {
       tenantRecord = await prisma.tenant.findUnique({ where: { id: tidNum } }).catch(() => null);
     }
   } catch (_) { }
 
+  let storeBranding = null;
   let instRecord = null;
   try {
     const store = readPersistentStore();
+    if (store.tenantBranding && typeof store.tenantBranding === 'object' && store.tenantBranding[tidKey]) {
+      storeBranding = store.tenantBranding[tidKey];
+    }
     if (Array.isArray(store.institutions)) {
       instRecord = store.institutions.find(
         (i) => String(i.id) === tidKey || String(i.tenantId) === tidKey || String(i.tenantCode) === tidKey
@@ -50,23 +55,35 @@ async function resolveTenantBranding(tenantId, payload = {}) {
     }
   } catch (_) { }
 
-  const existing = tenantBrandingStore[tidKey] || {};
+  const existing = { ...(storeBranding || {}), ...(tenantBrandingStore[tidKey] || {}) };
   const registeredName =
     payload.preferredSchoolName ||
     payload.schoolName ||
+    storeBranding?.preferredSchoolName ||
+    storeBranding?.schoolName ||
     existing.preferredSchoolName ||
     tenantRecord?.name ||
-    instRecord?.name ||
     instRecord?.institutionName ||
+    instRecord?.name ||
     'GBS Registered Institution';
 
+  const resolvedHeadmaster =
+    existing.headmasterName ||
+    tenantRecord?.headmasterName ||
+    instRecord?.headmasterName ||
+    'Headmaster / Principal';
+
   return {
+    tenantId: Number.isNaN(tidNum) ? 1 : tidNum,
     preferredSchoolName: String(registeredName).trim(),
-    schoolLogo: payload.schoolLogo || existing.schoolLogo || tenantRecord?.logoUrl || null,
-    schoolAddress: existing.schoolAddress || tenantRecord?.address || 'Academic Campus Enclave',
-    schoolPhone: existing.schoolPhone || tenantRecord?.officialPhone || '+233 24 412 8990',
-    motto: existing.motto || 'Excellence, Integrity & Leadership',
-    accreditation: existing.accreditation || 'Cambridge Assessment International Education & NEASC Accredited'
+    schoolName: String(registeredName).trim(),
+    schoolLogo: payload.schoolLogo || storeBranding?.schoolLogo || existing.schoolLogo || tenantRecord?.logoUrl || instRecord?.logoUrl || null,
+    schoolAddress: existing.schoolAddress || tenantRecord?.address || instRecord?.address || 'Academic Campus Enclave',
+    schoolPhone: existing.schoolPhone || tenantRecord?.officialPhone || instRecord?.officialPhone || '+233 24 412 8990',
+    motto: existing.motto || tenantRecord?.motto || 'Excellence, Integrity & Leadership',
+    headmasterName: resolvedHeadmaster,
+    accreditation: existing.accreditation || 'Accredited Official Educational Institution',
+    updatedAt: existing.updatedAt || null
   };
 }
 
@@ -74,20 +91,78 @@ async function getSchoolBranding(tenantId) {
   return resolveTenantBranding(tenantId);
 }
 
-async function updateSchoolBranding(tenantId, payload) {
+async function updateSchoolBranding(tenantId, payload = {}) {
   const tidKey = String(tenantId || '1');
-  const current = await resolveTenantBranding(tenantId);
-  const updatedName = (payload.preferredSchoolName || payload.schoolName || current.preferredSchoolName).trim();
-  tenantBrandingStore[tidKey] = {
+  const tidNum = parseInt(tidKey, 10) || 1;
+  const current = await resolveTenantBranding(tidKey);
+  const rawName = String(payload.preferredSchoolName || payload.schoolName || current.preferredSchoolName || '').trim();
+  if (!rawName) {
+    throw new AppError('Official school name cannot be empty.', 400);
+  }
+  const nowIso = new Date().toISOString();
+  const nextBranding = {
     ...current,
-    preferredSchoolName: updatedName,
-    ...(payload.schoolLogo ? { schoolLogo: payload.schoolLogo } : {}),
-    ...(payload.schoolAddress ? { schoolAddress: payload.schoolAddress } : {}),
-    ...(payload.schoolPhone ? { schoolPhone: payload.schoolPhone } : {}),
-    ...(payload.motto ? { motto: payload.motto } : {}),
-    ...(payload.accreditation ? { accreditation: payload.accreditation } : {})
+    tenantId: tidNum,
+    preferredSchoolName: rawName,
+    schoolName: rawName,
+    ...(payload.schoolLogo !== undefined ? { schoolLogo: payload.schoolLogo } : {}),
+    ...(payload.schoolAddress ? { schoolAddress: String(payload.schoolAddress).trim() } : {}),
+    ...(payload.schoolPhone ? { schoolPhone: String(payload.schoolPhone).trim() } : {}),
+    ...(payload.motto ? { motto: String(payload.motto).trim() } : {}),
+    ...(payload.headmasterName ? { headmasterName: String(payload.headmasterName).trim() } : {}),
+    ...(payload.accreditation ? { accreditation: String(payload.accreditation).trim() } : {}),
+    updatedAt: nowIso
   };
-  return tenantBrandingStore[tidKey];
+
+  tenantBrandingStore[tidKey] = nextBranding;
+
+  // 1. Persist permanently in primary PostgreSQL Tenant & InstitutionRegistration records
+  try {
+    const updateData = { name: rawName };
+    if (payload.schoolAddress) updateData.address = String(payload.schoolAddress).trim();
+    await prisma.tenant.update({
+      where: { id: tidNum },
+      data: updateData
+    }).catch(() => null);
+  } catch (_) { }
+
+  // 2. Persist permanently in gbs_persistent_store.json across tenantBranding & institutions registry
+  try {
+    writePersistentStore((curr) => {
+      const nextTenantBranding = {
+        ...(curr.tenantBranding && typeof curr.tenantBranding === 'object' ? curr.tenantBranding : {}),
+        [tidKey]: nextBranding
+      };
+      const nextInstitutions = Array.isArray(curr.institutions)
+        ? curr.institutions.map((inst) => {
+            const matches =
+              String(inst.tenantId || '') === tidKey ||
+              String(inst.assignedTenantId || '') === tidKey ||
+              String(inst.id || '') === tidKey;
+            if (!matches) return inst;
+            return {
+              ...inst,
+              name: rawName,
+              institutionName: rawName,
+              tenantName: rawName,
+              ...(payload.schoolLogo !== undefined ? { logoUrl: payload.schoolLogo, schoolLogo: payload.schoolLogo } : {})
+            };
+          })
+        : curr.institutions;
+      return {
+        ...curr,
+        tenantBranding: nextTenantBranding,
+        institutions: nextInstitutions
+      };
+    });
+  } catch (_) { }
+
+  // 3. Real-time broadcast to all connected portals of this school tenant (Teachers, Students, Parents, Accountant, Staff, HR, Secretary, Clinic, Alumni)
+  try {
+    socketServer.emitToTenant(tidNum, 'gbs_school_branding_updated', nextBranding);
+  } catch (_) { }
+
+  return nextBranding;
 }
 
 /**
@@ -293,9 +368,9 @@ async function generateStudentReportCard(tenantId, payload, user) {
     subjectBreakdown: subjectScores,
     remarks: teacherRemarks,
     signatures: {
-      headmaster: 'Dr. Arthur Kingsley, Ph.D.',
+      headmaster: branding.headmasterName || 'Headmaster / Chancellor',
       headOfDepartment: 'Academic Dean of Studies',
-      officialSeal: 'GBS_ACCREDITED_INTERNATIONAL_SEAL'
+      officialSeal: `${branding.preferredSchoolName.toUpperCase()} — OFFICIAL VERIFIED SEAL`
     }
   };
 
@@ -638,11 +713,20 @@ async function getDocuments(tenantId, query = {}) {
   if (query.documentType) where.documentType = query.documentType.toUpperCase();
   if (query.recipientId) where.recipientId = parseInt(query.recipientId, 10);
 
-  return await prisma.generatedDocument.findMany({
-    where,
-    orderBy: { generatedAt: 'desc' },
-    take: 100
-  });
+  const [docs, branding] = await Promise.all([
+    prisma.generatedDocument.findMany({
+      where,
+      orderBy: { generatedAt: 'desc' },
+      take: 100
+    }),
+    resolveTenantBranding(tid)
+  ]);
+
+  return docs.map((d) => ({
+    ...d,
+    schoolName: branding.preferredSchoolName,
+    schoolLogo: branding.schoolLogo
+  }));
 }
 
 /**
@@ -652,11 +736,18 @@ async function getDocumentById(tenantId, docId) {
   const tid = parseInt(tenantId, 10);
   const did = parseInt(docId, 10);
 
-  const doc = await prisma.generatedDocument.findFirst({
-    where: { id: did, tenantId: tid }
-  });
+  const [doc, branding] = await Promise.all([
+    prisma.generatedDocument.findFirst({
+      where: { id: did, tenantId: tid }
+    }),
+    resolveTenantBranding(tid)
+  ]);
   if (!doc) throw new AppError(`Document #${docId} not found.`, 404);
-  return doc;
+  return {
+    ...doc,
+    schoolName: branding.preferredSchoolName,
+    schoolLogo: branding.schoolLogo
+  };
 }
 
 /**

@@ -345,11 +345,23 @@ async function recordPayment(tenantId, data, receivedById = null, actorUser = nu
         ? `${resolvedStudentName}${resolvedStudentCode ? ` (${resolvedStudentCode})` : ''} — Paid by Parent: ${paidByName}`
         : `${resolvedStudentName}${resolvedStudentCode ? ` (${resolvedStudentCode})` : ''} — Recorded by ${paidByName} (${paidByLabel})`;
 
+  let resolvedInstitutionName = String(data.institutionName || '').trim();
+  if (!resolvedInstitutionName) {
+    try {
+      const reportingService = require('../reporting/reporting.service');
+      const branding = await reportingService.getSchoolBranding(tid);
+      resolvedInstitutionName = branding?.preferredSchoolName || '';
+    } catch { }
+  }
+  if (!resolvedInstitutionName) {
+    resolvedInstitutionName = `GBS Institution #${tid}`;
+  }
+
   let destinationAccountSummary = data.destinationAccountSummary || null;
   try {
     const { getTenantGatewayConfigs, extractSchoolReceivingAccounts } = require('../payments/payments.registry');
     const cfgs = await getTenantGatewayConfigs(tid);
-    const recv = extractSchoolReceivingAccounts(cfgs, data.institutionName || `GBS Institution #${tid}`);
+    const recv = extractSchoolReceivingAccounts(cfgs, resolvedInstitutionName);
     if (!destinationAccountSummary) {
       if (paymentMethod.includes('BANK')) {
         destinationAccountSummary = recv.bank?.configured
@@ -368,7 +380,7 @@ async function recordPayment(tenantId, data, receivedById = null, actorUser = nu
   } catch { }
 
   const txMetadata = {
-    institutionName: data.institutionName || `GBS Institution #${tid}`,
+    institutionName: resolvedInstitutionName,
     studentName: resolvedStudentName,
     studentCode: resolvedStudentCode,
     studentClass: data.studentClass || null,
@@ -450,7 +462,7 @@ async function recordPayment(tenantId, data, receivedById = null, actorUser = nu
           receiptNumber,
           transactionRef,
           providerReference: transactionRef,
-          institutionName: data.institutionName || `GBS Institution #${tid}`,
+          institutionName: resolvedInstitutionName,
           studentName: resolvedStudentName,
           studentCode: resolvedStudentCode,
           academicYear: data.academicYear || '2026-2027',

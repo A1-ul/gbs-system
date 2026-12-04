@@ -552,7 +552,6 @@ export default function TopCenterSystemBanner({
         )}
         <GlobalLocaleSelector
           compact
-          lockedDeveloperEnglish={isDevMode}
           onLocaleChange={() => setLocaleVersion((v) => v + 1)}
         />
         <button

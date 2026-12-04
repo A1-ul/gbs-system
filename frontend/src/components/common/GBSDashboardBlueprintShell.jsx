@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef, useMemo } from "react";
 import { useNavigate, useLocation, useInRouterContext } from "react-router-dom";
-import { getActiveSchoolName, getActiveSchoolLogo } from "../../utils/schoolBranding";
+import { getActiveSchoolName, getActiveSchoolLogo, syncSchoolBrandingFromServer } from "../../utils/schoolBranding";
 import { getUserProfilePhoto, getRoleHeroBanner, getLocalFallbackAvatar } from "../../utils/userAvatars";
 import {
   performSmartBack,
@@ -289,16 +289,25 @@ function GBSDashboardBlueprintShellCore({
     return () => clearInterval(timer);
   }, []);
 
+  // Sync live institutional school branding from backend so Headmaster/Chancellor school name updates appear everywhere automatically
+  useEffect(() => {
+    if (isDeveloper || typeof window === "undefined") return undefined;
+    const token = localStorage.getItem("gbs_token") || localStorage.getItem("gbs_access_token");
+    if (!token) return undefined;
+    syncSchoolBrandingFromServer().catch(() => { });
+    return undefined;
+  }, [isDeveloper, currentUser?.tenantId, currentUser?.email]);
+
   // Keep school branding & user real photo synchronized across tabs/updates
   useEffect(() => {
     const syncBranding = () => {
       if (isDeveloper) {
         setLiveSchoolName("GBS SCHOOL MANAGEMENT SYSTEM");
       } else {
-        setLiveSchoolName(schoolNameOverride || getActiveSchoolName({ isDeveloperContext: false }));
+        setLiveSchoolName(schoolNameOverride || getActiveSchoolName({ isDeveloper: false, user: currentUser }));
       }
       setLiveSchoolLogo(
-        schoolLogoOverride || getActiveSchoolLogo({ isDeveloperContext: isDeveloper }) || "/assets/gbs_crest_badge.jpg"
+        schoolLogoOverride || getActiveSchoolLogo(currentUser) || "/assets/gbs_crest_badge.jpg"
       );
       setAvatarSrc(getUserProfilePhoto(currentUser, role));
     };
@@ -356,16 +365,39 @@ function GBSDashboardBlueprintShellCore({
   }, [searchValue]);
 
   const resolvedUserName = useMemo(() => {
+    let fallbackStored = null;
+    try {
+      if (typeof window !== "undefined") {
+        fallbackStored = isDeveloper
+          ? JSON.parse(localStorage.getItem("gbs_developer") || "null")
+          : JSON.parse(localStorage.getItem("gbs_user") || "null");
+      }
+    } catch { }
+    const src = currentUser && Object.keys(currentUser).length > 0 ? currentUser : (fallbackStored || {});
+    const parts = [
+      src?.firstName || fallbackStored?.firstName || "",
+      src?.middleName || src?.otherNames || fallbackStored?.middleName || "",
+      src?.lastName || fallbackStored?.lastName || ""
+    ]
+      .map((s) => String(s || "").trim())
+      .filter(Boolean);
+    const assembled = parts.join(" ").trim();
+    const explicitFull = String(
+      src?.fullName ||
+      src?.name ||
+      fallbackStored?.fullName ||
+      fallbackStored?.name ||
+      ""
+    )
+      .replace(/\s*\(System Developer\)\s*$/i, "")
+      .trim();
+
     if (isDeveloper) {
-      const full = `${currentUser?.firstName || ""} ${currentUser?.lastName || ""}`.trim();
-      return full || "Mr. Gabriel Osei-Appiah";
+      if (assembled && assembled.toLowerCase().includes("kubi")) return assembled;
+      if (explicitFull && explicitFull.toLowerCase().includes("kubi")) return explicitFull;
+      return "Gabriel Osei-Appiah Kubi";
     }
-    const full =
-      `${currentUser?.firstName || ""} ${currentUser?.lastName || ""}`.trim() ||
-      currentUser?.fullName ||
-      currentUser?.name ||
-      "";
-    return full || roleLabel;
+    return assembled || explicitFull || src?.email || roleLabel;
   }, [currentUser, isDeveloper, roleLabel]);
 
   const formattedDate = useMemo(() => {
@@ -599,6 +631,8 @@ function GBSDashboardBlueprintShellCore({
                 <span>Dashboard Overview</span>
               </button>
 
+              <GlobalLocaleSelector compact variant="topbar" />
+
               <button
                 type="button"
                 className="gbs-bp-dedicated-action-btn"
@@ -688,7 +722,7 @@ function GBSDashboardBlueprintShellCore({
               <span>Terms</span>
               <span>•</span>
               <span>Support</span>
-              <GlobalLocaleSelector compact lockedDeveloperEnglish={false} />
+              <GlobalLocaleSelector compact />
             </div>
           </footer>
         </div>
@@ -702,8 +736,6 @@ function GBSDashboardBlueprintShellCore({
       data-gbs-theme={bpTheme}
       data-testid={testId}
       data-gbs-developer-portal={isDeveloper ? "true" : undefined}
-      data-gbs-no-translate={isDeveloper ? "true" : undefined}
-      dir={isDeveloper ? "ltr" : undefined}
     >
       {/* Mobile Drawer Backdrop */}
       <div
@@ -880,6 +912,8 @@ function GBSDashboardBlueprintShellCore({
           </div>
 
           <div className="gbs-bp-topbar-right">
+            <GlobalLocaleSelector compact variant="topbar" />
+
             <button
               type="button"
               className="gbs-bp-util-btn"
@@ -1013,8 +1047,12 @@ function GBSDashboardBlueprintShellCore({
               <div className="gbs-bp-hero-scrim" aria-hidden="true" />
 
               <div className="gbs-bp-hero-left">
-                <p className="gbs-bp-hero-kicker">Welcome Back,</p>
-                <h1 className="gbs-bp-hero-title">{resolvedUserName}!</h1>
+                <h1 className="gbs-bp-hero-title" data-testid="dashboard-welcome-heading">
+                  <span className="gbs-bp-hero-welcome-label">Welcome Back,</span>{" "}
+                  <span className="gbs-bp-hero-welcome-name" data-gbs-no-translate="true">
+                    {resolvedUserName}
+                  </span>
+                </h1>
                 <p className="gbs-bp-hero-subtitle">
                   {heroSubtitle || `${liveSchoolName} — ${roleLabel}`}
                 </p>
@@ -1106,7 +1144,7 @@ function GBSDashboardBlueprintShellCore({
             <span>Terms</span>
             <span>•</span>
             <span>Support</span>
-            <GlobalLocaleSelector compact lockedDeveloperEnglish={isDeveloper} />
+            <GlobalLocaleSelector compact />
           </div>
         </footer>
       </div>

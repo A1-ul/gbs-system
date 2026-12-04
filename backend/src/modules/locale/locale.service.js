@@ -41,25 +41,73 @@ function buildResolvedLocalePayload(rawPref = {}, extra = {}) {
   };
 }
 
+function resolveDeveloperLocalePreference() {
+  const store = readPersistentStore();
+  const saved = store.developerLocalePreference && typeof store.developerLocalePreference === 'object'
+    ? store.developerLocalePreference
+    : null;
+  if (!saved) {
+    const country = resolveCountryNorm('GH');
+    const language = resolveLanguageSpec('en');
+    return {
+      tenantId: 1,
+      countryCode: 'GH',
+      languageCode: 'en',
+      currencyCode: country.currencyCode,
+      currencySymbol: country.currencySymbol,
+      country,
+      language,
+      rtl: false,
+      source: 'DEVELOPER_PREFERENCE',
+      lockedDeveloperEnglish: false,
+      inheritedFromInstitution: false,
+      updatedBy: 'SYSTEM_ARCHITECT',
+      updatedByRole: 'DEVELOPER',
+      updatedAt: null
+    };
+  }
+  return buildResolvedLocalePayload(
+    { tenantId: 1, ...saved },
+    {
+      source: 'DEVELOPER_PREFERENCE',
+      lockedDeveloperEnglish: false,
+      inheritedFromInstitution: false,
+      isDefault: false
+    }
+  );
+}
+
 function getDeveloperLockedLocale() {
-  const country = resolveCountryNorm('GH');
-  const language = resolveLanguageSpec('en');
-  return {
+  return resolveDeveloperLocalePreference();
+}
+
+function updateDeveloperLocalePreference({ countryCode = null, languageCode = null, actor = {} } = {}) {
+  const existing = resolveDeveloperLocalePreference();
+  const nextCountry = resolveCountryNorm(countryCode || existing.countryCode || 'GH');
+  const nextLanguage = resolveLanguageSpec(languageCode || existing.languageCode || 'en');
+
+  const record = {
     tenantId: 1,
-    countryCode: 'GH',
-    languageCode: 'en',
-    currencyCode: country.currencyCode,
-    currencySymbol: country.currencySymbol,
-    country,
-    language,
-    rtl: false,
-    source: 'DEVELOPER_IMMUTABLE',
-    lockedDeveloperEnglish: true,
-    inheritedFromInstitution: false,
-    updatedBy: 'SYSTEM_ARCHITECT',
+    countryCode: nextCountry.code,
+    languageCode: nextLanguage.code,
+    currencyCode: nextCountry.currencyCode,
+    currencySymbol: nextCountry.currencySymbol,
+    updatedBy: String(actor?.email || actor?.firstName || 'Developer').trim(),
     updatedByRole: 'DEVELOPER',
-    updatedAt: null
+    updatedAt: new Date().toISOString()
   };
+
+  writePersistentStore((curr) => ({
+    ...curr,
+    developerLocalePreference: record
+  }));
+
+  return buildResolvedLocalePayload(record, {
+    source: 'DEVELOPER_PREFERENCE',
+    lockedDeveloperEnglish: false,
+    inheritedFromInstitution: false,
+    isDefault: false
+  });
 }
 
 function resolveTenantLocalePreference(tenantId = 1) {
@@ -83,9 +131,9 @@ function resolveTenantLocalePreference(tenantId = 1) {
 
 function resolveEffectiveLocaleForUser({ tenantId = 1, userKey = '', role = '' } = {}) {
   const upperRole = String(role || '').trim().toUpperCase();
-  // Developer Dashboard & Control Center MUST ALWAYS remain locked to English
+  // Developer Control Center uses its own isolated personal locale preference (never overwritten by school tenants)
   if (upperRole === 'DEVELOPER') {
-    return getDeveloperLockedLocale();
+    return resolveDeveloperLocalePreference();
   }
 
   const tKey = normalizeTenantKey(tenantId);
@@ -145,7 +193,7 @@ function resolveEffectiveLocaleForUser({ tenantId = 1, userKey = '', role = '' }
 function updateTenantLocalePreference({ tenantId = 1, countryCode = null, languageCode = null, actor = {} } = {}) {
   const upperRole = String(actor?.role || '').trim().toUpperCase();
   if (upperRole === 'DEVELOPER') {
-    return getDeveloperLockedLocale();
+    return updateDeveloperLocalePreference({ countryCode, languageCode, actor });
   }
 
   const tKey = normalizeTenantKey(tenantId);
@@ -192,7 +240,7 @@ function updateTenantLocalePreference({ tenantId = 1, countryCode = null, langua
 function updateUserLocalePreference({ tenantId = 1, userKey = '', countryCode = null, languageCode = null, actor = {} } = {}) {
   const upperRole = String(actor?.role || '').trim().toUpperCase();
   if (upperRole === 'DEVELOPER') {
-    return getDeveloperLockedLocale();
+    return updateDeveloperLocalePreference({ countryCode, languageCode, actor });
   }
 
   const tKey = normalizeTenantKey(tenantId);
@@ -239,6 +287,8 @@ module.exports = {
   LANGUAGE_DEFINITIONS,
   normalizeTenantKey,
   normalizeUserKey,
+  resolveDeveloperLocalePreference,
+  updateDeveloperLocalePreference,
   getDeveloperLockedLocale,
   resolveTenantLocalePreference,
   resolveEffectiveLocaleForUser,

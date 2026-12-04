@@ -24,7 +24,7 @@ import PaymentGatewayAdminPanel from "../../../components/common/PaymentGatewayA
 import FinancialReportsPanel from "../../../components/common/FinancialReportsPanel";
 import UniversityOperationsPanel from "../../../components/common/UniversityOperationsPanel";
 import GBSLiveMapMobileTracker from "../../../components/common/GBSLiveMapMobileTracker";
-import { stopAndRestoreEnglishForDeveloper } from "../../../utils/domTranslator";
+import { applyDocumentLocale, getPreferredLanguageCode, getPreferredCountryCode } from "../../../utils/i18nCountryEngine";
 import GBSDashboardBlueprintShell from "../../../components/common/GBSDashboardBlueprintShell";
 import DeveloperCurrencyExchangePanel from "../components/DeveloperCurrencyExchangePanel";
 import { acquireCameraStream, attachStreamToVideo, stopMediaStream, describeCameraError } from "../../../utils/universalCameraEngine";
@@ -307,8 +307,9 @@ export default function DeveloperDashboard() {
         return {
           id: stored.id || "DEV-GBS-ROOT",
           firstName: "Gabriel",
-          lastName: "Osei-Appiah",
-          name: stored.fullName || "Gabriel Osei (System Developer)",
+          lastName: "Osei-Appiah Kubi",
+          fullName: "Gabriel Osei-Appiah Kubi",
+          name: "Gabriel Osei-Appiah Kubi",
           email: stored.email || "gabosei48@gmail.com",
           role: "DEVELOPER"
         };
@@ -317,8 +318,9 @@ export default function DeveloperDashboard() {
     return {
       id: "DEV-GBS-ROOT",
       firstName: "Gabriel",
-      lastName: "Osei-Appiah",
-      name: "Gabriel Osei (System Developer)",
+      lastName: "Osei-Appiah Kubi",
+      fullName: "Gabriel Osei-Appiah Kubi",
+      name: "Gabriel Osei-Appiah Kubi",
       email: "gabosei48@gmail.com",
       role: "DEVELOPER"
     };
@@ -402,9 +404,9 @@ export default function DeveloperDashboard() {
     window.open(fullUrl, "_blank", "noopener,noreferrer");
   }, [activeTab, devBasePath]);
 
-  // IRONCLAD DEVELOPER ACCESS GUARD + IMMUTABLE SYSTEM ENGLISH LOCK + STALE SYNTHETIC CACHE PURGE
+  // IRONCLAD DEVELOPER ACCESS GUARD + DEVELOPER ISOLATED LOCALE + STALE SYNTHETIC CACHE PURGE
   useEffect(() => {
-    stopAndRestoreEnglishForDeveloper();
+    applyDocumentLocale(getPreferredLanguageCode(), getPreferredCountryCode());
     purgeStaleSyntheticLocalStorage();
     const devToken = localStorage.getItem("gbs_dev_token");
     let devProfile = null;
@@ -5422,7 +5424,7 @@ export default function DeveloperDashboard() {
   // Verified password must always be typed to gain entry. The password NEVER appears on the dashboard.
   if (!isDevGateUnlocked) {
     return (
-      <div className="role-login-container" data-gbs-developer-portal="true" data-gbs-no-translate="true" style={{ minHeight: "100vh", display: "flex", alignItems: "center", justifyContent: "center", position: "relative" }}>
+      <div className="role-login-container" data-gbs-developer-portal="true" style={{ minHeight: "100vh", display: "flex", alignItems: "center", justifyContent: "center", position: "relative" }}>
         <div
           className="role-login-bg"
           style={{
@@ -5710,9 +5712,6 @@ export default function DeveloperDashboard() {
     <div
       className={`dev-dashboard-layout role-theme-developer gbs-bp-light-surface ${isFullPageTab ? "dev-module-page-active" : ""}`}
       data-gbs-developer-portal="true"
-      data-gbs-no-translate="true"
-      lang="en"
-      dir="ltr"
     >
       <GBSDashboardBlueprintShell
         role="DEVELOPER"
@@ -5720,7 +5719,7 @@ export default function DeveloperDashboard() {
         isDeveloper={true}
         currentUser={developerIdentity}
         schoolNameOverride="GBS Company of Management System"
-        heroSubtitle="LIVE_PRODUCTION Command Center (Standard English LTR) • School Onboarding, 38-Currency Global FX Converter, Payment Gateways, Intrusion Sentinel, RCCE & PostgreSQL Cluster"
+        heroSubtitle="LIVE_PRODUCTION Command Center • School Onboarding, 38-Currency Global FX Converter, Payment Gateways, Intrusion Sentinel, RCCE & PostgreSQL Cluster"
         kpis={devKpis}
         menuItems={devMenuItems}
         activeTab={activeTab}

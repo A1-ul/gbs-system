@@ -80,7 +80,7 @@ const limiter = rateLimit({
   max: envConfig.rateLimit.maxRequests,
   skip: (req) => {
     const p = String(req.path || '');
-    return p === '/v1/health' || p === '/v1/rcce/health' || p === '/v1/app-version';
+    return p === '/v1/health' || p === '/v1/rcce/health' || p === '/v1/app-version' || p === '/v1/translate/batch';
   },
   message: 'Too many requests from this IP, please try again later.'
 });

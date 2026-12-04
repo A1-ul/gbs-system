@@ -348,8 +348,8 @@ const updateLocalePreferences = async (req, res, next) => {
 
     res.status(200).json({
       status: 'success',
-      message: resolved.lockedDeveloperEnglish
-        ? 'Developer Control Center remains locked to Standard English.'
+      message: role === 'DEVELOPER'
+        ? `Developer portal language updated to ${resolved.language.nativeName} (${resolved.country.flag} ${resolved.country.name}).`
         : localeService.HEADMASTER_ROLES.has(role)
           ? `Institution-wide language updated to ${resolved.language.nativeName} (${resolved.country.flag} ${resolved.country.name}) across all staff, student, parent & bursar portals.`
           : `Personal portal language updated to ${resolved.language.nativeName} (${resolved.country.flag} ${resolved.country.name}).`,
@@ -403,7 +403,8 @@ function buildOfficialIdCardPayload(targetUser = {}, tenantInfo = {}, savedPhoto
     .toUpperCase();
   const memberIdCode = rawSerial.includes('-') ? rawSerial : `${idPrefix}-${year}-${String(rawSerial).padStart(4, '0')}`;
   const fullName = `${targetUser.firstName || ''} ${targetUser.lastName || ''}`.trim() || targetUser.name || targetUser.email || 'Institutional Member';
-  const schoolName = tenantInfo.name || targetUser.tenant?.name || 'Official Registered Institution';
+  const schoolName = tenantInfo.preferredSchoolName || tenantInfo.schoolName || tenantInfo.name || targetUser.tenant?.name || 'Official Registered Institution';
+  const schoolLogo = tenantInfo.schoolLogo || tenantInfo.logoUrl || targetUser.tenant?.logoUrl || null;
   const schoolCode = tenantInfo.code || targetUser.tenant?.code || `SCH-${tid}`;
   const departmentOrClass =
     targetUser.className ||
@@ -433,6 +434,7 @@ function buildOfficialIdCardPayload(targetUser = {}, tenantInfo = {}, savedPhoto
     bloodGroup: targetUser.bloodGroup || null,
     tenantId: tid,
     schoolName,
+    schoolLogo,
     schoolCode,
     issuedAt,
     validUntil,
@@ -493,7 +495,20 @@ const getOfficialIdCard = async (req, res, next) => {
       targetUser = found;
     }
 
-    const tenantInfo = targetUser.tenant || (await prismaClient.tenant.findUnique({ where: { id: tid } }).catch(() => null)) || { id: tid };
+    const reportingService = require('../reporting/reporting.service');
+    const [dbTenant, liveBranding] = await Promise.all([
+      targetUser.tenant ? Promise.resolve(targetUser.tenant) : prismaClient.tenant.findUnique({ where: { id: tid } }).catch(() => null),
+      reportingService.getSchoolBranding(tid).catch(() => null)
+    ]);
+    const tenantInfo = {
+      ...(dbTenant || { id: tid }),
+      ...(liveBranding ? {
+        name: liveBranding.preferredSchoolName,
+        schoolName: liveBranding.preferredSchoolName,
+        preferredSchoolName: liveBranding.preferredSchoolName,
+        schoolLogo: liveBranding.schoolLogo || dbTenant?.logoUrl || null
+      } : {})
+    };
     const store = readPersistentStore();
     const photoMap = store.userIdCardPhotos && typeof store.userIdCardPhotos === 'object' ? store.userIdCardPhotos : {};
     const photoKey = `${tid}_${String(targetUser.email || targetUser.id || '').trim().toLowerCase()}`;
@@ -564,7 +579,18 @@ const updateOfficialIdCardPhoto = async (req, res, next) => {
       };
     });
 
-    const card = buildOfficialIdCardPayload(req.user, req.user?.tenant || { id: tid }, photoDataUrl);
+    const reportingService = require('../reporting/reporting.service');
+    const liveBranding = await reportingService.getSchoolBranding(tid).catch(() => null);
+    const tenantInfoForPhoto = {
+      ...(req.user?.tenant || { id: tid }),
+      ...(liveBranding ? {
+        name: liveBranding.preferredSchoolName,
+        schoolName: liveBranding.preferredSchoolName,
+        preferredSchoolName: liveBranding.preferredSchoolName,
+        schoolLogo: liveBranding.schoolLogo || null
+      } : {})
+    };
+    const card = buildOfficialIdCardPayload(req.user, tenantInfoForPhoto, photoDataUrl);
     return res.status(200).json({
       success: true,
       status: 'success',

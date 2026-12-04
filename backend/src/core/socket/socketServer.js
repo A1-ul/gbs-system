@@ -131,15 +131,25 @@ function initializeSocket(server) {
             socket.on("join_call_room", function (payload = {}) {
                 try {
                     const room = String(payload.roomCode || payload.roomId || payload.callId || "").trim();
+                    const callId = String(payload.callId || "").trim();
                     const tid = parseInt(payload.tenantId || 1, 10) || 1;
                     if (!room) return;
-                    const roomKey = `call_${tid}_${room}`;
-                    socket.join(roomKey);
-                    socket.data.activeCallRoom = roomKey;
-                    socket.to(roomKey).emit("call_participant_joined", {
+                    const canonicalRoomKey = `call_room_${room}`;
+                    const tenantRoomKey = `call_${tid}_${room}`;
+                    socket.join(canonicalRoomKey);
+                    socket.join(tenantRoomKey);
+                    if (callId && callId !== room) {
+                        socket.join(`call_id_${callId}`);
+                    }
+                    socket.data.activeCallRoom = canonicalRoomKey;
+                    socket.data.activeTenantCallRoom = tenantRoomKey;
+                    socket.to(canonicalRoomKey).emit("call_participant_joined", {
                         socketId: socket.id,
+                        callId: callId || room,
                         roomCode: room,
                         tenantId: tid,
+                        peerKey: payload.peerKey || null,
+                        peerSessionId: payload.peerSessionId || null,
                         userId: payload.userId || null,
                         userName: payload.userName || "Participant",
                         userRole: payload.userRole || "MEMBER",
@@ -152,13 +162,21 @@ function initializeSocket(server) {
             socket.on("leave_call_room", function (payload = {}) {
                 try {
                     const room = String(payload.roomCode || payload.roomId || payload.callId || "").trim();
+                    const callId = String(payload.callId || "").trim();
                     const tid = parseInt(payload.tenantId || 1, 10) || 1;
                     if (!room) return;
-                    const roomKey = `call_${tid}_${room}`;
-                    socket.leave(roomKey);
-                    socket.to(roomKey).emit("call_participant_left", {
+                    const canonicalRoomKey = `call_room_${room}`;
+                    const tenantRoomKey = `call_${tid}_${room}`;
+                    socket.leave(canonicalRoomKey);
+                    socket.leave(tenantRoomKey);
+                    if (callId && callId !== room) {
+                        socket.leave(`call_id_${callId}`);
+                    }
+                    socket.to(canonicalRoomKey).emit("call_participant_left", {
                         socketId: socket.id,
+                        callId: callId || room,
                         roomCode: room,
+                        peerKey: payload.peerKey || null,
                         userId: payload.userId || null,
                         userName: payload.userName || "Participant"
                     });
@@ -168,10 +186,9 @@ function initializeSocket(server) {
             socket.on("webrtc_signal", function (payload = {}) {
                 try {
                     const room = String(payload.roomCode || payload.roomId || payload.callId || "").trim();
-                    const tid = parseInt(payload.tenantId || 1, 10) || 1;
                     if (!room) return;
-                    const roomKey = `call_${tid}_${room}`;
-                    socket.to(roomKey).emit("webrtc_signal", {
+                    const canonicalRoomKey = `call_room_${room}`;
+                    socket.to(canonicalRoomKey).emit("webrtc_signal", {
                         ...payload,
                         fromSocketId: socket.id,
                         relayedAt: new Date().toISOString()

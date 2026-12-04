@@ -100,8 +100,32 @@ export default function UniversalDigitalIDCardModal({
   const currentUserRef = useRef(currentUser);
   currentUserRef.current = currentUser;
 
-  const schoolName = getActiveSchoolName({ isDeveloperContext: false });
-  const schoolLogo = getActiveSchoolLogo({ isDeveloperContext: false }) || "/assets/gbs_crest_badge.jpg";
+  const [liveSchoolName, setLiveSchoolName] = useState(() => getActiveSchoolName({ isDeveloper: false, user: currentUser }));
+  const [liveSchoolLogo, setLiveSchoolLogo] = useState(() => getActiveSchoolLogo(currentUser) || "/assets/gbs_crest_badge.jpg");
+
+  useEffect(() => {
+    const syncBrand = () => {
+      setLiveSchoolName(getActiveSchoolName({ isDeveloper: false, user: currentUserRef.current }));
+      setLiveSchoolLogo(getActiveSchoolLogo(currentUserRef.current) || "/assets/gbs_crest_badge.jpg");
+    };
+    syncBrand();
+    window.addEventListener("gbs_school_name_updated", syncBrand);
+    window.addEventListener("gbs_school_logo_updated", syncBrand);
+    window.addEventListener("gbs_school_branding_updated", syncBrand);
+    window.addEventListener("storage", syncBrand);
+    return () => {
+      window.removeEventListener("gbs_school_name_updated", syncBrand);
+      window.removeEventListener("gbs_school_logo_updated", syncBrand);
+      window.removeEventListener("gbs_school_branding_updated", syncBrand);
+      window.removeEventListener("storage", syncBrand);
+    };
+  }, []);
+
+  const schoolName = liveSchoolName;
+  const schoolLogo = idCard?.schoolLogo || liveSchoolLogo;
+  const effectiveCardSchoolName = (idCard?.schoolName && !/^official registered institution$/i.test(idCard.schoolName))
+    ? idCard.schoolName
+    : schoolName;
   const currentUserId = currentUser?.id ?? currentUser?.userId ?? "";
   const currentUserEmail = currentUser?.email ?? "";
 
@@ -315,7 +339,7 @@ export default function UniversalDigitalIDCardModal({
       window.print();
       return;
     }
-    const safeSchool = String(idCard.schoolName || schoolName).replace(/</g, "&lt;");
+    const safeSchool = String(effectiveCardSchoolName || schoolName).replace(/</g, "&lt;");
     const safeName = String(idCard.fullName || "").replace(/</g, "&lt;");
     win.document.write(`
       <!doctype html>
@@ -496,7 +520,7 @@ export default function UniversalDigitalIDCardModal({
                       />
                       <div>
                         <div style={{ fontSize: "0.95rem", fontWeight: 900, letterSpacing: "0.4px", textTransform: "uppercase" }}>
-                          {idCard.schoolName || schoolName}
+                          {effectiveCardSchoolName}
                         </div>
                         <div style={{ fontSize: "0.75rem", color: "#f8d26e", fontWeight: 800, marginTop: "2px" }}>
                           {idCard.cardType}
@@ -608,7 +632,7 @@ export default function UniversalDigitalIDCardModal({
                     <VerificationQRCodeSVG value={idCard.qrPayload || idCard.verificationCode} size={96} />
                     <div style={{ flex: "1 1 240px", fontSize: "0.84rem", color: "#000000", lineHeight: 1.55 }}>
                       <p style={{ margin: "0 0 6px" }}>
-                        This card certifies that <strong>{idCard.fullName}</strong> (<strong className="bp-mono">{idCard.memberIdCode}</strong>) is a registered member of <strong>{idCard.schoolName || schoolName}</strong>.
+                        This card certifies that <strong>{idCard.fullName}</strong> (<strong className="bp-mono">{idCard.memberIdCode}</strong>) is a registered member of <strong>{effectiveCardSchoolName}</strong>.
                       </p>
                       <p style={{ margin: "0 0 6px" }}>
                         Verification Code: <strong className="bp-mono" style={{ color: "#4a0404" }}>{idCard.verificationCode}</strong>

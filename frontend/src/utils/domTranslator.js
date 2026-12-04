@@ -1,7 +1,7 @@
 import { resolveApiUrl } from "../api/client/apiConfig";
 
 const CACHE_STORAGE_PREFIX = "gbs_ui_tr_cache_v1_";
-const MAX_LOCAL_CACHE_ENTRIES = 800;
+const MAX_LOCAL_CACHE_ENTRIES = 1600;
 
 // Curated instant dictionary (aligned case-insensitively) for immediate 0ms translation even before batch API resolves or offline
 const INSTANT_PHRASES = {
@@ -86,6 +86,20 @@ const INSTANT_PHRASES = {
     "intelligence talks to wisdom": "L'INTELLIGENCE PARLE À LA SAGESSE",
     "enterprise management system — master blueprint": "SYSTÈME DE GESTION D'ENTREPRISE — PLAN DIRECTEUR",
     "welcome back": "Bon retour",
+    "welcome back,": "Bon retour,",
+    "switch module": "Changer de Module",
+    "dark theme": "Thème Sombre",
+    "white theme": "Thème Clair",
+    "my id card": "Ma Carte d'Identité",
+    "dashboard overview": "Aperçu du Tableau de Bord",
+    "return to previous page": "Retour à la Page Précédente",
+    "back to top": "Haut de Page",
+    "privacy": "Confidentialité",
+    "terms": "Conditions",
+    "support": "Assistance",
+    "powered by": "Propulsé par",
+    "filter menu sections...": "Filtrer les sections du menu...",
+    "search menus, students, staff, reports...": "Rechercher menus, étudiants, personnel, rapports...",
     "live cameras": "Caméras en Direct",
     "saved evidence vault": "Coffre des Preuves Enregistrées",
     "send to student": "Envoyer à l'Étudiant",
@@ -145,6 +159,18 @@ const INSTANT_PHRASES = {
     "submit": "Enviar",
     "search": "Buscar",
     "online (cloud ready)": "En línea (Nube Lista)",
+    "welcome back": "Bienvenido de nuevo",
+    "welcome back,": "Bienvenido de nuevo,",
+    "switch module": "Cambiar Módulo",
+    "dark theme": "Tema Oscuro",
+    "white theme": "Tema Claro",
+    "my id card": "Mi Tarjeta ID",
+    "operating guide": "Guía de Operación",
+    "dashboard overview": "Resumen del Panel",
+    "privacy": "Privacidad",
+    "terms": "Términos",
+    "support": "Soporte",
+    "powered by": "Impulsado por",
     "demo sandbox mode": "MODO DEMO PRÁCTICO",
     "live production workspace": "ESPACIO DE PRODUCCIÓN REAL",
     "personal daily attendance record": "Registro Diario de Asistencia Personal",
@@ -201,6 +227,18 @@ const INSTANT_PHRASES = {
     "submit": "إرسال",
     "search": "بحث",
     "online (cloud ready)": "متصل (جاهز للسحابة)",
+    "welcome back": "مرحباً بعودتك",
+    "welcome back,": "مرحباً بعودتك،",
+    "switch module": "تبديل الوحدة",
+    "dark theme": "الوضع الداكن",
+    "white theme": "الوضع الفاتح",
+    "my id card": "بطاقتي التعريفية",
+    "operating guide": "دليل التشغيل",
+    "dashboard overview": "نظرة عامة على اللوحة",
+    "privacy": "الخصوصية",
+    "terms": "الشروط",
+    "support": "الدعم",
+    "powered by": "بدعم من",
     "demo sandbox mode": "وضع التدريب التجريبي",
     "live production workspace": "بيئة الإنتاج الحقيقية",
     "personal daily attendance record": "سجل الحضور اليومي الشخصي",
@@ -226,7 +264,15 @@ const INSTANT_PHRASES = {
     "examinations": "Exames",
     "school clinic": "Clínica Escolar",
     "sign out": "Sair",
-    "sign in": "Entrar"
+    "sign in": "Entrar",
+    "welcome back": "Bem-vindo de volta",
+    "welcome back,": "Bem-vindo de volta,",
+    "switch module": "Alternar Módulo",
+    "dark theme": "Tema Escuro",
+    "white theme": "Tema Claro",
+    "my id card": "Meu Cartão ID",
+    "operating guide": "Guia de Operação",
+    "back": "Voltar"
   },
   de: {
     "headmaster command center": "Schulleitung-Kommandozentrale",
@@ -244,7 +290,15 @@ const INSTANT_PHRASES = {
     "examinations": "Prüfungen",
     "school clinic": "Schulklinik",
     "sign out": "Abmelden",
-    "sign in": "Anmelden"
+    "sign in": "Anmelden",
+    "welcome back": "Willkommen zurück",
+    "welcome back,": "Willkommen zurück,",
+    "switch module": "Modul wechseln",
+    "dark theme": "Dunkles Design",
+    "white theme": "Helles Design",
+    "my id card": "Mein Ausweis",
+    "operating guide": "Bedienungsanleitung",
+    "back": "Zurück"
   },
   sw: {
     "headmaster command center": "Kituo cha Uongozi cha Mkuu wa Shule",
@@ -261,7 +315,15 @@ const INSTANT_PHRASES = {
     "examinations": "Mitihani",
     "school clinic": "Kliniki ya Shule",
     "sign out": "Ondoka",
-    "sign in": "Ingia"
+    "sign in": "Ingia",
+    "welcome back": "Karibu Tena",
+    "welcome back,": "Karibu Tena,",
+    "switch module": "Badilisha Moduli",
+    "dark theme": "Mandhari ya Giza",
+    "white theme": "Mandhari ya Mwanga",
+    "my id card": "Kitambulisho Changu",
+    "operating guide": "Mwongozo wa Matumizi",
+    "back": "Rudi"
   },
   tw: {
     "headmaster command center": "Sukuu Panin Adwumayɛbea",
@@ -278,7 +340,15 @@ const INSTANT_PHRASES = {
     "examinations": "Sɔhwɛ",
     "school clinic": "Sukuu Ayaresabea",
     "sign out": "Pue",
-    "sign in": "Bra Mu"
+    "sign in": "Bra Mu",
+    "welcome back": "Akwaaba Bio",
+    "welcome back,": "Akwaaba Bio,",
+    "switch module": "Sesa Dwumadi",
+    "dark theme": "Anadwo Ahosuo",
+    "white theme": "Hann Ahosuo",
+    "my id card": "Me ID Krataa",
+    "operating guide": "Dwumadi Akwankyerɛ",
+    "back": "San Akyi"
   },
   zh: {
     "headmaster command center": "校长指挥中心",
@@ -296,7 +366,15 @@ const INSTANT_PHRASES = {
     "examinations": "考试管理",
     "school clinic": "校医务室",
     "sign out": "退出登录",
-    "sign in": "登录"
+    "sign in": "登录",
+    "welcome back": "欢迎回来",
+    "welcome back,": "欢迎回来，",
+    "switch module": "切换模块",
+    "dark theme": "深色主题",
+    "white theme": "浅色主题",
+    "my id card": "我的证件卡",
+    "operating guide": "操作指南",
+    "back": "返回"
   },
   hi: {
     "headmaster command center": "प्रधानाचार्य कमान केंद्र",
@@ -310,7 +388,15 @@ const INSTANT_PHRASES = {
     "examinations": "परीक्षाएं",
     "school clinic": "स्कूल क्लिनिक",
     "sign out": "लॉग आउट",
-    "sign in": "लॉग इन करें"
+    "sign in": "लॉग इन करें",
+    "welcome back": "वापस स्वागत है",
+    "welcome back,": "वापस स्वागत है,",
+    "switch module": "मॉड्यूल बदलें",
+    "dark theme": "डार्क थीम",
+    "white theme": "लाइट थीम",
+    "my id card": "मेरा आईडी कार्ड",
+    "operating guide": "संचालन मार्गदर्शिका",
+    "back": "वापस"
   },
   ja: {
     "headmaster command center": "校長管理センター",
@@ -324,7 +410,15 @@ const INSTANT_PHRASES = {
     "examinations": "試験管理",
     "school clinic": "学校保健室",
     "sign out": "ログアウト",
-    "sign in": "ログイン"
+    "sign in": "ログイン",
+    "welcome back": "おかえりなさい",
+    "welcome back,": "おかえりなさい、",
+    "switch module": "モジュール切替",
+    "dark theme": "ダークテーマ",
+    "white theme": "ライトテーマ",
+    "my id card": "マイIDカード",
+    "operating guide": "操作ガイド",
+    "back": "戻る"
   }
 };
 
@@ -345,6 +439,9 @@ let flushTimer = null;
 let batchQueueTimer = null;
 const pendingStrings = new Set();
 const inFlightStrings = new Set();
+const failedCooldownByKey = new Map(); // `${lang}|${core}` -> timestampMs
+let activeBatchRequests = 0;
+const MAX_CONCURRENT_BATCHES = 3;
 let isWritingDom = false;
 
 export function isDeveloperRouteOrDomActive() {
@@ -427,14 +524,19 @@ function splitEdgeDecorators(rawText) {
 }
 
 function isSkippableCore(core) {
-  if (!core || core.length < 2 || core.length > 420) return true;
-  // Require at least two alphabetic letters so numbers, dates, currencies, symbols & abbreviations skip
+  if (!core || core.length < 2 || core.length > 1500) return true;
+  // Require at least two alphabetic letters so pure numbers, dates, currencies & symbols skip
   const letters = core.match(/[A-Za-z]/g);
   if (!letters || letters.length < 2) return true;
   if (/^\S+@\S+\.\S+$/.test(core)) return true; // emails
   if (/^https?:\/\//i.test(core)) return true; // URLs
-  if (/^[A-Z]{2,5}\s*[₹$€£¥₦₵]/i.test(core)) return true;
-  if (/^[A-Z0-9_/-]{2,18}$/.test(core) && !/[aeiou]{1,2}[a-z]{1,}/i.test(core)) return true;
+  if (/^[A-Z]{2,5}\s*[₹$€£¥₦₵]/i.test(core)) return true; // pure currency tokens
+  if (/^v\d+\.\d+(\.\d+)?$/i.test(core)) return true; // version tags like v3.0.0
+  if (/^(CTRL|CMD|ALT)\s*\+\s*[A-Z0-9]$/i.test(core)) return true; // keyboard shortcuts
+  // Skip structured serial/record IDs like STU-2026-0001, GBS-1001, SHA-256, TRN-2026-4411 (contains digits + hyphens/underscores)
+  if (/^[A-Z0-9_/-]{2,24}$/.test(core) && /\d/.test(core) && !/\s/.test(core)) return true;
+  // Skip short 2-4 letter technical acronyms like PDF, SMS, CSV, GPS, CCTV, API, URL, JWT, ID, HR, GHS, USD, EUR
+  if (/^(PDF|SMS|CSV|GPS|CCTV|API|URL|JWT|ID|HR|GHS|USD|EUR|GBP|NGN|KES|ZAR|LTR|RTL|UTC|ISO|OTP|QR|OMR|AI|FX|KB|MB|GB|OK|AM|PM|N\/A)$/i.test(core)) return true;
   return false;
 }
 
@@ -444,7 +546,6 @@ function isNodeExcluded(node) {
     if (SKIP_TAGS.has(el.tagName)) return true;
     if (
       el.getAttribute("data-gbs-no-translate") === "true" ||
-      el.getAttribute("data-gbs-developer-portal") === "true" ||
       el.getAttribute("translate") === "no"
     ) {
       return true;
@@ -507,7 +608,11 @@ function applyTranslatedTextToNode(node, langCode) {
     rec.applied = nextValue;
     rec.lang = langCode;
   } else {
-    pendingStrings.add(rec.core);
+    const failKey = `${langCode}|${rec.core}`;
+    const cooldownUntil = failedCooldownByKey.get(failKey) || 0;
+    if (Date.now() >= cooldownUntil && !inFlightStrings.has(failKey)) {
+      pendingStrings.add(rec.core);
+    }
   }
 }
 
@@ -518,6 +623,9 @@ function applyTranslatedAttrsToElement(el, langCode) {
   const attrsToCheck = [...TRANSLATABLE_ATTRS];
   if (el.tagName === "INPUT" && (el.type === "button" || el.type === "submit")) {
     attrsToCheck.push("value");
+  }
+  if (el.tagName === "OPTGROUP") {
+    attrsToCheck.push("label");
   }
 
   for (const attr of attrsToCheck) {
@@ -575,17 +683,17 @@ function applyTranslatedAttrsToElement(el, langCode) {
       rec.applied = nextVal;
       rec.lang = langCode;
     } else {
-      pendingStrings.add(rec.core);
+      const failKey = `${langCode}|${rec.core}`;
+      const cooldownUntil = failedCooldownByKey.get(failKey) || 0;
+      if (Date.now() >= cooldownUntil && !inFlightStrings.has(failKey)) {
+        pendingStrings.add(rec.core);
+      }
     }
   }
 }
 
 function scanSubtree(root, langCode) {
   if (typeof document === "undefined" || !root) return;
-  if (langCode !== "en" && isDeveloperRouteOrDomActive()) {
-    restoreAllToEnglish();
-    return;
-  }
 
   const walker = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT);
   let cur = walker.currentNode;
@@ -600,57 +708,76 @@ function scanSubtree(root, langCode) {
 }
 
 async function flushPendingTranslations(langCode) {
-  if (!langCode || langCode === "en" || isDeveloperRouteOrDomActive()) {
+  if (!langCode || langCode === "en") {
     pendingStrings.clear();
     return;
   }
 
-  const batch = [];
-  for (const s of pendingStrings) {
-    if (!inFlightStrings.has(`${langCode}|${s}`)) {
-      batch.push(s);
-      inFlightStrings.add(`${langCode}|${s}`);
+  while (activeBatchRequests < MAX_CONCURRENT_BATCHES && pendingStrings.size > 0) {
+    const batch = [];
+    const now = Date.now();
+    for (const s of Array.from(pendingStrings)) {
       pendingStrings.delete(s);
-      if (batch.length >= 60) break;
-    } else {
-      pendingStrings.delete(s);
-    }
-  }
-  if (batch.length === 0) return;
-
-  try {
-    const res = await fetch(resolveApiUrl("/translate/batch"), {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ texts: batch, targetLang: langCode })
-    });
-    if (res.ok) {
-      const payload = await res.json();
-      const map = payload?.data?.translations || {};
-      const mem = getLangCache(langCode);
-      let added = 0;
-      Object.entries(map).forEach(([orig, tr]) => {
-        if (orig && tr && String(tr).trim()) {
-          mem.set(orig, String(tr).trim());
-          added++;
-        }
-      });
-      if (added > 0) {
-        persistLangCache(langCode, mem);
+      const fk = `${langCode}|${s}`;
+      const cooldown = failedCooldownByKey.get(fk) || 0;
+      if (!inFlightStrings.has(fk) && now >= cooldown) {
+        batch.push(s);
+        inFlightStrings.add(fk);
+        if (batch.length >= 80) break;
       }
     }
-  } catch {
-    // Graceful no-op offline; curated instant dictionary remains active
-  } finally {
-    batch.forEach((s) => inFlightStrings.delete(`${langCode}|${s}`));
-  }
+    if (batch.length === 0) break;
 
-  // Re-apply newly received translations ONLY if language and non-developer context still match
-  if (activeLanguageCode === langCode && !isDeveloperRouteOrDomActive()) {
-    scanSubtree(document.body, langCode);
-    if (pendingStrings.size > 0) {
-      scheduleBatchFlush(langCode);
-    }
+    activeBatchRequests++;
+    (async () => {
+      try {
+        const res = await fetch(resolveApiUrl("/translate/batch"), {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ texts: batch, targetLang: langCode })
+        });
+        const mem = getLangCache(langCode);
+        const resolvedSet = new Set();
+        if (res.ok) {
+          const payload = await res.json();
+          const map = payload?.data?.translations || {};
+          let added = 0;
+          Object.entries(map).forEach(([orig, tr]) => {
+            if (orig && tr && String(tr).trim()) {
+              mem.set(orig, String(tr).trim());
+              resolvedSet.add(orig);
+              failedCooldownByKey.delete(`${langCode}|${orig}`);
+              added++;
+            }
+          });
+          if (added > 0) {
+            persistLangCache(langCode, mem);
+          }
+        }
+        // Any string that failed or returned empty gets a 20s cooldown so we NEVER spin in a 429 retry storm
+        const cooldownAt = Date.now() + 20000;
+        for (const orig of batch) {
+          if (!resolvedSet.has(orig) && !mem.has(orig)) {
+            failedCooldownByKey.set(`${langCode}|${orig}`, cooldownAt);
+          }
+        }
+      } catch {
+        const cooldownAt = Date.now() + 20000;
+        for (const orig of batch) {
+          failedCooldownByKey.set(`${langCode}|${orig}`, cooldownAt);
+        }
+      } finally {
+        batch.forEach((s) => inFlightStrings.delete(`${langCode}|${s}`));
+        activeBatchRequests = Math.max(0, activeBatchRequests - 1);
+      }
+
+      if (activeLanguageCode === langCode) {
+        scanSubtree(document.body, langCode);
+        if (pendingStrings.size > 0) {
+          scheduleBatchFlush(langCode);
+        }
+      }
+    })();
   }
 }
 
@@ -705,22 +832,21 @@ function ensureObserverRunning() {
   if (typeof document === "undefined" || typeof MutationObserver === "undefined" || observerInstance) return;
   observerInstance = new MutationObserver(() => {
     if (isWritingDom) return;
-    if (activeLanguageCode === "en" || isDeveloperRouteOrDomActive()) {
-      if (isDeveloperRouteOrDomActive()) restoreAllToEnglish();
-      return;
-    }
+    if (activeLanguageCode === "en") return;
     if (flushTimer) clearTimeout(flushTimer);
     flushTimer = setTimeout(() => {
-      if (activeLanguageCode !== "en" && !isDeveloperRouteOrDomActive()) {
+      if (activeLanguageCode !== "en") {
         scanSubtree(document.body, activeLanguageCode);
         if (pendingStrings.size > 0) scheduleBatchFlush(activeLanguageCode);
       }
-    }, 20);
+    }, 30);
   });
   observerInstance.observe(document.body, {
     childList: true,
     subtree: true,
-    characterData: true
+    characterData: true,
+    attributes: true,
+    attributeFilter: ["placeholder", "aria-label"]
   });
 }
 
@@ -728,8 +854,7 @@ export function setDomTranslationLanguage(langCode = "en") {
   if (typeof document === "undefined") return;
   const clean = String(langCode || "en").toLowerCase();
 
-  // Developer portal MUST remain strictly unchanged in English
-  if (isDeveloperRouteOrDomActive() || clean === "en") {
+  if (clean === "en") {
     activeLanguageCode = "en";
     if (observerInstance) {
       observerInstance.disconnect();
@@ -740,14 +865,29 @@ export function setDomTranslationLanguage(langCode = "en") {
   }
 
   activeLanguageCode = clean;
+  pendingStrings.clear();
   scanSubtree(document.body, clean);
   if (pendingStrings.size > 0) {
     scheduleBatchFlush(clean);
   }
   ensureObserverRunning();
+  // Follow-up sweep catches portals, lazy tabs & async renders shortly after language switch
+  setTimeout(() => {
+    if (activeLanguageCode === clean && document.body) {
+      scanSubtree(document.body, clean);
+      if (pendingStrings.size > 0) scheduleBatchFlush(clean);
+    }
+  }, 220);
+  setTimeout(() => {
+    if (activeLanguageCode === clean && document.body) {
+      scanSubtree(document.body, clean);
+      if (pendingStrings.size > 0) scheduleBatchFlush(clean);
+    }
+  }, 750);
 }
 
 export function stopAndRestoreEnglishForDeveloper() {
+  // Preserved as a safe reset utility (restores English LTR when explicitly invoked)
   activeLanguageCode = "en";
   if (observerInstance) {
     observerInstance.disconnect();

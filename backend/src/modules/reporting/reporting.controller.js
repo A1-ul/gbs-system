@@ -103,8 +103,8 @@ async function getTelemetry(req, res, next) {
 
 async function getSchoolBranding(req, res, next) {
   try {
-    const data = await service.getSchoolBranding(req.tenantId);
-    res.status(200).json({ status: 'success', data });
+    const branding = await service.getSchoolBranding(req.tenantId);
+    res.status(200).json({ status: 'success', data: { ...branding, branding } });
   } catch (error) {
     next(error);
   }
@@ -112,8 +112,12 @@ async function getSchoolBranding(req, res, next) {
 
 async function updateSchoolBranding(req, res, next) {
   try {
-    const data = await service.updateSchoolBranding(req.tenantId, req.body);
-    res.status(200).json({ status: 'success', message: 'Preferred school name for report cards and transcripts updated successfully.', data });
+    const branding = await service.updateSchoolBranding(req.tenantId, req.body);
+    res.status(200).json({
+      status: 'success',
+      message: `Official school name updated to "${branding.preferredSchoolName}" across all dashboards, ID cards, transcripts, report cards, receipts & certificates.`,
+      data: { ...branding, branding }
+    });
   } catch (error) {
     next(error);
   }

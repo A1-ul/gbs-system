@@ -1,3 +1,4 @@
+import { getActiveSchoolName } from "./schoolBranding";
 // Shared Ghana NaCCA Lesson Planning section metadata & A4 printable PDF HTML builder
 
 export const NACCA_SECTION_DEFINITIONS = [
@@ -150,7 +151,8 @@ export function getStatusDisplay(status) {
   }
 }
 
-export function buildPrintableLessonNoteHtml(plan = {}, schoolName = "GBS School Management System") {
+export function buildPrintableLessonNoteHtml(plan = {}, schoolName) {
+  const resolvedSchoolName = schoolName || getActiveSchoolName();
   const st = getStatusDisplay(plan.status);
   const typeMap = {
     YEARLY_PLAN: "Yearly Academic Scheme of Work",
@@ -168,7 +170,7 @@ export function buildPrintableLessonNoteHtml(plan = {}, schoolName = "GBS School
 <html lang="en">
 <head>
 <meta charset="UTF-8" />
-<title>${escapeHtml(plan.title || "Lesson Notes")} — ${escapeHtml(schoolName)}</title>
+<title>${escapeHtml(plan.title || "Lesson Notes")} — ${escapeHtml(resolvedSchoolName)}</title>
 <style>
   @page { size: A4; margin: 14mm; }
   body { font-family: 'Segoe UI', Arial, sans-serif; color: #0f172a; margin: 0; padding: 0; font-size: 11pt; line-height: 1.45; }
@@ -194,7 +196,7 @@ export function buildPrintableLessonNoteHtml(plan = {}, schoolName = "GBS School
 <body>
   <div class="header">
     <div>
-      <div class="school">${escapeHtml(schoolName)}</div>
+      <div class="school">${escapeHtml(resolvedSchoolName)}</div>
       <div class="doc-type">${escapeHtml(docLabel)} • Ghana NaCCA Learner-Centred Format</div>
       <div style="font-size:11.5pt;font-weight:800;margin-top:4px;color:#0f172a;">${escapeHtml(plan.title || "Untitled Lesson Note")}</div>
     </div>
