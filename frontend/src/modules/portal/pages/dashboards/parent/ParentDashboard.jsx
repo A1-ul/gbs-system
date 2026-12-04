@@ -1076,6 +1076,7 @@ export default function ParentDashboard() {
           {/* Headmaster Official Admission Status Notice (Approved or Denied) */}
           {admissionStatusNotice && (
             <div
+              className="gbs-overview-only"
               style={{
                 padding: "18px 24px",
                 borderRadius: "14px",

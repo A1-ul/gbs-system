@@ -235,12 +235,14 @@ export default function ClinicDashboard() {
         }
       >
         {/* Clinic Doctor & Nurse Duty Clock-In / Clock-Out */}
-        <StaffAttendanceClockWidget
-          isClinicDesk={true}
-          roleOverride={clinicianRole}
-          currentUser={currentUser}
-          onFeedback={(msg, isErr) => setFeedback({ type: isErr ? "error" : "success", message: msg })}
-        />
+        <div className="gbs-overview-only">
+          <StaffAttendanceClockWidget
+            isClinicDesk={true}
+            roleOverride={clinicianRole}
+            currentUser={currentUser}
+            onFeedback={(msg, isErr) => setFeedback({ type: isErr ? "error" : "success", message: msg })}
+          />
+        </div>
 
         {/* Clinical Operational Tabs including External Hospital Transfers & Referrals */}
         {["directory", "treat", "visits", "registrations", "referrals", "pharmacy"].includes(activeTab) && (

@@ -392,6 +392,7 @@ export default function SecretaryDashboard() {
           {/* Headmaster Defaulters Parent/Student Phone Checkup Alert */}
           {defaulterFollowups.filter((f) => f.status === "PENDING_SECRETARY_CALL").length > 0 && (
             <div
+              className="gbs-overview-only"
               data-testid="secretary-defaulters-alert-banner"
               style={{
                 padding: "13px 16px",
@@ -435,11 +436,13 @@ export default function SecretaryDashboard() {
           )}
 
           {/* Global Staff Welcome Prompt & Duty Clock-In / Auto-Clock-Out */}
-          <StaffAttendanceClockWidget
-            roleOverride="SECRETARY"
-            currentUser={currentUser}
-            onFeedback={(msg, isErr) => setFeedback({ type: isErr ? "error" : "success", message: msg })}
-          />
+          <div className="gbs-overview-only">
+            <StaffAttendanceClockWidget
+              roleOverride="SECRETARY"
+              currentUser={currentUser}
+              onFeedback={(msg, isErr) => setFeedback({ type: isErr ? "error" : "success", message: msg })}
+            />
+          </div>
 
           {/* Workspace Tabs managed cleanly via Left-Side Blueprint Sidebar */}
 

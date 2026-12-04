@@ -452,11 +452,13 @@ export default function HRDashboard() {
         }
       >
         {/* Daily HR Officer Workplace Clock-In Widget */}
-        <StaffAttendanceClockWidget
-          roleOverride="HR"
-          currentUser={currentUser}
-          onFeedback={(msg, isErr) => showToast(isErr ? "error" : "success", "STAFF CLOCK-IN DESK", msg)}
-        />
+        <div className="gbs-overview-only">
+          <StaffAttendanceClockWidget
+            roleOverride="HR"
+            currentUser={currentUser}
+            onFeedback={(msg, isErr) => showToast(isErr ? "error" : "success", "STAFF CLOCK-IN DESK", msg)}
+          />
+        </div>
 
         {/* TAB 1: CLEANLY ORGANIZED STAFF & FACULTY DIRECTORY */}
         {activeTab === "staff_roster" && (

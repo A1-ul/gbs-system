@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from "react";
+import React, { useState, useEffect, useRef, useCallback } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { io } from "socket.io-client";
 import apiClient from "../../../../../api/client/apiClient";
@@ -2562,6 +2562,9 @@ export function AdminDashboard({ initialTab } = {}) {
   const [pendingCctvFootage, setPendingCctvFootage] = useState(null);
   const [cctvVaultRefreshTick, setCctvVaultRefreshTick] = useState(0);
   const [institutionalPositionsCount, setInstitutionalPositionsCount] = useState(0);
+  const handleChildFeedback = useCallback((msg, isErr = false) => {
+    setFeedback({ type: isErr ? "error" : "success", message: msg });
+  }, []);
   const cctvRecorderSessionsRef = useRef({});
   const cctvLiveVideoRef = useRef(null);
   const cctvWebcamVideoRef = cctvLiveVideoRef;
@@ -6236,7 +6239,7 @@ export function AdminDashboard({ initialTab } = {}) {
               </div>
             )}
             {(!schoolBrandingNotice?.confirmed || schoolBrandingNotice?.needsLogo || schoolBrandingNotice?.needsNameConfirmation) && (
-              <div style={{ background: "#FFFBEB", border: "2px solid #D4AF37", borderRadius: "12px", padding: "12px 18px", display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: "12px", color: "#2D0303" }}>
+              <div className="gbs-overview-only" style={{ background: "#FFFBEB", border: "2px solid #D4AF37", borderRadius: "12px", padding: "12px 18px", display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: "12px", color: "#2D0303" }}>
                 <div style={{ flex: "1 1 280px" }}>
                   <strong style={{ fontSize: "0.9rem", color: "#4A0404", display: "block" }}>
                     📢 HEADMASTER SETUP NOTICE: CONFIRM EXACT SCHOOL NAME &amp; UPLOAD OFFICIAL CREST
@@ -6553,6 +6556,7 @@ export function AdminDashboard({ initialTab } = {}) {
           {/* Requirement 7: Exact Institutional School Name & Custom Logo/Crest for All Tenant Dashboards & Official Documents */}
           <div
             ref={schoolBrandingSectionRef}
+            className="gbs-overview-only"
             style={{
               background: "linear-gradient(135deg, rgba(15, 23, 42, 0.96), rgba(30, 41, 59, 0.96))",
               border: "2px solid #38bdf8",
@@ -6810,7 +6814,7 @@ export function AdminDashboard({ initialTab } = {}) {
 
           {/* UNREAD DEVELOPER DIRECTIVE EMERGENCY BANNER: Minimizable by Headmaster & Disappears once Headmaster sends reply */}
           {unrepliedDirective && (
-            <div style={{
+            <div className="gbs-overview-only" style={{
               margin: "14px 0 18px",
               padding: isDirectiveBannerMinimized ? "10px 16px" : "16px 20px",
               background: "linear-gradient(135deg, rgba(239, 68, 68, 0.22) 0%, rgba(185, 28, 28, 0.35) 100%)",
@@ -12515,7 +12519,7 @@ export function AdminDashboard({ initialTab } = {}) {
           {activeTab === "staffAttendance" && (
             <HeadmasterStaffAttendanceView
               currentUser={currentUser}
-              onFeedback={(msg, isErr) => setFeedback({ type: isErr ? "error" : "success", message: msg })}
+              onFeedback={handleChildFeedback}
             />
           )}
 
@@ -12523,7 +12527,7 @@ export function AdminDashboard({ initialTab } = {}) {
             <InstitutionalPositionsManagerPanel
               currentUser={currentUser}
               onPositionsCountChange={setInstitutionalPositionsCount}
-              onFeedback={(msg, isErr) => setFeedback({ type: isErr ? "error" : "success", message: msg })}
+              onFeedback={handleChildFeedback}
             />
           )}
         </main>

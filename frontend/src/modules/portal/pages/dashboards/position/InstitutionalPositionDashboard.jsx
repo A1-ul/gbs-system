@@ -41,6 +41,7 @@ export default function InstitutionalPositionDashboard() {
   const isHeadmasterPreview = ["ADMIN", "SUPER_ADMIN", "HEADMASTER", "PRINCIPAL", "DEVELOPER"].includes(userRole);
 
   const [loading, setLoading] = useState(true);
+  const hasLoadedOfficeRef = useRef(false);
   const [assignedPositions, setAssignedPositions] = useState([]);
   const [selectedPositionId, setSelectedPositionId] = useState("");
   const [workLogs, setWorkLogs] = useState([]);
@@ -84,8 +85,10 @@ export default function InstitutionalPositionDashboard() {
     }
   }, []);
 
-  const loadMyOffice = useCallback(async () => {
-    setLoading(true);
+  const loadMyOffice = useCallback(async ({ silent = false } = {}) => {
+    if (!hasLoadedOfficeRef.current && !silent) {
+      setLoading(true);
+    }
     try {
       const params = new URLSearchParams(location.search);
       const queryPosId = params.get("positionId");
@@ -124,6 +127,7 @@ export default function InstitutionalPositionDashboard() {
       } else if (list.length > 0) {
         setSelectedPositionId((prev) => (prev && list.some((p) => p.positionId === prev) ? prev : list[0].positionId));
       }
+      hasLoadedOfficeRef.current = true;
     } catch (err) {
       notify(err?.response?.data?.message || "Unable to load your institutional position office.", true);
     } finally {
@@ -275,7 +279,7 @@ export default function InstitutionalPositionDashboard() {
         targetAudience: activePosition?.reportsTo || "Headmaster / Chancellor",
         summary: ""
       });
-      await loadMyOffice();
+      await loadMyOffice({ silent: true });
     } catch (err) {
       notify(err?.response?.data?.message || "Failed to submit position report.", true);
     } finally {

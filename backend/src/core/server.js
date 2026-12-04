@@ -499,13 +499,76 @@ app.get('/api/v1/audit/logs', protect, restrictTo('ADMIN', 'SUPER_ADMIN', 'HEADM
   }
 });
 
+const TOPIC_VIDEOS_DIR = path.resolve(__dirname, '../../data/topic_videos');
+
+function ensureTopicVideosDir() {
+  if (!fs.existsSync(TOPIC_VIDEOS_DIR)) {
+    fs.mkdirSync(TOPIC_VIDEOS_DIR, { recursive: true });
+  }
+}
+
+function resolveTopicVideoExt(mimeType = '', originalFileName = '') {
+  const m = String(mimeType || '').toLowerCase();
+  const extFromName = path.extname(String(originalFileName || '')).replace('.', '').toLowerCase();
+  const allowedExts = new Set(['mp4', 'webm', 'mov', 'ogv', 'ogg', 'mkv', 'm4v']);
+  if (m.includes('mp4')) return 'mp4';
+  if (m.includes('webm')) return 'webm';
+  if (m.includes('quicktime')) return 'mov';
+  if (m.includes('ogg')) return 'ogv';
+  if (m.includes('matroska')) return 'mkv';
+  if (allowedExts.has(extFromName)) return extFromName;
+  return 'mp4';
+}
+
+function resolveTopicVideoMime(ext = 'mp4', fallback = '') {
+  const cleanFallback = String(fallback || '').split(';')[0].trim().toLowerCase();
+  if (cleanFallback.startsWith('video/')) return cleanFallback;
+  const map = {
+    mp4: 'video/mp4',
+    m4v: 'video/mp4',
+    webm: 'video/webm',
+    mov: 'video/quicktime',
+    ogv: 'video/ogg',
+    ogg: 'video/ogg',
+    mkv: 'video/x-matroska'
+  };
+  return map[String(ext || '').toLowerCase()] || 'video/mp4';
+}
+
+function normalizeTopicVideoRecord(v) {
+  if (!v || typeof v !== 'object') return v;
+  const rawWatched = Array.isArray(v.watchedBy) ? v.watchedBy : [];
+  const normalizedWatched = rawWatched
+    .map((entry) => (typeof entry === 'string' ? entry : entry?.studentName || entry?.studentEmail || ''))
+    .filter(Boolean);
+  const rawComments = Array.isArray(v.studentComments) ? v.studentComments : [];
+  return {
+    ...v,
+    videoUrl: v.storedFileName ? `/api/v1/topic-videos/${v.id}/media` : v.videoUrl,
+    viewsCount: Number.isFinite(Number(v.viewsCount)) ? Number(v.viewsCount) : normalizedWatched.length,
+    watchedBy: normalizedWatched,
+    studentComments: rawComments,
+    uploadedAt: v.uploadedAt || v.createdAt || new Date().toISOString()
+  };
+}
+
+const attachQueryTokenForMedia = (req, _res, next) => {
+  if (!req.headers.authorization && req.query && req.query.token) {
+    const qTok = String(req.query.token).trim();
+    if (qTok && qTok !== 'null' && qTok !== 'undefined') {
+      req.headers.authorization = `Bearer ${qTok}`;
+    }
+  }
+  next();
+};
+
 app.get('/api/v1/topic-videos', protect, (req, res) => {
   const store = readPersistentStore();
   const isDev = String(req.user?.role || '').toUpperCase() === 'DEVELOPER';
   const tid = parseInt(req.tenantId || req.user?.tenantId || 1, 10) || 1;
-  const videos = (store.topicVideos || []).filter(
-    (v) => isDev || (parseInt(v.tenantId || 1, 10) || 1) === tid
-  );
+  const videos = (store.topicVideos || [])
+    .filter((v) => isDev || (parseInt(v.tenantId || 1, 10) || 1) === tid)
+    .map(normalizeTopicVideoRecord);
   res.status(200).json({
     status: 'success',
     results: videos.length,
@@ -513,75 +576,246 @@ app.get('/api/v1/topic-videos', protect, (req, res) => {
   });
 });
 
+app.post(
+  '/api/v1/topic-videos/upload-binary',
+  protect,
+  restrictTo('TEACHER', 'ADMIN', 'SUPER_ADMIN', 'HEADMASTER', 'PRINCIPAL', 'DEVELOPER'),
+  express.raw({ type: ['video/*', 'application/octet-stream'], limit: '80mb' }),
+  (req, res, next) => {
+    try {
+      const tid = parseInt(req.tenantId || req.user?.tenantId || 1, 10) || 1;
+      const buf = req.body;
+      if (!Buffer.isBuffer(buf) || buf.length === 0) {
+        return next(new AppError('Please select a valid video file to upload (empty video payload).', 400));
+      }
+      if (buf.length > 80 * 1024 * 1024) {
+        return next(new AppError('Video file exceeds the 80 MB maximum upload size.', 413));
+      }
+
+      let rawName = 'teacher_topic_video.mp4';
+      try {
+        const hdrName = req.headers['x-video-filename'];
+        if (hdrName) rawName = path.basename(decodeURIComponent(String(hdrName)));
+      } catch { }
+      const rawMime = String(req.headers['x-video-mimetype'] || req.headers['content-type'] || 'video/mp4').split(';')[0].trim();
+      const ext = resolveTopicVideoExt(rawMime, rawName);
+      const mimeType = resolveTopicVideoMime(ext, rawMime);
+      const mediaId = `vidmedia_${tid}_${Date.now()}_${Math.floor(100 + Math.random() * 899)}`;
+      const storedFileName = `${mediaId}.${ext}`;
+
+      ensureTopicVideosDir();
+      fs.writeFileSync(path.join(TOPIC_VIDEOS_DIR, storedFileName), buf);
+
+      return res.status(201).json({
+        status: 'success',
+        message: 'Video file uploaded to server storage and ready to publish.',
+        data: {
+          mediaId,
+          storedFileName,
+          originalFileName: rawName,
+          mimeType,
+          fileSizeBytes: buf.length
+        }
+      });
+    } catch (err) {
+      return next(err);
+    }
+  }
+);
+
 app.post('/api/v1/topic-videos', protect, restrictTo('TEACHER', 'ADMIN', 'SUPER_ADMIN', 'HEADMASTER', 'PRINCIPAL', 'DEVELOPER'), (req, res, next) => {
-  const body = req.body || {};
-  const tid = parseInt(req.tenantId || req.user?.tenantId || 1, 10) || 1;
-  const title = String(body.title || '').trim();
-  const videoUrl = String(body.videoUrl || '').trim();
-  if (!title) {
-    return next(new AppError('Topic video title is required.', 400));
+  try {
+    const body = req.body || {};
+    const tid = parseInt(req.tenantId || req.user?.tenantId || 1, 10) || 1;
+    const title = String(body.title || '').trim();
+    const rawVideoUrl = String(body.videoUrl || '').trim();
+    const requestedStoredFile = body.storedFileName ? path.basename(String(body.storedFileName).trim()) : null;
+
+    if (!title) {
+      return next(new AppError('Topic video title is required.', 400));
+    }
+    if (!rawVideoUrl && !requestedStoredFile) {
+      return next(new AppError('Please attach a video file, record a lesson, or provide a valid video stream URL.', 400));
+    }
+    if (rawVideoUrl.startsWith('blob:') && !requestedStoredFile) {
+      return next(new AppError('Temporary browser blob URLs cannot be published. Please upload the video file through the uploader.', 400));
+    }
+
+    const id = `vid_${tid}_${Date.now()}_${Math.floor(100 + Math.random() * 899)}`;
+    let storedFileName = null;
+    let mimeType = String(body.mimeType || '').split(';')[0].trim() || null;
+    let fileSizeBytes = Number(body.fileSizeBytes || 0) || null;
+    let finalVideoUrl = rawVideoUrl;
+
+    if (requestedStoredFile) {
+      const candidatePath = path.join(TOPIC_VIDEOS_DIR, requestedStoredFile);
+      if (!fs.existsSync(candidatePath)) {
+        return next(new AppError('Uploaded video file could not be found on server. Please re-select and upload the video.', 400));
+      }
+      const stat = fs.statSync(candidatePath);
+      storedFileName = requestedStoredFile;
+      fileSizeBytes = stat.size;
+      const ext = path.extname(requestedStoredFile).replace('.', '') || 'mp4';
+      mimeType = resolveTopicVideoMime(ext, mimeType);
+      finalVideoUrl = `/api/v1/topic-videos/${id}/media`;
+    } else if (/^data:([^;]+)(?:;[^,]+)*;base64,(.+)$/i.test(rawVideoUrl)) {
+      const match = rawVideoUrl.match(/^data:([^;]+)(?:;[^,]+)*;base64,(.+)$/i);
+      const parsedMime = String(match[1] || 'video/webm').trim();
+      const buffer = Buffer.from(match[2], 'base64');
+      if (!buffer || buffer.length === 0) {
+        return next(new AppError('Uploaded video data could not be decoded.', 400));
+      }
+      if (buffer.length > 50 * 1024 * 1024) {
+        return next(new AppError('Base64 video payload exceeds 50 MB limit. Please upload as a video file.', 413));
+      }
+      const ext = resolveTopicVideoExt(parsedMime, body.fileName || '');
+      storedFileName = `${id}.${ext}`;
+      ensureTopicVideosDir();
+      fs.writeFileSync(path.join(TOPIC_VIDEOS_DIR, storedFileName), buffer);
+      mimeType = resolveTopicVideoMime(ext, parsedMime);
+      fileSizeBytes = buffer.length;
+      finalVideoUrl = `/api/v1/topic-videos/${id}/media`;
+    }
+
+    const nowIso = new Date().toISOString();
+    const newVideo = {
+      id,
+      tenantId: tid,
+      title,
+      subject: String(body.subject || 'General Subject').trim(),
+      className: String(body.className || 'All Classes').trim(),
+      teacherName: String(body.teacherName || `${req.user?.firstName || ''} ${req.user?.lastName || ''}`.trim() || 'Subject Teacher').trim(),
+      teacherEmail: String(body.teacherEmail || req.user?.email || '').trim(),
+      absenceNote: String(
+        body.absenceNote ||
+        'Topic Introduction in Teacher Absence — Watch this lesson completely and review the attached topic notes.'
+      ).trim(),
+      lessonSummary: String(body.lessonSummary || '').trim(),
+      videoUrl: finalVideoUrl,
+      videoSourceType: String(body.videoSourceType || body.videoType || (storedFileName ? 'UPLOADED_FILE' : 'STREAM_URL')).trim(),
+      videoType: String(body.videoType || body.videoSourceType || 'UPLOADED_VIDEO').trim(),
+      fileName: body.fileName || storedFileName || null,
+      storedFileName,
+      mimeType,
+      fileSizeBytes,
+      durationLabel: String(body.durationLabel || (fileSizeBytes ? `${(fileSizeBytes / (1024 * 1024)).toFixed(1)} MB` : '10:00')).trim(),
+      uploadedAt: nowIso,
+      createdAt: nowIso,
+      viewsCount: 0,
+      watchedBy: [],
+      studentComments: []
+    };
+
+    const updated = writePersistentStore((curr) => ({
+      ...curr,
+      topicVideos: [newVideo, ...(curr.topicVideos || []).filter((v) => v.id !== newVideo.id)]
+    }));
+
+    const tenantVideosCount = (updated.topicVideos || []).filter(
+      (v) => (parseInt(v.tenantId || 1, 10) || 1) === tid
+    ).length;
+
+    return res.status(201).json({
+      status: 'success',
+      message: `Topic video "${newVideo.title}" uploaded and published to the class platform for students to watch!`,
+      data: { video: normalizeTopicVideoRecord(newVideo), totalVideos: tenantVideosCount }
+    });
+  } catch (err) {
+    return next(err);
   }
-  if (!videoUrl) {
-    return next(new AppError('A valid topic video file or stream URL is required.', 400));
+});
+
+app.get('/api/v1/topic-videos/:id/media', attachQueryTokenForMedia, protect, (req, res, next) => {
+  try {
+    const { id } = req.params;
+    const tid = parseInt(req.tenantId || req.user?.tenantId || 1, 10) || 1;
+    const isDev = String(req.user?.role || '').toUpperCase() === 'DEVELOPER';
+    const store = readPersistentStore();
+    const record = (store.topicVideos || []).find((v) => String(v.id) === String(id));
+    if (!record) {
+      return next(new AppError(`Topic video '${id}' was not found.`, 404));
+    }
+    if (!isDev && (parseInt(record.tenantId || 1, 10) || 1) !== tid) {
+      return next(new AppError('Access denied: You can only view topic videos belonging to your own institution.', 403));
+    }
+    const safeFileName = record.storedFileName ? path.basename(String(record.storedFileName)) : '';
+    const filePath = safeFileName ? path.join(TOPIC_VIDEOS_DIR, safeFileName) : '';
+    if (!safeFileName || !fs.existsSync(filePath)) {
+      return next(new AppError('Topic video media file is not available on server storage.', 404));
+    }
+
+    const stat = fs.statSync(filePath);
+    const fileSize = stat.size;
+    const ext = path.extname(safeFileName).replace('.', '') || 'mp4';
+    const mimeType = resolveTopicVideoMime(ext, record.mimeType || '');
+    const range = req.headers.range;
+
+    res.setHeader('Accept-Ranges', 'bytes');
+    res.setHeader('Cache-Control', 'private, max-age=3600');
+    res.setHeader('Content-Disposition', `inline; filename="${path.basename(record.fileName || safeFileName)}"`);
+
+    if (range) {
+      const parts = String(range).replace(/bytes=/, '').split('-');
+      const start = parseInt(parts[0], 10);
+      const end = parts[1] ? parseInt(parts[1], 10) : fileSize - 1;
+      if (Number.isNaN(start) || start >= fileSize || end >= fileSize || start > end) {
+        return res.status(416).setHeader('Content-Range', `bytes */${fileSize}`).end();
+      }
+      const chunkSize = end - start + 1;
+      res.writeHead(206, {
+        'Content-Range': `bytes ${start}-${end}/${fileSize}`,
+        'Content-Length': chunkSize,
+        'Content-Type': mimeType
+      });
+      return fs.createReadStream(filePath, { start, end }).pipe(res);
+    }
+
+    res.writeHead(200, {
+      'Content-Length': fileSize,
+      'Content-Type': mimeType
+    });
+    return fs.createReadStream(filePath).pipe(res);
+  } catch (err) {
+    return next(err);
   }
-
-  const newVideo = {
-    id: body.id || `vid_${Date.now()}`,
-    tenantId: tid,
-    title,
-    subject: String(body.subject || 'General Subject').trim(),
-    className: String(body.className || 'All Classes').trim(),
-    teacherName: String(body.teacherName || `${req.user?.firstName || ''} ${req.user?.lastName || ''}`.trim() || 'Subject Teacher').trim(),
-    teacherEmail: String(body.teacherEmail || req.user?.email || '').trim(),
-    absenceNote: String(
-      body.absenceNote ||
-      'Topic Introduction in Teacher Absence — Watch this lesson completely and review the attached topic notes.'
-    ).trim(),
-    lessonSummary: String(body.lessonSummary || '').trim(),
-    videoUrl,
-    videoType: body.videoType || 'UPLOADED_VIDEO',
-    fileName: body.fileName || null,
-    durationLabel: body.durationLabel || '10:00',
-    createdAt: new Date().toISOString(),
-    watchedBy: Array.isArray(body.watchedBy) ? body.watchedBy : []
-  };
-
-  const updated = writePersistentStore((curr) => ({
-    ...curr,
-    topicVideos: [newVideo, ...(curr.topicVideos || []).filter((v) => v.id !== newVideo.id)]
-  }));
-
-  const tenantVideosCount = (updated.topicVideos || []).filter(
-    (v) => (parseInt(v.tenantId || 1, 10) || 1) === tid
-  ).length;
-
-  return res.status(201).json({
-    status: 'success',
-    message: `Topic video "${newVideo.title}" uploaded and published to the class platform for students to watch!`,
-    data: { video: newVideo, totalVideos: tenantVideosCount }
-  });
 });
 
 app.post('/api/v1/topic-videos/:id/watch', protect, (req, res, next) => {
   const { id } = req.params;
   const tid = parseInt(req.tenantId || req.user?.tenantId || 1, 10) || 1;
   const isDev = String(req.user?.role || '').toUpperCase() === 'DEVELOPER';
-  const { studentName, studentEmail, studentQuestion } = req.body || {};
-  const watchRecord = {
-    studentName: studentName || `${req.user?.firstName || ''} ${req.user?.lastName || ''}`.trim() || 'Enrolled Student',
-    studentEmail: studentEmail || req.user?.email || '',
-    studentQuestion: studentQuestion || 'Watched topic video lesson completely.',
-    watchedAt: new Date().toISOString()
-  };
+  const { studentName, studentEmail, comment, studentQuestion } = req.body || {};
+  const resolvedName = String(studentName || `${req.user?.firstName || ''} ${req.user?.lastName || ''}`.trim() || 'Enrolled Student').trim();
+  const resolvedEmail = String(studentEmail || req.user?.email || '').trim();
+  const commentClean = String(comment || studentQuestion || '').trim();
 
   let targetVideo = null;
   writePersistentStore((curr) => {
     const videos = (curr.topicVideos || []).map((v) => {
       if (String(v.id) === String(id) && (isDev || (parseInt(v.tenantId || 1, 10) || 1) === tid)) {
-        const filtered = (v.watchedBy || []).filter(
-          (w) => w.studentEmail !== watchRecord.studentEmail
-        );
-        targetVideo = { ...v, watchedBy: [watchRecord, ...filtered] };
+        const existingWatched = (Array.isArray(v.watchedBy) ? v.watchedBy : [])
+          .map((w) => (typeof w === 'string' ? w : w?.studentName || w?.studentEmail || ''))
+          .filter(Boolean);
+        const nextWatched = Array.from(new Set([resolvedName, ...existingWatched]));
+        const existingComments = Array.isArray(v.studentComments) ? v.studentComments : [];
+        const nextComments = commentClean
+          ? [
+            {
+              id: `CMT-${Date.now()}`,
+              studentName: resolvedName,
+              studentEmail: resolvedEmail,
+              comment: commentClean,
+              createdAt: new Date().toISOString()
+            },
+            ...existingComments
+          ]
+          : existingComments;
+        targetVideo = {
+          ...v,
+          viewsCount: Math.max(Number(v.viewsCount || 0) + 1, nextWatched.length),
+          watchedBy: nextWatched,
+          studentComments: nextComments
+        };
         return targetVideo;
       }
       return v;
@@ -596,7 +830,7 @@ app.post('/api/v1/topic-videos/:id/watch', protect, (req, res, next) => {
   return res.status(200).json({
     status: 'success',
     message: 'Student topic video attendance & feedback recorded for teacher review.',
-    data: { video: targetVideo }
+    data: { video: normalizeTopicVideoRecord(targetVideo) }
   });
 });
 
@@ -605,11 +839,17 @@ app.delete('/api/v1/topic-videos/:id', protect, restrictTo('TEACHER', 'ADMIN', '
   const tid = parseInt(req.tenantId || req.user?.tenantId || 1, 10) || 1;
   const isDev = String(req.user?.role || '').toUpperCase() === 'DEVELOPER';
   const store = readPersistentStore();
-  const exists = (store.topicVideos || []).some(
+  const target = (store.topicVideos || []).find(
     (v) => String(v.id) === String(id) && (isDev || (parseInt(v.tenantId || 1, 10) || 1) === tid)
   );
-  if (!exists) {
+  if (!target) {
     return next(new AppError(`Topic video '${id}' was not found.`, 404));
+  }
+  if (target.storedFileName) {
+    try {
+      const filePath = path.join(TOPIC_VIDEOS_DIR, path.basename(String(target.storedFileName)));
+      if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
+    } catch { }
   }
   writePersistentStore((curr) => ({
     ...curr,

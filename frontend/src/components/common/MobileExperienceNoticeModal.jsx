@@ -1,85 +1,72 @@
 import React, { useState, useEffect } from "react";
+import { applyClientDeviceAttributes } from "../../utils/deviceDetection";
 
-const SESSION_DISMISS_KEY = "gbs_mobile_tablet_first_notice_dismissed_v2";
+/**
+ * Persistent device-level key in localStorage (NOT sessionStorage!).
+ * Immune to sessionStorage.clear() executed on Logout across dashboards,
+ * ensuring the first-launch mobile notice displays strictly ONCE on a user's
+ * mobile/tablet device and NEVER reappears after logging out to /login.
+ */
+const FIRST_LAUNCH_NOTICE_STORAGE_KEY = "gbs_mobile_first_launch_notice_shown_v3";
 
-function detectMobileOrTabletDevice() {
-  if (typeof window === "undefined" || typeof navigator === "undefined") {
-    return { isMobileOrTablet: false, deviceLabel: "Desktop / Laptop" };
-  }
+// In-memory runtime guard (handles strict private-browsing modes where localStorage may throw)
+let hasShownNoticeInRuntime = false;
 
-  const ua = String(navigator.userAgent || "");
-  const width = Number(window.innerWidth || 0);
-  const maxTouchPoints = Number(navigator.maxTouchPoints || 0);
-  const coarsePointer = Boolean(window.matchMedia && window.matchMedia("(pointer: coarse)").matches);
-  const uaMobileHint = Boolean(navigator.userAgentData && navigator.userAgentData.mobile === true);
+function hasAlreadyShownFirstNotice() {
+  if (hasShownNoticeInRuntime) return true;
+  try {
+    if (localStorage.getItem(FIRST_LAUNCH_NOTICE_STORAGE_KEY) === "true") {
+      return true;
+    }
+  } catch { }
+  return false;
+}
 
-  const isIPadOS = /Macintosh/i.test(ua) && maxTouchPoints > 1;
-  const isTabletUA =
-    isIPadOS ||
-    /iPad|Tablet|PlayBook|Silk|Kindle|SM-T|Tab/i.test(ua) ||
-    (/Android/i.test(ua) && !/Mobile/i.test(ua));
-  const isPhoneUA =
-    uaMobileHint ||
-    /iPhone|iPod|BlackBerry|IEMobile|Opera Mini|webOS/i.test(ua) ||
-    (/Android/i.test(ua) && /Mobile/i.test(ua));
-
-  const isTabletViewport = width > 767 && width <= 1024;
-  const isPhoneViewport = width > 0 && width <= 767;
-  const isTouchTablet = coarsePointer && width > 0 && width <= 1280;
-
-  if (isPhoneUA || isPhoneViewport) {
-    return { isMobileOrTablet: true, deviceLabel: "Mobile Device" };
-  }
-  if (isTabletUA || isTabletViewport || isTouchTablet) {
-    return { isMobileOrTablet: true, deviceLabel: "Tablet Device" };
-  }
-  return { isMobileOrTablet: false, deviceLabel: "Laptop / PC" };
+function markFirstNoticeShown() {
+  hasShownNoticeInRuntime = true;
+  try {
+    localStorage.setItem(FIRST_LAUNCH_NOTICE_STORAGE_KEY, "true");
+  } catch { }
 }
 
 /**
  * MobileExperienceNoticeModal
- * Displays immediately as the very first message when users open or launch the GBS System
- * on Mobile devices or Tablets:
- * "YOU WOULD ENJOY THE APPEARANCE IF YOU LAUNCH ON A LAPTOP OR PC."
- * Strictly zero HTML title tooltips.
+ * - Accurately detects Laptop/PC vs Mobile/Tablet via hardware OS/UA/pointer signals.
+ * - NEVER displays on a Laptop or Desktop PC (regardless of window width, zoom, or touchscreen).
+ * - Displays strictly ONCE when first launched on a Mobile or Tablet device; never re-displays
+ *   on subsequent routes, resizes, or after logging out to the login page.
+ * - Strictly zero HTML title tooltips.
  */
 export default function MobileExperienceNoticeModal() {
   const [isOpen, setIsOpen] = useState(false);
-  const [deviceLabel, setDeviceLabel] = useState("Mobile / Tablet Device");
+  const [deviceLabel, setDeviceLabel] = useState("Mobile Device");
   const [copied, setCopied] = useState(false);
 
   useEffect(() => {
-    const checkAndShow = () => {
-      try {
-        if (sessionStorage.getItem(SESSION_DISMISS_KEY) === "true") {
-          return;
-        }
-      } catch { }
+    // Always evaluate and stamp accurate device type onto <html data-gbs-device-type="...">
+    const detected = applyClientDeviceAttributes();
 
-      const detected = detectMobileOrTabletDevice();
-      if (detected.isMobileOrTablet) {
-        setDeviceLabel(detected.deviceLabel);
-        setIsOpen(true);
-      } else {
-        setIsOpen(false);
-      }
-    };
+    // Never display on Laptops or Desktop PCs
+    if (!detected.isMobileOrTablet || detected.isDesktopOrLaptop) {
+      setIsOpen(false);
+      return;
+    }
 
-    checkAndShow();
-    window.addEventListener("resize", checkAndShow);
-    window.addEventListener("orientationchange", checkAndShow);
-    return () => {
-      window.removeEventListener("resize", checkAndShow);
-      window.removeEventListener("orientationchange", checkAndShow);
-    };
+    // Display strictly ONCE when launched on a mobile/tablet device (never again on logout/login)
+    if (hasAlreadyShownFirstNotice()) {
+      setIsOpen(false);
+      return;
+    }
+
+    markFirstNoticeShown();
+    setDeviceLabel(detected.deviceLabel);
+    setIsOpen(true);
   }, []);
 
   if (!isOpen) return null;
 
   const handleContinueOnDevice = () => {
-    try {
-      sessionStorage.setItem(SESSION_DISMISS_KEY, "true");
-    } catch { }
+    markFirstNoticeShown();
     setIsOpen(false);
   };
 
@@ -205,6 +192,7 @@ export default function MobileExperienceNoticeModal() {
           <button
             type="button"
             data-no-hud-notice="true"
+            data-testid="gbs-mobile-notice-continue-btn"
             onClick={handleContinueOnDevice}
             style={{
               display: "flex",

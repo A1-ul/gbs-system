@@ -4369,7 +4369,7 @@ export default function TeacherDashboard() {
           )}
 
           {/* REQUIREMENT: Official Directives & Messages from Headmaster + Scheduled Faculty Zoom Meeting */}
-          <section style={{
+          <section className="gbs-overview-only" style={{
             background: "linear-gradient(135deg, rgba(30, 58, 138, 0.35) 0%, rgba(15, 23, 42, 0.75) 100%)",
             border: "1px solid rgba(59, 130, 246, 0.35)",
             borderRadius: "14px",
@@ -4435,7 +4435,7 @@ export default function TeacherDashboard() {
           </section>
 
           {/* HEADMASTER'S PUBLISHED ACADEMIC ARCHITECTURE & SCHEDULE AWARENESS BANNER */}
-          <section style={{
+          <section className="gbs-overview-only" style={{
             background: "linear-gradient(135deg, rgba(6, 78, 59, 0.4) 0%, rgba(15, 23, 42, 0.85) 100%)",
             border: "1.5px solid #10b981",
             borderRadius: "14px",
@@ -4565,11 +4565,13 @@ export default function TeacherDashboard() {
           </section>
 
           {/* Global Staff Welcome Prompt & Duty Clock-In / Clock-Out Desk (Greets Staff Immediately Upon Login) */}
-          <StaffAttendanceClockWidget
-            roleOverride="TEACHER"
-            currentUser={teacherProfile}
-            onFeedback={(msg, isErr) => setFeedback({ type: isErr ? "error" : "success", message: msg })}
-          />
+          <div className="gbs-overview-only">
+            <StaffAttendanceClockWidget
+              roleOverride="TEACHER"
+              currentUser={teacherProfile}
+              onFeedback={(msg, isErr) => setFeedback({ type: isErr ? "error" : "success", message: msg })}
+            />
+          </div>
 
           {/* Primary Teacher navigation is cleanly organized in the Royal Maroon Left Sidebar */}
 

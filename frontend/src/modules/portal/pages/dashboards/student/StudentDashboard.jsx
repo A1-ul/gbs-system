@@ -2740,7 +2740,7 @@ export function StudentDashboard({ initialTab } = {}) {
           )}
 
           {/* REQUIREMENT: Student Profile Card with Uploaded Picture and Class / Level Progression */}
-          <div className="student-profile-header-card">
+          <div className="student-profile-header-card gbs-overview-only">
             <div style={{ display: "flex", flexDirection: "column", gap: "6px", alignItems: "center" }}>
               <label className="student-avatar-frame" aria-label="Click to upload profile photo (Must satisfy dress code)">
                 <img
@@ -2892,7 +2892,7 @@ export function StudentDashboard({ initialTab } = {}) {
 
           {/* CONCLUDED CLASS CATCH-UP NOTICE BANNER */}
           {concludedClassNotice && !concludedClassNotice.dismissed && (
-            <div style={{
+            <div className="gbs-overview-only" style={{
               background: "linear-gradient(135deg, rgba(30, 58, 138, 0.95), rgba(15, 23, 42, 0.9))",
               border: "1.5px solid #38bdf8",
               borderRadius: "14px",
@@ -2969,7 +2969,7 @@ export function StudentDashboard({ initialTab } = {}) {
           )}
 
           {/* STUDENT OUTSTANDING FEE ARREARS STATUS CARD */}
-          <div style={{
+          <div className="gbs-overview-only" style={{
             background: "linear-gradient(135deg, rgba(15, 23, 42, 0.95), rgba(30, 41, 59, 0.85))",
             border: feeBalance > 0 ? "1.5px solid rgba(239, 68, 68, 0.45)" : "1.5px solid rgba(16, 185, 129, 0.45)",
             borderRadius: "14px",

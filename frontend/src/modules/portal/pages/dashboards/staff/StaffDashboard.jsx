@@ -470,11 +470,13 @@ export default function StaffDashboard() {
           )}
 
           {/* Global Staff Welcome Prompt & Duty Clock-In / Clock-Out Desk (Greets Staff Immediately Upon Login) */}
-          <StaffAttendanceClockWidget
-            roleOverride="STAFF"
-            currentUser={currentUser}
-            onFeedback={(msg, isErr) => setFeedback({ type: isErr ? "error" : "success", message: msg })}
-          />
+          <div className="gbs-overview-only">
+            <StaffAttendanceClockWidget
+              roleOverride="STAFF"
+              currentUser={currentUser}
+              onFeedback={(msg, isErr) => setFeedback({ type: isErr ? "error" : "success", message: msg })}
+            />
+          </div>
 
           {/* Workspace Tabs managed cleanly via Left-Side Blueprint Sidebar */}
 

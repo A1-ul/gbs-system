@@ -1795,10 +1795,12 @@ export default function AccountantDashboard() {
           )}
 
           {/* Global Staff Welcome Prompt & Duty Clock-In / Clock-Out Desk (Greets Bursar/Accountant Immediately Upon Login) */}
-          <StaffAttendanceClockWidget
-            roleOverride="ACCOUNTANT"
-            onFeedback={(msg, isErr) => setFeedback({ type: isErr ? "error" : "success", message: msg })}
-          />
+          <div className="gbs-overview-only">
+            <StaffAttendanceClockWidget
+              roleOverride="ACCOUNTANT"
+              onFeedback={(msg, isErr) => setFeedback({ type: isErr ? "error" : "success", message: msg })}
+            />
+          </div>
 
           {/* Primary Accountant navigation is cleanly organized in the Royal Maroon Left Sidebar */}
 
@@ -1853,7 +1855,7 @@ export default function AccountantDashboard() {
             if (!pendingReq) return null;
 
             return (
-              <div style={{
+              <div className="gbs-overview-only" style={{
                 background: "linear-gradient(135deg, rgba(56, 189, 248, 0.15), rgba(14, 165, 233, 0.25))",
                 border: "2px solid #0284c7",
                 borderRadius: "14px",

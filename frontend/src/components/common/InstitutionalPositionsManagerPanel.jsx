@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from "react";
+import React, { useState, useEffect, useCallback, useRef } from "react";
 import { useNavigate } from "react-router-dom";
 import apiClient from "../../api/client/apiClient";
 import { getActiveInstitutionType } from "../../utils/institutionScope";
@@ -41,6 +41,17 @@ export default function InstitutionalPositionsManagerPanel({
   const [submitting, setSubmitting] = useState(false);
   const [banner, setBanner] = useState(null);
 
+  // Stable refs prevent parent re-renders / polling timers from re-triggering fetchAll()
+  // and causing shaking/blinking layout collapses on the Headmaster Dashboard.
+  const onFeedbackRef = useRef(onFeedback);
+  onFeedbackRef.current = onFeedback;
+  const onPositionsCountChangeRef = useRef(onPositionsCountChange);
+  onPositionsCountChangeRef.current = onPositionsCountChange;
+  const hasLoadedOnceRef = useRef(false);
+  const inFlightRef = useRef(false);
+  const isMountedRef = useRef(true);
+  const lastReportedCountRef = useRef(null);
+
   // Create / Edit Position form state
   const [editingPositionId, setEditingPositionId] = useState(null);
   const [posForm, setPosForm] = useState({
@@ -74,19 +85,26 @@ export default function InstitutionalPositionsManagerPanel({
 
   const notify = useCallback((message, type = "success") => {
     setBanner({ type, message });
-    if (typeof onFeedback === "function") {
-      onFeedback(message, type === "error");
+    if (typeof onFeedbackRef.current === "function") {
+      onFeedbackRef.current(message, type === "error");
     }
-  }, [onFeedback]);
+  }, []);
 
-  const fetchAll = useCallback(async () => {
-    setLoading(true);
+  const fetchAll = useCallback(async ({ silent = false } = {}) => {
+    if (inFlightRef.current) return;
+    inFlightRef.current = true;
+    const isInitialLoad = !hasLoadedOnceRef.current;
+    if (isInitialLoad && !silent) {
+      setLoading(true);
+    }
     try {
       const [posRes, staffRes, logsRes] = await Promise.all([
         apiClient.get("/positions"),
         apiClient.get("/positions/assignable-staff").catch(() => ({ data: { data: { staff: [] } } })),
         apiClient.get("/positions/work-logs").catch(() => ({ data: { data: { workLogs: [] } } }))
       ]);
+
+      if (!isMountedRef.current) return;
 
       const posList = Array.isArray(posRes?.data?.data?.positions) ? posRes.data.data.positions : [];
       setPositions(posList);
@@ -95,21 +113,32 @@ export default function InstitutionalPositionsManagerPanel({
       setAssignableStaff(Array.isArray(staffRes?.data?.data?.staff) ? staffRes.data.data.staff : []);
       setWorkLogs(Array.isArray(logsRes?.data?.data?.workLogs) ? logsRes.data.data.workLogs : []);
 
-      if (typeof onPositionsCountChange === "function") {
-        onPositionsCountChange(posList.length);
+      if (typeof onPositionsCountChangeRef.current === "function" && lastReportedCountRef.current !== posList.length) {
+        lastReportedCountRef.current = posList.length;
+        onPositionsCountChangeRef.current(posList.length);
       }
       if (posList.length > 0) {
         setAppointPositionId((prev) => prev || posList[0].id);
       }
+      hasLoadedOnceRef.current = true;
     } catch (err) {
-      notify(err?.response?.data?.message || "Failed to load institutional positions.", "error");
+      if (isMountedRef.current) {
+        notify(err?.response?.data?.message || "Failed to load institutional positions.", "error");
+      }
     } finally {
-      setLoading(false);
+      inFlightRef.current = false;
+      if (isMountedRef.current) {
+        setLoading(false);
+      }
     }
-  }, [notify, onPositionsCountChange]);
+  }, [notify]);
 
   useEffect(() => {
+    isMountedRef.current = true;
     fetchAll();
+    return () => {
+      isMountedRef.current = false;
+    };
   }, [fetchAll]);
 
   const resetPositionForm = () => {
@@ -172,7 +201,7 @@ export default function InstitutionalPositionsManagerPanel({
         notify(res?.data?.message || `Position "${posForm.title}" created successfully!`, "success");
       }
       resetPositionForm();
-      await fetchAll();
+      await fetchAll({ silent: true });
       setSubTab("directory");
     } catch (err) {
       notify(err?.response?.data?.message || "Unable to save institutional position.", "error");
@@ -203,7 +232,7 @@ export default function InstitutionalPositionsManagerPanel({
     try {
       await apiClient.patch(`/positions/${pos.id}`, { status: nextStatus });
       notify(`Position "${pos.title}" is now ${nextStatus}.`, "success");
-      await fetchAll();
+      await fetchAll({ silent: true });
     } catch (err) {
       notify(err?.response?.data?.message || "Failed to update position status.", "error");
     }
@@ -213,7 +242,7 @@ export default function InstitutionalPositionsManagerPanel({
     try {
       await apiClient.delete(`/positions/${pos.id}`);
       notify(`Position "${pos.title}" deleted.`, "success");
-      await fetchAll();
+      await fetchAll({ silent: true });
     } catch (err) {
       notify(err?.response?.data?.message || "Failed to delete position.", "error");
     }
@@ -270,7 +299,7 @@ export default function InstitutionalPositionsManagerPanel({
         baseRole: "STAFF",
         appointmentNotes: ""
       });
-      await fetchAll();
+      await fetchAll({ silent: true });
     } catch (err) {
       notify(err?.response?.data?.message || "Failed to appoint officeholder.", "error");
     } finally {
@@ -282,7 +311,7 @@ export default function InstitutionalPositionsManagerPanel({
     try {
       await apiClient.delete(`/positions/assignments/${assignmentId}`);
       notify(`Revoked office appointment for ${holderName}.`, "success");
-      await fetchAll();
+      await fetchAll({ silent: true });
     } catch (err) {
       notify(err?.response?.data?.message || "Failed to revoke appointment.", "error");
     }
@@ -295,7 +324,7 @@ export default function InstitutionalPositionsManagerPanel({
         headmasterRemark: reviewRemarks[logId] || `Reviewed and marked ${status} by ${leaderLabel}.`
       });
       notify(`Position submission marked ${status}.`, "success");
-      await fetchAll();
+      await fetchAll({ silent: true });
     } catch (err) {
       notify(err?.response?.data?.message || "Failed to review position report.", "error");
     }
@@ -472,8 +501,10 @@ export default function InstitutionalPositionsManagerPanel({
       {/* SUB-TAB 1: POSITIONS DIRECTORY & ORGANOGRAM */}
       {subTab === "directory" && (
         <div>
-          {loading ? (
-            <div style={{ padding: "2rem", textAlign: "center", color: "#475569" }}>Loading institutional positions...</div>
+          {loading && positions.length === 0 ? (
+            <div style={{ padding: "2rem", minHeight: "200px", display: "flex", alignItems: "center", justifyContent: "center", textAlign: "center", color: "#475569", fontWeight: 700 }}>
+              Loading institutional positions...
+            </div>
           ) : positions.length === 0 ? (
             <div style={{ padding: "2rem", textAlign: "center", background: "#FEF9E7", border: "1.5px dashed #D4AF37", borderRadius: "12px" }}>
               <h3 style={{ margin: "0 0 8px", color: "#4A0404" }}>No Institutional Positions Created Yet</h3>

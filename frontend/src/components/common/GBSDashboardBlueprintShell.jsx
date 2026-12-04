@@ -2,7 +2,13 @@ import React, { useState, useEffect, useRef, useMemo } from "react";
 import { useNavigate, useLocation, useInRouterContext } from "react-router-dom";
 import { getActiveSchoolName, getActiveSchoolLogo } from "../../utils/schoolBranding";
 import { getUserProfilePhoto, getRoleHeroBanner, getLocalFallbackAvatar } from "../../utils/userAvatars";
-import { performSmartBack } from "../../utils/globalNavigationScrollManager";
+import {
+  performSmartBack,
+  parsePortalDashboardRoute,
+  resolveModuleTitle,
+  getInstitutionalPortalLabel,
+  saveActiveScrollSnapshot
+} from "../../utils/globalNavigationScrollManager";
 import { setDashboardTheme } from "../../utils/dashboardTheme";
 import apiClient from "../../api/client/apiClient";
 import GlobalLocaleSelector from "./GlobalLocaleSelector";
@@ -118,7 +124,21 @@ function RouterPositionOfficeInner({ activePosition }) {
  *  - Official Digital Membership ID Card button strictly hidden on Developer Dashboard
  *  - Developer Control Center preserves data-gbs-developer-portal="true" & Standard English LTR
  */
-export default function GBSDashboardBlueprintShell({
+export default function GBSDashboardBlueprintShell(props) {
+  const inRouter = useInRouterContext();
+  if (inRouter) {
+    return <GBSDashboardBlueprintShellRouterBridge {...props} />;
+  }
+  return <GBSDashboardBlueprintShellCore {...props} routerNavigate={null} routerLocation={null} />;
+}
+
+function GBSDashboardBlueprintShellRouterBridge(props) {
+  const navigate = useNavigate();
+  const location = useLocation();
+  return <GBSDashboardBlueprintShellCore {...props} routerNavigate={navigate} routerLocation={location} />;
+}
+
+function GBSDashboardBlueprintShellCore({
   role = "ADMIN",
   roleLabel = "Headmaster / Principal",
   isDeveloper = false,
@@ -153,8 +173,21 @@ export default function GBSDashboardBlueprintShell({
   sectionActions = null,
   showSectionHeader = true,
   testId = "gbs-blueprint-dashboard",
+  routerNavigate = null,
+  routerLocation = null,
   children
 }) {
+  const routeInfo = useMemo(() => {
+    if (isDeveloper || !routerLocation) {
+      return { isPortalDashboard: false, isModulePage: false, role: null, moduleId: null, baseDashboardPath: null };
+    }
+    return parsePortalDashboardRoute(routerLocation.pathname, routerLocation.search);
+  }, [isDeveloper, routerLocation]);
+
+  // Dedicated New Page Mode: when a non-developer user clicks any tab (/portal/:role/dashboard/:moduleId),
+  // open that module cleanly as its own dedicated page at y=0 with a prominent Back button.
+  // Developer Dashboard is STRICTLY EXCLUDED.
+  const isDedicatedModulePage = !isDeveloper && Boolean(routeInfo?.isPortalDashboard && routeInfo?.isModulePage);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
   const [switchMenuOpen, setSwitchMenuOpen] = useState(false);
@@ -212,6 +245,15 @@ export default function GBSDashboardBlueprintShell({
       document.body.classList.remove("gbs-bp-dark-mode");
     };
   }, [bpTheme]);
+
+  // Suppress duplicate top controller bar while Blueprint Shell renders the unified Dedicated Module Page Header
+  useEffect(() => {
+    if (typeof document === "undefined") return undefined;
+    document.body.classList.toggle("gbs-bp-owns-module-bar", isDedicatedModulePage);
+    return () => {
+      document.body.classList.remove("gbs-bp-owns-module-bar");
+    };
+  }, [isDedicatedModulePage]);
 
   // Close Switch Module dropdown cleanly on outside click or Escape
   useEffect(() => {
@@ -414,6 +456,245 @@ export default function GBSDashboardBlueprintShell({
       handleTabSelect(filteredMenuItems[0].id);
     }
   };
+
+  const handleDedicatedBack = () => {
+    setSwitchMenuOpen(false);
+    if (typeof onBack === "function") {
+      onBack();
+      return;
+    }
+    if (routerNavigate && routerLocation) {
+      performSmartBack(routerNavigate, routerLocation, routeInfo?.baseDashboardPath || null);
+    } else if (typeof window !== "undefined") {
+      window.history.back();
+    }
+  };
+
+  const handleGoToDashboardOverview = () => {
+    setSwitchMenuOpen(false);
+    saveActiveScrollSnapshot();
+    if (routerNavigate && routeInfo?.baseDashboardPath) {
+      routerNavigate(routeInfo.baseDashboardPath);
+    }
+  };
+
+  if (isDedicatedModulePage) {
+    const portalLabel = getInstitutionalPortalLabel(routeInfo?.role || role || "");
+    const dedicatedTitle = activeItem?.label || resolveModuleTitle(routeInfo?.moduleId || activeTab);
+    const dedicatedIcon = activeItem?.icon || "📄";
+
+    return (
+      <div
+        className="gbs-bp-shell gbs-bp-dedicated-module-page"
+        data-gbs-theme={bpTheme}
+        data-testid={testId}
+        data-gbs-dedicated-module-page="true"
+        data-gbs-active-module={routeInfo?.moduleId || activeTab}
+      >
+        <div className="gbs-bp-main-col gbs-bp-dedicated-main-col">
+          {/* UNIFIED ROYAL MAROON & GOLD DEDICATED NEW PAGE HEADER BAR */}
+          <header
+            className="gbs-bp-dedicated-header"
+            data-testid="gbs-dedicated-module-page-header"
+            aria-label={`${dedicatedTitle} dedicated module page`}
+          >
+            <div className="gbs-bp-dedicated-header-left">
+              <button
+                type="button"
+                className="gbs-bp-dedicated-back-btn"
+                data-testid="module-page-back-btn"
+                onClick={handleDedicatedBack}
+                aria-label="Return to previous dashboard page and restore scroll position"
+              >
+                <span aria-hidden="true">←</span>
+                <span>Back</span>
+              </button>
+
+              <img
+                src={liveSchoolLogo}
+                alt="Institution Crest"
+                className="gbs-bp-dedicated-crest"
+                data-no-preview="true"
+                onError={(e) => {
+                  e.currentTarget.src = "/assets/gbs_crest_badge.jpg";
+                }}
+              />
+
+              <div className="gbs-bp-dedicated-title-group">
+                <div className="gbs-bp-dedicated-kicker">
+                  {String(liveSchoolName || "OFFICIAL INSTITUTION").toUpperCase()} • {portalLabel} • INTELLIGENCE TALKS TO WISDOM
+                </div>
+                <h1 className="gbs-bp-dedicated-title" data-testid="module-page-title">
+                  <span aria-hidden="true">{dedicatedIcon}</span>
+                  <span>{dedicatedTitle}</span>
+                </h1>
+              </div>
+            </div>
+
+            <div className="gbs-bp-dedicated-header-right">
+              {Array.isArray(menuItems) && menuItems.length > 0 && (
+                <div className="gbs-bp-switch-wrap" ref={switchMenuRef}>
+                  <button
+                    type="button"
+                    className="gbs-bp-dedicated-action-btn"
+                    data-testid="gbs-switch-module-btn"
+                    aria-haspopup="menu"
+                    aria-expanded={switchMenuOpen}
+                    onMouseDown={(e) => e.stopPropagation()}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setSwitchMenuOpen((o) => !o);
+                    }}
+                  >
+                    <span aria-hidden="true">☰</span>
+                    <span>Switch Module {switchMenuOpen ? "▴" : "▾"}</span>
+                  </button>
+                  {switchMenuOpen && (
+                    <div
+                      className="gbs-bp-switch-menu gbs-bp-switch-menu-right"
+                      role="menu"
+                      data-testid="gbs-switch-module-menu"
+                      onMouseDown={(e) => e.stopPropagation()}
+                      onPointerDown={(e) => e.stopPropagation()}
+                    >
+                      {groupedMenu.map((group) => (
+                        <React.Fragment key={group.name || "_dedicated_switch_grp"}>
+                          {group.name && <div className="gbs-bp-switch-group">{group.name}</div>}
+                          {group.items.map((item) => {
+                            const isCur = item.id === activeTab;
+                            return (
+                              <button
+                                key={item.id}
+                                type="button"
+                                role="menuitem"
+                                className={`gbs-bp-switch-item ${isCur ? "active" : ""}`}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  handleTabSelect(item.id);
+                                }}
+                              >
+                                <span>
+                                  {item.icon ? `${item.icon} ` : ""}
+                                  {item.label}
+                                </span>
+                                {isCur && <span style={{ fontSize: "0.72rem", color: "#f8d26e" }}>● ACTIVE</span>}
+                              </button>
+                            );
+                          })}
+                        </React.Fragment>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              <button
+                type="button"
+                className="gbs-bp-dedicated-action-btn gold-outline"
+                data-testid="module-page-overview-btn"
+                onClick={handleGoToDashboardOverview}
+                aria-label="Go to Dashboard Overview"
+              >
+                <span aria-hidden="true">🏠</span>
+                <span>Dashboard Overview</span>
+              </button>
+
+              <button
+                type="button"
+                className="gbs-bp-dedicated-action-btn"
+                data-testid="gbs-theme-toggle-btn"
+                onClick={handleToggleBpTheme}
+                aria-label={bpTheme === "dark" ? "Switch to White Light Theme" : "Switch to Dark Theme"}
+              >
+                <span aria-hidden="true">{bpTheme === "dark" ? "☀️" : "🌙"}</span>
+                <span>{bpTheme === "dark" ? "White Theme" : "Dark Theme"}</span>
+              </button>
+
+              {typeof onOpenIdCard === "function" && (
+                <button
+                  type="button"
+                  className="gbs-bp-dedicated-action-btn"
+                  onClick={onOpenIdCard}
+                  aria-label="Open Official Digital ID Card"
+                >
+                  <span aria-hidden="true">🪪</span>
+                  <span>My ID Card</span>
+                </button>
+              )}
+
+              {typeof onLogout === "function" && (
+                <button
+                  type="button"
+                  className="gbs-bp-dedicated-action-btn danger"
+                  onClick={onLogout}
+                  aria-label="Sign Out"
+                >
+                  <span aria-hidden="true">🚪</span>
+                  <span>Sign Out</span>
+                </button>
+              )}
+            </div>
+          </header>
+
+          {/* DEDICATED MODULE PAGE WORKSPACE — STARTS IMMEDIATELY AT TOP (y = 0) */}
+          <main className="gbs-bp-content gbs-bp-dedicated-content">
+            {/* Keep real-time call listeners & urgent notices mounted while static overview strips stay hidden */}
+            {topNoticeBanner && (
+              <div className="gbs-bp-dedicated-live-listeners">
+                {topNoticeBanner}
+              </div>
+            )}
+
+            {sectionActions && (
+              <div style={{ display: "flex", alignItems: "center", justifyContent: "flex-end", gap: "8px", flexWrap: "wrap" }}>
+                {sectionActions}
+              </div>
+            )}
+
+            <div className={`gbs-bp-workspace gbs-bp-dedicated-workspace ${bpTheme === "dark" ? "gbs-bp-dark-surface" : "gbs-bp-light-surface"}`}>
+              {children}
+            </div>
+
+            <div className="gbs-bp-dedicated-bottom-bar">
+              <button
+                type="button"
+                className="gbs-bp-btn-outline"
+                data-testid="module-page-bottom-back-btn"
+                onClick={handleDedicatedBack}
+              >
+                <span aria-hidden="true">←</span>
+                <span>Return to Previous Page</span>
+              </button>
+              <button
+                type="button"
+                className="gbs-bp-btn-primary"
+                onClick={() => window.scrollTo({ top: 0, behavior: "smooth" })}
+              >
+                <span aria-hidden="true">⬆️</span>
+                <span>Back to Top</span>
+              </button>
+            </div>
+          </main>
+
+          <footer className="gbs-bp-footer">
+            <div>
+              <strong>{liveSchoolName}</strong>
+              {" | "}v3.0.0
+            </div>
+            <div className="gbs-bp-footer-motto">INTELLIGENCE TALKS TO WISDOM</div>
+            <div className="gbs-bp-footer-links">
+              <span>Privacy</span>
+              <span>•</span>
+              <span>Terms</span>
+              <span>•</span>
+              <span>Support</span>
+              <GlobalLocaleSelector compact lockedDeveloperEnglish={false} />
+            </div>
+          </footer>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div

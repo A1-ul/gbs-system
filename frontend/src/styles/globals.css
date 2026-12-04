@@ -1099,8 +1099,14 @@ body.gbs-full-display-mode .dev-workspace-panel {
    Displays the requested module immediately as a dedicated application page
    while preserving header, branding, and compact module switcher navigation.
    ============================================================================ */
+/* Suppress duplicate top module-page bar when GBSDashboardBlueprintShell renders its unified Dedicated Page Header */
+body.gbs-bp-owns-module-bar .gbs-module-page-bar {
+  display: none !important;
+}
+
 body.gbs-module-page-view [data-gbs-overview-section="true"],
 body.gbs-module-page-view .gbs-overview-only,
+.gbs-bp-dedicated-module-page .gbs-overview-only,
 body.gbs-module-page-view .gbs-system-top-center-banner,
 body.gbs-module-page-view .window-controls-bar,
 body.gbs-module-page-view .role-hero-banner,
