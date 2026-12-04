@@ -33,6 +33,19 @@ async function createRecord(req, res, next) {
   }
 }
 
+async function updateRecord(req, res, next) {
+  try {
+    const record = await secretaryService.updateRecord(req);
+    res.status(200).json({
+      status: 'success',
+      message: `Record ${record.referenceCode} updated successfully.`,
+      data: { record }
+    });
+  } catch (err) {
+    next(err);
+  }
+}
+
 async function updateStatus(req, res, next) {
   try {
     const record = await secretaryService.updateRecordStatus(req);
@@ -63,6 +76,7 @@ module.exports = {
   getOverview,
   getRecords,
   createRecord,
+  updateRecord,
   updateStatus,
   deleteRecord
 };

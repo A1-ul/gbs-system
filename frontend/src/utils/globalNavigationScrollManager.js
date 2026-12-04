@@ -212,7 +212,8 @@ const MODULE_TITLE_MAP = {
   visitors: "Visitor Front-Desk Log",
   letters: "Official Letters & Circulars",
   appointments: "Headmaster Appointments",
-  calls: "Campus Voice & Video Calls",
+  defaultersFollowup: "Defaulters Phone Checkups",
+  calls: "Campus Voice, Video Calls & SMS",
   // HR
   staff_roster: "Staff & Faculty Directory",
   leaves: "Leave & Absence Management",

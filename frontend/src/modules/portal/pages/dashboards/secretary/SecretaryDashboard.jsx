@@ -1,8 +1,6 @@
 import React, { useState, useEffect, useCallback, useMemo } from "react";
 import { useNavigate } from "react-router-dom";
 import apiClient from "../../../../../api/client/apiClient";
-import TopCenterSystemBanner from "../../../../../components/common/TopCenterSystemBanner";
-import WindowControlsBar from "../../../../../components/common/WindowControlsBar";
 import StaffAttendanceClockWidget from "../../../../../components/common/StaffAttendanceClockWidget";
 import SchoolStationeryHubPanel from "../../../../../components/common/SchoolStationeryHubPanel";
 import SchoolClinicHubPanel from "../../../../../components/common/SchoolClinicHubPanel";
@@ -13,13 +11,37 @@ import { useDashboardTabSync } from "../../../../../hooks/useDashboardTabSync";
 import { checkDemoEntryLimit, trackDemoEntryCreated } from "../../../../../utils/demoLimitGuard";
 import { getDashboardTheme } from "../../../../../utils/dashboardTheme";
 import { getActiveSchoolName, getActiveSchoolLogo } from "../../../../../utils/schoolBranding";
-import { getUserAvatar, rotateUserAvatar, getLocalFallbackAvatar } from "../../../../../utils/userAvatars";
 import { clearAuthStorage } from "../../../../../utils/tokenStorage";
 import GBSDashboardBlueprintShell from "../../../../../components/common/GBSDashboardBlueprintShell";
 import UniversalRoleGuideModal from "../../../../../components/common/UniversalRoleGuideModal";
 import UniversalDigitalIDCardModal from "../../../../../components/common/UniversalDigitalIDCardModal";
 import { getActiveCurrency, syncTenantCurrencyFromServer } from "../../../../../utils/currencyEngine";
 import "../staff/StaffDashboard.css";
+
+function normalizeSecretaryTab(tab) {
+  const clean = String(tab || "visitors").trim();
+  if (clean === "defaulters" || clean === "checkups") return "defaultersFollowup";
+  if (clean === "correspondence" || clean === "circulars") return "letters";
+  if (clean === "communications" || clean === "sms") return "calls";
+  if (clean === "health") return "clinic";
+  return clean;
+}
+
+function escapeHtml(raw = "") {
+  return String(raw)
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+function formatDateTimeSafe(value) {
+  if (!value) return "—";
+  const d = new Date(value);
+  if (Number.isNaN(d.getTime())) return "—";
+  return d.toLocaleString();
+}
 
 export default function SecretaryDashboard() {
   const navigate = useNavigate();
@@ -29,15 +51,17 @@ export default function SecretaryDashboard() {
 
   useEffect(() => {
     let mounted = true;
-    syncTenantCurrencyFromServer().then((c) => {
-      if (mounted && c) {
-        setActiveCurrency({
-          ...c,
-          code: c.currencyCode || c.code || "GHS",
-          symbol: c.currencySymbol || c.symbol || "GH₵"
-        });
-      }
-    }).catch(() => { });
+    syncTenantCurrencyFromServer()
+      .then((c) => {
+        if (mounted && c) {
+          setActiveCurrency({
+            ...c,
+            code: c.currencyCode || c.code || "GHS",
+            symbol: c.currencySymbol || c.symbol || "GH₵"
+          });
+        }
+      })
+      .catch(() => { });
     const onCur = () => setActiveCurrency(getActiveCurrency());
     window.addEventListener("gbs_currency_changed", onCur);
     return () => {
@@ -45,25 +69,42 @@ export default function SecretaryDashboard() {
       window.removeEventListener("gbs_currency_changed", onCur);
     };
   }, []);
+
   const currentUser = useMemo(() => {
     try {
       const saved = JSON.parse(localStorage.getItem("gbs_user") || "null");
-      if (saved) return saved;
+      if (saved && typeof saved === "object") return saved;
     } catch { }
     return {
-      id: "usr_secretary_master",
-      firstName: "Evelyn",
+      firstName: "School",
       lastName: "Secretary",
-      email: "secretary@gbs.com",
+      email: "",
       role: "SECRETARY"
     };
   }, []);
 
-  const { activeTab, setActiveTab } = useDashboardTabSync("visitors", "gbs_secretary_active_tab");
-  const [avatarUrl, setAvatarUrl] = useState(() => getUserAvatar("SECRETARY"));
+  const secretaryDisplayName = useMemo(() => {
+    const full = `${currentUser?.firstName || ""} ${currentUser?.lastName || ""}`.trim();
+    return full || currentUser?.name || "School Secretary";
+  }, [currentUser]);
+
+  const { activeTab, setActiveTab } = useDashboardTabSync(
+    "visitors",
+    "gbs_secretary_active_tab",
+    normalizeSecretaryTab
+  );
   const [isNavyMode, setIsNavyMode] = useState(() => getDashboardTheme() === "navy");
   const [schoolName, setSchoolName] = useState(() => getActiveSchoolName({ isDeveloperContext: false }));
   const [schoolLogo, setSchoolLogo] = useState(() => getActiveSchoolLogo({ isDeveloperContext: false }));
+  const [searchQuery, setSearchQuery] = useState("");
+  const [visitorFilter, setVisitorFilter] = useState("ALL");
+  const [letterFilter, setLetterFilter] = useState("ALL");
+  const [appointmentFilter, setAppointmentFilter] = useState("ALL");
+  const [followupFilter, setFollowupFilter] = useState("PENDING");
+  const [rescheduleTargetId, setRescheduleTargetId] = useState(null);
+  const [rescheduleDateInput, setRescheduleDateInput] = useState("");
+  const [rescheduleSaving, setRescheduleSaving] = useState(false);
+
   const [overview, setOverview] = useState({
     activeVisitors: 0,
     totalVisitorsLogged: 0,
@@ -79,7 +120,7 @@ export default function SecretaryDashboard() {
   const [loading, setLoading] = useState(true);
   const [feedback, setFeedback] = useState(null);
 
-  // Forms State
+  // Front-Office Forms State
   const [visitorForm, setVisitorForm] = useState({
     counterpartyName: "",
     phone: "",
@@ -91,7 +132,8 @@ export default function SecretaryDashboard() {
     title: "",
     subject: "",
     targetAudience: "ALL_PARENTS",
-    content: ""
+    content: "",
+    publishToSchoolFeed: true
   });
   const [appointmentForm, setAppointmentForm] = useState({
     title: "",
@@ -100,6 +142,15 @@ export default function SecretaryDashboard() {
     scheduledAt: "",
     purpose: ""
   });
+
+  // Real Front-Desk Direct SMS Dispatch State (zero fake presets)
+  const [smsForm, setSmsForm] = useState({
+    recipientName: "",
+    phone: "",
+    recipientRole: "PARENT",
+    message: ""
+  });
+  const [sendingSms, setSendingSms] = useState(false);
 
   useEffect(() => {
     const syncTheme = () => setIsNavyMode(getDashboardTheme() === "navy");
@@ -133,19 +184,44 @@ export default function SecretaryDashboard() {
   const fetchSecretaryData = useCallback(async () => {
     setLoading(true);
     try {
-      const [ovRes, recRes, fupRes] = await Promise.all([
-        apiClient.get("/secretary/overview").catch(() => null),
-        apiClient.get("/secretary/records").catch(() => null),
-        apiClient.get("/academic/defaulters-followups").catch(() => null)
+      const [ovRes, recRes, fupRes] = await Promise.allSettled([
+        apiClient.get("/secretary/overview"),
+        apiClient.get("/secretary/records"),
+        apiClient.get("/academic/defaulters-followups")
       ]);
-      if (ovRes?.data?.data?.summary) {
-        setOverview(ovRes.data.data.summary);
+
+      const errors = [];
+      let hitUnauthorized = false;
+
+      if (ovRes.status === "fulfilled" && ovRes.value?.data?.data?.summary) {
+        setOverview(ovRes.value.data.data.summary);
+      } else if (ovRes.status === "rejected") {
+        if (ovRes.reason?.response?.status === 401) hitUnauthorized = true;
+        errors.push(ovRes.reason?.response?.data?.message || "Failed to load front-office overview.");
       }
-      if (Array.isArray(recRes?.data?.data?.records)) {
-        setRecords(recRes.data.data.records);
+
+      if (recRes.status === "fulfilled" && Array.isArray(recRes.value?.data?.data?.records)) {
+        setRecords(recRes.value.data.data.records);
+      } else if (recRes.status === "rejected") {
+        if (recRes.reason?.response?.status === 401) hitUnauthorized = true;
+        errors.push(recRes.reason?.response?.data?.message || "Failed to load secretariat records.");
       }
-      if (Array.isArray(fupRes?.data?.data?.followups)) {
-        setDefaulterFollowups(fupRes.data.data.followups);
+
+      if (fupRes.status === "fulfilled" && Array.isArray(fupRes.value?.data?.data?.followups)) {
+        setDefaulterFollowups(fupRes.value.data.data.followups);
+      } else if (fupRes.status === "rejected") {
+        if (fupRes.reason?.response?.status === 401) hitUnauthorized = true;
+        errors.push(fupRes.reason?.response?.data?.message || "Failed to load Headmaster defaulter checkup directives.");
+      }
+
+      if (hitUnauthorized) {
+        clearAuthStorage();
+        navigate("/login/secretary", { replace: true });
+        return;
+      }
+
+      if (errors.length > 0) {
+        setFeedback({ type: "error", message: errors[0] });
       }
     } catch (err) {
       setFeedback({
@@ -155,13 +231,64 @@ export default function SecretaryDashboard() {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [navigate]);
+
+  useEffect(() => {
+    fetchSecretaryData();
+  }, [fetchSecretaryData]);
+
+  const openPrefilledSms = (recipientName, phone, recipientRole = "PARENT", defaultMsg = "") => {
+    setSmsForm({
+      recipientName: String(recipientName || "").trim(),
+      phone: String(phone || "").trim(),
+      recipientRole,
+      message: defaultMsg
+    });
+    setActiveTab("calls");
+  };
+
+  const handleSendFrontDeskSms = async (e) => {
+    e.preventDefault();
+    const cleanPhone = String(smsForm.phone || "").trim();
+    const cleanMsg = String(smsForm.message || "").trim();
+    if (!cleanPhone || !cleanMsg) {
+      setFeedback({ type: "error", message: "Please provide both recipient mobile phone number and SMS message text." });
+      return;
+    }
+    setSendingSms(true);
+    setFeedback(null);
+    try {
+      const res = await apiClient.post("/sms/direct-send", {
+        phone: cleanPhone,
+        recipientPhone: cleanPhone,
+        recipientName: smsForm.recipientName.trim() || "School Contact",
+        recipientRole: smsForm.recipientRole || "PARENT",
+        schoolName,
+        message: cleanMsg
+      });
+      setFeedback({
+        type: "success",
+        message: res?.data?.message || `SMS dispatched cleanly to ${smsForm.recipientName || cleanPhone} (${cleanPhone}).`
+      });
+      setSmsForm({ recipientName: "", phone: "", recipientRole: "PARENT", message: "" });
+    } catch (err) {
+      setFeedback({
+        type: "error",
+        message: err?.response?.data?.message || "Failed to send SMS. Check SMS gateway configuration or recipient number."
+      });
+    } finally {
+      setSendingSms(false);
+    }
+  };
 
   const handleSubmitDefaulterCheckupReport = async (followupItem) => {
     const draft = followupDrafts[followupItem.id] || {};
     const verifiedReason = String(draft.verifiedReason || "").trim();
     if (!verifiedReason) {
-      setFeedback({ type: "error", message: "Please enter the verified reason given by the parent or student before reporting back to the Headmaster." });
+      setFeedback({
+        type: "error",
+        message: "Please enter the verified reason given by the parent or student before reporting back to the Headmaster."
+      });
       return;
     }
     setSubmittingFollowupId(followupItem.id);
@@ -169,11 +296,11 @@ export default function SecretaryDashboard() {
     try {
       const res = await apiClient.patch(`/academic/defaulters-followups/${encodeURIComponent(followupItem.id)}/report`, {
         contactCalled: draft.contactCalled || (followupItem.parentPhone ? "PARENT" : "STUDENT"),
-        phoneDialed: draft.phoneDialed || followupItem.parentPhone || followupItem.studentPhone || "",
+        phoneDialed: draft.phoneDialed !== undefined ? draft.phoneDialed : (followupItem.parentPhone || followupItem.studentPhone || ""),
         callOutcome: draft.callOutcome || "REACHED_VERIFIED",
         verifiedReason,
         expectedReturnDate: draft.expectedReturnDate || "",
-        secretaryNotes: draft.secretaryNotes || ""
+        secretaryNotes: String(draft.secretaryNotes || "").trim()
       });
       setFeedback({
         type: "success",
@@ -190,10 +317,6 @@ export default function SecretaryDashboard() {
     }
   };
 
-  useEffect(() => {
-    fetchSecretaryData();
-  }, [fetchSecretaryData]);
-
   const handleCheckInVisitor = async (e) => {
     e.preventDefault();
     setFeedback(null);
@@ -205,15 +328,15 @@ export default function SecretaryDashboard() {
     try {
       const res = await apiClient.post("/secretary/records", {
         recordType: "VISITOR_LOG",
-        title: `Visitor: ${visitorForm.counterpartyName}`,
-        counterpartyName: visitorForm.counterpartyName,
+        title: `Visitor: ${visitorForm.counterpartyName.trim()}`,
+        counterpartyName: visitorForm.counterpartyName.trim(),
         counterpartyRole: visitorForm.counterpartyRole,
-        phone: visitorForm.phone,
-        purpose: visitorForm.purpose,
+        phone: visitorForm.phone.trim(),
+        purpose: visitorForm.purpose.trim(),
         status: "CHECKED_IN"
       });
       trackDemoEntryCreated("secretary");
-      setFeedback({ type: "success", message: res.data?.message || "Visitor checked in." });
+      setFeedback({ type: "success", message: res.data?.message || "Visitor checked in cleanly." });
       setVisitorForm({ counterpartyName: "", phone: "", counterpartyRole: "Parent / Guardian", purpose: "" });
       fetchSecretaryData();
     } catch (err) {
@@ -231,13 +354,32 @@ export default function SecretaryDashboard() {
     }
     try {
       const res = await apiClient.post("/secretary/records", {
-        ...letterForm,
+        recordType: letterForm.recordType,
+        title: letterForm.title.trim(),
+        subject: letterForm.subject.trim(),
+        targetAudience: letterForm.targetAudience,
         counterpartyName: letterForm.targetAudience,
+        content: letterForm.content.trim(),
+        publishToSchoolFeed: letterForm.recordType === "CIRCULAR" ? Boolean(letterForm.publishToSchoolFeed) : false,
         status: "SENT"
       });
       trackDemoEntryCreated("secretary");
-      setFeedback({ type: "success", message: res.data?.message || "Official correspondence recorded." });
-      setLetterForm({ recordType: "CIRCULAR", title: "", subject: "", targetAudience: "ALL_PARENTS", content: "" });
+      setFeedback({
+        type: "success",
+        message:
+          res.data?.message ||
+          (letterForm.recordType === "CIRCULAR" && letterForm.publishToSchoolFeed
+            ? "Official circular archived & published to the live school announcements feed."
+            : "Official correspondence archived cleanly.")
+      });
+      setLetterForm({
+        recordType: "CIRCULAR",
+        title: "",
+        subject: "",
+        targetAudience: "ALL_PARENTS",
+        content: "",
+        publishToSchoolFeed: true
+      });
       fetchSecretaryData();
     } catch (err) {
       setFeedback({ type: "error", message: err?.response?.data?.message || "Failed to dispatch letter/circular." });
@@ -255,7 +397,11 @@ export default function SecretaryDashboard() {
     try {
       const res = await apiClient.post("/secretary/records", {
         recordType: "APPOINTMENT",
-        ...appointmentForm,
+        title: appointmentForm.title.trim(),
+        counterpartyName: appointmentForm.counterpartyName.trim(),
+        phone: appointmentForm.phone.trim(),
+        scheduledAt: appointmentForm.scheduledAt || null,
+        purpose: appointmentForm.purpose.trim(),
         targetAudience: "HEADMASTER",
         status: "SCHEDULED"
       });
@@ -271,7 +417,7 @@ export default function SecretaryDashboard() {
   const handleUpdateRecordStatus = async (recordId, status) => {
     setFeedback(null);
     try {
-      const res = await apiClient.patch(`/secretary/records/${recordId}/status`, { status });
+      const res = await apiClient.patch(`/secretary/records/${encodeURIComponent(recordId)}/status`, { status });
       setFeedback({ type: "success", message: res.data?.message || `Updated status to ${status}.` });
       fetchSecretaryData();
     } catch (err) {
@@ -279,20 +425,151 @@ export default function SecretaryDashboard() {
     }
   };
 
+  const handleSaveReschedule = async (recordId) => {
+    if (!rescheduleDateInput) {
+      setFeedback({ type: "error", message: "Please select a new date and time to reschedule this appointment." });
+      return;
+    }
+    setRescheduleSaving(true);
+    setFeedback(null);
+    try {
+      const res = await apiClient.put(`/secretary/records/${encodeURIComponent(recordId)}`, {
+        scheduledAt: rescheduleDateInput,
+        status: "RESCHEDULED"
+      });
+      setFeedback({ type: "success", message: res.data?.message || "Appointment rescheduled cleanly." });
+      setRescheduleTargetId(null);
+      setRescheduleDateInput("");
+      fetchSecretaryData();
+    } catch (err) {
+      setFeedback({ type: "error", message: err?.response?.data?.message || "Failed to reschedule appointment." });
+    } finally {
+      setRescheduleSaving(false);
+    }
+  };
+
+  const handleDeleteRecord = async (record) => {
+    if (!window.confirm(`Permanently delete ${record.recordType.replace(/_/g, " ")} "${record.title}" (${record.referenceCode})?`)) {
+      return;
+    }
+    setFeedback(null);
+    try {
+      const res = await apiClient.delete(`/secretary/records/${encodeURIComponent(record.id)}`);
+      setFeedback({ type: "success", message: res.data?.message || `Record ${record.referenceCode} deleted.` });
+      fetchSecretaryData();
+    } catch (err) {
+      setFeedback({ type: "error", message: err?.response?.data?.message || "Unable to delete record." });
+    }
+  };
+
+  const handlePrintOfficialLetter = (record) => {
+    const win = window.open("", "_blank", "width=860,height=920");
+    if (!win) {
+      setFeedback({ type: "error", message: "Pop-up blocked by browser. Please allow pop-ups to print the official school letterhead." });
+      return;
+    }
+    const safeSchool = escapeHtml(schoolName || "Official Educational Institution");
+    const safeLogo = escapeHtml(schoolLogo || "/assets/gbs_crest_badge.jpg");
+    const safeType = escapeHtml(String(record.recordType || "OFFICIAL_LETTER").replace(/_/g, " "));
+    const safeRef = escapeHtml(record.referenceCode || record.id);
+    const safeTitle = escapeHtml(record.title || "Official Notice");
+    const safeSubject = escapeHtml(record.subject || "");
+    const safeAudience = escapeHtml(String(record.targetAudience || "GENERAL").replace(/_/g, " "));
+    const safeContent = escapeHtml(record.content || "").replace(/\n/g, "<br/>");
+    const safeAuthor = escapeHtml(record.handledByName || secretaryDisplayName);
+    const safeDate = escapeHtml(formatDateTimeSafe(record.createdAt || Date.now()));
+
+    win.document.write(`<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <title>${safeRef} — ${safeSchool}</title>
+  <style>
+    body { font-family: 'Times New Roman', Times, Georgia, serif; color: #111827; margin: 36px; line-height: 1.6; }
+    .letterhead { border-bottom: 3px solid #4A0404; padding-bottom: 14px; margin-bottom: 22px; display: flex; align-items: center; gap: 16px; }
+    .letterhead img { width: 72px; height: 72px; object-fit: contain; border-radius: 10px; border: 2px solid #D4AF37; }
+    .school-name { font-size: 22px; font-weight: 900; color: #4A0404; text-transform: uppercase; letter-spacing: 0.5px; margin: 0; }
+    .motto { font-size: 12px; font-weight: 700; color: #92400E; letter-spacing: 1px; margin-top: 2px; }
+    .meta-row { display: flex; justify-content: space-between; font-size: 13px; margin-bottom: 18px; border-bottom: 1px solid #CBD5E1; padding-bottom: 10px; }
+    .doc-badge { display: inline-block; background: #4A0404; color: #FFFFFF; border: 1px solid #D4AF37; padding: 3px 10px; border-radius: 6px; font-size: 11px; font-weight: 800; letter-spacing: 0.8px; margin-bottom: 10px; }
+    h2 { margin: 4px 0 8px; color: #4A0404; font-size: 19px; }
+    .subject { font-weight: 800; color: #1E293B; margin-bottom: 14px; }
+    .body { font-size: 15px; min-height: 220px; white-space: normal; }
+    .sig-block { margin-top: 48px; display: flex; justify-content: space-between; font-size: 13px; }
+    .sig-line { border-top: 1.5px solid #111827; padding-top: 6px; width: 240px; }
+    @media print { .no-print { display: none; } }
+  </style>
+</head>
+<body>
+  <div class="no-print" style="text-align:right;margin-bottom:14px;">
+    <button onclick="window.print()" style="background:#4A0404;color:#fff;border:1.5px solid #D4AF37;padding:8px 16px;border-radius:8px;font-weight:800;cursor:pointer;">🖨️ Print / Save PDF</button>
+  </div>
+  <div class="letterhead">
+    <img src="${safeLogo}" alt="School Crest" onerror="this.style.display='none'" />
+    <div>
+      <div class="school-name">${safeSchool}</div>
+      <div class="motto">OFFICE OF THE SCHOOL SECRETARIAT • INTELLIGENCE TALKS TO WISDOM</div>
+    </div>
+  </div>
+  <div class="meta-row">
+    <div><strong>Reference:</strong> ${safeRef}<br/><strong>Audience:</strong> ${safeAudience}</div>
+    <div style="text-align:right;"><strong>Date Issued:</strong> ${safeDate}<br/><strong>Status:</strong> ${escapeHtml(record.status || "SENT")}</div>
+  </div>
+  <div class="doc-badge">${safeType}</div>
+  <h2>${safeTitle}</h2>
+  ${safeSubject ? `<div class="subject">RE: ${safeSubject}</div>` : ""}
+  <div class="body">${safeContent}</div>
+  <div class="sig-block">
+    <div class="sig-line"><strong>${safeAuthor}</strong><br/>Office of the School Secretary</div>
+    <div class="sig-line"><strong>Official Institutional Seal</strong><br/>${safeSchool}</div>
+  </div>
+</body>
+</html>`);
+    win.document.close();
+  };
+
+  const qLower = searchQuery.trim().toLowerCase();
+  const matchesSearch = (fields = []) => {
+    if (!qLower) return true;
+    return fields.some((val) => String(val || "").toLowerCase().includes(qLower));
+  };
+
   const visitorRecords = records.filter((r) => r.recordType === "VISITOR_LOG");
+  const filteredVisitors = visitorRecords.filter((v) => {
+    if (visitorFilter !== "ALL" && v.status !== visitorFilter) return false;
+    return matchesSearch([v.referenceCode, v.counterpartyName, v.counterpartyRole, v.phone, v.purpose, v.status]);
+  });
+
   const letterRecords = records.filter((r) => ["OFFICIAL_LETTER", "CIRCULAR", "MINUTES"].includes(r.recordType));
+  const filteredLetters = letterRecords.filter((l) => {
+    if (letterFilter !== "ALL" && l.recordType !== letterFilter) return false;
+    return matchesSearch([l.referenceCode, l.recordType, l.title, l.subject, l.targetAudience, l.content, l.status]);
+  });
+
   const appointmentRecords = records.filter((r) => r.recordType === "APPOINTMENT");
+  const filteredAppointments = appointmentRecords.filter((a) => {
+    if (appointmentFilter === "UPCOMING" && (a.status === "COMPLETED" || a.status === "CANCELLED")) return false;
+    if (appointmentFilter === "COMPLETED" && a.status !== "COMPLETED") return false;
+    if (appointmentFilter === "CANCELLED" && a.status !== "CANCELLED") return false;
+    return matchesSearch([a.referenceCode, a.title, a.counterpartyName, a.phone, a.purpose, a.status]);
+  });
+
   const pendingFollowupsCount = defaulterFollowups.filter((f) => f.status === "PENDING_SECRETARY_CALL").length;
+  const filteredFollowups = defaulterFollowups.filter((f) => {
+    if (followupFilter === "PENDING" && f.status !== "PENDING_SECRETARY_CALL") return false;
+    if (followupFilter === "REPORTED" && f.status !== "REPORTED_TO_HEADMASTER") return false;
+    return matchesSearch([f.studentName, f.classOrLevel, f.category, f.issueDetail, f.parentName, f.parentPhone, f.studentPhone, f.headmasterNote]);
+  });
 
   const secretaryMenuItems = [
     { id: "visitors", label: "Visitor Front-Desk Log", icon: "🪪", group: "Front Office & Correspondence", badge: visitorRecords.length || null, description: "Campus visitor sign-in, badge pass & check-out register" },
-    { id: "letters", label: "Letters, Circulars & Minutes", icon: "✉️", group: "Front Office & Correspondence", badge: letterRecords.length || null, description: "Official institutional correspondence & parent circulars" },
-    { id: "appointments", label: "Headmaster Appointments", icon: "📅", group: "Front Office & Correspondence", badge: appointmentRecords.length || null, description: "Executive calendar bookings & stakeholder visits" },
+    { id: "letters", label: "Letters, Circulars & Minutes", icon: "✉️", group: "Front Office & Correspondence", badge: letterRecords.length || null, description: "Official institutional correspondence, parent circulars & printable letterhead" },
+    { id: "appointments", label: "Headmaster Appointments", icon: "📅", group: "Front Office & Correspondence", badge: appointmentRecords.length || null, description: "Executive calendar bookings, rescheduling & stakeholder visits" },
 
     { id: "defaultersFollowup", label: "Defaulters Call Checkups", icon: "📞", group: "Headmaster Directives & Supplies", badge: pendingFollowupsCount || null, description: "Parent/student phone follow-ups & checkup feedback to Headmaster" },
     { id: "stationery", label: "Stationery Price List", icon: "🎒", group: "Headmaster Directives & Supplies", badge: overview.stationeryItemsCount || null, description: `Approved school stationery & uniform prices (${activeCurrency.code} ${activeCurrency.symbol})` },
 
-    { id: "calls", label: "Video / Voice Calls & SMS", icon: "🎙️", group: "Communication & Welfare", description: "Office intercom, live two-way calls, SMS & voice notes" },
+    { id: "calls", label: "Video / Voice Calls & SMS", icon: "🎙️", group: "Communication & Welfare", description: "Office intercom, live two-way calls, direct SMS dispatch & voice notes" },
     { id: "clinic", label: "My Health Status", icon: "🩺", group: "Communication & Welfare", description: "Confidential personal health record & referral notice" }
   ];
 
@@ -343,7 +620,9 @@ export default function SecretaryDashboard() {
         menuItems={secretaryMenuItems}
         activeTab={activeTab}
         onSelectTab={(id) => setActiveTab(id)}
-        searchPlaceholder="Search visitors, circulars, appointments, call checkups, stationery..."
+        searchPlaceholder="Search visitors, circulars, appointments, call checkups..."
+        searchValue={searchQuery}
+        onSearchChange={setSearchQuery}
         notificationCount={pendingFollowupsCount}
         onNotificationsClick={() => setActiveTab("defaultersFollowup")}
         onMessagesClick={() => setActiveTab("calls")}
@@ -373,6 +652,7 @@ export default function SecretaryDashboard() {
 
           {feedback && (
             <div
+              data-testid="secretary-feedback-banner"
               style={{
                 padding: "12px 18px",
                 borderRadius: "10px",
@@ -381,7 +661,7 @@ export default function SecretaryDashboard() {
                 fontWeight: "700",
                 backgroundColor: feedback.type === "success" ? "rgba(16, 185, 129, 0.15)" : "rgba(239, 68, 68, 0.15)",
                 border: `1px solid ${feedback.type === "success" ? "#10b981" : "#ef4444"}`,
-                color: feedback.type === "success" ? "#059669" : "#dc2626"
+                color: feedback.type === "success" ? "#047857" : "#b91c1c"
               }}
             >
               {feedback.type === "success" ? "✅ " : "⚠️ "}
@@ -390,7 +670,7 @@ export default function SecretaryDashboard() {
           )}
 
           {/* Headmaster Defaulters Parent/Student Phone Checkup Alert */}
-          {defaulterFollowups.filter((f) => f.status === "PENDING_SECRETARY_CALL").length > 0 && (
+          {pendingFollowupsCount > 0 && (
             <div
               className="gbs-overview-only"
               data-testid="secretary-defaulters-alert-banner"
@@ -398,21 +678,21 @@ export default function SecretaryDashboard() {
                 padding: "13px 16px",
                 borderRadius: "12px",
                 marginBottom: "1rem",
-                background: "linear-gradient(135deg, rgba(180, 83, 9, 0.28), rgba(15, 23, 42, 0.92))",
-                border: "2px solid #f59e0b",
+                background: "linear-gradient(135deg, #4A0404, #2D0303)",
+                border: "2px solid #D4AF37",
                 display: "flex",
                 justifyContent: "space-between",
                 alignItems: "center",
                 flexWrap: "wrap",
                 gap: "10px",
-                color: "#fff"
+                color: "#FFFFFF"
               }}
             >
               <div>
-                <strong style={{ color: "#fde68a", fontSize: "0.94rem", display: "block" }}>
-                  📞 HEADMASTER DIRECTIVE: {defaulterFollowups.filter((f) => f.status === "PENDING_SECRETARY_CALL").length} Student / Parent Phone Checkup(s) Assigned
+                <strong style={{ color: "#FDE68A", fontSize: "0.94rem", display: "block" }}>
+                  📞 HEADMASTER DIRECTIVE: {pendingFollowupsCount} Student / Parent Phone Checkup(s) Assigned
                 </strong>
-                <span style={{ fontSize: "0.82rem", color: "#e2e8f0" }}>
+                <span style={{ fontSize: "0.82rem", color: "#F8FAFC" }}>
                   Please call the listed students or their parents via mobile phone to verify why they missed exams, school attendance, or assignments, then submit your checkup report back to the Headmaster.
                 </span>
               </div>
@@ -420,9 +700,9 @@ export default function SecretaryDashboard() {
                 type="button"
                 onClick={() => setActiveTab("defaultersFollowup")}
                 style={{
-                  background: "linear-gradient(135deg, #d97706, #f59e0b)",
-                  color: "#0f172a",
-                  border: "1px solid #fef08a",
+                  background: "#D4AF37",
+                  color: "#2D0303",
+                  border: "1px solid #FEF3C7",
                   borderRadius: "8px",
                   padding: "8px 14px",
                   fontWeight: 900,
@@ -444,19 +724,34 @@ export default function SecretaryDashboard() {
             />
           </div>
 
-          {/* Workspace Tabs managed cleanly via Left-Side Blueprint Sidebar */}
-
           {/* TAB 1: VISITOR FRONT-DESK LOG */}
           {activeTab === "visitors" && (
-            <div className="role-workspace-card">
+            <div className="role-workspace-card" data-testid="secretary-visitors-tab">
               <div className="workspace-title-row">
                 <div>
                   <h2><span>🪪</span> CAMPUS VISITOR FRONT-DESK CHECK-IN / CHECK-OUT</h2>
-                  <p>Log visitors, guardians, contractors, and ministry officials visiting campus with live check-out status</p>
+                  <p>Log visitors, guardians, contractors, and ministry officials visiting campus with live check-in/out timestamps</p>
+                </div>
+                <div style={{ display: "flex", gap: "6px", flexWrap: "wrap" }}>
+                  {[
+                    { id: "ALL", label: `All (${visitorRecords.length})` },
+                    { id: "CHECKED_IN", label: `Checked In (${visitorRecords.filter((v) => v.status === "CHECKED_IN").length})` },
+                    { id: "CHECKED_OUT", label: `Checked Out (${visitorRecords.filter((v) => v.status === "CHECKED_OUT").length})` }
+                  ].map((f) => (
+                    <button
+                      key={f.id}
+                      type="button"
+                      onClick={() => setVisitorFilter(f.id)}
+                      className={visitorFilter === f.id ? "btn-primary" : "btn-secondary"}
+                      style={{ padding: "6px 12px", fontSize: "0.8rem" }}
+                    >
+                      {f.label}
+                    </button>
+                  ))}
                 </div>
               </div>
 
-              <form onSubmit={handleCheckInVisitor} style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))", gap: "10px", marginBottom: "1.25rem" }}>
+              <form onSubmit={handleCheckInVisitor} data-testid="secretary-visitor-form" style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))", gap: "10px", marginBottom: "1.25rem" }}>
                 <input
                   type="text"
                   required
@@ -466,7 +761,7 @@ export default function SecretaryDashboard() {
                   onChange={(e) => setVisitorForm({ ...visitorForm, counterpartyName: e.target.value })}
                 />
                 <input
-                  type="text"
+                  type="tel"
                   className="filter-input"
                   placeholder="Phone Number"
                   value={visitorForm.phone}
@@ -503,39 +798,69 @@ export default function SecretaryDashboard() {
                       <th>Visitor Name</th>
                       <th>Category &amp; Phone</th>
                       <th>Purpose</th>
+                      <th>Check-In / Out</th>
                       <th>Status</th>
-                      <th>Action</th>
+                      <th>Actions</th>
                     </tr>
                   </thead>
                   <tbody>
                     {loading ? (
-                      <tr><td colSpan="6">Loading visitor log...</td></tr>
-                    ) : visitorRecords.length === 0 ? (
-                      <tr><td colSpan="6">No visitors logged yet today.</td></tr>
+                      <tr><td colSpan="7">Loading visitor log...</td></tr>
+                    ) : filteredVisitors.length === 0 ? (
+                      <tr><td colSpan="7">No matching visitors logged.</td></tr>
                     ) : (
-                      visitorRecords.map((v) => (
+                      filteredVisitors.map((v) => (
                         <tr key={v.id}>
                           <td><strong>{v.referenceCode}</strong></td>
-                          <td>{v.counterpartyName || v.title}</td>
-                          <td>{v.counterpartyRole} {v.phone ? `• ${v.phone}` : ""}</td>
-                          <td>{v.purpose || "Front Desk Visit"}</td>
+                          <td><strong>{v.counterpartyName || v.title}</strong></td>
                           <td>
-                            <span style={{ fontWeight: 800, color: v.status === "CHECKED_IN" ? "#16a34a" : "#64748b" }}>
+                            <div>{v.counterpartyRole || "Visitor"}</div>
+                            {v.phone && (
+                              <a href={`tel:${v.phone}`} style={{ color: "#0369A1", fontWeight: 800, fontSize: "0.8rem" }}>
+                                📞 {v.phone}
+                              </a>
+                            )}
+                          </td>
+                          <td>{v.purpose || "Front Desk Visit"}</td>
+                          <td style={{ fontSize: "0.78rem" }}>
+                            <div>In: {formatDateTimeSafe(v.checkedInAt || v.createdAt)}</div>
+                            {v.checkedOutAt && <div>Out: {formatDateTimeSafe(v.checkedOutAt)}</div>}
+                          </td>
+                          <td>
+                            <span style={{ fontWeight: 800, color: v.status === "CHECKED_IN" ? "#047857" : "#475569" }}>
                               {v.status}
                             </span>
                           </td>
                           <td>
-                            {v.status === "CHECKED_IN" ? (
+                            <div style={{ display: "flex", gap: "6px", flexWrap: "wrap" }}>
+                              {v.status === "CHECKED_IN" && (
+                                <button
+                                  type="button"
+                                  className="btn-secondary"
+                                  onClick={() => handleUpdateRecordStatus(v.id, "CHECKED_OUT")}
+                                >
+                                  Check Out
+                                </button>
+                              )}
+                              {v.phone && (
+                                <button
+                                  type="button"
+                                  className="btn-secondary"
+                                  onClick={() => openPrefilledSms(v.counterpartyName, v.phone, "PARENT", `Hello ${v.counterpartyName}, greetings from ${schoolName} Front Office.`)}
+                                >
+                                  📲 SMS
+                                </button>
+                              )}
                               <button
                                 type="button"
                                 className="btn-secondary"
-                                onClick={() => handleUpdateRecordStatus(v.id, "CHECKED_OUT")}
+                                style={{ borderColor: "#DC2626", color: "#B91C1C" }}
+                                aria-label={`Delete visitor record ${v.referenceCode}`}
+                                onClick={() => handleDeleteRecord(v)}
                               >
-                                Check Out
+                                🗑️
                               </button>
-                            ) : (
-                              <span style={{ fontSize: "0.78rem", color: "#64748b" }}>Departed</span>
-                            )}
+                            </div>
                           </td>
                         </tr>
                       ))
@@ -548,15 +873,33 @@ export default function SecretaryDashboard() {
 
           {/* TAB 2: OFFICIAL LETTERS, CIRCULARS & MINUTES */}
           {activeTab === "letters" && (
-            <div className="role-workspace-card">
+            <div className="role-workspace-card" data-testid="secretary-letters-tab">
               <div className="workspace-title-row">
                 <div>
                   <h2><span>✉️</span> OFFICIAL LETTERS, CIRCULARS &amp; MEETING MINUTES</h2>
-                  <p>Draft and archive institutional notices, parent circulars, and official secretariat correspondence</p>
+                  <p>Draft, print official school letterhead, archive, and publish parent/staff circulars directly to the live school announcements feed</p>
+                </div>
+                <div style={{ display: "flex", gap: "6px", flexWrap: "wrap" }}>
+                  {[
+                    { id: "ALL", label: `All (${letterRecords.length})` },
+                    { id: "CIRCULAR", label: "Circulars" },
+                    { id: "OFFICIAL_LETTER", label: "Letters" },
+                    { id: "MINUTES", label: "Minutes" }
+                  ].map((f) => (
+                    <button
+                      key={f.id}
+                      type="button"
+                      onClick={() => setLetterFilter(f.id)}
+                      className={letterFilter === f.id ? "btn-primary" : "btn-secondary"}
+                      style={{ padding: "6px 12px", fontSize: "0.8rem" }}
+                    >
+                      {f.label}
+                    </button>
+                  ))}
                 </div>
               </div>
 
-              <form onSubmit={handleSaveLetter} style={{ display: "grid", gap: "10px", marginBottom: "1.25rem" }}>
+              <form onSubmit={handleSaveLetter} data-testid="secretary-letter-form" style={{ display: "grid", gap: "10px", marginBottom: "1.25rem" }}>
                 <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))", gap: "10px" }}>
                   <select
                     className="filter-select"
@@ -575,6 +918,13 @@ export default function SecretaryDashboard() {
                     value={letterForm.title}
                     onChange={(e) => setLetterForm({ ...letterForm, title: e.target.value })}
                   />
+                  <input
+                    type="text"
+                    className="filter-input"
+                    placeholder="Subject / Reference Line (Optional)"
+                    value={letterForm.subject}
+                    onChange={(e) => setLetterForm({ ...letterForm, subject: e.target.value })}
+                  />
                   <select
                     className="filter-select"
                     value={letterForm.targetAudience}
@@ -591,10 +941,20 @@ export default function SecretaryDashboard() {
                   rows={3}
                   required
                   className="filter-input"
-                  placeholder="Write official letter / circular message content..."
+                  placeholder="Write official letter / circular message content *"
                   value={letterForm.content}
                   onChange={(e) => setLetterForm({ ...letterForm, content: e.target.value })}
                 />
+                {letterForm.recordType === "CIRCULAR" && (
+                  <label style={{ display: "flex", alignItems: "center", gap: "8px", fontSize: "0.84rem", fontWeight: 700, cursor: "pointer" }}>
+                    <input
+                      type="checkbox"
+                      checked={letterForm.publishToSchoolFeed}
+                      onChange={(e) => setLetterForm({ ...letterForm, publishToSchoolFeed: e.target.checked })}
+                    />
+                    Also broadcast this Circular live to the School Announcements Feed (Parents, Students, Teachers &amp; Headmaster)
+                  </label>
+                )}
                 <div>
                   <button type="submit" className="btn-primary">
                     Publish &amp; Archive Correspondence
@@ -608,25 +968,60 @@ export default function SecretaryDashboard() {
                     <tr>
                       <th>Ref</th>
                       <th>Type</th>
-                      <th>Title</th>
+                      <th>Title &amp; Content</th>
                       <th>Audience</th>
                       <th>Status</th>
+                      <th>Actions</th>
                     </tr>
                   </thead>
                   <tbody>
-                    {letterRecords.length === 0 ? (
-                      <tr><td colSpan="5">No official correspondence drafted yet.</td></tr>
+                    {filteredLetters.length === 0 ? (
+                      <tr><td colSpan="6">No matching official correspondence drafted yet.</td></tr>
                     ) : (
-                      letterRecords.map((l) => (
+                      filteredLetters.map((l) => (
                         <tr key={l.id}>
-                          <td><strong>{l.referenceCode}</strong></td>
-                          <td>{l.recordType}</td>
+                          <td>
+                            <strong>{l.referenceCode}</strong>
+                            <div style={{ fontSize: "0.74rem", color: "#64748B" }}>{formatDateTimeSafe(l.createdAt)}</div>
+                          </td>
+                          <td>{String(l.recordType || "").replace(/_/g, " ")}</td>
                           <td>
                             <strong>{l.title}</strong>
-                            {l.content && <div style={{ fontSize: "0.78rem", opacity: 0.8 }}>{l.content}</div>}
+                            {l.subject && <div style={{ fontSize: "0.8rem", fontWeight: 700, color: "#4A0404" }}>RE: {l.subject}</div>}
+                            {l.content && <div style={{ fontSize: "0.82rem", marginTop: "3px" }}>{l.content}</div>}
                           </td>
-                          <td>{l.targetAudience || "GENERAL"}</td>
-                          <td style={{ color: "#16a34a", fontWeight: 700 }}>{l.status}</td>
+                          <td>{String(l.targetAudience || "GENERAL").replace(/_/g, " ")}</td>
+                          <td style={{ color: l.status === "ARCHIVED" ? "#64748B" : "#047857", fontWeight: 800 }}>{l.status}</td>
+                          <td>
+                            <div style={{ display: "flex", gap: "6px", flexWrap: "wrap" }}>
+                              <button
+                                type="button"
+                                className="btn-secondary"
+                                data-testid={`print-letter-${l.id}`}
+                                onClick={() => handlePrintOfficialLetter(l)}
+                              >
+                                🖨️ Print
+                              </button>
+                              {l.status !== "ARCHIVED" && (
+                                <button
+                                  type="button"
+                                  className="btn-secondary"
+                                  onClick={() => handleUpdateRecordStatus(l.id, "ARCHIVED")}
+                                >
+                                  📦 Archive
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                className="btn-secondary"
+                                style={{ borderColor: "#DC2626", color: "#B91C1C" }}
+                                aria-label={`Delete correspondence ${l.referenceCode}`}
+                                onClick={() => handleDeleteRecord(l)}
+                              >
+                                🗑️
+                              </button>
+                            </div>
+                          </td>
                         </tr>
                       ))
                     )}
@@ -638,15 +1033,33 @@ export default function SecretaryDashboard() {
 
           {/* TAB 3: HEADMASTER APPOINTMENTS */}
           {activeTab === "appointments" && (
-            <div className="role-workspace-card">
+            <div className="role-workspace-card" data-testid="secretary-appointments-tab">
               <div className="workspace-title-row">
                 <div>
                   <h2><span>📅</span> HEADMASTER &amp; FRONT-OFFICE APPOINTMENTS</h2>
-                  <p>Schedule and track parent consultations, vendor briefings, and faculty meetings for the Headmaster</p>
+                  <p>Schedule, confirm, reschedule, and track parent consultations, vendor briefings, and faculty meetings for the Headmaster</p>
+                </div>
+                <div style={{ display: "flex", gap: "6px", flexWrap: "wrap" }}>
+                  {[
+                    { id: "ALL", label: `All (${appointmentRecords.length})` },
+                    { id: "UPCOMING", label: "Upcoming" },
+                    { id: "COMPLETED", label: "Completed" },
+                    { id: "CANCELLED", label: "Cancelled" }
+                  ].map((f) => (
+                    <button
+                      key={f.id}
+                      type="button"
+                      onClick={() => setAppointmentFilter(f.id)}
+                      className={appointmentFilter === f.id ? "btn-primary" : "btn-secondary"}
+                      style={{ padding: "6px 12px", fontSize: "0.8rem" }}
+                    >
+                      {f.label}
+                    </button>
+                  ))}
                 </div>
               </div>
 
-              <form onSubmit={handleCreateAppointment} style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))", gap: "10px", marginBottom: "1.25rem" }}>
+              <form onSubmit={handleCreateAppointment} data-testid="secretary-appointment-form" style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(195px, 1fr))", gap: "10px", marginBottom: "1.25rem" }}>
                 <input
                   type="text"
                   required
@@ -664,8 +1077,16 @@ export default function SecretaryDashboard() {
                   onChange={(e) => setAppointmentForm({ ...appointmentForm, counterpartyName: e.target.value })}
                 />
                 <input
+                  type="tel"
+                  className="filter-input"
+                  placeholder="Guest Phone Number"
+                  value={appointmentForm.phone}
+                  onChange={(e) => setAppointmentForm({ ...appointmentForm, phone: e.target.value })}
+                />
+                <input
                   type="datetime-local"
                   className="filter-input"
+                  aria-label="Scheduled Appointment Date and Time"
                   value={appointmentForm.scheduledAt}
                   onChange={(e) => setAppointmentForm({ ...appointmentForm, scheduledAt: e.target.value })}
                 />
@@ -687,33 +1108,142 @@ export default function SecretaryDashboard() {
                     <tr>
                       <th>Ref #</th>
                       <th>Subject</th>
-                      <th>Guest</th>
+                      <th>Guest &amp; Phone</th>
+                      <th>Scheduled Date &amp; Time</th>
                       <th>Purpose</th>
                       <th>Status</th>
-                      <th>Action</th>
+                      <th>Actions</th>
                     </tr>
                   </thead>
                   <tbody>
-                    {appointmentRecords.length === 0 ? (
-                      <tr><td colSpan="6">No appointments scheduled.</td></tr>
+                    {filteredAppointments.length === 0 ? (
+                      <tr><td colSpan="7">No matching appointments scheduled.</td></tr>
                     ) : (
-                      appointmentRecords.map((a) => (
+                      filteredAppointments.map((a) => (
                         <tr key={a.id}>
                           <td><strong>{a.referenceCode}</strong></td>
-                          <td>{a.title}</td>
-                          <td>{a.counterpartyName || "-"}</td>
-                          <td>{a.purpose || "-"}</td>
-                          <td style={{ fontWeight: 800, color: a.status === "COMPLETED" ? "#16a34a" : "#0284c7" }}>{a.status}</td>
+                          <td><strong>{a.title}</strong></td>
                           <td>
-                            {a.status !== "COMPLETED" && (
+                            <div>{a.counterpartyName || "—"}</div>
+                            {a.phone && (
+                              <a href={`tel:${a.phone}`} style={{ color: "#0369A1", fontWeight: 800, fontSize: "0.8rem" }}>
+                                📞 {a.phone}
+                              </a>
+                            )}
+                          </td>
+                          <td>
+                            {rescheduleTargetId === a.id ? (
+                              <div style={{ display: "flex", gap: "6px", flexWrap: "wrap", alignItems: "center" }}>
+                                <input
+                                  type="datetime-local"
+                                  className="filter-input"
+                                  style={{ padding: "5px 8px", fontSize: "0.8rem" }}
+                                  value={rescheduleDateInput}
+                                  onChange={(e) => setRescheduleDateInput(e.target.value)}
+                                />
+                                <button
+                                  type="button"
+                                  className="btn-primary"
+                                  disabled={rescheduleSaving}
+                                  style={{ padding: "5px 10px", fontSize: "0.78rem" }}
+                                  onClick={() => handleSaveReschedule(a.id)}
+                                >
+                                  {rescheduleSaving ? "Saving..." : "Save"}
+                                </button>
+                                <button
+                                  type="button"
+                                  className="btn-secondary"
+                                  style={{ padding: "5px 8px", fontSize: "0.78rem" }}
+                                  onClick={() => { setRescheduleTargetId(null); setRescheduleDateInput(""); }}
+                                >
+                                  Cancel
+                                </button>
+                              </div>
+                            ) : (
+                              <strong>{formatDateTimeSafe(a.scheduledAt)}</strong>
+                            )}
+                          </td>
+                          <td>{a.purpose || "—"}</td>
+                          <td
+                            style={{
+                              fontWeight: 800,
+                              color:
+                                a.status === "COMPLETED" || a.status === "CONFIRMED"
+                                  ? "#047857"
+                                  : a.status === "CANCELLED"
+                                    ? "#B91C1C"
+                                    : "#0369A1"
+                            }}
+                          >
+                            {a.status}
+                          </td>
+                          <td>
+                            <div style={{ display: "flex", gap: "6px", flexWrap: "wrap" }}>
+                              {a.status === "SCHEDULED" && (
+                                <button
+                                  type="button"
+                                  className="btn-secondary"
+                                  onClick={() => handleUpdateRecordStatus(a.id, "CONFIRMED")}
+                                >
+                                  ✓ Confirm
+                                </button>
+                              )}
+                              {a.status !== "COMPLETED" && a.status !== "CANCELLED" && (
+                                <>
+                                  <button
+                                    type="button"
+                                    className="btn-secondary"
+                                    onClick={() => {
+                                      setRescheduleTargetId(a.id);
+                                      setRescheduleDateInput(
+                                        a.scheduledAt ? new Date(a.scheduledAt).toISOString().slice(0, 16) : ""
+                                      );
+                                    }}
+                                  >
+                                    🗓️ Reschedule
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="btn-secondary"
+                                    onClick={() => handleUpdateRecordStatus(a.id, "COMPLETED")}
+                                  >
+                                    ✅ Complete
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="btn-secondary"
+                                    onClick={() => handleUpdateRecordStatus(a.id, "CANCELLED")}
+                                  >
+                                    ✕ Cancel
+                                  </button>
+                                </>
+                              )}
+                              {a.phone && (
+                                <button
+                                  type="button"
+                                  className="btn-secondary"
+                                  onClick={() =>
+                                    openPrefilledSms(
+                                      a.counterpartyName,
+                                      a.phone,
+                                      "PARENT",
+                                      `Reminder from ${schoolName}: Your appointment "${a.title}" with the Headmaster is scheduled for ${formatDateTimeSafe(a.scheduledAt)}.`
+                                    )
+                                  }
+                                >
+                                  📲 SMS
+                                </button>
+                              )}
                               <button
                                 type="button"
                                 className="btn-secondary"
-                                onClick={() => handleUpdateRecordStatus(a.id, "COMPLETED")}
+                                style={{ borderColor: "#DC2626", color: "#B91C1C" }}
+                                aria-label={`Delete appointment ${a.referenceCode}`}
+                                onClick={() => handleDeleteRecord(a)}
                               >
-                                Mark Completed
+                                🗑️
                               </button>
-                            )}
+                            </div>
                           </td>
                         </tr>
                       ))
@@ -746,15 +1276,40 @@ export default function SecretaryDashboard() {
                     Call students or parents/guardians directly via their mobile contacts to verify reasons for missed exams, absenteeism, or unsubmitted assignments, then report your verified checkup feedback back to the Headmaster.
                   </p>
                 </div>
+                <div style={{ display: "flex", gap: "6px", flexWrap: "wrap", alignItems: "center" }}>
+                  {[
+                    { id: "PENDING", label: `Pending (${pendingFollowupsCount})` },
+                    { id: "REPORTED", label: `Reported (${defaulterFollowups.length - pendingFollowupsCount})` },
+                    { id: "ALL", label: `All (${defaulterFollowups.length})` }
+                  ].map((f) => (
+                    <button
+                      key={f.id}
+                      type="button"
+                      onClick={() => setFollowupFilter(f.id)}
+                      className={followupFilter === f.id ? "btn-primary" : "btn-secondary"}
+                      style={{ padding: "6px 12px", fontSize: "0.8rem" }}
+                    >
+                      {f.label}
+                    </button>
+                  ))}
+                  <button
+                    type="button"
+                    className="btn-secondary"
+                    style={{ padding: "6px 12px", fontSize: "0.8rem" }}
+                    onClick={fetchSecretaryData}
+                  >
+                    🔄 Refresh
+                  </button>
+                </div>
               </div>
 
-              {defaulterFollowups.length === 0 ? (
-                <div style={{ padding: "24px", textAlign: "center", color: "#94a3b8", background: "rgba(15, 23, 42, 0.55)", borderRadius: "12px" }}>
-                  No defaulter checkup lists have been dispatched by the Headmaster yet.
+              {filteredFollowups.length === 0 ? (
+                <div style={{ padding: "24px", textAlign: "center", borderRadius: "12px", border: "1.5px dashed #CBD5E1" }}>
+                  No matching defaulter phone checkup directives in this view.
                 </div>
               ) : (
                 <div style={{ display: "flex", flexDirection: "column", gap: "14px" }}>
-                  {defaulterFollowups.map((item) => {
+                  {filteredFollowups.map((item) => {
                     const draft = followupDrafts[item.id] || {};
                     const isReported = item.status === "REPORTED_TO_HEADMASTER";
                     const defaultPhone = item.parentPhone || item.studentPhone || "";
@@ -763,11 +1318,11 @@ export default function SecretaryDashboard() {
                         key={item.id}
                         data-testid={`secretary-followup-card-${item.id}`}
                         style={{
-                          background: "rgba(15, 23, 42, 0.86)",
-                          border: isReported ? "1.5px solid #10b981" : "1.5px solid #f59e0b",
+                          background: isNavyMode ? "rgba(15, 23, 42, 0.88)" : "#FFFFFF",
+                          border: isReported ? "2px solid #047857" : "2px solid #D97706",
                           borderRadius: "12px",
-                          padding: "14px 16px",
-                          color: "#f8fafc",
+                          padding: "16px",
+                          color: isNavyMode ? "#F8FAFC" : "#111827",
                           display: "flex",
                           flexDirection: "column",
                           gap: "10px"
@@ -775,13 +1330,13 @@ export default function SecretaryDashboard() {
                       >
                         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", flexWrap: "wrap", gap: "10px" }}>
                           <div>
-                            <strong style={{ fontSize: "1.02rem", color: "#ffffff" }}>
-                              {item.studentName} • <span style={{ color: "#38bdf8" }}>{item.classOrLevel}</span>
+                            <strong style={{ fontSize: "1.02rem", color: isNavyMode ? "#FFFFFF" : "#4A0404" }}>
+                              {item.studentName} • <span style={{ color: isNavyMode ? "#38BDF8" : "#0369A1" }}>{item.classOrLevel}</span>
                             </strong>
-                            <div style={{ fontSize: "0.8rem", color: "#fde68a", fontWeight: 700, marginTop: "2px" }}>
-                              Issue: {item.category.replace(/_/g, " ")} — {item.issueDetail}
+                            <div style={{ fontSize: "0.84rem", color: isNavyMode ? "#FDE68A" : "#92400E", fontWeight: 800, marginTop: "3px" }}>
+                              Issue: {String(item.category || "").replace(/_/g, " ")} — {item.issueDetail}
                             </div>
-                            <div style={{ fontSize: "0.78rem", color: "#cbd5e1", marginTop: "3px" }}>
+                            <div style={{ fontSize: "0.82rem", color: isNavyMode ? "#CBD5E1" : "#334155", marginTop: "3px" }}>
                               Headmaster Directive ({item.dispatchedByName}): {item.headmasterNote}
                             </div>
                           </div>
@@ -789,86 +1344,126 @@ export default function SecretaryDashboard() {
                             style={{
                               padding: "4px 10px",
                               borderRadius: "999px",
-                              fontSize: "0.74rem",
+                              fontSize: "0.76rem",
                               fontWeight: 800,
-                              background: isReported ? "rgba(16,185,129,0.2)" : "rgba(245,158,11,0.2)",
-                              border: `1px solid ${isReported ? "#10b981" : "#f59e0b"}`,
-                              color: isReported ? "#6ee7b7" : "#fde68a"
+                              background: isReported ? "#DCFCE7" : "#FEF3C7",
+                              border: `1px solid ${isReported ? "#047857" : "#D97706"}`,
+                              color: isReported ? "#065F46" : "#92400E"
                             }}
                           >
                             {isReported ? "✓ Feedback Sent to Headmaster" : "⏳ Pending Mobile Phone Checkup"}
                           </span>
                         </div>
 
-                        {/* Clickable Mobile Contacts */}
-                        <div style={{ display: "flex", gap: "10px", flexWrap: "wrap", alignItems: "center", background: "rgba(2, 6, 23, 0.6)", padding: "9px 12px", borderRadius: "8px", fontSize: "0.82rem" }}>
-                          <div>
-                            👨‍👩‍👧 Parent ({item.parentName || "Guardian"}):{" "}
-                            {item.parentPhone ? (
-                              <a href={`tel:${item.parentPhone}`} style={{ color: "#6ee7b7", fontWeight: 900, textDecoration: "underline" }}>
-                                📞 {item.parentPhone}
-                              </a>
-                            ) : (
-                              <span style={{ color: "#94a3b8" }}>Not recorded</span>
-                            )}
+                        {/* Clickable Mobile Contacts + Direct SMS Prefill */}
+                        <div style={{ display: "flex", gap: "12px", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", background: isNavyMode ? "rgba(2, 6, 23, 0.6)" : "#F8FAFC", border: "1px solid #CBD5E1", padding: "10px 12px", borderRadius: "8px", fontSize: "0.84rem" }}>
+                          <div style={{ display: "flex", gap: "16px", flexWrap: "wrap" }}>
+                            <div>
+                              👨‍👩‍👧 Parent ({item.parentName || "Guardian"}):{" "}
+                              {item.parentPhone ? (
+                                <a href={`tel:${item.parentPhone}`} style={{ color: "#047857", fontWeight: 900, textDecoration: "underline" }}>
+                                  📞 {item.parentPhone}
+                                </a>
+                              ) : (
+                                <span style={{ color: "#64748B" }}>Not recorded</span>
+                              )}
+                            </div>
+                            <div>
+                              📱 Student Mobile:{" "}
+                              {item.studentPhone ? (
+                                <a href={`tel:${item.studentPhone}`} style={{ color: "#0369A1", fontWeight: 900, textDecoration: "underline" }}>
+                                  📞 {item.studentPhone}
+                                </a>
+                              ) : (
+                                <span style={{ color: "#64748B" }}>Not recorded</span>
+                              )}
+                            </div>
                           </div>
-                          <div>
-                            📱 Student Mobile:{" "}
-                            {item.studentPhone ? (
-                              <a href={`tel:${item.studentPhone}`} style={{ color: "#38bdf8", fontWeight: 900, textDecoration: "underline" }}>
-                                📞 {item.studentPhone}
-                              </a>
-                            ) : (
-                              <span style={{ color: "#94a3b8" }}>Not recorded</span>
-                            )}
-                          </div>
+                          {defaultPhone && (
+                            <button
+                              type="button"
+                              className="btn-secondary"
+                              style={{ padding: "5px 10px", fontSize: "0.78rem" }}
+                              onClick={() =>
+                                openPrefilledSms(
+                                  item.parentName || item.studentName,
+                                  defaultPhone,
+                                  item.parentPhone ? "PARENT" : "STUDENT",
+                                  `Dear ${item.parentName || "Parent/Guardian"}, ${schoolName} Office is following up regarding ${item.studentName} (${String(item.category || "").replace(/_/g, " ")}). Please contact the School Secretary.`
+                                )
+                              }
+                            >
+                              📲 Send Follow-Up SMS
+                            </button>
+                          )}
                         </div>
 
                         {isReported && item.secretaryReport ? (
-                          <div style={{ background: "rgba(16, 185, 129, 0.12)", border: "1px solid rgba(16, 185, 129, 0.45)", borderRadius: "8px", padding: "10px 12px", fontSize: "0.82rem" }}>
-                            <strong style={{ color: "#6ee7b7" }}>
-                              ✓ Checkup Report Submitted to Headmaster ({item.secretaryReport.contactCalled} • {item.secretaryReport.phoneDialed} • {item.secretaryReport.callOutcome.replace(/_/g, " ")}):
+                          <div style={{ background: "#ECFDF5", border: "1.5px solid #047857", borderRadius: "8px", padding: "10px 12px", fontSize: "0.84rem", color: "#064E3B" }}>
+                            <strong>
+                              ✓ Checkup Report Submitted to Headmaster ({item.secretaryReport.contactCalled} • {item.secretaryReport.phoneDialed} • {String(item.secretaryReport.callOutcome || "").replace(/_/g, " ")}):
                             </strong>
-                            <div style={{ color: "#ffffff", marginTop: "4px" }}>{item.secretaryReport.verifiedReason}</div>
+                            <div style={{ marginTop: "4px", fontWeight: 700 }}>{item.secretaryReport.verifiedReason}</div>
+                            {item.secretaryReport.secretaryNotes && (
+                              <div style={{ marginTop: "3px", fontSize: "0.8rem" }}>Notes: {item.secretaryReport.secretaryNotes}</div>
+                            )}
                             {item.secretaryReport.expectedReturnDate && (
-                              <div style={{ color: "#7dd3fc", marginTop: "2px", fontSize: "0.76rem" }}>Expected Return Date: {item.secretaryReport.expectedReturnDate}</div>
+                              <div style={{ color: "#0369A1", marginTop: "3px", fontSize: "0.8rem", fontWeight: 700 }}>
+                                Expected Return Date: {item.secretaryReport.expectedReturnDate}
+                              </div>
                             )}
                           </div>
                         ) : (
-                          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(190px, 1fr))", gap: "8px" }}>
-                            <select
-                              className="filter-select"
-                              value={draft.contactCalled || (item.parentPhone ? "PARENT" : "STUDENT")}
-                              onChange={(e) => setFollowupDrafts((p) => ({ ...p, [item.id]: { ...p[item.id], contactCalled: e.target.value } }))}
-                            >
-                              <option value="PARENT">Called Parent / Guardian</option>
-                              <option value="STUDENT">Called Student Directly</option>
-                              <option value="BOTH">Called Both Parent &amp; Student</option>
-                            </select>
-                            <input
-                              type="text"
-                              className="filter-input"
-                              placeholder="Mobile Number Dialed"
-                              value={draft.phoneDialed !== undefined ? draft.phoneDialed : defaultPhone}
-                              onChange={(e) => setFollowupDrafts((p) => ({ ...p, [item.id]: { ...p[item.id], phoneDialed: e.target.value } }))}
-                            />
-                            <select
-                              className="filter-select"
-                              value={draft.callOutcome || "REACHED_VERIFIED"}
-                              onChange={(e) => setFollowupDrafts((p) => ({ ...p, [item.id]: { ...p[item.id], callOutcome: e.target.value } }))}
-                            >
-                              <option value="REACHED_VERIFIED">Reached — Reason Verified</option>
-                              <option value="MEDICAL_EXCUSE">Medical / Illness Confirmed</option>
-                              <option value="PROMISED_RETURN">Parent Promised Return / Submission</option>
-                              <option value="FINANCIAL_CHALLENGE">Family / Transport Challenge</option>
-                              <option value="NO_ANSWER_RETRY">No Answer — Scheduled Retry</option>
-                            </select>
-                            <input
-                              type="date"
-                              className="filter-input"
-                              value={draft.expectedReturnDate || ""}
-                              onChange={(e) => setFollowupDrafts((p) => ({ ...p, [item.id]: { ...p[item.id], expectedReturnDate: e.target.value } }))}
-                            />
+                          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(195px, 1fr))", gap: "8px" }}>
+                            <div>
+                              <label style={{ display: "block", fontSize: "0.76rem", fontWeight: 800, marginBottom: "3px" }}>Contact Dialed</label>
+                              <select
+                                className="filter-select"
+                                style={{ width: "100%" }}
+                                value={draft.contactCalled || (item.parentPhone ? "PARENT" : "STUDENT")}
+                                onChange={(e) => setFollowupDrafts((p) => ({ ...p, [item.id]: { ...p[item.id], contactCalled: e.target.value } }))}
+                              >
+                                <option value="PARENT">Called Parent / Guardian</option>
+                                <option value="STUDENT">Called Student Directly</option>
+                                <option value="BOTH">Called Both Parent &amp; Student</option>
+                              </select>
+                            </div>
+                            <div>
+                              <label style={{ display: "block", fontSize: "0.76rem", fontWeight: 800, marginBottom: "3px" }}>Mobile Number Dialed</label>
+                              <input
+                                type="tel"
+                                className="filter-input"
+                                style={{ width: "100%" }}
+                                placeholder="Mobile Number Dialed"
+                                value={draft.phoneDialed !== undefined ? draft.phoneDialed : defaultPhone}
+                                onChange={(e) => setFollowupDrafts((p) => ({ ...p, [item.id]: { ...p[item.id], phoneDialed: e.target.value } }))}
+                              />
+                            </div>
+                            <div>
+                              <label style={{ display: "block", fontSize: "0.76rem", fontWeight: 800, marginBottom: "3px" }}>Call Outcome</label>
+                              <select
+                                className="filter-select"
+                                style={{ width: "100%" }}
+                                value={draft.callOutcome || "REACHED_VERIFIED"}
+                                onChange={(e) => setFollowupDrafts((p) => ({ ...p, [item.id]: { ...p[item.id], callOutcome: e.target.value } }))}
+                              >
+                                <option value="REACHED_VERIFIED">Reached — Reason Verified</option>
+                                <option value="MEDICAL_EXCUSE">Medical / Illness Confirmed</option>
+                                <option value="PROMISED_RETURN">Parent Promised Return / Submission</option>
+                                <option value="FINANCIAL_CHALLENGE">Family / Transport Challenge</option>
+                                <option value="NO_ANSWER_RETRY">No Answer — Scheduled Retry</option>
+                              </select>
+                            </div>
+                            <div>
+                              <label style={{ display: "block", fontSize: "0.76rem", fontWeight: 800, marginBottom: "3px" }}>Expected Return Date</label>
+                              <input
+                                type="date"
+                                className="filter-input"
+                                style={{ width: "100%" }}
+                                value={draft.expectedReturnDate || ""}
+                                onChange={(e) => setFollowupDrafts((p) => ({ ...p, [item.id]: { ...p[item.id], expectedReturnDate: e.target.value } }))}
+                              />
+                            </div>
                             <input
                               type="text"
                               className="filter-input"
@@ -878,6 +1473,14 @@ export default function SecretaryDashboard() {
                               value={draft.verifiedReason || ""}
                               onChange={(e) => setFollowupDrafts((p) => ({ ...p, [item.id]: { ...p[item.id], verifiedReason: e.target.value } }))}
                             />
+                            <input
+                              type="text"
+                              className="filter-input"
+                              style={{ gridColumn: "1 / -1" }}
+                              placeholder="Additional Secretariat Follow-Up Notes (Optional)"
+                              value={draft.secretaryNotes || ""}
+                              onChange={(e) => setFollowupDrafts((p) => ({ ...p, [item.id]: { ...p[item.id], secretaryNotes: e.target.value } }))}
+                            />
                             <button
                               type="button"
                               data-testid={`secretary-submit-report-btn-${item.id}`}
@@ -886,13 +1489,13 @@ export default function SecretaryDashboard() {
                               style={{
                                 gridColumn: "1 / -1",
                                 background: "linear-gradient(135deg, #059669, #10b981)",
-                                color: "#ffffff",
-                                border: "1px solid #6ee7b7",
+                                color: "#FFFFFF",
+                                border: "1px solid #6EE7B7",
                                 borderRadius: "8px",
-                                padding: "9px 14px",
+                                padding: "10px 14px",
                                 fontWeight: 900,
                                 cursor: submittingFollowupId === item.id ? "wait" : "pointer",
-                                fontSize: "0.84rem"
+                                fontSize: "0.86rem"
                               }}
                             >
                               {submittingFollowupId === item.id ? "Sending Report..." : "✅ Submit Verified Checkup Feedback to Headmaster"}
@@ -907,15 +1510,69 @@ export default function SecretaryDashboard() {
             </div>
           )}
 
-          {/* TAB 5: VIDEO/VOICE CALLS & DIRECT SMS */}
+          {/* TAB 5: VIDEO/VOICE CALLS & DIRECT SMS DISPATCH */}
           {activeTab === "calls" && (
-            <div className="role-workspace-card" style={{ display: "flex", flexDirection: "column", gap: "18px" }}>
+            <div className="role-workspace-card" data-testid="secretary-calls-tab" style={{ display: "flex", flexDirection: "column", gap: "18px" }}>
               <LiveCallLauncherAndReceiver
                 variant="FULL_STUDIO"
                 userRole="SECRETARY"
                 currentUser={currentUser}
                 onFeedback={(msg, isErr) => setFeedback({ type: isErr ? "error" : "success", message: msg })}
               />
+
+              {/* Direct School SMS Dispatch Desk */}
+              <div style={{ border: "1.5px solid #D4AF37", borderRadius: "12px", padding: "16px", background: isNavyMode ? "rgba(15, 23, 42, 0.85)" : "#FFFFFF" }}>
+                <h3 style={{ margin: "0 0 6px", color: isNavyMode ? "#FDE68A" : "#4A0404", fontSize: "1.02rem", fontWeight: 900 }}>
+                  📲 Front-Desk Direct School SMS Dispatch
+                </h3>
+                <p style={{ margin: "0 0 12px", fontSize: "0.82rem", color: isNavyMode ? "#CBD5E1" : "#475569" }}>
+                  Send official secretariat SMS notices directly to parents, guardians, visitors, or staff members via the school&apos;s SMS gateway.
+                </p>
+                <form onSubmit={handleSendFrontDeskSms} data-testid="secretary-direct-sms-form" style={{ display: "grid", gap: "10px" }}>
+                  <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(190px, 1fr))", gap: "10px" }}>
+                    <input
+                      type="text"
+                      className="filter-input"
+                      placeholder="Recipient Full Name"
+                      value={smsForm.recipientName}
+                      onChange={(e) => setSmsForm({ ...smsForm, recipientName: e.target.value })}
+                    />
+                    <input
+                      type="tel"
+                      required
+                      className="filter-input"
+                      placeholder="Recipient Mobile Number *"
+                      value={smsForm.phone}
+                      onChange={(e) => setSmsForm({ ...smsForm, phone: e.target.value })}
+                    />
+                    <select
+                      className="filter-select"
+                      value={smsForm.recipientRole}
+                      onChange={(e) => setSmsForm({ ...smsForm, recipientRole: e.target.value })}
+                    >
+                      <option value="PARENT">Parent / Guardian</option>
+                      <option value="STUDENT">Student</option>
+                      <option value="TEACHER">Teacher / Lecturer</option>
+                      <option value="STAFF">School Staff</option>
+                      <option value="VISITOR">Campus Visitor</option>
+                    </select>
+                  </div>
+                  <textarea
+                    rows={3}
+                    required
+                    className="filter-input"
+                    placeholder="Type official SMS message from School Secretariat *"
+                    value={smsForm.message}
+                    onChange={(e) => setSmsForm({ ...smsForm, message: e.target.value })}
+                  />
+                  <div>
+                    <button type="submit" className="btn-primary" disabled={sendingSms}>
+                      {sendingSms ? "Sending SMS..." : "📤 Send Official School SMS"}
+                    </button>
+                  </div>
+                </form>
+              </div>
+
               <DirectSMSInboxPanel currentUser={currentUser} />
               <VoiceNoteRecorder currentUser={currentUser} />
             </div>

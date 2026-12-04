@@ -11,13 +11,14 @@ router.use(protect);
 router.use(tenantStatusGuard);
 router.use(tenantIsolationGuard);
 
-const FRONT_OFFICE_ROLES = ['SECRETARY', 'ADMIN', 'SUPER_ADMIN', 'HEADMASTER', 'PRINCIPAL', 'HR', 'DEVELOPER'];
+const FRONT_OFFICE_ROLES = ['SECRETARY', 'ADMIN', 'SUPER_ADMIN', 'HEADMASTER', 'PRINCIPAL', 'CHANCELLOR', 'HR', 'DEVELOPER'];
 const READ_CIRCULARS_ROLES = [
   'SECRETARY',
   'ADMIN',
   'SUPER_ADMIN',
   'HEADMASTER',
   'PRINCIPAL',
+  'CHANCELLOR',
   'TEACHER',
   'STAFF',
   'ACCOUNTANT',
@@ -33,6 +34,8 @@ const READ_CIRCULARS_ROLES = [
 router.get('/overview', restrictTo(...FRONT_OFFICE_ROLES), controller.getOverview);
 router.get('/records', restrictTo(...READ_CIRCULARS_ROLES), controller.getRecords);
 router.post('/records', restrictTo(...FRONT_OFFICE_ROLES), controller.createRecord);
+router.put('/records/:id', restrictTo(...FRONT_OFFICE_ROLES), controller.updateRecord);
+router.patch('/records/:id', restrictTo(...FRONT_OFFICE_ROLES), controller.updateRecord);
 router.patch('/records/:id/status', restrictTo(...FRONT_OFFICE_ROLES), controller.updateStatus);
 router.delete('/records/:id', restrictTo(...FRONT_OFFICE_ROLES), controller.deleteRecord);
 

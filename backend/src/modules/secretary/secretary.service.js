@@ -12,6 +12,70 @@ const VALID_RECORD_TYPES = new Set([
   'MINUTES'
 ]);
 
+const VALID_STATUSES = new Set([
+  'ACTIVE',
+  'CHECKED_IN',
+  'CHECKED_OUT',
+  'SCHEDULED',
+  'CONFIRMED',
+  'RESCHEDULED',
+  'COMPLETED',
+  'CANCELLED',
+  'DRAFT',
+  'SENT',
+  'ARCHIVED'
+]);
+
+const FRONT_OFFICE_FULL_ACCESS_ROLES = new Set([
+  'SECRETARY',
+  'ADMIN',
+  'SUPER_ADMIN',
+  'HEADMASTER',
+  'PRINCIPAL',
+  'CHANCELLOR',
+  'HR',
+  'DEVELOPER'
+]);
+
+function getClientIp(req) {
+  return String(req?.headers?.['x-forwarded-for'] || req?.ip || '127.0.0.1').split(',')[0].trim() || '127.0.0.1';
+}
+
+function parseOptionalDate(raw, fieldLabel = 'scheduledAt') {
+  if (raw === undefined || raw === null || raw === '') return null;
+  const d = new Date(raw);
+  if (Number.isNaN(d.getTime())) {
+    throw new AppError(`Invalid date/time value supplied for ${fieldLabel}.`, 400);
+  }
+  return d;
+}
+
+function emitSecretaryTenantEvent(req, tid, payload) {
+  try {
+    const io = req?.app?.get?.('io');
+    if (io) {
+      io.to(`tenant_${tid}`).emit('secretary:record_updated', {
+        tenantId: tid,
+        ...payload,
+        timestamp: new Date().toISOString()
+      });
+    }
+  } catch { }
+}
+
+function isAudienceVisibleToRole(audience, role) {
+  const aud = String(audience || 'ALL').toUpperCase();
+  const r = String(role || '').toUpperCase();
+  if (aud === 'ALL' || aud === 'GENERAL' || aud === 'ALL_CAMPUS' || aud === '') return true;
+  if (r === 'PARENT') return aud.includes('PARENT') || aud.includes('GUARDIAN');
+  if (r === 'STUDENT') return aud.includes('STUDENT');
+  if (r === 'ALUMNI') return aud.includes('ALUMNI');
+  if (['TEACHER', 'STAFF', 'ACCOUNTANT', 'CLINIC_DOCTOR', 'CLINIC_NURSE'].includes(r)) {
+    return aud.includes('STAFF') || aud.includes('TEACHER') || aud.includes('FACULTY');
+  }
+  return false;
+}
+
 function getActorName(user = {}) {
   return (
     `${user.firstName || ''} ${user.lastName || ''}`.trim() ||
@@ -120,15 +184,37 @@ async function getOverview(req) {
 async function listRecords(req) {
   const tid = parseInt(req.tenantId || req.user?.tenantId || 1, 10) || 1;
   await seedDemoRecordsIfEmpty(req, tid);
+  const callerRole = String(req.user?.role || '').toUpperCase();
+  const hasFullFrontOfficeAccess = FRONT_OFFICE_FULL_ACCESS_ROLES.has(callerRole);
+
   const where = { tenantId: tid };
-  if (req.query?.recordType && req.query.recordType !== 'ALL') {
+  if (!hasFullFrontOfficeAccess) {
+    // Non-front-office users (Students, Parents, Teachers, etc.) may ONLY read published school CIRCULARS for their audience —
+    // NEVER campus visitor logs, private phone numbers, Headmaster appointments, or internal minutes!
+    if (req.query?.recordType && String(req.query.recordType).toUpperCase() !== 'ALL') {
+      const requestedType = normalizeRecordType(req.query.recordType);
+      if (requestedType !== 'CIRCULAR') {
+        throw new AppError(
+          'Access denied: visitor logs, appointments, official letters, and minutes are restricted to School Secretariat and Administration.',
+          403
+        );
+      }
+    }
+    where.recordType = 'CIRCULAR';
+    where.status = 'SENT';
+  } else if (req.query?.recordType && String(req.query.recordType).toUpperCase() !== 'ALL') {
     where.recordType = normalizeRecordType(req.query.recordType);
   }
-  const records = await prisma.secretaryRecord.findMany({
+
+  let records = await prisma.secretaryRecord.findMany({
     where,
     orderBy: { createdAt: 'desc' },
     take: 200
   });
+
+  if (!hasFullFrontOfficeAccess) {
+    records = records.filter((r) => isAudienceVisibleToRole(r.targetAudience, callerRole));
+  }
   return { records };
 }
 
@@ -140,19 +226,26 @@ async function createRecord(req) {
   if (!title) {
     throw new AppError('Record title or visitor/recipient name is required.', 400);
   }
+  if (['CIRCULAR', 'OFFICIAL_LETTER', 'MINUTES'].includes(recordType) && !String(body.content || '').trim()) {
+    throw new AppError('Correspondence body content is required for letters, circulars, and minutes.', 400);
+  }
+
+  const parsedScheduledAt = parseOptionalDate(body.scheduledAt, 'scheduledAt');
+  const rawStatus = body.status
+    ? String(body.status).trim().toUpperCase()
+    : (recordType === 'VISITOR_LOG'
+        ? 'CHECKED_IN'
+        : recordType === 'APPOINTMENT'
+          ? 'SCHEDULED'
+          : 'SENT');
+  if (!VALID_STATUSES.has(rawStatus)) {
+    throw new AppError(`Invalid status '${rawStatus}'.`, 400);
+  }
 
   const prefix = recordType.slice(0, 3);
   const referenceCode =
     String(body.referenceCode || '').trim() ||
     `${prefix}-${new Date().getFullYear()}-${Math.floor(1000 + Math.random() * 9000)}`;
-
-  const status =
-    body.status ||
-    (recordType === 'VISITOR_LOG'
-      ? 'CHECKED_IN'
-      : recordType === 'APPOINTMENT'
-        ? 'SCHEDULED'
-        : 'SENT');
 
   const record = await prisma.secretaryRecord.create({
     data: {
@@ -169,13 +262,38 @@ async function createRecord(req) {
       purpose: body.purpose ? String(body.purpose).trim() : null,
       content: body.content ? String(body.content).trim() : null,
       targetAudience: body.targetAudience ? String(body.targetAudience).trim().toUpperCase() : null,
-      scheduledAt: body.scheduledAt ? new Date(body.scheduledAt) : null,
+      scheduledAt: parsedScheduledAt,
       checkedInAt: recordType === 'VISITOR_LOG' ? new Date() : null,
-      status,
+      status: rawStatus,
       handledById: parseNumericUserId(req.user),
       handledByName: getActorName(req.user)
     }
   });
+
+  // Cross-portal sync: when Secretary publishes a School Circular (SENT), propagate to School Announcements feed
+  if (recordType === 'CIRCULAR' && rawStatus === 'SENT' && body.publishToSchoolFeed !== false) {
+    try {
+      const communicationService = require('../communication/communication.service');
+      const audienceMap = {
+        ALL_PARENTS: 'PARENTS',
+        ALL_STAFF: 'TEACHERS',
+        STUDENTS: 'STUDENTS',
+        HEADMASTER: 'ADMIN',
+        EXTERNAL: 'ALL'
+      };
+      await communicationService.publishAnnouncement(
+        tid,
+        {
+          title: `${record.title} (${record.referenceCode})`,
+          content: record.subject ? `${record.subject}\n\n${record.content}` : record.content,
+          category: 'SECRETARIAT_CIRCULAR',
+          priority: 'NORMAL',
+          targetAudience: audienceMap[record.targetAudience] || 'ALL'
+        },
+        req.user
+      );
+    } catch { }
+  }
 
   await prisma.auditLog.create({
     data: {
@@ -184,11 +302,72 @@ async function createRecord(req) {
       module: 'SECRETARY_FRONT_DESK',
       action: `SECRETARY_${recordType}_CREATED`,
       details: `${getActorName(req.user)} created ${recordType} (${record.referenceCode}): "${record.title}".`,
-      ipAddress: '127.0.0.1'
+      ipAddress: getClientIp(req)
     }
   }).catch(() => { });
 
+  emitSecretaryTenantEvent(req, tid, { action: 'CREATED', record });
   return record;
+}
+
+async function updateRecord(req) {
+  const tid = parseInt(req.tenantId || req.user?.tenantId || 1, 10) || 1;
+  const id = String(req.params.id || '').trim();
+  const body = req.body || {};
+
+  const existing = await prisma.secretaryRecord.findFirst({
+    where: { id, tenantId: tid }
+  });
+  if (!existing) {
+    throw new AppError('Secretary record not found.', 404);
+  }
+
+  const updateData = { updatedAt: new Date() };
+  if (body.title !== undefined) {
+    const cleanTitle = String(body.title).trim();
+    if (!cleanTitle) throw new AppError('Record title cannot be empty.', 400);
+    updateData.title = cleanTitle;
+  }
+  if (body.subject !== undefined) updateData.subject = body.subject ? String(body.subject).trim() : null;
+  if (body.counterpartyName !== undefined) updateData.counterpartyName = body.counterpartyName ? String(body.counterpartyName).trim() : null;
+  if (body.counterpartyRole !== undefined) updateData.counterpartyRole = body.counterpartyRole ? String(body.counterpartyRole).trim() : null;
+  if (body.phone !== undefined) updateData.phone = body.phone ? String(body.phone).trim() : null;
+  if (body.email !== undefined) updateData.email = body.email ? String(body.email).trim().toLowerCase() : null;
+  if (body.purpose !== undefined) updateData.purpose = body.purpose ? String(body.purpose).trim() : null;
+  if (body.content !== undefined) updateData.content = body.content ? String(body.content).trim() : null;
+  if (body.targetAudience !== undefined) updateData.targetAudience = body.targetAudience ? String(body.targetAudience).trim().toUpperCase() : null;
+  if (body.scheduledAt !== undefined) {
+    updateData.scheduledAt = parseOptionalDate(body.scheduledAt, 'scheduledAt');
+  }
+  if (body.status !== undefined) {
+    const nextStatus = String(body.status).trim().toUpperCase();
+    if (!VALID_STATUSES.has(nextStatus)) {
+      throw new AppError(`Invalid status '${nextStatus}'.`, 400);
+    }
+    updateData.status = nextStatus;
+    if (nextStatus === 'CHECKED_OUT' && !existing.checkedOutAt) {
+      updateData.checkedOutAt = new Date();
+    }
+  }
+
+  const updated = await prisma.secretaryRecord.update({
+    where: { id: existing.id },
+    data: updateData
+  });
+
+  await prisma.auditLog.create({
+    data: {
+      tenantId: tid,
+      userId: parseNumericUserId(req.user),
+      module: 'SECRETARY_FRONT_DESK',
+      action: `SECRETARY_${existing.recordType}_UPDATED`,
+      details: `${getActorName(req.user)} updated ${existing.recordType} (${existing.referenceCode}) -> status: ${updated.status}.`,
+      ipAddress: getClientIp(req)
+    }
+  }).catch(() => { });
+
+  emitSecretaryTenantEvent(req, tid, { action: 'UPDATED', record: updated });
+  return updated;
 }
 
 async function updateRecordStatus(req) {
@@ -204,6 +383,9 @@ async function updateRecordStatus(req) {
   }
 
   const nextStatus = String(body.status || 'COMPLETED').trim().toUpperCase();
+  if (!VALID_STATUSES.has(nextStatus)) {
+    throw new AppError(`Invalid status '${nextStatus}'.`, 400);
+  }
   const updateData = {
     status: nextStatus,
     updatedAt: new Date()
@@ -211,13 +393,30 @@ async function updateRecordStatus(req) {
   if (nextStatus === 'CHECKED_OUT' && !existing.checkedOutAt) {
     updateData.checkedOutAt = new Date();
   }
+  if (body.scheduledAt !== undefined) {
+    updateData.scheduledAt = parseOptionalDate(body.scheduledAt, 'scheduledAt');
+  }
   if (body.content !== undefined) updateData.content = String(body.content);
   if (body.purpose !== undefined) updateData.purpose = String(body.purpose);
 
-  return await prisma.secretaryRecord.update({
+  const updated = await prisma.secretaryRecord.update({
     where: { id: existing.id },
     data: updateData
   });
+
+  await prisma.auditLog.create({
+    data: {
+      tenantId: tid,
+      userId: parseNumericUserId(req.user),
+      module: 'SECRETARY_FRONT_DESK',
+      action: `SECRETARY_${existing.recordType}_STATUS_${nextStatus}`,
+      details: `${getActorName(req.user)} marked ${existing.recordType} (${existing.referenceCode}) as ${nextStatus}.`,
+      ipAddress: getClientIp(req)
+    }
+  }).catch(() => { });
+
+  emitSecretaryTenantEvent(req, tid, { action: 'STATUS_UPDATED', record: updated });
+  return updated;
 }
 
 async function deleteRecord(req) {
@@ -240,10 +439,11 @@ async function deleteRecord(req) {
       module: 'SECRETARY_FRONT_DESK',
       action: `SECRETARY_${existing.recordType}_DELETED`,
       details: `${getActorName(req.user)} deleted ${existing.recordType} (${existing.referenceCode}): "${existing.title}".`,
-      ipAddress: '127.0.0.1'
+      ipAddress: getClientIp(req)
     }
   }).catch(() => { });
 
+  emitSecretaryTenantEvent(req, tid, { action: 'DELETED', id: existing.id });
   return { deleted: true, id: existing.id, referenceCode: existing.referenceCode };
 }
 
@@ -251,6 +451,7 @@ module.exports = {
   getOverview,
   listRecords,
   createRecord,
+  updateRecord,
   updateRecordStatus,
   deleteRecord
 };
