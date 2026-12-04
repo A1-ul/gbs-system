@@ -4,6 +4,8 @@ const prisma = require('../../core/database/prisma.client');
 const envConfig = require('../../core/config/env.config');
 const { AppError } = require('../../middleware/error.middleware');
 const { convertGhsToCountryCurrency } = require('../../utils/countryLanguageNorms');
+const { evaluateSubscriptionLifecycle, isProtectedMasterTenant } = require('../../utils/subscriptionLifecycle.util');
+const HEADMASTER_SUBSCRIPTION_ROLES = new Set(['ADMIN', 'SUPER_ADMIN', 'HEADMASTER', 'PRINCIPAL', 'CHANCELLOR']);
 const {
   readPersistentStore,
   writePersistentStore,
@@ -344,9 +346,9 @@ const login = async ({ email, username, identifier, password, portalRole }) => {
         403
       );
     }
-    if (instStatus === 'LOCKED' || instStatus === 'SUSPENDED' || matchedInst.isLocked === true) {
+    if (instStatus === 'SUSPENDED') {
       throw new AppError(
-        `Access Denied: Your institution '${matchedInst.institutionName || 'your institution'}' is currently LOCKED / SUSPENDED by the System Developer and cannot access the system.`,
+        `Access Denied: Your institution '${matchedInst.institutionName || 'your institution'}' is currently SUSPENDED by the System Developer and cannot access the system.`,
         403
       );
     }
@@ -361,7 +363,7 @@ const login = async ({ email, username, identifier, password, portalRole }) => {
       instStatus === 'PENDING_DEVELOPER_APPROVAL' ||
       instStatus === 'PENDING' ||
       matchedInst.isApproved === false ||
-      (!matchedInst.isApproved && instStatus !== 'ACTIVE' && instStatus !== 'APPROVED')
+      (!matchedInst.isApproved && !['ACTIVE', 'APPROVED', 'LOCKED', 'GRACE_PERIOD', 'EXPIRED'].includes(instStatus))
     ) {
       throw new AppError(
         `Access Denied: Your institution '${matchedInst.institutionName || 'your institution'}' has not yet been approved by the System Developer. Newly onboarded institutions cannot access the system until approved in the Developer Control Center.`,
@@ -407,19 +409,37 @@ const login = async ({ email, username, identifier, password, portalRole }) => {
     );
     if (userInst) {
       const uInstStatus = String(userInst.status || '').toUpperCase();
-      if (uInstStatus === 'LOCKED' || uInstStatus === 'SUSPENDED' || userInst.isLocked === true) {
+      const dynRoleUpper = String(dynUser.role || '').toUpperCase();
+      if (uInstStatus === 'SUSPENDED') {
         throw new AppError(
-          `Access Denied: Your institution '${userInst.institutionName || 'your institution'}' is currently LOCKED / SUSPENDED by the System Developer and cannot access the system.`,
+          `Access Denied: Your institution '${userInst.institutionName || 'your institution'}' is currently SUSPENDED by the System Developer and cannot access the system.`,
           403
         );
       }
+      if ((uInstStatus === 'LOCKED' || userInst.isLocked === true) && !HEADMASTER_SUBSCRIPTION_ROLES.has(dynRoleUpper)) {
+        const lockErr = new AppError(
+          `Your institution '${userInst.institutionName || 'your institution'}' subscription has expired and campus access is temporarily locked. All school data is safely preserved. Please contact your Headmaster to renew the subscription.`,
+          403
+        );
+        lockErr.code = 'SUBSCRIPTION_EXPIRED_LOCKED';
+        throw lockErr;
+      }
     }
     const userStatus = String(dynUser.status || dynUser.verificationStatus || '').toUpperCase();
-    if (userStatus === 'LOCKED' || userStatus === 'SUSPENDED' || dynUser.isLocked === true || dynUser.tenant?.status === 'LOCKED' || dynUser.tenant?.status === 'SUSPENDED') {
+    const dynRoleUpperForLock = String(dynUser.role || '').toUpperCase();
+    if (userStatus === 'LOCKED' || userStatus === 'SUSPENDED' || dynUser.isLocked === true || dynUser.tenant?.status === 'SUSPENDED') {
       throw new AppError(
         `Access Denied: Your institution '${dynUser.institutionName || dynUser.schoolName || dynUser.tenant?.name || 'your institution'}' is currently LOCKED / SUSPENDED by the System Developer and cannot access the system.`,
         403
       );
+    }
+    if (dynUser.tenant?.status === 'LOCKED' && !HEADMASTER_SUBSCRIPTION_ROLES.has(dynRoleUpperForLock)) {
+      const lockErr = new AppError(
+        `Your institution '${dynUser.institutionName || dynUser.schoolName || dynUser.tenant?.name || 'your institution'}' subscription has expired and campus access is temporarily locked. All school data is safely preserved. Please contact your Headmaster to renew the subscription.`,
+        403
+      );
+      lockErr.code = 'SUBSCRIPTION_EXPIRED_LOCKED';
+      throw lockErr;
     }
     if (userStatus === 'CALL_TO_REINTERVIEW' || userStatus === 'REINTERVIEW') {
       throw new AppError(
@@ -496,7 +516,13 @@ const login = async ({ email, username, identifier, password, portalRole }) => {
               { username: cleanId }
             ]
           },
-          include: { tenant: true }
+          include: {
+            tenant: {
+              include: {
+                subscriptions: { orderBy: { createdAt: 'desc' }, take: 1 }
+              }
+            }
+          }
         }),
         4000
       );
@@ -525,11 +551,20 @@ const login = async ({ email, username, identifier, password, portalRole }) => {
         ) {
           throw new AppError('Access Denied: Your institution has been deleted from the system, so you cannot access the system unless you re-register for approval.', 403);
         }
-        if (!isDbDev && (dbUser.tenant?.status === 'LOCKED' || dbUser.tenant?.status === 'SUSPENDED' || dbUser.tenant?.isActive === false)) {
+        if (!isDbDev && dbUser.tenant?.status === 'SUSPENDED') {
           throw new AppError(
-            `Access Denied: Your institution '${dbUser.tenant?.name || 'your institution'}' is currently LOCKED / SUSPENDED by the System Developer and cannot access the system.`,
+            `Access Denied: Your institution '${dbUser.tenant?.name || 'your institution'}' is currently SUSPENDED by the System Developer and cannot access the system.`,
             403
           );
+        }
+        const isDbHeadmaster = HEADMASTER_SUBSCRIPTION_ROLES.has(String(dbUser.role || '').toUpperCase());
+        if (!isDbDev && !isDbHeadmaster && (dbUser.tenant?.status === 'LOCKED' || dbUser.tenant?.isActive === false)) {
+          const lockErr = new AppError(
+            `Your institution '${dbUser.tenant?.name || 'your institution'}' subscription has expired and campus access is temporarily locked. All school data is safely preserved. Please contact your Headmaster to renew the subscription.`,
+            403
+          );
+          lockErr.code = 'SUBSCRIPTION_EXPIRED_LOCKED';
+          throw lockErr;
         }
         if (!isDbDev && dbUser.isActive === false) {
           const prof = await prisma.userRegistrationProfile.findUnique({ where: { userId: dbUser.id } }).catch(() => null);
@@ -607,9 +642,9 @@ const login = async ({ email, username, identifier, password, portalRole }) => {
         ) {
           throw new AppError('Access Denied: Your institution has been deleted from the system, so you cannot access the system unless you re-register for approval.', 403);
         }
-        if (regStatus === 'LOCKED' || regStatus === 'SUSPENDED' || reg.isLocked === true) {
+        if (regStatus === 'SUSPENDED') {
           throw new AppError(
-            `Access Denied: Your institution '${reg.institutionName || 'your institution'}' is currently LOCKED / SUSPENDED by the System Developer and cannot access the system.`,
+            `Access Denied: Your institution '${reg.institutionName || 'your institution'}' is currently SUSPENDED by the System Developer and cannot access the system.`,
             403
           );
         }
@@ -624,14 +659,14 @@ const login = async ({ email, username, identifier, password, portalRole }) => {
           regStatus === 'PENDING_DEVELOPER_APPROVAL' ||
           regStatus === 'PENDING' ||
           reg.isApproved === false ||
-          (!reg.isApproved && regStatus !== 'ACTIVE' && regStatus !== 'APPROVED')
+          (!reg.isApproved && !['ACTIVE', 'APPROVED', 'LOCKED', 'GRACE_PERIOD', 'EXPIRED'].includes(regStatus))
         ) {
           throw new AppError(
             `Access Denied: Your institution '${reg.institutionName || 'your institution'}' is pending Developer Control Center verification and approval. Newly onboarded institutions cannot access the system until approved.`,
             403
           );
         }
-        if (regStatus === 'APPROVED' || regStatus === 'ACTIVE' || reg.isApproved === true) {
+        if (['APPROVED', 'ACTIVE', 'LOCKED', 'GRACE_PERIOD', 'EXPIRED'].includes(regStatus) || reg.isApproved === true) {
           user = {
             id: `usr_hm_${reg.id}`,
             tenantId: reg.tenantId || reg.tenantUid || '1',
@@ -750,28 +785,65 @@ const login = async ({ email, username, identifier, password, portalRole }) => {
     throw new AppError('Access Denied: Your user account is currently LOCKED / SUSPENDED.', 403);
   }
 
-  // Also check if the user's tenant in Prisma is LOCKED or SUSPENDED (enforced strictly for live registered & DB accounts)
-  if (user.role !== 'DEVELOPER' && !isBuiltinAccount) {
-    if (user.tenant && (user.tenant.status === 'LOCKED' || user.tenant.status === 'SUSPENDED' || user.tenant.isActive === false)) {
-      throw new AppError(`Access Denied: Your institution '${user.tenant.name || user.institutionName || 'your institution'}' is currently LOCKED / SUSPENDED by the System Developer and cannot access the system.`, 403);
-    }
+  // Live Subscription Expiry, Grace Period & Lock Enforcement (enforced cleanly for all real institutions)
+  let subscriptionLifecycle = null;
+  let subscriptionRenewalOnly = false;
+  const userRoleUpper = String(user.role || '').toUpperCase();
+  const isHeadmasterUser = HEADMASTER_SUBSCRIPTION_ROLES.has(userRoleUpper);
+  if (userRoleUpper !== 'DEVELOPER' && !isBuiltinAccount) {
+    let dbTenant = user.tenant && Array.isArray(user.tenant.subscriptions) ? user.tenant : null;
     try {
       const checkTid = typeof user.tenantId === 'number' ? user.tenantId : parseInt(user.tenantId, 10);
       const checkCode = user.tenantCode || user.tenant?.code;
-      const dbTenant = await prisma.tenant.findFirst({
-        where: {
-          OR: [
-            ...(!isNaN(checkTid) ? [{ id: checkTid }] : []),
-            ...(checkCode ? [{ code: checkCode }] : [])
-          ]
-        }
-      });
-      if (dbTenant) {
-        if (dbTenant.isDeleted || dbTenant.status === 'ARCHIVED_DELETED' || dbTenant.status === 'PURGED') {
+      if (!dbTenant && (!isNaN(checkTid) || checkCode)) {
+        dbTenant = await prisma.tenant.findFirst({
+          where: {
+            OR: [
+              ...(!isNaN(checkTid) ? [{ id: checkTid }] : []),
+              ...(checkCode ? [{ code: checkCode }] : [])
+            ]
+          },
+          include: {
+            subscriptions: { orderBy: { createdAt: 'desc' }, take: 1 }
+          }
+        });
+      }
+      const matchingDynInst = matchedInst || DYNAMIC_INSTITUTIONS.find(
+        (d) =>
+          (!isNaN(checkTid) && Number(d.tenantId || d.id) === checkTid) ||
+          (checkCode && d.tenantCode && String(d.tenantCode).toLowerCase() === String(checkCode).toLowerCase())
+      ) || null;
+
+      if (dbTenant || matchingDynInst || user.tenant) {
+        const evalTenant = dbTenant || user.tenant || null;
+        if (evalTenant && (evalTenant.isDeleted || evalTenant.status === 'ARCHIVED_DELETED' || evalTenant.status === 'PURGED')) {
           throw new AppError('Access Denied: Your institution has been deleted from the system, so you cannot access the system unless you re-register for approval.', 403);
         }
-        if (dbTenant.status === 'LOCKED' || dbTenant.status === 'SUSPENDED' || dbTenant.isActive === false) {
-          throw new AppError(`Access Denied: Your institution '${dbTenant.name || 'your institution'}' is currently LOCKED / SUSPENDED by the System Developer and cannot access the system.`, 403);
+        subscriptionLifecycle = evaluateSubscriptionLifecycle({
+          tenant: evalTenant,
+          subscription: evalTenant?.subscriptions?.[0] || null,
+          dynamicInstitution: matchingDynInst,
+          now: new Date()
+        });
+
+        if (subscriptionLifecycle.isDeveloperSuspended) {
+          throw new AppError(
+            `Access Denied: Your institution '${evalTenant?.name || matchingDynInst?.institutionName || 'your institution'}' is currently SUSPENDED by the System Developer and cannot access the system.`,
+            403
+          );
+        }
+
+        if (subscriptionLifecycle.isSubscriptionLocked && !isProtectedMasterTenant(evalTenant || matchingDynInst || {})) {
+          if (!isHeadmasterUser) {
+            const expErr = new AppError(
+              `Your institution '${evalTenant?.name || matchingDynInst?.institutionName || 'your institution'}' subscription has expired and the grace period has ended. All school records are safely preserved. Please contact your Headmaster / Chancellor to renew the subscription.`,
+              403
+            );
+            expErr.code = 'SUBSCRIPTION_EXPIRED_LOCKED';
+            throw expErr;
+          }
+          // Headmaster is permitted ONLY in restricted Subscription Renewal Mode so they can pay & unlock campus immediately
+          subscriptionRenewalOnly = true;
         }
       }
     } catch (tCheckErr) {
@@ -815,10 +887,19 @@ const login = async ({ email, username, identifier, password, portalRole }) => {
   userWithoutPassword.schoolName = exactSchoolName;
   userWithoutPassword.institutionName = exactSchoolName;
   userWithoutPassword.tenantName = exactSchoolName;
+  userWithoutPassword.subscriptionRenewalOnly = Boolean(subscriptionRenewalOnly);
+  if (subscriptionLifecycle) {
+    userWithoutPassword.subscriptionStatus = subscriptionLifecycle.effectiveStatus;
+    userWithoutPassword.subscriptionWarningLevel = subscriptionLifecycle.warningLevel;
+    userWithoutPassword.subscriptionRemainingDays = subscriptionLifecycle.remainingDays;
+    userWithoutPassword.isInGracePeriod = subscriptionLifecycle.isInGracePeriod;
+    userWithoutPassword.graceDaysRemaining = subscriptionLifecycle.graceDaysRemaining;
+  }
   if (userWithoutPassword.tenant) {
     userWithoutPassword.tenant = {
       ...userWithoutPassword.tenant,
-      name: exactSchoolName
+      name: exactSchoolName,
+      ...(subscriptionRenewalOnly ? { status: 'LOCKED' } : {})
     };
   }
 

@@ -7,6 +7,10 @@ const {
   isTenantLockedOut,
   isPermanentlyDeleted
 } = require('../core/database/persistentStore');
+const {
+  HEADMASTER_SUBSCRIPTION_ROLES,
+  isRenewalRecoveryRoute
+} = require('../utils/subscriptionLifecycle.util');
 
 const DEV_JWT_FALLBACK_SECRET =
   process.env.DEV_JWT_SECRET || 'GBS_ENTERPRISE_DEV_SECRET_KEY_99812';
@@ -222,7 +226,15 @@ const protect = async (req, res, next) => {
           if (matchedInst.isDeleted || st === 'DELETED' || st === 'ARCHIVED_DELETED' || st === 'PURGED') {
             return next(new AppError('Access Denied: Your institution has been deleted from the system, so you cannot access the system unless you re-register for approval.', 403));
           }
-          if (matchedInst.isLocked === true || matchedInst.isActive === false || st === 'LOCKED' || st === 'SUSPENDED' || st === 'DISABLED') {
+          const isSubLockOnly =
+            st !== 'SUSPENDED' &&
+            st !== 'DISABLED' &&
+            (st === 'LOCKED' || matchedInst.isLocked === true || matchedInst.isActive === false);
+          const allowHmRenewal =
+            isSubLockOnly &&
+            HEADMASTER_SUBSCRIPTION_ROLES.has(String(decoded.role || '').toUpperCase()) &&
+            isRenewalRecoveryRoute(req);
+          if (st === 'SUSPENDED' || st === 'DISABLED' || (isSubLockOnly && !allowHmRenewal)) {
             return next(new AppError(`Access Denied: Your institution '${matchedInst.institutionName || matchedInst.name || 'your institution'}' is currently LOCKED / SUSPENDED by the System Developer and cannot access the system.`, 403));
           }
           if (st === 'REJECTED' || st === 'PENDING_DEVELOPER_APPROVAL' || st === 'PENDING_APPROVAL' || st === 'PENDING' || matchedInst.isApproved === false) {
@@ -389,19 +401,25 @@ const protect = async (req, res, next) => {
     }
 
     const dbTenantStatus = String(user.tenant?.status || '').toUpperCase();
-    if (
-      user.role !== 'DEVELOPER' &&
+    const isHardTenantBan =
       user.tenant &&
       (user.tenant.isDeleted ||
-        user.tenant.isActive === false ||
-        dbTenantStatus === 'LOCKED' ||
         dbTenantStatus === 'SUSPENDED' ||
         dbTenantStatus === 'DISABLED' ||
         dbTenantStatus === 'DELETED' ||
         dbTenantStatus === 'ARCHIVED_DELETED' ||
         dbTenantStatus === 'PURGED' ||
-        (user.tenant.id !== 1 && isTenantLockedOut({ id: user.tenant.id, code: user.tenant.code, name: user.tenant.name })))
-    ) {
+        (user.tenant.id !== 1 && isTenantLockedOut({ id: user.tenant.id, code: user.tenant.code, name: user.tenant.name })));
+    const isTenantSubLocked =
+      user.tenant &&
+      !isHardTenantBan &&
+      (dbTenantStatus === 'LOCKED' || user.tenant.isActive === false);
+    const allowHeadmasterSubRenewal =
+      isTenantSubLocked &&
+      HEADMASTER_SUBSCRIPTION_ROLES.has(String(user.role || '').toUpperCase()) &&
+      isRenewalRecoveryRoute(req);
+
+    if (user.role !== 'DEVELOPER' && user.tenant && (isHardTenantBan || (isTenantSubLocked && !allowHeadmasterSubRenewal))) {
       return next(new AppError('Access Denied: Tenant account is locked, suspended, or permanently deleted.', 403));
     }
 
@@ -432,6 +450,21 @@ const protect = async (req, res, next) => {
   }
 };
 
+function invalidateAuthCacheForTenant(tenantId = null) {
+  if (tenantId === null || tenantId === undefined) {
+    AUTH_USER_CACHE.clear();
+    return;
+  }
+  const target = String(tenantId);
+  for (const [k, entry] of AUTH_USER_CACHE.entries()) {
+    const uTid = entry?.user?.tenantId ?? entry?.user?.tenant?.id;
+    if (String(uTid) === target) {
+      AUTH_USER_CACHE.delete(k);
+    }
+  }
+}
+
 module.exports = {
-  protect
+  protect,
+  invalidateAuthCacheForTenant
 };

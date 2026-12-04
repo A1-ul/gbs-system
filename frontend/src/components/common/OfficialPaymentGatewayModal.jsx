@@ -359,8 +359,11 @@ export default function OfficialPaymentGatewayModal({
         preferHostedCheckout,
         returnUrl,
         academicYear: statement?.feeSummary?.academicYear,
-        term: statement?.feeSummary?.term,
+        term: statement?.feeSummary?.term || subscriptionMetadata?.subscriptionPlan || undefined,
         feeAccount: title || subscriptionMetadata?.planLabel,
+        subscriptionPlan: subscriptionMetadata?.subscriptionPlan || undefined,
+        subscriptionMonths: subscriptionMetadata?.months || undefined,
+        planLabel: subscriptionMetadata?.planLabel || undefined,
         idempotencyKey: `ui_${paymentScope}_${statement?.student?.id || "sub"}_${Date.now()}`
       };
 

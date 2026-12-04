@@ -1295,6 +1295,27 @@ if (process.env.GBS_NO_LISTEN !== '1') {
     } catch (err) {
       console.log('✅ [DATABASE] GBS Persistent Hybrid Cloud-Local Engine active.');
     }
+
+    // Automatic hourly Subscription Expiry & Grace-Period Auto-Lock Sweep (non-blocking & unref-safe)
+    if (process.env.GBS_DISABLE_BG_SWEEPS !== 'true') {
+      const runSubscriptionSweep = async () => {
+        try {
+          const devControlSvc = require('../modules/dev-control/devControl.service');
+          if (typeof devControlSvc.executeAutoLockAndBackup === 'function') {
+            const summary = await devControlSvc.executeAutoLockAndBackup(null, { scheduledSweep: true });
+            if (summary?.processedCount > 0 || summary?.graceTransitionedCount > 0) {
+              console.log(`🔒 [SUBSCRIPTION SWEEP] Locked: ${summary.processedCount}, Grace Period: ${summary.graceTransitionedCount}, Active untouched: ${summary.skippedActiveCount}`);
+            }
+          }
+        } catch (sweepErr) {
+          console.warn('⚠️ [SUBSCRIPTION SWEEP] Scheduled sweep notice:', sweepErr.message);
+        }
+      };
+      const initialSweepTimer = setTimeout(runSubscriptionSweep, 45000);
+      if (typeof initialSweepTimer.unref === 'function') initialSweepTimer.unref();
+      const hourlySweepTimer = setInterval(runSubscriptionSweep, 60 * 60 * 1000);
+      if (typeof hourlySweepTimer.unref === 'function') hourlySweepTimer.unref();
+    }
   });
 }
 

@@ -181,6 +181,14 @@ export default function LiveCallLauncherAndReceiver({
             });
           }
         });
+        callSock.on("gbs_tenant_subscription_updated", (subPayload) => {
+          if (!isDeveloper && subPayload) {
+            window.dispatchEvent(new CustomEvent("gbs_tenant_subscription_updated", { detail: subPayload }));
+            if (subPayload.justRenewed) {
+              window.dispatchEvent(new CustomEvent("gbs_subscription_renewed", { detail: subPayload }));
+            }
+          }
+        });
       }
     } catch { }
 

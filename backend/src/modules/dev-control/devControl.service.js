@@ -24,6 +24,10 @@ const {
 } = require('../../core/database/persistentStore');
 const { connectionPoolManager } = require('../../core/database/connectionPoolManager');
 const { cloudInfraManager } = require('../../core/infrastructure/cloudInfraManager');
+const {
+  evaluateSubscriptionLifecycle,
+  isProtectedMasterTenant
+} = require('../../utils/subscriptionLifecycle.util');
 
 /**
  * Enterprise Developer Control Center & Real-Time Countdown Engine (Blueprint Box 9 & 10)
@@ -1016,6 +1020,30 @@ const developerTenantAction = async (tenantId, action, params = {}, developer = 
         status: 'ACTIVE',
         renewedAt: now.toISOString()
       };
+      try {
+        const { invalidateAuthCacheForTenant } = require('../../middleware/auth.middleware');
+        if (typeof invalidateAuthCacheForTenant === 'function') invalidateAuthCacheForTenant(safeTid);
+      } catch { }
+      try {
+        socketServer.emitToTenant(safeTid, 'gbs_tenant_subscription_updated', {
+          tenantId: safeTid,
+          tenantName: tenant.name,
+          status: 'ACTIVE',
+          isActive: true,
+          isExpired: false,
+          isInGracePeriod: false,
+          isGraceElapsed: false,
+          isSubscriptionLocked: false,
+          isLifetime,
+          planName,
+          durationLabel,
+          startDate: newStartDate.toISOString(),
+          endDate: newEndDate.toISOString(),
+          warningLevel: isLifetime ? 'LIFETIME_ACTIVE' : 'NORMAL',
+          justRenewed: true,
+          renewedAt: now.toISOString()
+        });
+      } catch { }
       break;
     }
 
@@ -1377,6 +1405,10 @@ const batchDeleteTenants = async (tenantIds = [], user = null) => {
 };
 
 // 6. Subscription Expiry & Auto Lock Process (With Automated Backup Protection)
+// Strictly evaluates live expiry + grace period:
+//  - NEVER locks active unexpired schools, Lifetime plans, or Master Tenant #1 (unless explicitly manually targeted).
+//  - Transitions expired schools inside their grace window to GRACE_PERIOD (active with urgent warning).
+//  - Automatically backs up & locks ONLY schools whose subscription AND grace period have strictly elapsed.
 const executeAutoLockAndBackup = async (tenantId = null, options = {}) => {
   await syncDynamicInstitutionsToTenants();
 
@@ -1400,33 +1432,87 @@ const executeAutoLockAndBackup = async (tenantId = null, options = {}) => {
   }
 
   tenants = tenants.filter((t) => Boolean(t && (t.name || t.code)));
+  const dynList = authService.getDynamicInstitutions ? authService.getDynamicInstitutions() : [];
   const now = new Date();
   const processedTenants = [];
-  const forceEnforce = Boolean(options && (options.forceEnforce || options.manualEnforce));
+  const graceTransitionedTenants = [];
+  let skippedActiveCount = 0;
+  const explicitManualLock = Boolean(options && options.explicitManualLock === true && !isNaN(parsedTid));
 
-  // Identify expired / grace-elapsed tenants first
-  let targetTenants = tenants.filter((t) => {
-    if (t.status === 'LOCKED') return false;
-    const sub = t.subscriptions && t.subscriptions[0];
-    if (!sub) return true;
-    const graceDays = sub.gracePeriodDays || 7;
-    const graceExpiryDate = new Date(new Date(sub.endDate).getTime() + graceDays * 24 * 60 * 60 * 1000);
-    return now >= graceExpiryDate || now >= new Date(sub.endDate) || sub.status === 'EXPIRED';
-  });
+  for (const t of tenants) {
+    const sub = (t.subscriptions && t.subscriptions[0]) || null;
+    const dynMatch = dynList.find(
+      (d) =>
+        Number(d.tenantId || d.id) === Number(t.id) ||
+        (d.tenantCode && t.code && String(d.tenantCode).toLowerCase() === String(t.code).toLowerCase())
+    ) || null;
 
-  // When Developer explicitly commands Auto-Lock Pipeline enforcement, lock all unlocked non-lifetime tenants if none are strictly past grace date
-  if (targetTenants.length === 0 && (forceEnforce || isNaN(parsedTid))) {
-    targetTenants = tenants.filter((t) => {
-      if (t.status === 'LOCKED') return false;
-      const sub = t.subscriptions && t.subscriptions[0];
-      const pName = String(sub?.planName || t.planName || '').toUpperCase();
-      return !pName.includes('LIFETIME');
+    if (t.status === 'LOCKED' || t.status === 'SUSPENDED' || t.status === 'PENDING_DEVELOPER_APPROVAL' || t.status === 'PENDING_APPROVAL') {
+      continue;
+    }
+
+    const lifecycle = evaluateSubscriptionLifecycle({
+      tenant: t,
+      subscription: sub,
+      dynamicInstitution: dynMatch,
+      now
     });
-  }
 
-  for (const t of targetTenants) {
-    const sub = t.subscriptions && t.subscriptions[0];
-    const graceDays = sub?.gracePeriodDays || 7;
+    // Protect Master Tenant #1 and Lifetime plans unless Developer explicitly requests a targeted single-tenant lock
+    if (!explicitManualLock && (isProtectedMasterTenant(t) || lifecycle.isLifetime || !lifecycle.autoLockEnabled)) {
+      skippedActiveCount++;
+      continue;
+    }
+
+    // Expired but still inside 7-day Grace Period: move to GRACE_PERIOD (school stays active with warning banner)
+    if (!explicitManualLock && lifecycle.isInGracePeriod && !lifecycle.isGraceElapsed) {
+      if (t.status !== 'GRACE_PERIOD') {
+        await prisma.tenant.update({
+          where: { id: t.id },
+          data: { status: 'GRACE_PERIOD', isActive: true }
+        }).catch(() => { });
+        if (sub?.id) {
+          await prisma.subscription.update({
+            where: { id: sub.id },
+            data: { status: 'GRACE_PERIOD' }
+          }).catch(() => { });
+        }
+        if (authService.updateDynamicInstitution) {
+          authService.updateDynamicInstitution(t.id, { status: 'GRACE_PERIOD', isActive: true });
+        }
+        try {
+          socketServer.emitToTenant(t.id, 'gbs_tenant_subscription_updated', {
+            tenantId: t.id,
+            tenantName: t.name,
+            status: 'GRACE_PERIOD',
+            isActive: true,
+            isExpired: true,
+            isInGracePeriod: true,
+            isGraceElapsed: false,
+            isSubscriptionLocked: false,
+            graceDaysRemaining: lifecycle.graceDaysRemaining,
+            graceEndsAt: lifecycle.graceEndsAt.toISOString(),
+            warningLevel: 'GRACE_PERIOD_ACTIVE'
+          });
+        } catch { }
+      }
+      graceTransitionedTenants.push({
+        tenantId: t.id,
+        tenantName: t.name,
+        status: 'GRACE_PERIOD',
+        graceDaysRemaining: lifecycle.graceDaysRemaining
+      });
+      continue;
+    }
+
+    // Active unexpired school: NEVER lock!
+    if (!explicitManualLock && !lifecycle.isGraceElapsed) {
+      skippedActiveCount++;
+      continue;
+    }
+
+    // Grace period strictly elapsed (or explicit single-tenant manual lock): Backup & Lock while preserving 100% of data
+    const graceDays = lifecycle.gracePeriodDays;
     const backupFilename = `auto_backup_tenant_${t.id}_pre_lock_${Date.now()}.sql`;
     const backupRecord = await prisma.systemBackup.create({
       data: {
@@ -1450,17 +1536,18 @@ const executeAutoLockAndBackup = async (tenantId = null, options = {}) => {
     }).catch(() => { });
 
     if (authService.updateDynamicInstitution) {
-      authService.updateDynamicInstitution(t.id, { status: 'LOCKED', isActive: false });
-      if (t.code) authService.updateDynamicInstitution(t.code, { status: 'LOCKED', isActive: false });
-      if (t.name) authService.updateDynamicInstitution(t.name, { status: 'LOCKED', isActive: false });
+      const lockPatch = { status: 'LOCKED', isActive: false, isLocked: true, lockReason: 'SUBSCRIPTION_EXPIRED' };
+      authService.updateDynamicInstitution(t.id, lockPatch);
+      if (t.code) authService.updateDynamicInstitution(t.code, lockPatch);
+      if (t.name) authService.updateDynamicInstitution(t.name, lockPatch);
     }
 
     await prisma.systemLock.create({
       data: {
         tenantId: t.id,
         isLocked: true,
-        reason: `Automated Subscription Expiry Lock (Grace period ${graceDays} days enforced). Data safely archived.`,
-        lockedBy: 'AUTO_LOCK_ENGINE'
+        reason: `Automated Subscription Expiry Lock (${graceDays}-day grace period elapsed). All institutional data safely archived.`,
+        lockedBy: options?.scheduledSweep ? 'AUTO_LOCK_SCHEDULER' : 'AUTO_LOCK_ENGINE'
       }
     }).catch(() => { });
 
@@ -1470,10 +1557,29 @@ const executeAutoLockAndBackup = async (tenantId = null, options = {}) => {
         userId: null,
         module: 'DEV_CONTROL',
         action: 'TENANT_AUTO_LOCKED_WITH_BACKUP',
-        details: `System locked Tenant '${t.name}' via Auto-Lock Pipeline. Backup verified: ${backupFilename}`,
+        details: `System locked Tenant '${t.name}' after subscription & ${graceDays}-day grace expiry. Pre-lock backup verified: ${backupFilename}`,
         ipAddress: '127.0.0.1'
       }
     }).catch(() => { });
+
+    try {
+      const { invalidateAuthCacheForTenant } = require('../../middleware/auth.middleware');
+      if (typeof invalidateAuthCacheForTenant === 'function') invalidateAuthCacheForTenant(t.id);
+    } catch { }
+    try {
+      socketServer.emitToTenant(t.id, 'gbs_tenant_subscription_updated', {
+        tenantId: t.id,
+        tenantName: t.name,
+        status: 'LOCKED',
+        isActive: false,
+        isExpired: true,
+        isInGracePeriod: false,
+        isGraceElapsed: true,
+        isSubscriptionLocked: true,
+        lockReason: 'SUBSCRIPTION_EXPIRED',
+        warningLevel: 'LOCKED_SUBSCRIPTION_EXPIRED'
+      });
+    } catch { }
 
     processedTenants.push({
       tenantId: t.id,
@@ -1486,7 +1592,14 @@ const executeAutoLockAndBackup = async (tenantId = null, options = {}) => {
 
   return {
     processedCount: processedTenants.length,
+    graceTransitionedCount: graceTransitionedTenants.length,
+    skippedActiveCount,
     processedTenants,
+    graceTransitionedTenants,
+    message:
+      processedTenants.length > 0
+        ? `Auto-Lock completed: ${processedTenants.length} past-grace school(s) backed up and locked; ${graceTransitionedTenants.length} in grace period; ${skippedActiveCount} active/protected school(s) untouched.`
+        : `Auto-Lock audit complete: 0 expired schools past grace period (${graceTransitionedTenants.length} in grace period, ${skippedActiveCount} active/protected school(s) safely untouched).`,
     timestamp: new Date().toISOString()
   };
 };
@@ -4871,51 +4984,45 @@ const getTenantSubscription = async (idOrCode) => {
   }
 
   const sub = (tenant.subscriptions && tenant.subscriptions[0]) || null;
-  const now = new Date();
-  let isExpired = false;
-  let remainingDays = 0;
-  let durationLabel = '3 Months';
-  let isLifetime = false;
-
-  if (sub) {
-    const endMs = new Date(sub.endDate).getTime();
-    const remainingMs = endMs - now.getTime();
-    remainingDays = Math.max(0, Math.ceil(remainingMs / (1000 * 60 * 60 * 24)));
-    isExpired = remainingMs <= 0 || sub.status === 'EXPIRED';
-
-    const pName = (sub.planName || '').toLowerCase();
-    if (pName.includes('lifetime')) {
-      durationLabel = 'Lifetime Joined Subscription';
-      isLifetime = true;
-      remainingDays = 99999;
-      isExpired = false;
-    } else if (pName.includes('1 year') || pName.includes('12 month') || pName.includes('annual')) {
-      durationLabel = '1 Year';
-    } else if (pName.includes('6 month')) {
-      durationLabel = '6 Months';
-    } else if (pName.includes('4 month') || pName.includes('4_month') || pName.includes('1 term')) {
-      durationLabel = pName.includes('trial') ? '4-Month Term Free Trial (120 Days)' : '4 Months (Term/Semester)';
-    } else if (pName.includes('3 month')) {
-      durationLabel = '3 Months';
-    } else if (pName.includes('trial') || pName.includes('120-day') || pName.includes('30-day')) {
-      durationLabel = '4-Month Term Free Trial (120 Days)';
-    }
-  }
+  const dynListForMatch = authService.getDynamicInstitutions ? authService.getDynamicInstitutions() : [];
+  const dynMatchForEval = dynListForMatch.find(
+    (d) =>
+      Number(d.tenantId || d.id) === Number(tenant.id) ||
+      (d.tenantCode && tenant.code && String(d.tenantCode).toLowerCase() === String(tenant.code).toLowerCase())
+  ) || null;
+  const lifecycle = evaluateSubscriptionLifecycle({
+    tenant,
+    subscription: sub,
+    dynamicInstitution: dynMatchForEval,
+    now: new Date()
+  });
 
   return {
     tenantId: tenant.id,
     tenantName: tenant.name,
     tenantCode: tenant.code,
-    status: isExpired ? 'EXPIRED' : (tenant.status === 'LOCKED' ? 'LOCKED' : (sub?.status || tenant.status)),
-    isActive: tenant.isActive && !isExpired && tenant.status !== 'LOCKED',
+    status: lifecycle.effectiveStatus,
+    isActive: !lifecycle.isSubscriptionLocked && !lifecycle.isDeveloperSuspended && !lifecycle.isDeleted,
     subscription: sub,
-    planName: sub?.planName || 'Standard Enterprise Subscription',
-    durationLabel,
-    isLifetime,
-    isExpired,
-    remainingDays,
-    startDate: sub?.startDate || tenant.createdAt,
-    endDate: sub?.endDate || new Date(),
+    planName: lifecycle.planName,
+    durationLabel: lifecycle.durationLabel,
+    isLifetime: lifecycle.isLifetime,
+    isExpired: lifecycle.isExpired,
+    isInGracePeriod: lifecycle.isInGracePeriod,
+    isGraceElapsed: lifecycle.isGraceElapsed,
+    isSubscriptionLocked: lifecycle.isSubscriptionLocked,
+    isDeveloperSuspended: lifecycle.isDeveloperSuspended,
+    gracePeriodDays: lifecycle.gracePeriodDays,
+    graceEndsAt: lifecycle.graceEndsAt,
+    graceDaysRemaining: lifecycle.graceDaysRemaining,
+    remainingDays: lifecycle.remainingDays,
+    warningLevel: lifecycle.warningLevel,
+    shouldWarnHeadmaster: lifecycle.shouldWarnHeadmaster,
+    lockReason: lifecycle.isDeveloperSuspended
+      ? 'DEVELOPER_SUSPENDED'
+      : (lifecycle.isSubscriptionLocked ? 'SUBSCRIPTION_EXPIRED' : null),
+    startDate: lifecycle.startDate,
+    endDate: lifecycle.endDate,
     adminUser: (tenant.users && tenant.users[0]) || null
   };
 };

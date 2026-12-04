@@ -588,7 +588,16 @@ export function AdminDashboard({ initialTab } = {}) {
   const subAmountDueNow = subPaymentScheduleMode === "BULK_FULL_TERM" ? subTotalTermFee : Math.round((subTotalTermFee / subMonthsCount) * 100) / 100;
 
   const [isSystemLocked, setIsSystemLocked] = useState(() => {
-    return localStorage.getItem("gbs_system_locked") === "true";
+    try {
+      if (isDemoSandboxMode()) return false;
+      const u = JSON.parse(localStorage.getItem("gbs_user") || "null");
+      if (u?.subscriptionRenewalOnly === true || u?.subscriptionStatus === "LOCKED" || u?.tenant?.status === "LOCKED") {
+        return true;
+      }
+      return localStorage.getItem("gbs_system_locked") === "true";
+    } catch {
+      return false;
+    }
   });
 
   // Headmaster Institutional Subscription & Renewal State
@@ -4826,17 +4835,29 @@ export function AdminDashboard({ initialTab } = {}) {
           }
         }
 
-        // 2. Query live from backend API by school/institution name
+        // 2. Query live from backend API by numeric tenantId first (immune to school renaming), fallback to school name
         try {
-          const res = await apiClient.get(`/dev-control/tenant-subscription/${encodeURIComponent(institutionName)}`);
+          const liveUser = JSON.parse(localStorage.getItem("gbs_user") || "null");
+          const numericTid = liveUser?.tenantId && !Number.isNaN(Number(liveUser.tenantId)) ? String(liveUser.tenantId) : null;
+          const lookupKey = numericTid || liveUser?.tenantCode || institutionName;
+          const res = await apiClient.get(`/dev-control/tenant-subscription/${encodeURIComponent(lookupKey)}`);
           if (res.data?.data) {
             const data = res.data.data;
             setTenantSubscription((prev) => ({
               ...prev,
               ...data,
-              durationLabel: data.durationLabel || prev?.durationLabel || "6 Months"
+              durationLabel: data.durationLabel || prev?.durationLabel || "4 Months"
             }));
-            if (data.status === "ACTIVE" && !data.isExpired) {
+            const inDemo = isDemoSandboxMode();
+            const shouldLock = !inDemo && !data.isLifetime && Boolean(
+              data.isSubscriptionLocked ||
+              data.status === "LOCKED" ||
+              (data.isExpired && data.isGraceElapsed)
+            );
+            if (shouldLock) {
+              setIsSystemLocked(true);
+              localStorage.setItem("gbs_system_locked", "true");
+            } else if (data.status === "ACTIVE" || data.status === "GRACE_PERIOD" || data.isLifetime) {
               setIsSystemLocked(false);
               localStorage.setItem("gbs_system_locked", "false");
             }
@@ -4899,11 +4920,27 @@ export function AdminDashboard({ initialTab } = {}) {
     window.addEventListener("system_video_call_session_changed", checkVideoCallSession);
     window.addEventListener("gbs_parent_feedback_updated", syncParentMessages);
     window.addEventListener("gbs_system_lock_changed", checkLockStatus);
+    const handleLiveSubscriptionSocketUpdate = (e) => {
+      const detail = e?.detail;
+      if (!detail || isDemoSandboxMode()) return;
+      setTenantSubscription((prev) => ({ ...prev, ...detail }));
+      if (detail.isSubscriptionLocked || detail.status === "LOCKED") {
+        setIsSystemLocked(true);
+        localStorage.setItem("gbs_system_locked", "true");
+      } else if (detail.status === "ACTIVE" || detail.status === "GRACE_PERIOD") {
+        setIsSystemLocked(false);
+        localStorage.setItem("gbs_system_locked", "false");
+        if (detail.justRenewed) {
+          setShowRenewalModal(true);
+        }
+      }
+    };
     window.addEventListener("gbs_subscription_renewed", handleSubscriptionRenewedEvent);
+    window.addEventListener("gbs_tenant_subscription_updated", handleLiveSubscriptionSocketUpdate);
 
     const callPoller = setInterval(checkVideoCallSession, 2000);
     const lockPoller = setInterval(checkLockStatus, 3000);
-    const subPoller = setInterval(syncSubscriptionStatus, 4000);
+    const subPoller = setInterval(syncSubscriptionStatus, 15000);
 
     return () => {
       window.removeEventListener("storage", checkVideoCallSession);
@@ -4913,6 +4950,7 @@ export function AdminDashboard({ initialTab } = {}) {
       window.removeEventListener("gbs_parent_feedback_updated", syncParentMessages);
       window.removeEventListener("gbs_system_lock_changed", checkLockStatus);
       window.removeEventListener("gbs_subscription_renewed", handleSubscriptionRenewedEvent);
+      window.removeEventListener("gbs_tenant_subscription_updated", handleLiveSubscriptionSocketUpdate);
       clearInterval(callPoller);
       clearInterval(lockPoller);
       clearInterval(subPoller);
@@ -6236,6 +6274,59 @@ export function AdminDashboard({ initialTab } = {}) {
                     </div>
                   );
                 })}
+              </div>
+            )}
+            {!isSystemLocked && !isDemoSandboxMode() && !tenantSubscription?.isLifetime && (
+              tenantSubscription?.shouldWarnHeadmaster ||
+              tenantSubscription?.isInGracePeriod ||
+              ["WARNING_DAY_14", "CRITICAL_WARNING_DAY_7", "ESCALATED_WARNING_DAY_3", "FINAL_WARNING_DAY_1", "GRACE_PERIOD_ACTIVE"].includes(tenantSubscription?.warningLevel)
+            ) && (
+              <div
+                data-testid="headmaster-subscription-warning-banner"
+                style={{
+                  background: tenantSubscription?.isInGracePeriod ? "#FEF2F2" : "#FFFBEB",
+                  border: `2px solid ${tenantSubscription?.isInGracePeriod ? "#DC2626" : "#D97706"}`,
+                  borderRadius: "12px",
+                  padding: "14px 18px",
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  flexWrap: "wrap",
+                  gap: "12px",
+                  color: "#111827"
+                }}
+              >
+                <div style={{ flex: "1 1 320px" }}>
+                  <strong style={{ fontSize: "0.95rem", color: tenantSubscription?.isInGracePeriod ? "#991B1B" : "#92400E", display: "block" }}>
+                    {tenantSubscription?.isInGracePeriod
+                      ? `🚨 SUBSCRIPTION EXPIRED — GRACE PERIOD ACTIVE (${tenantSubscription.graceDaysRemaining || 1} day(s) remaining before automatic campus lock)`
+                      : `⏳ SUBSCRIPTION RENEWAL NOTICE — ${tenantSubscription.remainingDays ?? 0} day(s) remaining on current plan`}
+                  </strong>
+                  <span style={{ fontSize: "0.84rem", color: "#374151", display: "block", marginTop: "3px" }}>
+                    {tenantSubscription?.isInGracePeriod
+                      ? `Your subscription for ${institutionName} has ended. Renew before the ${tenantSubscription.gracePeriodDays || 7}-day grace window expires so Teachers, Students, and Parents keep uninterrupted access. All school records are always safely preserved.`
+                      : `Your current subscription (${tenantSubscription.planName || "Institutional Plan"}) expires on ${tenantSubscription.endDate ? new Date(tenantSubscription.endDate).toLocaleDateString() : "soon"}. Renew now to keep uninterrupted campus access.`}
+                  </span>
+                </div>
+                <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
+                  <button
+                    type="button"
+                    data-testid="headmaster-warning-renew-btn"
+                    onClick={() => setShowHeadmasterRenewalCheckout(true)}
+                    style={{
+                      background: tenantSubscription?.isInGracePeriod ? "#B91C1C" : "#4A0404",
+                      color: "#FFFFFF",
+                      border: "1.5px solid #D4AF37",
+                      borderRadius: "8px",
+                      padding: "9px 16px",
+                      fontWeight: 800,
+                      fontSize: "0.84rem",
+                      cursor: "pointer"
+                    }}
+                  >
+                    💳 Renew Subscription Now
+                  </button>
+                </div>
               </div>
             )}
             {(!schoolBrandingNotice?.confirmed || schoolBrandingNotice?.needsLogo || schoolBrandingNotice?.needsNameConfirmation) && (
@@ -13571,10 +13662,10 @@ export function AdminDashboard({ initialTab } = {}) {
           )
         }
 
-        {/* SYSTEM SUBSCRIPTION LOCKOUT BARRIER OVERLAY */}
+        {/* SYSTEM SUBSCRIPTION LOCKOUT BARRIER OVERLAY (Hides temporarily while renewal checkout modal is open on top) */}
         {
-          isSystemLocked && (
-            <div style={{
+          isSystemLocked && !showHeadmasterRenewalCheckout && !showMomoSubmitModal && (
+            <div data-testid="headmaster-subscription-lock-barrier" style={{
               position: "fixed",
               top: 0,
               left: 0,
@@ -13586,60 +13677,96 @@ export function AdminDashboard({ initialTab } = {}) {
               display: "flex",
               alignItems: "center",
               justifyContent: "center",
-              padding: "2rem"
+              padding: "1.5rem",
+              overflowY: "auto"
             }}>
               <div style={{
                 background: "linear-gradient(135deg, #0f172a, #1e293b)",
                 border: "2px solid #ef4444",
                 borderRadius: "24px",
-                padding: "2.75rem 2rem",
-                maxWidth: "580px",
+                padding: "2.25rem 2rem",
+                maxWidth: "620px",
                 width: "100%",
                 textAlign: "center",
                 boxShadow: "0 25px 60px rgba(239, 68, 68, 0.4)"
               }}>
                 <div style={{
-                  width: "84px",
-                  height: "84px",
+                  width: "76px",
+                  height: "76px",
                   borderRadius: "50%",
                   background: "rgba(239, 68, 68, 0.2)",
                   border: "3px solid #ef4444",
                   display: "flex",
                   alignItems: "center",
                   justifyContent: "center",
-                  margin: "0 auto 1.25rem",
-                  fontSize: "2.5rem"
+                  margin: "0 auto 1rem",
+                  fontSize: "2.2rem"
                 }}>
                   🔒
                 </div>
 
-                <span style={{ color: "#ef4444", fontSize: "0.8rem", fontWeight: 800, letterSpacing: "1.5px", textTransform: "uppercase" }}>
-                  PLATFORM ACCESS RESTRICTED • DELINQUENT SUBSCRIPTION
+                <span style={{ color: "#fca5a5", fontSize: "0.8rem", fontWeight: 800, letterSpacing: "1.5px", textTransform: "uppercase" }}>
+                  SUBSCRIPTION EXPIRED • HEADMASTER RENEWAL RECOVERY PORTAL
                 </span>
 
-                <h2 style={{ color: "#f8fafc", margin: "10px 0 8px", fontSize: "1.5rem", fontWeight: 900 }}>
-                  School Portal Temporarily Locked
+                <h2 style={{ color: "#ffffff", margin: "8px 0 8px", fontSize: "1.45rem", fontWeight: 900 }}>
+                  School Portal Temporarily Locked — Renew to Unlock Campus
                 </h2>
 
-                <p style={{ color: "#cbd5e1", fontSize: "0.88rem", lineHeight: "1.5", margin: "0 0 1.25rem" }}>
-                  System continuation fees are due for <strong>{institutionName}</strong>. To protect institutional integrity, access is temporarily locked until payment confirmation.
+                <p style={{ color: "#e2e8f0", fontSize: "0.88rem", lineHeight: "1.5", margin: "0 0 1.15rem" }}>
+                  The subscription &amp; 7-day grace period for <strong>{institutionName}</strong> have ended. Teachers, Students, Parents, and Staff are paused until renewal is completed — as Headmaster, you can pay below and unlock the entire school immediately.
                 </p>
 
                 {/* Data Safety & Restoration Guarantee Banner */}
                 <div style={{
-                  background: "rgba(16, 185, 129, 0.12)",
-                  border: "1px solid rgba(16, 185, 129, 0.4)",
+                  background: "rgba(16, 185, 129, 0.14)",
+                  border: "1px solid rgba(16, 185, 129, 0.45)",
                   borderRadius: "12px",
                   padding: "12px 16px",
-                  marginBottom: "1.5rem",
+                  marginBottom: "1.15rem",
                   textAlign: "left"
                 }}>
-                  <div style={{ display: "flex", alignItems: "center", gap: "8px", color: "#34d399", fontWeight: 800, fontSize: "0.85rem", marginBottom: "4px" }}>
-                    <span>🛡️</span> ALL DATA & RECORDS SAFELY PRESERVED
+                  <div style={{ display: "flex", alignItems: "center", gap: "8px", color: "#6ee7b7", fontWeight: 800, fontSize: "0.85rem", marginBottom: "4px" }}>
+                    <span>🛡️</span> 100% OF SCHOOL DATA &amp; RECORDS SAFELY PRESERVED
                   </div>
-                  <div style={{ fontSize: "0.8rem", color: "#cbd5e1", lineHeight: "1.4" }}>
-                    All student rosters, grades, admissions, and financial records have been safely backed up in secure school storage. No data is lost. Full system access is restored immediately upon payment.
+                  <div style={{ fontSize: "0.8rem", color: "#e2e8f0", lineHeight: "1.4" }}>
+                    All student rosters, grades, admissions, attendance, and financial records are safely backed up and untouched. Full campus access unlocks automatically the instant payment is verified.
                   </div>
+                </div>
+
+                {/* Quick Renewal Plan Selector */}
+                <div style={{
+                  background: "rgba(255,255,255,0.06)",
+                  border: "1px solid rgba(212,175,55,0.45)",
+                  borderRadius: "12px",
+                  padding: "12px 14px",
+                  marginBottom: "1.15rem",
+                  textAlign: "left"
+                }}>
+                  <label style={{ display: "block", fontSize: "0.78rem", color: "#fde68a", fontWeight: 800, marginBottom: "6px", textTransform: "uppercase" }}>
+                    Select Renewal Period ({subStudentCount} Active Students • GH₵ {subTotalTermFee.toLocaleString()}):
+                  </label>
+                  <select
+                    data-testid="locked-renewal-period-select"
+                    value={subTermPlan}
+                    onChange={(e) => setSubTermPlan(e.target.value)}
+                    style={{
+                      width: "100%",
+                      padding: "9px 12px",
+                      borderRadius: "8px",
+                      border: "1.5px solid #d4af37",
+                      background: "#ffffff",
+                      color: "#111827",
+                      fontWeight: 800,
+                      fontSize: "0.88rem"
+                    }}
+                  >
+                    <option value="4_MONTHS">4 Months — Full Term / Semester</option>
+                    <option value="3_MONTHS">3 Months (3% Multi-Month Discount)</option>
+                    <option value="6_MONTHS">6 Months (5% Multi-Month Discount)</option>
+                    <option value="9_MONTHS">9 Months (7% Multi-Month Discount)</option>
+                    <option value="12_MONTHS">12 Months / 1 Full Year (10% Discount)</option>
+                  </select>
                 </div>
 
                 {/* MoMo Payment Instructions with Mandatory Reference */}
@@ -13647,44 +13774,45 @@ export function AdminDashboard({ initialTab } = {}) {
                   background: "rgba(0,0,0,0.4)",
                   border: "1.5px solid #f59e0b",
                   borderRadius: "14px",
-                  padding: "16px",
-                  marginBottom: "1.75rem",
+                  padding: "14px 16px",
+                  marginBottom: "1.25rem",
                   textAlign: "left"
                 }}>
                   <div style={{ fontSize: "0.75rem", color: "#fbbf24", fontWeight: 800, letterSpacing: "1px", textTransform: "uppercase", marginBottom: "6px" }}>
-                    PAYMENT INSTRUCTIONS (MANDATORY REFERENCE):
+                    DIRECT PAYMENT DESTINATION (MoMo / CARD / BANK):
                   </div>
                   <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "8px", marginBottom: "8px" }}>
                     <div>
-                      <span style={{ fontSize: "0.72rem", color: "#94a3b8", display: "block" }}>MoMo Number</span>
-                      <strong style={{ color: "#34d399", fontSize: "1.15rem", fontFamily: "monospace" }}>0554594193</strong>
+                      <span style={{ fontSize: "0.72rem", color: "#cbd5e1", display: "block" }}>MoMo Number</span>
+                      <strong style={{ color: "#34d399", fontSize: "1.1rem", fontFamily: "monospace" }}>0554594193</strong>
                     </div>
                     <div>
-                      <span style={{ fontSize: "0.72rem", color: "#94a3b8", display: "block" }}>Registered Name</span>
-                      <strong style={{ color: "#38bdf8", fontSize: "0.95rem" }}>GABRIEL KUBI OSEI-APPIAH</strong>
+                      <span style={{ fontSize: "0.72rem", color: "#cbd5e1", display: "block" }}>Registered Name</span>
+                      <strong style={{ color: "#7dd3fc", fontSize: "0.92rem" }}>GABRIEL KUBI OSEI-APPIAH</strong>
                     </div>
                   </div>
-                  <div style={{ background: "rgba(245, 158, 11, 0.15)", padding: "8px 12px", borderRadius: "8px", fontSize: "0.8rem", color: "#fde68a" }}>
-                    ⚠️ Reference to use: <strong>"{institutionName}"</strong>
+                  <div style={{ background: "rgba(245, 158, 11, 0.15)", padding: "7px 10px", borderRadius: "8px", fontSize: "0.8rem", color: "#fde68a" }}>
+                    ⚠️ Reference: <strong>"{institutionName}"</strong>
                   </div>
                 </div>
 
                 <div style={{ display: "flex", gap: "10px", justifyContent: "center", flexWrap: "wrap" }}>
                   <button
                     type="button"
-                    onClick={handleCopyInstitutionRef}
+                    data-testid="locked-renew-online-btn"
+                    onClick={() => setShowHeadmasterRenewalCheckout(true)}
                     style={{
-                      background: copiedRef ? "#10b981" : "rgba(245, 158, 11, 0.2)",
-                      border: "1px solid #f59e0b",
-                      color: "#fff",
-                      padding: "10px 18px",
+                      background: "linear-gradient(135deg, #059669, #10b981)",
+                      border: "1.5px solid #6ee7b7",
+                      color: "#ffffff",
+                      padding: "11px 22px",
                       borderRadius: "10px",
-                      fontWeight: 700,
-                      fontSize: "0.85rem",
+                      fontWeight: 900,
+                      fontSize: "0.88rem",
                       cursor: "pointer"
                     }}
                   >
-                    {copiedRef ? "✓ Copied Reference!" : `📋 Copy Reference ("${institutionName}")`}
+                    💳 Pay &amp; Unlock School Instantly →
                   </button>
                   <button
                     type="button"
@@ -13692,15 +13820,47 @@ export function AdminDashboard({ initialTab } = {}) {
                     style={{
                       background: "#0284c7",
                       border: "1px solid #38bdf8",
-                      color: "#fff",
-                      padding: "10px 20px",
+                      color: "#ffffff",
+                      padding: "10px 18px",
                       borderRadius: "10px",
                       fontWeight: 800,
-                      fontSize: "0.85rem",
+                      fontSize: "0.84rem",
                       cursor: "pointer"
                     }}
                   >
-                    Submit Payment Reference →
+                    Submit Payment Reference
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleCopyInstitutionRef}
+                    style={{
+                      background: copiedRef ? "#10b981" : "rgba(245, 158, 11, 0.2)",
+                      border: "1px solid #f59e0b",
+                      color: "#ffffff",
+                      padding: "10px 16px",
+                      borderRadius: "10px",
+                      fontWeight: 700,
+                      fontSize: "0.82rem",
+                      cursor: "pointer"
+                    }}
+                  >
+                    {copiedRef ? "✓ Copied!" : "📋 Copy Reference"}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleLogout}
+                    style={{
+                      background: "rgba(255,255,255,0.1)",
+                      border: "1px solid rgba(255,255,255,0.3)",
+                      color: "#f8fafc",
+                      padding: "10px 16px",
+                      borderRadius: "10px",
+                      fontWeight: 700,
+                      fontSize: "0.82rem",
+                      cursor: "pointer"
+                    }}
+                  >
+                    🚪 Sign Out
                   </button>
                 </div>
               </div>
@@ -16535,15 +16695,45 @@ export function AdminDashboard({ initialTab } = {}) {
         tenantId={currentUser?.tenantId || 1}
         paymentScope="SUBSCRIPTION"
         allowPublicOnboarding={!localStorage.getItem("gbs_access_token")}
-        amount={Number(subAmountDueNow || 0) || 100}
+        amount={Number(subAmountDueNow || subTotalTermFee || 0) || 100}
         currency={activeCurrency.code || "GHS"}
         title={`Institution Subscription Renewal (${institutionName})`}
-        subscriptionMetadata={{ planLabel: "Institution Continuation Renewal" }}
+        subscriptionMetadata={{
+          subscriptionPlan: subTermPlan || "4_MONTHS",
+          months: subMonthsCount || 4,
+          planLabel: `GBS Enterprise ${subMonthsCount || 4} Months Subscription Renewal`,
+          institutionName
+        }}
         onSuccess={({ transaction }) => {
           if (transaction?.reference) {
             setMomoTxnId(transaction.reference);
-            setFeedback({ type: "success", message: `Verified MoMo / Card Renewal Payment Reference ${transaction.reference} attached cleanly!` });
           }
+          setIsSystemLocked(false);
+          localStorage.setItem("gbs_system_locked", "false");
+          try {
+            const u = JSON.parse(localStorage.getItem("gbs_user") || "null");
+            if (u) {
+              u.subscriptionRenewalOnly = false;
+              u.subscriptionStatus = "ACTIVE";
+              if (u.tenant) u.tenant.status = "ACTIVE";
+              localStorage.setItem("gbs_user", JSON.stringify(u));
+            }
+          } catch { }
+          setShowHeadmasterRenewalCheckout(false);
+          setShowRenewalModal(true);
+          setFeedback({
+            type: "success",
+            message: `🎉 Verified Subscription Renewal Payment (${transaction?.reference || "Confirmed"}) completed! Full campus access is now unlocked for ${subMonthsCount || 4} month(s).`
+          });
+          // Re-sync live subscription expiry date from backend immediately
+          const lookupKey = currentUser?.tenantId || currentUser?.tenantCode || institutionName;
+          apiClient.get(`/dev-control/tenant-subscription/${encodeURIComponent(lookupKey)}`)
+            .then((r) => {
+              if (r?.data?.data) {
+                setTenantSubscription((prev) => ({ ...prev, ...r.data.data, justRenewed: true }));
+              }
+            })
+            .catch(() => { });
         }}
       />
     </div >

@@ -8,6 +8,8 @@ const {
 } = require('./payments.constants');
 const { generateReceiptNumber, roundMoney } = require('./payments.utils');
 const AppError = require('../../core/errors/AppError');
+const { parseSubscriptionMonths, addMonthsToDate } = require('../../utils/subscriptionLifecycle.util');
+const socketServer = require('../../core/socket/socketServer');
 
 let ioInstance = null;
 
@@ -532,7 +534,45 @@ async function _reverseAccounting(tx, paymentTx) {
 }
 
 async function _activateTenantSubscriptionOnPayment(tx, paymentTx) {
-  const tenant = await tx.tenant.findFirst({ where: { id: paymentTx.tenantId } }).catch(() => null);
+  const tid = Number(paymentTx.tenantId) || 1;
+  const now = new Date();
+  const tenant = await tx.tenant.findFirst({ where: { id: tid } }).catch(() => null);
+
+  let parsedMeta = {};
+  try {
+    parsedMeta = paymentTx.metadataJson ? JSON.parse(paymentTx.metadataJson) : {};
+  } catch { }
+  const planHint =
+    parsedMeta.subscriptionPlan ||
+    parsedMeta.planName ||
+    parsedMeta.planLabel ||
+    paymentTx.term ||
+    paymentTx.feeAccount ||
+    '4_MONTHS';
+  const explicitMonths = Number(parsedMeta.months || parsedMeta.planMonths || parsedMeta.durationMonths || 0);
+  const parsedPlan = explicitMonths > 0
+    ? {
+      months: explicitMonths,
+      isLifetime: explicitMonths >= 1000,
+      durationLabel: explicitMonths === 12 ? '1 Year (12 Months)' : `${explicitMonths} Months`
+    }
+    : parseSubscriptionMonths(planHint, 4);
+
+  const planName =
+    parsedMeta.planName ||
+    parsedMeta.planLabel ||
+    (parsedPlan.isLifetime ? 'GBS Lifetime Enterprise Plan' : `GBS Enterprise ${parsedPlan.durationLabel} Plan`);
+
+  // Extend cleanly from existing endDate if still active, otherwise start fresh from today
+  const existingSub = await tx.subscription.findFirst({
+    where: { tenantId: tid },
+    orderBy: { createdAt: 'desc' }
+  }).catch(() => null);
+
+  const existingEndMs = existingSub?.endDate ? new Date(existingSub.endDate).getTime() : 0;
+  const extensionBase = existingEndMs > now.getTime() ? new Date(existingEndMs) : now;
+  const nextEndDate = addMonthsToDate(extensionBase, parsedPlan.months, parsedPlan.isLifetime);
+
   if (tenant) {
     await tx.tenant.update({
       where: { id: tenant.id },
@@ -542,6 +582,94 @@ async function _activateTenantSubscriptionOnPayment(tx, paymentTx) {
       }
     }).catch(() => { });
   }
+
+  let activeSubId = existingSub?.id || null;
+  if (existingSub?.id) {
+    await tx.subscription.update({
+      where: { id: existingSub.id },
+      data: {
+        planName,
+        status: 'ACTIVE',
+        startDate: existingEndMs > now.getTime() ? existingSub.startDate : now,
+        endDate: nextEndDate,
+        gracePeriodDays: 7,
+        autoLock: true,
+        amountPaid: Number(paymentTx.amountPaid || existingSub.amountPaid || 0),
+        currency: paymentTx.currency || existingSub.currency || 'GHS'
+      }
+    }).catch(() => { });
+  } else {
+    const createdSub = await tx.subscription.create({
+      data: {
+        tenantId: tid,
+        planName,
+        status: 'ACTIVE',
+        startDate: now,
+        endDate: nextEndDate,
+        gracePeriodDays: 7,
+        autoLock: true,
+        amountPaid: Number(paymentTx.amountPaid || 0),
+        currency: paymentTx.currency || 'GHS'
+      }
+    }).catch(() => null);
+    activeSubId = createdSub?.id || null;
+  }
+
+  if (activeSubId) {
+    await tx.license.updateMany({
+      where: { subscriptionId: activeSubId },
+      data: {
+        expiresAt: nextEndDate,
+        isActive: true
+      }
+    }).catch(() => { });
+  }
+
+  // Clear all active subscription SystemLock records so campus unlocks immediately
+  await tx.systemLock.updateMany({
+    where: { tenantId: tid, isLocked: true },
+    data: { isLocked: false }
+  }).catch(() => { });
+
+  await tx.systemLock.create({
+    data: {
+      tenantId: tid,
+      isLocked: false,
+      reason: `Automated Subscription Payment Renewal (${parsedPlan.durationLabel}, Ref: ${paymentTx.reference}). Full campus access restored.`,
+      lockedBy: 'PAYMENT_RECONCILER'
+    }
+  }).catch(() => { });
+
+  await tx.broadcastAnnouncement.create({
+    data: {
+      tenantId: tid,
+      title: '🎉 Platform Subscription Successfully Renewed!',
+      content: `Verified payment (${paymentTx.reference}) received for "${tenant?.name || `Institution #${tid}`}". Subscription extended for ${parsedPlan.durationLabel} (valid until ${nextEndDate.toLocaleDateString()}). Full campus access is active.`,
+      category: 'ADMINISTRATIVE',
+      priority: 'HIGH',
+      targetAudience: 'ALL'
+    }
+  }).catch(() => { });
+
+  try {
+    const authService = require('../auth/auth.service');
+    if (authService.updateDynamicInstitution) {
+      const unlockPatch = {
+        status: 'ACTIVE',
+        isActive: true,
+        isLocked: false,
+        isApproved: true,
+        lockReason: null,
+        subscriptionPlan: planName,
+        trialEndDate: nextEndDate.toISOString(),
+        subscriptionEndDate: nextEndDate.toISOString()
+      };
+      authService.updateDynamicInstitution(tid, unlockPatch);
+      if (tenant?.code) authService.updateDynamicInstitution(tenant.code, unlockPatch);
+      if (tenant?.name) authService.updateDynamicInstitution(tenant.name, unlockPatch);
+    }
+  } catch { }
+
   try {
     const { writePersistentStore } = require('../../core/database/persistentStore');
     writePersistentStore((curr) => {
@@ -554,16 +682,19 @@ async function _activateTenantSubscriptionOnPayment(tx, paymentTx) {
               ...s,
               paymentVerified: true,
               subscriptionStatus: 'ACTIVE',
+              planName,
+              durationLabel: parsedPlan.durationLabel,
+              endDate: nextEndDate.toISOString(),
               receiptNumber: paymentTx.receiptNumber || s.receiptNumber,
-              verifiedAt: new Date().toISOString()
+              verifiedAt: now.toISOString()
             }
             : s
         )
         : [
           {
             id: `SUB-${Date.now()}`,
-            tenantId: paymentTx.tenantId,
-            institutionName: tenant?.name || `Institution #${paymentTx.tenantId}`,
+            tenantId: tid,
+            institutionName: tenant?.name || `Institution #${tid}`,
             paymentReference: paymentTx.reference,
             momoTxnId: paymentTx.reference,
             receiptNumber: paymentTx.receiptNumber,
@@ -571,15 +702,48 @@ async function _activateTenantSubscriptionOnPayment(tx, paymentTx) {
             channel: paymentTx.channel,
             amountDueNow: paymentTx.amountPaid,
             currencyCode: paymentTx.currency || 'GHS',
+            planName,
+            durationLabel: parsedPlan.durationLabel,
+            startDate: now.toISOString(),
+            endDate: nextEndDate.toISOString(),
             paymentVerified: true,
             subscriptionStatus: 'ACTIVE',
-            verifiedAt: new Date().toISOString(),
-            createdAt: new Date().toISOString()
+            verifiedAt: now.toISOString(),
+            createdAt: now.toISOString()
           },
           ...subs
         ];
       return { ...curr, subscriptions: updatedSubs };
     });
+  } catch { }
+
+  const livePayload = {
+    tenantId: tid,
+    tenantName: tenant?.name || `Institution #${tid}`,
+    status: 'ACTIVE',
+    isActive: true,
+    isExpired: false,
+    isInGracePeriod: false,
+    isGraceElapsed: false,
+    isSubscriptionLocked: false,
+    isLifetime: parsedPlan.isLifetime,
+    planName,
+    durationLabel: parsedPlan.durationLabel,
+    startDate: now.toISOString(),
+    endDate: nextEndDate.toISOString(),
+    remainingDays: parsedPlan.isLifetime ? 99999 : Math.max(1, Math.ceil((nextEndDate.getTime() - now.getTime()) / (24 * 60 * 60 * 1000))),
+    warningLevel: parsedPlan.isLifetime ? 'LIFETIME_ACTIVE' : 'NORMAL',
+    justRenewed: true,
+    paymentReference: paymentTx.reference,
+    renewedAt: now.toISOString()
+  };
+  try {
+    const { invalidateAuthCacheForTenant } = require('../../middleware/auth.middleware');
+    if (typeof invalidateAuthCacheForTenant === 'function') invalidateAuthCacheForTenant(tid);
+  } catch { }
+  emitTenantPaymentUpdate(tid, 'gbs_tenant_subscription_updated', livePayload);
+  try {
+    socketServer.emitToTenant(tid, 'gbs_tenant_subscription_updated', livePayload);
   } catch { }
 }
 

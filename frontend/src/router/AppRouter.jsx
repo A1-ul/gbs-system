@@ -117,6 +117,9 @@ function ProtectedPortalRoute({ children, loginPath = "/login", allowedRoles = n
     }
 
     // Check if user or onboarding institution is still pending approval, rejected, or locked/suspended
+    const isHeadmasterRenewalMode =
+      ["ADMIN", "SUPER_ADMIN", "HEADMASTER", "PRINCIPAL", "CHANCELLOR"].includes(userRole) &&
+      (user?.subscriptionRenewalOnly === true || String(user?.subscriptionStatus || "").toUpperCase() === "LOCKED");
     const uStatus = String(user?.status || user?.verificationStatus || "").toUpperCase();
     if (
       user?.isApproved === false ||
@@ -124,7 +127,7 @@ function ProtectedPortalRoute({ children, loginPath = "/login", allowedRoles = n
       user?.isActive === false ||
       uStatus.includes("PENDING") ||
       uStatus === "REJECTED" ||
-      uStatus === "LOCKED" ||
+      (!isHeadmasterRenewalMode && uStatus === "LOCKED") ||
       uStatus === "SUSPENDED" ||
       uStatus === "DELETED"
     ) {
@@ -147,7 +150,7 @@ function ProtectedPortalRoute({ children, loginPath = "/login", allowedRoles = n
         (userEmail && ltEmail === userEmail)
       );
     });
-    if (isTenantExplicitlyLocked) {
+    if (isTenantExplicitlyLocked && !isHeadmasterRenewalMode) {
       localStorage.removeItem("gbs_user");
       localStorage.removeItem("gbs_access_token");
       return <Navigate to={loginPath} replace />;
@@ -165,8 +168,7 @@ function ProtectedPortalRoute({ children, loginPath = "/login", allowedRoles = n
       const mStatus = String(matchingApp.status || "").toUpperCase();
       if (
         (matchingApp.isApproved !== true && mStatus === "PENDING_DEVELOPER_APPROVAL") ||
-        matchingApp.isLocked === true ||
-        mStatus === "LOCKED" ||
+        (!isHeadmasterRenewalMode && (matchingApp.isLocked === true || mStatus === "LOCKED")) ||
         mStatus === "SUSPENDED" ||
         mStatus === "REJECTED" ||
         mStatus === "DELETED"
