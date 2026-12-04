@@ -799,13 +799,13 @@
     }
   ],
   "verificationSummary": {
-    "latestVerifiedCommit": "PENDING_V329_PUSH",
+    "latestVerifiedCommit": "0f96ada",
     "latestLiveBundleHash": "index-CWGbvF5f.js",
     "liveProductionUrl": "https://gbs-system.onrender.com",
     "autoMemoryRuleFile": "AGENTS.md",
-    "backendTestSuitesPassed": "v3.2.8 'I AM ALREADY IN' LOGIN ROUTING FIX + v3.2.7 SUITE CERTIFIED LOCALLY & LIVE ON RENDER (5/5 local Real Chrome CDP PASSED; 4/4 live Render Chrome CDP PASSED on https://gbs-system.onrender.com with index-C82IUYDX.js & gbs-cache-v2026.23; 0 tooltips; 0 uncaught JS errors).",
-    "chromeE2EDashboardsVerified": "Production SPA bundle index-C82IUYDX.js / index-CA37zVxv.css verified both locally (5/5) and live on https://gbs-system.onrender.com (4/4): clean browser, stale Developer session, and installed PWA standalone launch (/login?source=pwa) all land cleanly on /login with all 12 portals (zero Developer auto-hijack), and institutional Headmaster login cleanly clears stale gbs_dev_token.",
-    "liveRenderHttpAuditPassed": "LIVE_RENDER_V328_CERTIFIED: true (4/4 Live Real Chrome CDP + /api/v1/app-version gbs-cache-v2026.23 PASSED on https://gbs-system.onrender.com, release commit a659db9, bundle index-C82IUYDX.js, 0 failures, 0 tooltips, 0 JS exceptions).",
+    "backendTestSuitesPassed": "v3.2.9 AUTOMATED SUBSCRIPTION EXPIRY, SAFE AUTO-LOCK SCHEDULER, 7-DAY GRACE, HEADMASTER RENEWAL-ONLY RECOVERY & PAYMENT AUTO-UNLOCK CERTIFIED LOCALLY & LIVE ON RENDER (2,601 backend JS files syntax OK; 0 fake catch->200; 0 HTML tooltips; 6/6 Live Local PostgreSQL + Real Chrome CDP subscription lifecycle stages PASSED including +180d 6-month extension & 0 active SystemLocks post-payment; 4/4 Live Render HTTPS certification checks PASSED on https://gbs-system.onrender.com).",
+    "chromeE2EDashboardsVerified": "Production SPA bundle index-CWGbvF5f.js / index-CA37zVxv.css verified in Real Headless Chrome CDP across 3-day Headmaster countdown warning banner, 7-day grace period, live past-grace Locked Renewal Barrier with Pay & Unlock School Instantly button, and post-payment instant barrier/warning clearing (0 HTML tooltips, 0 uncaught JS errors).",
+    "liveRenderHttpAuditPassed": "LIVE_RENDER_V329_CERTIFIED: true (4/4 Suites PASSED on https://gbs-system.onrender.com, release commit 0f96ada, bundle index-CWGbvF5f.js): Live SPA 200 serving exact v3.2.9 bundle; /health 200 (honest db=DEGRADED hybrid standby on Render) / DELETE /health 405; unauth auto-lock & tenant-subscription strictly 401; Developer Safe Auto-Lock processedCount=0 & skippedActiveCount=1 (active/protected schools untouched) + system-memory v3.2.9; Headmaster enriched tenant-subscription 200 (status=ACTIVE, warningLevel=NORMAL, graceDays=7) & Headmaster auto-lock strictly 403.",
     "institutionSeparationUniversityClinicVoiceVerified": "2026-11-20 Tier-Tailored School Portals (JHS/SHS/TVET/University), Separated Internships/Attachments, Clinic Privacy & Non-Disclosure Verified",
     "multiMillionSchoolDatabaseMandate": {
       "enforced": true,
