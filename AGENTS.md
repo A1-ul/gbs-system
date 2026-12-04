@@ -41,7 +41,7 @@ Whenever you finish and verify any upgrade, bug fix, architectural change, or de
   5. **Student Dashboard** — ✅ DONE (`v3.2.14`, commit `c0720be`, 12-issue exam anti-cheat, proctoring & IDOR privacy shield, self-service library & cross-device `/api/v1/student-ops`)
   6. **Parent Dashboard** — ✅ DONE (`v3.2.15`, commit `8655e34`, 15-issue cross-family IDOR/privacy shield, Admissions/Grades/Clinic/Fees/GPS scoping, zero fabricated data & cross-device Parent operations)
   7. **Accountant Dashboard** — ✅ DONE (`v3.2.16`, commit `7d9bc9e`, cross-device `/finance/*` persistence, tenant currency & SHA-256 fiscal archival, privacy/IDOR shield & zero static fake ledgers)
-  8. **HR Dashboard** — ✅ DONE (`v3.2.17`, privilege-escalation & leave/compensation privacy shield, cross-device `/hr/*` & `/users/register-staff-direct` persistence, SHA-256 audit compilation & tenant currency sync)
+  8. **HR Dashboard** — ✅ DONE (`v3.2.17`, commit `6296f6a`, privilege-escalation & leave/compensation privacy shield, cross-device `/hr/*` & `/users/register-staff-direct` persistence, SHA-256 audit compilation & tenant currency sync)
   9. **School Clinic Dashboard (Doctor & Nurse)** — 🔄 NEXT TARGET (9 of 11)
   10. **Staff Dashboard** — ⏳ PENDING
   11. **Alumni Dashboard** — ⏳ PENDING
