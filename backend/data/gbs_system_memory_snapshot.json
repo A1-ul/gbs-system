@@ -1,7 +1,7 @@
 {
   "systemName": "GBS MANAGEMENT SYSTEM (Global Brightest Stars Educational Management System)",
-  "version": "3.2.10-HEADMASTER-DASHBOARD-CROSS-DEVICE-PERSISTENCE-AND-ZERO-DEMO-LEAKS",
-  "savedAt": "2026-12-04T15:48:00Z",
+  "version": "3.2.11-TEACHER-DASHBOARD-CROSS-DEVICE-PERSISTENCE-ZERO-FABRICATED-SCORES",
+  "savedAt": "2026-12-04T16:21:00Z",
   "status": "PRODUCTION_READY_VERIFIED",
   "architecture": {
     "frontend": {
@@ -803,16 +803,23 @@
       "rootCause": "Legacy client-only handlers wrote exclusively to localStorage without syncing to tenant-isolated backend routes, and static demo constants remained embedded in live production UI branches of AdminDashboard.jsx.",
       "resolution": "Created tenant-isolated, RBAC-protected backend/src/modules/headmaster-ops/headmasterOps.routes.js (/api/v1/headmaster-ops) backed by persistentStore + Prisma + Socket.IO, scoped GET /dev-control/headmaster-messages strictly to own tenant for non-Developers, and updated AdminDashboard.jsx, AccountantDashboard.jsx, and HRDashboard.jsx to hydrate and persist all cross-device workflows, dynamically load real tenant teachers from GET /users/by-role/TEACHER, replace all hardcoded demo names/test buttons/currency/Zoom/OTP strings with real live state and live webcam identity capture, fix 1-click fee approval & CCTV mobile field syncing, and replace the duplicate Roster staff queue with a clean shortcut button.",
       "status": "PERMANENTLY_GUARDED"
+    },
+    {
+      "issueCode": "DIAG-V3211-TEACHER-7-ISSUES-ZERO-FABRICATED-MARKS-AND-CROSS-DEVICE-BACKEND-SYNC",
+      "symptom": "Teacher Dashboard manual written exam entry fabricated fake scores (75 + idx % 20) for blank/unscored students; teacherProfile hardcoded \"Sarah Jenkins\" and never synced to server; 8 workflows (homework grading, AI OMR batch grade publishing, written exams, transcript releases, parent replies, assignment archives, curriculum updates, attendance archives) saved only to localStorage; timed exam publishing swallowed backend errors in fire-and-forget .catch(); static fake Zoom URLs (84939201849/93029104928) and demo names appeared in live mode; currentUser recreated on every render and Defaulters omitted explicit mode/currentUser props.",
+      "rootCause": "Legacy TeacherDashboard.jsx handlers persisted exclusively to localStorage, auto-filled missing marks with synthetic fallback math (75 + idx % 20), used non-awaited apiClient.post calls with warning-only catches, initialized teacherProfile with static demo constants, and ran un-memoized JSON.parse for currentUser.",
+      "resolution": "Created tenant-isolated, RBAC-protected backend/src/modules/teacher-ops/teacherOps.routes.js (/api/v1/teacher-ops) backed by persistentStore + Prisma User sync + Socket.IO; updated TeacherDashboard.jsx to never fabricate marks for unmarked students (rejecting 0-scored publish with 400 and keeping blank rows UNMARKED/null), initialize and sync teacherProfile from authenticated user + /teacher-ops/profile, wire all 8 cross-device workflows (including existing PATCH /assignments/submissions/:id/grade), await and honestly report exam publish responses, replace fake Zoom URLs/demo examiner names with live in-system rooms and departmental labels, gate demo seeds strictly via isDemoSandboxMode(), memoize currentUser, and pass explicit mode=\"TEACHER\" and currentUser to StudentDefaultersCompliancePanel.",
+      "status": "PERMANENTLY_GUARDED"
     }
   ],
   "verificationSummary": {
-    "latestVerifiedCommit": "7abd787",
-    "latestLiveBundleHash": "index-CQvyk4SV.js",
+    "latestVerifiedCommit": "3b69405",
+    "latestLiveBundleHash": "index-CX511Iv3.js",
     "liveProductionUrl": "https://gbs-system.onrender.com",
     "autoMemoryRuleFile": "AGENTS.md",
-    "backendTestSuitesPassed": "11/11 local API + RBAC + cross-device persistence checks passed (401 unauth, 403 Teacher RBAC, 200/201 all /headmaster-ops workflows)",
-    "chromeE2EDashboardsVerified": "6/6 real headless Chrome CDP E2E Headmaster checks passed (17/17 total, 0 uncaught JS errors, 0 Arthur/fake teachers/Simulate Mismatch/Owes $/fake Zoom/duplicate queue)",
-    "liveRenderHttpAuditPassed": "5/5 live Render HTTPS checks passed on https://gbs-system.onrender.com (index-CQvyk4SV.js 200, /health 200, /headmaster-ops/fee-increments unauth 401, /video/calls/incoming unauth 401)",
+    "backendTestSuitesPassed": "10/10 local API + RBAC + zero-fabricated-score + cross-device persistence checks passed (401 unauth, 403 Student RBAC, 400 zero-scored publish reject, 200/201 all /teacher-ops workflows)",
+    "chromeE2EDashboardsVerified": "6/6 real headless Chrome CDP E2E Teacher checks passed (16/16 total, 0 uncaught JS errors, 0 Sarah Jenkins/Robert Vance/Arthur Pendleton/fake Zoom/demo submission leaks)",
+    "liveRenderHttpAuditPassed": "5/5 live Render HTTPS checks passed on https://gbs-system.onrender.com (index-CX511Iv3.js 200, /health 200, /teacher-ops/profile unauth 401, /video/calls/incoming unauth 401)",
     "institutionSeparationUniversityClinicVoiceVerified": "2026-11-20 Tier-Tailored School Portals (JHS/SHS/TVET/University), Separated Internships/Attachments, Clinic Privacy & Non-Disclosure Verified",
     "multiMillionSchoolDatabaseMandate": {
       "enforced": true,
