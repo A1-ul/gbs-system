@@ -265,11 +265,14 @@ async function borrowBook(payload, tenantId = 1) {
   }
 }
 
-async function returnBook(loanId, tenantId = 1) {
+async function returnBook(loanId, tenantId = 1, enforceBorrowerId = null) {
   try {
     await ensureLibraryTables();
     const tid = parseInt(tenantId, 10) || 1;
     const lid = parseInt(loanId, 10);
+    if (!Number.isInteger(lid) || lid <= 0) {
+      return { success: false, statusCode: 400, message: 'Valid loanId is required.', data: null };
+    }
 
     const loans = await prisma.$queryRawUnsafe(
       'SELECT * FROM library_loans WHERE id = $1 AND tenant_id = $2',
@@ -278,10 +281,13 @@ async function returnBook(loanId, tenantId = 1) {
     );
 
     if (!loans || loans.length === 0) {
-      return failure('Loan record not found');
+      return { success: false, statusCode: 404, message: 'Loan record not found', data: null };
     }
 
     const loan = loans[0];
+    if (enforceBorrowerId !== null && enforceBorrowerId !== undefined && Number(loan.borrower_id) !== Number(enforceBorrowerId)) {
+      return { success: false, statusCode: 403, message: 'Access denied: Students can only return their own borrowed books.', data: null };
+    }
     if (loan.status === 'RETURNED') {
       return failure('Book has already been returned');
     }
@@ -315,21 +321,26 @@ async function returnBook(loanId, tenantId = 1) {
   }
 }
 
-async function getLoans(tenantId = 1, status = '') {
+async function getLoans(tenantId = 1, status = '', borrowerId = null) {
   try {
     await ensureLibraryTables();
     const tid = parseInt(tenantId, 10) || 1;
     let query = `
-      SELECT l.*, b.title as book_title, b.isbn, b.author, b.class_level as book_class_level, b.subject_name as book_subject
+      SELECT l.*, b.title as book_title, b.isbn, b.author, b.category as book_category, b.class_level as book_class_level, b.subject_name as book_subject, b.ebook_url
       FROM library_loans l
       JOIN library_books b ON l.book_id = b.id
       WHERE l.tenant_id = $1
     `;
     const params = [tid];
 
+    if (borrowerId !== null && borrowerId !== undefined && Number.isInteger(Number(borrowerId))) {
+      params.push(Number(borrowerId));
+      query += ` AND l.borrower_id = $${params.length}`;
+    }
+
     if (status && status.trim()) {
       params.push(status.trim().toUpperCase());
-      query += ' AND l.status = $2';
+      query += ` AND l.status = $${params.length}`;
     }
     query += ' ORDER BY l.id DESC';
 

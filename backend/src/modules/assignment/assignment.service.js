@@ -207,9 +207,11 @@ const getAssignments = async (tenantId, filters = {}) => {
 /**
  * 3. Get Assignment Details by ID
  */
-const getAssignmentById = async (tenantId, assignmentId) => {
+const getAssignmentById = async (tenantId, assignmentId, requestingUser = null) => {
   const tid = parseInt(tenantId, 10);
   const aid = parseInt(assignmentId, 10);
+  const isStudent = String(requestingUser?.role || '').toUpperCase() === 'STUDENT';
+  const ownId = parseInt(requestingUser?.id, 10);
 
   const assignment = await prisma.assignment.findFirst({
     where: { id: aid, tenantId: tid },
@@ -218,6 +220,7 @@ const getAssignmentById = async (tenantId, assignmentId) => {
       subject: { select: { id: true, name: true, code: true } },
       teacher: { select: { id: true, firstName: true, lastName: true, email: true } },
       submissions: {
+        ...(isStudent && Number.isInteger(ownId) ? { where: { studentId: ownId } } : {}),
         include: {
           student: { select: { id: true, firstName: true, lastName: true, email: true } },
           gradedBy: { select: { id: true, firstName: true, lastName: true, email: true } }

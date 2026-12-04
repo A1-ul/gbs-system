@@ -98,9 +98,13 @@ const gradeAnswerSheet = async (req, res, next) => {
 const postProctorHeartbeat = async (req, res, next) => {
   try {
     const tenantId = resolveTenantId(req, 1);
+    const isStudent = String(req.user?.role || '').toUpperCase() === 'STUDENT';
+    const ownName = `${req.user?.firstName || ''} ${req.user?.lastName || ''}`.trim() || req.user?.email || 'Student';
     const session = await aiExamService.recordProctorHeartbeat(tenantId, {
       ...req.body,
-      studentId: req.body?.studentId || req.user?.id
+      studentId: isStudent ? req.user?.id : (req.body?.studentId || req.user?.id),
+      studentEmail: isStudent ? (req.user?.email || '') : (req.body?.studentEmail || req.user?.email || ''),
+      studentName: isStudent ? ownName : (req.body?.studentName || ownName)
     });
     res.status(200).json({
       status: 'success',
@@ -114,10 +118,13 @@ const postProctorHeartbeat = async (req, res, next) => {
 const postProctorLiveFrame = async (req, res, next) => {
   try {
     const tenantId = resolveTenantId(req, 1);
+    const isStudent = String(req.user?.role || '').toUpperCase() === 'STUDENT';
+    const ownName = `${req.user?.firstName || ''} ${req.user?.lastName || ''}`.trim() || req.user?.email || 'Student';
     const frameRes = await aiExamService.pushProctorLiveFrame(tenantId, {
       ...req.body,
-      studentId: req.body?.studentId || req.user?.id,
-      studentEmail: req.body?.studentEmail || req.user?.email
+      studentId: isStudent ? req.user?.id : (req.body?.studentId || req.user?.id),
+      studentEmail: isStudent ? (req.user?.email || '') : (req.body?.studentEmail || req.user?.email),
+      studentName: isStudent ? ownName : (req.body?.studentName || ownName)
     });
     res.status(200).json({ status: 'success', data: frameRes });
   } catch (error) {
@@ -128,7 +135,16 @@ const postProctorLiveFrame = async (req, res, next) => {
 const postProctorWebRtcSignal = async (req, res, next) => {
   try {
     const tenantId = resolveTenantId(req, 1);
-    const signal = await aiExamService.pushProctorWebRtcSignal(tenantId, req.body || {}, req.user);
+    const isStudent = String(req.user?.role || '').toUpperCase() === 'STUDENT';
+    const safeBody = isStudent
+      ? {
+          ...(req.body || {}),
+          studentId: req.user?.id,
+          senderRole: 'STUDENT',
+          targetRole: 'TEACHER'
+        }
+      : (req.body || {});
+    const signal = await aiExamService.pushProctorWebRtcSignal(tenantId, safeBody, req.user);
     res.status(200).json({ status: 'success', data: { signal } });
   } catch (error) {
     next(error);
@@ -138,7 +154,19 @@ const postProctorWebRtcSignal = async (req, res, next) => {
 const getProctorWebRtcSignals = async (req, res, next) => {
   try {
     const tenantId = resolveTenantId(req, 1);
-    const signals = await aiExamService.getProctorWebRtcSignals(tenantId, req.query || {});
+    const isStudent = String(req.user?.role || '').toUpperCase() === 'STUDENT';
+    const query = isStudent
+      ? { ...(req.query || {}), targetRole: 'STUDENT' }
+      : (req.query || {});
+    let signals = await aiExamService.getProctorWebRtcSignals(tenantId, query);
+    if (isStudent) {
+      const myId = String(req.user?.id || '');
+      signals = (Array.isArray(signals) ? signals : []).filter((s) => {
+        const sigSid = String(s?.studentId || '');
+        const sigKey = String(s?.sessionKey || '');
+        return (sigSid && sigSid === myId) || (myId && sigKey.endsWith(`::${myId}`));
+      });
+    }
     res.status(200).json({ status: 'success', data: { signals } });
   } catch (error) {
     next(error);
@@ -163,6 +191,9 @@ const streamProctorLiveEvents = async (req, res, next) => {
   try {
     const tenantId = resolveTenantId(req, 1);
     const examFilter = String(req.query?.examId || '').trim();
+    const role = String(req.user?.role || '').toUpperCase();
+    const isStaffInvigilator = ['TEACHER', 'ADMIN', 'SUPER_ADMIN', 'HEADMASTER', 'PRINCIPAL', 'DEVELOPER'].includes(role);
+    const myId = String(req.user?.id || '');
 
     res.setHeader('Content-Type', 'text/event-stream');
     res.setHeader('Cache-Control', 'no-cache, no-transform');
@@ -176,17 +207,34 @@ const streamProctorLiveEvents = async (req, res, next) => {
       } catch { }
     };
 
-    const initialSessions = await aiExamService.getLiveProctorSessions(tenantId, { examId: examFilter });
-    writeEvent('proctor_snapshot', { sessions: initialSessions, timestamp: new Date().toISOString() });
+    if (isStaffInvigilator) {
+      const initialSessions = await aiExamService.getLiveProctorSessions(tenantId, { examId: examFilter });
+      writeEvent('proctor_snapshot', { sessions: initialSessions, timestamp: new Date().toISOString() });
+    } else {
+      writeEvent('proctor_snapshot', { sessions: [], scopedRole: role, timestamp: new Date().toISOString() });
+    }
 
     const onEvent = (evt) => {
       if (!evt) return;
       if (evt.type === 'proctor_live_frame' && evt.session) {
+        if (!isStaffInvigilator) return;
         if (examFilter && String(evt.session.examId || '') !== examFilter) return;
         writeEvent('proctor_live_frame', { session: evt.session });
       } else if (evt.type === 'proctor_message' && evt.message) {
+        if (!isStaffInvigilator) {
+          const m = evt.message;
+          const isAll = String(m.targetMode || '').toUpperCase() === 'ALL';
+          const targetedMe = Array.isArray(m.recipientStudentIds) && m.recipientStudentIds.map(String).includes(myId);
+          if (!isAll && !targetedMe) return;
+        }
         writeEvent('proctor_message', { message: evt.message });
       } else if (evt.type === 'proctor_webrtc_signal' && evt.signal) {
+        if (!isStaffInvigilator) {
+          const s = evt.signal;
+          const isToStudent = String(s.targetRole || '').toUpperCase() === 'STUDENT';
+          const matchesMe = (s.studentId && String(s.studentId) === myId) || (myId && String(s.sessionKey || '').endsWith(`::${myId}`));
+          if (!isToStudent || !matchesMe) return;
+        }
         writeEvent('proctor_webrtc_signal', { signal: evt.signal });
       }
     };
@@ -225,7 +273,17 @@ const sendProctorMessage = async (req, res, next) => {
 const getStudentProctorMessages = async (req, res, next) => {
   try {
     const tenantId = resolveTenantId(req, 1);
-    const out = await aiExamService.getStudentProctorMessages(tenantId, req.query || {});
+    const isStudent = String(req.user?.role || '').toUpperCase() === 'STUDENT';
+    const ownName = `${req.user?.firstName || ''} ${req.user?.lastName || ''}`.trim();
+    const safeQuery = isStudent
+      ? {
+          examId: req.query?.examId || '',
+          studentId: String(req.user?.id || ''),
+          studentName: ownName,
+          view: 'STUDENT'
+        }
+      : (req.query || {});
+    const out = await aiExamService.getStudentProctorMessages(tenantId, safeQuery);
     res.status(200).json({
       status: 'success',
       results: out.messages.length,
@@ -239,9 +297,10 @@ const getStudentProctorMessages = async (req, res, next) => {
 const ackProctorMessage = async (req, res, next) => {
   try {
     const tenantId = resolveTenantId(req, 1);
+    const isStudent = String(req.user?.role || '').toUpperCase() === 'STUDENT';
     const updated = await aiExamService.ackProctorMessage(tenantId, req.params.id, {
       ...req.body,
-      studentId: req.body?.studentId || req.user?.id
+      studentId: isStudent ? req.user?.id : (req.body?.studentId || req.user?.id)
     });
     res.status(200).json({
       status: 'success',

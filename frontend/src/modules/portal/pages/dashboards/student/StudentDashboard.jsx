@@ -1,11 +1,9 @@
-import React, { useState, useEffect, useRef } from "react";
+import React, { useState, useEffect, useRef, useMemo } from "react";
 import { createPortal } from "react-dom";
-import { Link, useNavigate, useLocation } from "react-router-dom";
+import { useNavigate, useLocation } from "react-router-dom";
 import apiClient from "../../../../../api/client/apiClient";
-import WindowControlsBar from "../../../../../components/common/WindowControlsBar";
 import TopCenterSystemBanner from "../../../../../components/common/TopCenterSystemBanner";
 import { getUserAvatar } from "../../../../../utils/userAvatars";
-import { offlineSyncEngine } from "../../../../../utils/offlineSync";
 import UniversalRoleGuideModal from "../../../../../components/common/UniversalRoleGuideModal";
 import ClassTopicVideoPlatform from "../../../../../components/common/ClassTopicVideoPlatform";
 import LiveCallLauncherAndReceiver from "../../../../../components/common/LiveCallLauncherAndReceiver";
@@ -22,12 +20,93 @@ import SchoolStationeryHubPanel from "../../../../../components/common/SchoolSta
 import { isDemoSandboxMode, clearAuthStorage } from "../../../../../utils/tokenStorage";
 import { checkDemoEntryLimit, trackDemoEntryCreated } from "../../../../../utils/demoLimitGuard";
 import { useDashboardTabSync } from "../../../../../hooks/useDashboardTabSync";
-import { performSmartBack } from "../../../../../utils/globalNavigationScrollManager";
 import GBSDashboardBlueprintShell from "../../../../../components/common/GBSDashboardBlueprintShell";
 import UniversalDigitalIDCardModal from "../../../../../components/common/UniversalDigitalIDCardModal";
 import { getActiveCurrency, syncTenantCurrencyFromServer } from "../../../../../utils/currencyEngine";
 import { acquireCameraStream, attachStreamToVideo, stopMediaStream } from "../../../../../utils/universalCameraEngine";
 import "./StudentDashboard.css";
+
+const STUDENT_TAB_ALIASES = {
+  fees: "fees-history",
+  payments: "fees-history",
+  bills: "fees-history",
+  grades: "report-card",
+  results: "report-card",
+  transcript: "report-card",
+  reportcard: "report-card",
+  homework: "assignments",
+  chat: "peer-chat",
+  peerchat: "peer-chat",
+  videos: "topicVideos",
+  topicvideos: "topicVideos",
+  health: "clinic",
+  schedule: "timetable",
+  books: "library"
+};
+
+function normalizeStudentTab(rawTab) {
+  const clean = String(rawTab || "").trim();
+  if (!clean) return "timetable";
+  const mapped = STUDENT_TAB_ALIASES[clean.toLowerCase()];
+  return mapped || clean;
+}
+
+function downloadTextFile(filename, textContent) {
+  try {
+    const blob = new Blob([String(textContent || "")], { type: "text/plain;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function computeGpaFromGrades(grades = []) {
+  if (!Array.isArray(grades) || grades.length === 0) return null;
+  let totalPoints = 0;
+  let totalCredits = 0;
+  grades.forEach((g) => {
+    const score = Number(g?.score);
+    if (!Number.isFinite(score)) return;
+    const credits = Number(g?.credit || 1) > 0 ? Number(g.credit || 1) : 1;
+    const pts = score >= 90 ? 4.0 : score >= 80 ? 3.7 : score >= 70 ? 3.3 : score >= 60 ? 3.0 : score >= 50 ? 2.5 : score >= 40 ? 2.0 : 1.0;
+    totalPoints += pts * credits;
+    totalCredits += credits;
+  });
+  if (totalCredits <= 0) return null;
+  return (totalPoints / totalCredits).toFixed(2);
+}
+
+function hasExamStartTimeArrived(exam) {
+  if (!exam || (!exam.restrictBeforeStart && !exam.isScheduled)) return true;
+  if (!exam.examDate) return true;
+  try {
+    const d = new Date(exam.examDate);
+    if (Number.isNaN(d.getTime())) return true;
+    const rawTime = String(exam.startTime || "").trim();
+    if (rawTime) {
+      const m = rawTime.match(/^(\d{1,2}):(\d{2})\s*(AM|PM)?$/i);
+      if (m) {
+        let hrs = parseInt(m[1], 10);
+        const mins = parseInt(m[2], 10);
+        const ampm = (m[3] || "").toUpperCase();
+        if (ampm === "PM" && hrs < 12) hrs += 12;
+        if (ampm === "AM" && hrs === 12) hrs = 0;
+        d.setHours(hrs, mins, 0, 0);
+      }
+    }
+    return Date.now() >= d.getTime();
+  } catch {
+    return true;
+  }
+}
 
 export function StudentDashboard({ initialTab } = {}) {
   const navigate = useNavigate();
@@ -58,16 +137,25 @@ export function StudentDashboard({ initialTab } = {}) {
     setShowCoopModal(true);
   };
 
-  const studentProfile = (() => {
+  const studentProfile = useMemo(() => {
     try {
       const stored = localStorage.getItem("gbs_user");
-      if (stored) return JSON.parse(stored);
+      if (stored) {
+        const parsed = JSON.parse(stored);
+        if (parsed && typeof parsed === "object") return parsed;
+      }
     } catch { }
-    return { firstName: "Enrolled", lastName: "Student", role: "STUDENT", indexNumber: "STU-ACTIVE" };
-  })();
+    return { firstName: "Enrolled", lastName: "Student", role: "STUDENT" };
+  }, []);
+  const currentUser = studentProfile;
 
   // Real-Life Scholar Portrait
   const [studentAvatar, setStudentAvatar] = useState(() => getUserAvatar("STUDENT"));
+  const [studentSearchQuery, setStudentSearchQuery] = useState("");
+  const [studentWorkspace, setStudentWorkspace] = useState(null);
+  const [publishedPastPapersLive, setPublishedPastPapersLive] = useState([]);
+  const [portalSyncErrors, setPortalSyncErrors] = useState([]);
+  const [attendanceRecords, setAttendanceRecords] = useState([]);
   useEffect(() => {
     const handleAvatarChange = (e) => {
       if (e.detail?.role === "STUDENT") setStudentAvatar(e.detail.avatar);
@@ -107,7 +195,9 @@ export function StudentDashboard({ initialTab } = {}) {
   }, []);
 
   // Unified React Router module-page navigation & exact scroll restoration
-  const { activeTab, setActiveTab } = useDashboardTabSync("timetable", "gbs_student_active_tab", null, { initialTab });
+  const { activeTab: rawActiveTab, setActiveTab: setRawActiveTab } = useDashboardTabSync("timetable", "gbs_student_active_tab", null, { initialTab: initialTab ? normalizeStudentTab(initialTab) : undefined });
+  const activeTab = normalizeStudentTab(rawActiveTab);
+  const setActiveTab = (nextTab) => setRawActiveTab(normalizeStudentTab(nextTab));
   const [loading, setLoading] = useState(false);
   const [feedback, setFeedback] = useState(null);
   const [institutionType, setInstitutionType] = useState(() => getActiveInstitutionType());
@@ -1135,7 +1225,7 @@ export function StudentDashboard({ initialTab } = {}) {
       const saved = JSON.parse(localStorage.getItem("gbs_registered_courses") || "[]");
       if (Array.isArray(saved) && saved.length > 0) return saved;
     } catch { }
-    return ["CS 201", "MATH 205", "PHYS 203", "ENG 210", "AI 220", "GBS 200"];
+    return isDemoTenant ? ["CS 201", "MATH 205", "PHYS 203", "ENG 210", "AI 220", "GBS 200"] : [];
   });
 
   // Live Class Broadcast Sentinel from Teachers
@@ -1161,10 +1251,6 @@ export function StudentDashboard({ initialTab } = {}) {
     }
   }, [showFeePaymentModal]);
   const [showRescheduledExamSlipModal, setShowRescheduledExamSlipModal] = useState(false);
-  const [paymentAmount, setPaymentAmount] = useState("500");
-  const [paymentChannel, setPaymentChannel] = useState("MTN_MOMO");
-  const [payerPhone, setPayerPhone] = useState("+233-24-411-9201");
-  const [paymentSuccessSlip, setPaymentSuccessSlip] = useState(null);
 
   // Official Payment Gateway Modal State
   const [showOfficialPaymentModal, setShowOfficialPaymentModal] = useState(false);
@@ -1182,8 +1268,13 @@ export function StudentDashboard({ initialTab } = {}) {
         setFeeBalance(verifiedOutstanding);
         setFeeArrears(verifiedOutstanding);
       }
-    } catch {
-      // Keep UI safe without fabricating paid states on error
+      return { ok: true };
+    } catch (err) {
+      if (err?.response?.status === 401) {
+        clearAuthStorage();
+        navigate("/login/student");
+      }
+      return { ok: false, error: err?.response?.data?.message || err?.message || "Unable to verify fee balance." };
     }
   };
 
@@ -1199,9 +1290,9 @@ export function StudentDashboard({ initialTab } = {}) {
       window.showGBSOpenNotice?.(`Official Receipt ${item.receiptNumber || item.reference} ready.`, "success", "Official Receipt");
       return;
     }
-    const instName = studentFeeStatement?.institution?.name || activeSchoolName || "GBS Institution";
+    const instName = studentFeeStatement?.institution?.name || schoolOfficialName || "GBS Institution";
     const stuName = item.studentName || studentFeeStatement?.student?.fullName || `${currentUser?.firstName || ""} ${currentUser?.lastName || ""}`.trim();
-    const stuCode = item.studentCode || studentFeeStatement?.student?.studentCode || `STU-${currentUser?.id || ""}`;
+    const stuCode = item.studentCode || studentFeeStatement?.student?.studentCode || resolvedStudentCode;
     win.document.write(`<!DOCTYPE html>
 <html>
 <head>
@@ -1509,7 +1600,7 @@ export function StudentDashboard({ initialTab } = {}) {
     ];
   });
 
-  const LIBRARY_CATALOG = [
+  const DEMO_LIBRARY_CATALOG = [
     { id: "CAT-1", title: "Comprehensive Chemistry for Secondary Schools", author: "Dr. Evelyn Addo", category: "General Science", pages: 420, cover: "/assets/gbs_crest_badge.jpg" },
     { id: "CAT-2", title: "Physics Fundamentals: Mechanics & Electromagnetism", author: "Prof. Arthur Sterling", category: "Physical Sciences", pages: 512, cover: "https://images.unsplash.com/photo-1509228468518-180dd4864904?w=200&h=260&fit=crop" },
     { id: "CAT-3", title: "African & World History: Pre-Colonial to Modern Era", author: "Dr. Nana Osei-Tutu", category: "Arts & Humanities", pages: 380, cover: "https://images.unsplash.com/photo-1461360370896-922624d12aa1?w=200&h=260&fit=crop" },
@@ -1517,22 +1608,109 @@ export function StudentDashboard({ initialTab } = {}) {
     { id: "CAT-5", title: "Economics: Principles, Markets & Macro Policy", author: "Mrs. Beatrice Arthur", category: "Business Studies", pages: 395, cover: "https://images.unsplash.com/photo-1554224155-8d04cb21cd6c?w=200&h=260&fit=crop" },
     { id: "CAT-6", title: "English Language, Rhetoric & Literature Anthology", author: "Rev. Grace Osei", category: "Languages", pages: 340, cover: "https://images.unsplash.com/photo-1497633762265-9d179a990aa6?w=200&h=260&fit=crop" }
   ];
+  const [libraryCatalog, setLibraryCatalog] = useState(() => (isDemoTenant ? DEMO_LIBRARY_CATALOG : []));
 
-  const handleBorrowBook = (book) => {
+  const fetchLibraryData = async () => {
+    try {
+      const [booksRes, loansRes] = await Promise.all([
+        apiClient.get("/library/books"),
+        apiClient.get("/library/my-loans?status=BORROWED").catch(() => null)
+      ]);
+      const dbBooks = booksRes?.data?.data?.records || booksRes?.data?.records || [];
+      if (Array.isArray(dbBooks) && dbBooks.length > 0) {
+        setLibraryCatalog(
+          dbBooks.map((b) => ({
+            id: b.id,
+            title: b.title,
+            author: b.author || "Institutional Author",
+            isbn: b.isbn || "",
+            category: b.category || b.subject_name || "Academic Resource",
+            classLevel: b.class_level || "General",
+            pages: b.pages || 320,
+            availableCopies: Number(b.available_copies ?? 1),
+            totalCopies: Number(b.total_copies ?? 1),
+            ebookUrl: b.ebook_url || null,
+            cover: b.cover || "/assets/gbs_crest_badge.jpg"
+          }))
+        );
+      } else if (!isDemoTenant) {
+        setLibraryCatalog([]);
+      }
+
+      const dbLoans = loansRes?.data?.data?.records || loansRes?.data?.records || [];
+      if (Array.isArray(dbLoans)) {
+        const mappedLoans = dbLoans
+          .filter((l) => String(l.status || "").toUpperCase() === "BORROWED")
+          .map((l) => {
+            const dueMs = l.due_date ? new Date(l.due_date).getTime() : Date.now() + 14 * 86400000;
+            const daysRem = Math.max(0, Math.ceil((dueMs - Date.now()) / 86400000));
+            return {
+              id: l.id,
+              loanId: l.id,
+              bookId: l.book_id,
+              title: l.book_title || l.title || "Library Textbook",
+              author: l.author || "Institutional Author",
+              isbn: l.isbn || "",
+              borrowDate: l.borrowed_at ? new Date(l.borrowed_at).toISOString().split("T")[0] : new Date().toISOString().split("T")[0],
+              dueDate: l.due_date ? new Date(l.due_date).toISOString().split("T")[0] : "",
+              status: l.status || "BORROWED",
+              daysRemaining: daysRem,
+              ebookUrl: l.ebook_url || null,
+              cover: "/assets/gbs_crest_badge.jpg"
+            };
+          });
+        setBorrowedBooks(mappedLoans);
+      }
+    } catch (err) {
+      if (err?.response?.status === 401) {
+        clearAuthStorage();
+        navigate("/login/student");
+      }
+    }
+  };
+
+  const handleBorrowBook = async (book) => {
     const gate = checkDemoEntryLimit("library", "borrowed textbooks", borrowedBooks.length);
     if (!gate.allowed) {
       setFeedback({ type: "error", message: gate.message });
       return;
     }
-    if (borrowedBooks.some((b) => b.title === book.title)) {
+    if (borrowedBooks.some((b) => String(b.bookId || b.title) === String(book.id || book.title) || b.title === book.title)) {
       setFeedback({ type: "info", message: `You have already borrowed "${book.title}".` });
       return;
     }
+
+    const numericBookId = Number(book.id);
+    if (Number.isInteger(numericBookId) && numericBookId > 0) {
+      setLoading(true);
+      try {
+        const res = await apiClient.post("/library/borrow", {
+          bookId: numericBookId,
+          dueDays: 14,
+          classLevel: academicLevel || "General",
+          studentIdCode: resolvedStudentCode
+        });
+        trackDemoEntryCreated("library");
+        await fetchLibraryData();
+        setFeedback({ type: "success", message: res?.data?.message || `📖 Textbook "${book.title}" checked out successfully! Return due in 14 days.` });
+      } catch (err) {
+        setFeedback({ type: "error", message: err?.response?.data?.message || "Failed to borrow book from library server." });
+      } finally {
+        setLoading(false);
+      }
+      return;
+    }
+
+    if (!isDemoTenant) {
+      setFeedback({ type: "error", message: "This book record is not registered in the institutional library catalog." });
+      return;
+    }
+
     const newRecord = {
       id: "BORROW-" + Date.now().toString().slice(-6),
       title: book.title,
       author: book.author,
-      isbn: "GBS-EBOOK-" + Math.floor(Math.random() * 89999 + 10000),
+      isbn: book.isbn || "GBS-EBOOK-" + Math.floor(Math.random() * 89999 + 10000),
       borrowDate: new Date().toISOString().split("T")[0],
       dueDate: new Date(Date.now() + 14 * 86400000).toISOString().split("T")[0],
       status: "BORROWED",
@@ -1548,7 +1726,21 @@ export function StudentDashboard({ initialTab } = {}) {
     setFeedback({ type: "success", message: '📖 Textbook "' + book.title + '" checked out successfully! Return due in 14 days.' });
   };
 
-  const handleReturnBook = (id) => {
+  const handleReturnBook = async (id) => {
+    const numericLoanId = Number(id);
+    if (Number.isInteger(numericLoanId) && numericLoanId > 0) {
+      setLoading(true);
+      try {
+        const res = await apiClient.post(`/library/return/${numericLoanId}`);
+        await fetchLibraryData();
+        setFeedback({ type: "success", message: res?.data?.message || "📥 Textbook returned to school library successfully." });
+      } catch (err) {
+        setFeedback({ type: "error", message: err?.response?.data?.message || "Failed to return book to library server." });
+      } finally {
+        setLoading(false);
+      }
+      return;
+    }
     const updated = borrowedBooks.filter((b) => b.id !== id);
     setBorrowedBooks(updated);
     try {
@@ -1614,15 +1806,31 @@ export function StudentDashboard({ initialTab } = {}) {
     setShowPeerConfirmModal(true);
   };
 
-  const handleConfirmStartChat = (peer) => {
+  const normalizeServerPeerMessages = (msgs = []) =>
+    (Array.isArray(msgs) ? msgs : []).map((m) => ({
+      ...m,
+      sender: String(m.senderUserId || "") === String(currentUser?.id || "") ? "ME" : "PEER"
+    }));
+
+  const handleConfirmStartChat = async (peer) => {
     setActivePeerChat(peer);
     setShowPeerConfirmModal(false);
+    const peerKey = String(peer.userId || peer.id || peer.studentId || "").trim();
     const threadKey = `gbs_peer_chat_${currentUser?.id || "student"}_${peer.studentId || peer.id}`;
+    try {
+      const res = await apiClient.get(`/student-ops/peer-chats/${encodeURIComponent(peerKey)}`);
+      const srvMsgs = normalizeServerPeerMessages(res?.data?.data?.messages || []);
+      if (srvMsgs.length > 0 || !isDemoTenant) {
+        setChatMessages(srvMsgs);
+        return;
+      }
+    } catch { }
+
     try {
       const saved = JSON.parse(localStorage.getItem(threadKey) || "[]");
       if (Array.isArray(saved) && saved.length > 0) {
         setChatMessages(saved);
-      } else {
+      } else if (isDemoTenant) {
         const welcome = [
           {
             id: `msg-${Date.now()}`,
@@ -1634,62 +1842,102 @@ export function StudentDashboard({ initialTab } = {}) {
         ];
         setChatMessages(welcome);
         localStorage.setItem(threadKey, JSON.stringify(welcome));
+      } else {
+        setChatMessages([]);
       }
     } catch {
       setChatMessages([]);
     }
   };
 
-  const handleSendMessage = (customText) => {
+  useEffect(() => {
+    if (!activePeerChat || activeTab !== "peer-chat") return;
+    const peerKey = String(activePeerChat.userId || activePeerChat.id || activePeerChat.studentId || "").trim();
+    if (!peerKey) return;
+    const interval = setInterval(async () => {
+      try {
+        const res = await apiClient.get(`/student-ops/peer-chats/${encodeURIComponent(peerKey)}`);
+        const srvMsgs = normalizeServerPeerMessages(res?.data?.data?.messages || []);
+        if (srvMsgs.length > 0) {
+          setChatMessages(srvMsgs);
+        }
+      } catch { }
+    }, 4500);
+    return () => clearInterval(interval);
+  }, [activePeerChat, activeTab]);
+
+  const handleSendMessage = async (customText) => {
     const textToSend = (customText || newMessageText).trim();
     if ((!textToSend && !chatAttachment) || !activePeerChat) return;
+
+    const peerKey = String(activePeerChat.userId || activePeerChat.id || activePeerChat.studentId || "").trim();
+    setNewMessageText("");
+    const attachmentCopy = chatAttachment;
+    setChatAttachment(null);
+
+    try {
+      const res = await apiClient.post(`/student-ops/peer-chats/${encodeURIComponent(peerKey)}/messages`, {
+        text: textToSend,
+        attachment: attachmentCopy ? { name: attachmentCopy.name, type: attachmentCopy.type, size: attachmentCopy.size } : null
+      });
+      const srvMsgs = normalizeServerPeerMessages(res?.data?.data?.messages || []);
+      if (srvMsgs.length > 0) {
+        setChatMessages(srvMsgs);
+        return;
+      }
+    } catch (err) {
+      if (err?.response) {
+        setFeedback({ type: "error", message: err.response.data?.message || "Failed to send message." });
+        return;
+      }
+    }
 
     const myMsg = {
       id: `msg-${Date.now()}`,
       sender: "ME",
       senderName: `${currentUser?.firstName || "Me"} ${currentUser?.lastName || ""}`.trim(),
-      text: textToSend || (chatAttachment ? `[Attached File: ${chatAttachment.name}]` : ""),
-      attachment: chatAttachment,
+      text: textToSend || (attachmentCopy ? `[Attached File: ${attachmentCopy.name}]` : ""),
+      attachment: attachmentCopy,
       timestamp: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
     };
 
     const nextMessages = [...chatMessages, myMsg];
     setChatMessages(nextMessages);
-    setNewMessageText("");
-    setChatAttachment(null);
 
     const threadKey = `gbs_peer_chat_${currentUser?.id || "student"}_${activePeerChat.studentId || activePeerChat.id}`;
     try {
       localStorage.setItem(threadKey, JSON.stringify(nextMessages));
     } catch { }
 
-    // Simulated peer reply
-    setTimeout(() => {
-      const replies = [
-        "Understood! Let me review the lecture notes and verify that concept with you.",
-        "Yes, absolutely. We can work on the practice questions together this evening.",
-        "I just checked the timetable; our next session is tomorrow morning.",
-        "Thanks for checking in! Make sure to double check the assignment requirements."
-      ];
-      const replyText = replies[Math.floor(Math.random() * replies.length)];
-      const peerReply = {
-        id: `msg-${Date.now()}`,
-        sender: "PEER",
-        senderName: `${activePeerChat.firstName} ${activePeerChat.lastName}`,
-        text: replyText,
-        timestamp: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
-      };
-      setChatMessages((prev) => {
-        const updated = [...prev, peerReply];
-        try {
-          localStorage.setItem(threadKey, JSON.stringify(updated));
-        } catch { }
-        return updated;
-      });
-    }, 1200);
+    // Simulated reply ONLY in Demo Sandbox mode — never fabricate classmate replies in live production
+    if (isDemoTenant) {
+      setTimeout(() => {
+        const replies = [
+          "Understood! Let me review the lecture notes and verify that concept with you.",
+          "Yes, absolutely. We can work on the practice questions together this evening.",
+          "I just checked the timetable; our next session is tomorrow morning.",
+          "Thanks for checking in! Make sure to double check the assignment requirements."
+        ];
+        const replyText = replies[Math.floor(Math.random() * replies.length)];
+        const peerReply = {
+          id: `msg-${Date.now()}`,
+          sender: "PEER",
+          senderName: `${activePeerChat.firstName} ${activePeerChat.lastName}`,
+          text: replyText,
+          timestamp: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
+        };
+        setChatMessages((prev) => {
+          const updated = [...prev, peerReply];
+          try {
+            localStorage.setItem(threadKey, JSON.stringify(updated));
+          } catch { }
+          return updated;
+        });
+      }, 1200);
+    }
   };
 
-  const handleArchiveCurrentChat = () => {
+  const handleArchiveCurrentChat = async () => {
     if (!activePeerChat || chatMessages.length === 0) {
       setFeedback({ type: "info", message: "No active conversation messages to archive." });
       return;
@@ -1706,93 +1954,33 @@ export function StudentDashboard({ initialTab } = {}) {
       messages: chatMessages
     };
 
-    const updated = [archiveItem, ...archivedPeerChats];
-    setArchivedPeerChats(updated);
     try {
-      localStorage.setItem("gbs_peer_archived_chats", JSON.stringify(updated));
-    } catch { }
-
-    setFeedback({
-      type: "success",
-      message: `📁 Conversation with ${archiveItem.peerName} (${archiveItem.messageCount} messages) saved & archived successfully!`
-    });
-    if (window.showGBSOpenNotice) {
-      window.showGBSOpenNotice(`Chat with ${archiveItem.peerName} archived!`, "success", "Chat Archived");
-    }
-  };
-
-  const handleProcessFeePayment = async (e) => {
-    e.preventDefault();
-    const gate = checkDemoEntryLimit("finance", "fee payments");
-    if (!gate.allowed) {
-      setFeedback({ type: "error", message: gate.message });
-      return;
-    }
-    const amt = parseFloat(paymentAmount);
-    if (!amt || amt <= 0) {
-      setFeedback({ type: "error", message: "Please enter a valid payment amount." });
-      return;
-    }
-
-    setLoading(true);
-    setFeedback(null);
-    try {
-      await apiClient.post("/finance/payments", {
-        amountPaid: amt,
-        paymentMethod: paymentChannel,
-        momoNumber: payerPhone,
-        studentName: `${currentUser.firstName} ${currentUser.lastName}`,
-        indexNumber: currentUser.studentId || currentUser.indexNumber || "GBS-STU-ACTIVE",
-        transactionRef: `STUDENT-PORTAL-${Date.now()}`
-      });
+      const res = await apiClient.post("/student-ops/peer-chats/archive", archiveItem);
+      const srvArchives = res?.data?.data?.archivedPeerChats;
+      if (Array.isArray(srvArchives)) {
+        setArchivedPeerChats(srvArchives);
+      } else {
+        setArchivedPeerChats((prev) => [archiveItem, ...prev]);
+      }
     } catch (err) {
       if (err?.response) {
-        setFeedback({
-          type: "error",
-          message: err.response.data?.message || err.message || "Payment rejected by central finance engine."
-        });
-        setLoading(false);
+        setFeedback({ type: "error", message: err.response.data?.message || "Failed to archive conversation on server." });
         return;
       }
-      // If genuinely offline (!err?.response), preserve offline queue behavior below
+      const updated = [archiveItem, ...archivedPeerChats];
+      setArchivedPeerChats(updated);
+      try {
+        localStorage.setItem("gbs_peer_archived_chats", JSON.stringify(updated));
+      } catch { }
     }
 
-    const currentArr = typeof feeArrears === "number" ? feeArrears : parseFloat(feeArrears || 0);
-    const newArrears = Math.max(0, currentArr - amt);
-    setFeeArrears(newArrears);
-    trackDemoEntryCreated("finance");
-    try {
-      localStorage.setItem("gbs_student_fee_arrears", String(newArrears));
-      const paymentRec = {
-        id: `REC-PAY-${Date.now()}`,
-        amountPaid: amt,
-        payerPhone,
-        paymentChannel,
-        newBalanceDue: newArrears,
-        studentName: `${currentUser.firstName} ${currentUser.lastName}`,
-        studentId: currentUser.studentId || "GBS-STU-ACTIVE",
-        reconciledAt: new Date().toISOString()
-      };
-      const existingHistory = JSON.parse(localStorage.getItem("gbs_reconciled_payments") || "[]");
-      localStorage.setItem("gbs_reconciled_payments", JSON.stringify([paymentRec, ...existingHistory]));
-      window.dispatchEvent(new Event("gbs_payment_made"));
-      window.dispatchEvent(new Event("storage"));
-      setPaymentSuccessSlip(paymentRec);
-    } catch { }
-
-    setLoading(false);
-    const curSym = activeCurrency.symbol || activeCurrency.code || "GH₵";
     setFeedback({
       type: "success",
-      message: `🎉 Payment of ${curSym} ${amt.toFixed(2)} processed successfully via ${paymentChannel}! Remaining arrears: ${curSym} ${newArrears.toFixed(2)}.`
+      message: `📁 Conversation with ${archiveItem.peerName} (${archiveItem.messageCount} messages) saved & archived across devices!`
     });
-    if (window.showGBSOpenNotice) {
-      window.showGBSOpenNotice(`Payment of ${curSym} ${amt.toFixed(2)} confirmed!`, "success", "Payment Confirmation");
-    }
-    setShowFeePaymentModal(false);
   };
 
-  const handleToggleCourseRegistration = (courseCode) => {
+  const handleToggleCourseRegistration = async (courseCode) => {
     if (feeArrears > 0) {
       setFeedback({
         type: "error",
@@ -1800,24 +1988,42 @@ export function StudentDashboard({ initialTab } = {}) {
       });
       return;
     }
-    let updated;
-    if (registeredCourseCodes.includes(courseCode)) {
-      updated = registeredCourseCodes.filter((c) => c !== courseCode);
-      setFeedback({ type: "info", message: `Course ${courseCode} removed from your active semester registration.` });
-    } else {
-      updated = [...registeredCourseCodes, courseCode];
-      setFeedback({ type: "success", message: `✅ Successfully registered for ${courseCode}!` });
+    const isRemoving = registeredCourseCodes.includes(courseCode);
+    const updated = isRemoving
+      ? registeredCourseCodes.filter((c) => c !== courseCode)
+      : [...registeredCourseCodes, courseCode];
+
+    try {
+      await apiClient.put("/student-ops/registered-courses", { courses: updated });
+      setRegisteredCourseCodes(updated);
+      try { localStorage.setItem("gbs_registered_courses", JSON.stringify(updated)); } catch { }
+      setFeedback({
+        type: isRemoving ? "info" : "success",
+        message: isRemoving
+          ? `Course ${courseCode} removed from your active semester registration.`
+          : `✅ Successfully registered for ${courseCode} across all devices!`
+      });
+    } catch (err) {
+      setFeedback({ type: "error", message: err?.response?.data?.message || "Failed to save course registration." });
     }
-    setRegisteredCourseCodes(updated);
-    localStorage.setItem("gbs_registered_courses", JSON.stringify(updated));
   };
 
   // Student Profile & Academic Level (Assigned Exclusively by Headmaster)
   const [studentPhoto, setStudentPhoto] = useState(() => {
     return localStorage.getItem("gbs_student_avatar") || "/images/student_login_bg.jpg";
   });
-  const [academicLevel, setAcademicLevel] = useState("Level 200 (Undergraduate)");
-  const [academicTerm, setAcademicTerm] = useState("Semester 1");
+  const [academicLevel, setAcademicLevel] = useState(
+    () => studentProfile?.currentClass || (isDemoTenant ? "Level 200 (Undergraduate)" : "Enrolled Class Cohort")
+  );
+  const [academicTerm, setAcademicTerm] = useState(() => publishedSchedule?.activeTerm?.replace(/_/g, " ") || "Term 1");
+
+  const resolvedStudentCode =
+    studentFeeStatement?.student?.studentCode ||
+    studentWorkspace?.studentCode ||
+    studentProfile?.admissionNumber ||
+    studentProfile?.studentId ||
+    studentProfile?.indexNumber ||
+    (currentUser?.id ? `GBS-STU-${currentUser.id}` : "STU-ACTIVE");
 
   // Alumni Mentorship & Academic Records State
   const [showMentorModal, setShowMentorModal] = useState(false);
@@ -1900,31 +2106,238 @@ export function StudentDashboard({ initialTab } = {}) {
     return [];
   });
 
-  const currentUser = JSON.parse(
-    localStorage.getItem("gbs_user") ||
-    '{"id":1,"firstName":"Enrolled","lastName":"Student","email":"student@gbs.edu","role":"STUDENT"}'
-  );
+  const computedGpa = useMemo(() => computeGpaFromGrades(publishedGrades), [publishedGrades]);
+
+  const fetchStudentWorkspace = async () => {
+    try {
+      const res = await apiClient.get("/student-ops/workspace");
+      const ws = res?.data?.data;
+      if (ws) {
+        setStudentWorkspace(ws);
+        if (ws.enrolledClassName) setAcademicLevel(ws.enrolledClassName);
+        if (ws.savedPhoto) setStudentPhoto(ws.savedPhoto);
+        if (Array.isArray(ws.availableCourses) && ws.availableCourses.length > 0) {
+          setAvailableCourses(ws.availableCourses);
+        }
+        if (Array.isArray(ws.registeredCourses) && (ws.registeredCourses.length > 0 || !isDemoTenant)) {
+          setRegisteredCourseCodes(ws.registeredCourses);
+        }
+        if (Array.isArray(ws.savedMeetings) && (ws.savedMeetings.length > 0 || !isDemoTenant)) {
+          setSavedReferenceMeetings(ws.savedMeetings);
+        }
+        if (Array.isArray(ws.archivedPeerChats) && (ws.archivedPeerChats.length > 0 || !isDemoTenant)) {
+          setArchivedPeerChats(ws.archivedPeerChats);
+        }
+        if (Array.isArray(ws.enrolledPeers) && (ws.enrolledPeers.length > 0 || !isDemoTenant)) {
+          setEnrolledPeersList(ws.enrolledPeers);
+        }
+        if (Array.isArray(ws.alumniDirectory) && (ws.alumniDirectory.length > 0 || !isDemoTenant)) {
+          setAlumniList(ws.alumniDirectory);
+        }
+        if (Array.isArray(ws.publishedPastPapers)) {
+          setPublishedPastPapersLive(ws.publishedPastPapers);
+        }
+        if (ws.reportWrapInfo) {
+          setReportWrapInfo(ws.reportWrapInfo);
+        }
+      }
+      return { ok: true };
+    } catch (err) {
+      if (err?.response?.status === 401) {
+        clearAuthStorage();
+        navigate("/login/student");
+      }
+      return { ok: false, error: err?.response?.data?.message || err?.message || "Workspace sync failed" };
+    }
+  };
+
+  const fetchAttendance = async () => {
+    try {
+      const res = await apiClient.get("/attendance/students/me");
+      const payload = res?.data?.data;
+      if (payload?.summary) {
+        const s = payload.summary;
+        const recs = Array.isArray(payload.records) ? payload.records : [];
+        setAttendanceRecords(recs);
+        const totalSessions = Number(s.totalSessions || recs.length || 0);
+        const presentTotal = Number(s.present || 0) + Number(s.late || 0);
+        const computedRate = totalSessions > 0 ? `${Math.round((presentTotal / totalSessions) * 100)}%` : "No roll-call yet";
+        setAttendanceSummary({
+          rate: totalSessions > 0 ? (s.attendanceRate || computedRate) : "No roll-call yet",
+          presentCount: presentTotal,
+          totalCount: totalSessions,
+          absentCount: Number(s.absent || 0),
+          lateCount: Number(s.late || 0),
+          excusedCount: Number(s.excused || 0),
+          lastArchivedDate: recs[0]?.date ? new Date(recs[0].date).toISOString().split("T")[0] : "Awaiting first class roll call"
+        });
+      }
+      return { ok: true };
+    } catch (err) {
+      if (err?.response?.status === 401) {
+        clearAuthStorage();
+        navigate("/login/student");
+      }
+      return { ok: false, error: err?.response?.data?.message || err?.message || "Attendance sync failed" };
+    }
+  };
+
+  const fetchPublishedGrades = async () => {
+    try {
+      const [pubRes, manualRes] = await Promise.allSettled([
+        apiClient.get("/teacher-ops/published-grades"),
+        apiClient.get("/teacher-ops/manual-written-exams")
+      ]);
+      const combined = [];
+      const seen = new Set();
+      if (pubRes.status === "fulfilled") {
+        const list = pubRes.value?.data?.data?.grades || [];
+        list.forEach((g) => {
+          const k = String(g.id || `${g.subjectName}_${g.term}_${g.score}`);
+          if (!seen.has(k)) {
+            seen.add(k);
+            combined.push(g);
+          }
+        });
+      }
+      if (manualRes.status === "fulfilled") {
+        const records = manualRes.value?.data?.data?.records || [];
+        records.forEach((rec) => {
+          (rec.studentEntries || []).forEach((entry) => {
+            const k = `MWRT-${rec.id}-${entry.studentId}`;
+            if (!seen.has(k)) {
+              seen.add(k);
+              combined.push({
+                id: k,
+                subjectName: rec.examMeta?.subject || rec.examMeta?.title || "Written Examination",
+                teacherName: rec.recordedBy || "Faculty Instructor",
+                score: Number(entry.percentage ?? entry.rawMark ?? 0),
+                grade: entry.letterGrade || "",
+                term: rec.examMeta?.term || academicTerm,
+                credit: 1.0,
+                remarks: entry.teacherRemarks || "Verified written script score",
+                publishedAt: rec.updatedAt || rec.recordedAt
+              });
+            }
+          });
+        });
+      }
+      if (combined.length > 0 || !isDemoTenant) {
+        setPublishedGrades(combined);
+      }
+      return { ok: true };
+    } catch (err) {
+      return { ok: false, error: err?.response?.data?.message || err?.message || "Grades sync failed" };
+    }
+  };
+
+  const fetchAcademicPlanner = async () => {
+    try {
+      const res = await apiClient.get("/academics/planner");
+      const plan = res?.data?.data?.plan || res?.data?.data;
+      if (plan && typeof plan === "object") {
+        setPublishedSchedule((prev) => ({ ...prev, ...plan }));
+        if (plan.activeTerm) {
+          setAcademicTerm(String(plan.activeTerm).replace(/_/g, " "));
+        }
+      }
+      return { ok: true };
+    } catch {
+      return { ok: false };
+    }
+  };
+
+  const handleDispatchMentorshipRequest = async () => {
+    if (!selectedMentorAlumnus) return;
+    if (!mentorRequestData.careerTrack?.trim() && !mentorRequestData.notes?.trim()) {
+      setFeedback({ type: "error", message: "Please enter a career track or personal note before dispatching your mentorship request." });
+      return;
+    }
+    setLoading(true);
+    try {
+      const res = await apiClient.post("/student-ops/mentorship-requests", {
+        alumnusId: selectedMentorAlumnus.userId || selectedMentorAlumnus.id,
+        alumnusName: selectedMentorAlumnus.name,
+        alumnusEmail: selectedMentorAlumnus.email || "",
+        careerTrack: mentorRequestData.careerTrack,
+        notes: mentorRequestData.notes
+      });
+      setShowMentorModal(false);
+      setMentorRequestData((prev) => ({ ...prev, notes: "" }));
+      setFeedback({
+        type: "success",
+        message: res?.data?.message || `Mentorship invitation delivered to ${selectedMentorAlumnus.name} via the GBS Alumni Network!`
+      });
+    } catch (err) {
+      setFeedback({ type: "error", message: err?.response?.data?.message || "Failed to send mentorship request." });
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleNotifyParentForFees = async () => {
+    setLoading(true);
+    try {
+      const res = await apiClient.post("/student-ops/notify-parent-fees", {
+        outstandingAmount: Number(feeArrears || feeBalance || 0),
+        currencyCode: studentFeeStatement?.feeSummary?.currency || activeCurrency.code || "GHS"
+      });
+      setFeedback({
+        type: "success",
+        message: res?.data?.message || "Parent/Guardian fee settlement notification sent."
+      });
+    } catch (err) {
+      setFeedback({ type: "error", message: err?.response?.data?.message || "Failed to notify parent/guardian." });
+    } finally {
+      setLoading(false);
+    }
+  };
 
   useEffect(() => {
-    fetchTimetable();
-    fetchAssignments();
-    fetchAnnouncements();
-    fetchMeetings();
-    fetchExams();
+    let mounted = true;
+    const hydrateAllStudentModules = async () => {
+      const settled = await Promise.allSettled([
+        fetchStudentWorkspace(),
+        fetchTimetable(),
+        fetchAssignments(),
+        fetchAnnouncements(),
+        fetchMeetings(),
+        fetchExams(),
+        fetchAttendance(),
+        fetchPublishedGrades(),
+        fetchLibraryData(),
+        fetchAcademicPlanner()
+      ]);
+      if (!mounted) return;
+      const errors = [];
+      settled.forEach((s) => {
+        if (s.status === "rejected") {
+          errors.push(s.reason?.message || "Student portal service request failed.");
+        } else if (s.value && s.value.ok === false && s.value.error) {
+          errors.push(s.value.error);
+        }
+      });
+      setPortalSyncErrors(errors);
+    };
+    hydrateAllStudentModules();
 
     const handlePaymentUpdate = () => {
       try {
         const stored = localStorage.getItem("gbs_student_fee_arrears");
         const val = stored !== null ? parseFloat(stored) : 0;
         setFeeArrears(val);
+        loadVerifiedStudentFees();
         const history = JSON.parse(localStorage.getItem("gbs_reconciled_payments") || "[]");
         if (Array.isArray(history) && history.length > 0) {
           const latest = history[0];
           setLastPaymentNotice(latest);
-          setFeedback({
-            type: "success",
-            message: `🎉 PAYMENT RECONCILED: Payment of $${latest.amountPaid ? latest.amountPaid.toFixed(2) : "4,850.00"} confirmed! Arrears cleared to $0.00. Course registration and official report card unlocked.`
-          });
+          const sym = activeCurrency.symbol || activeCurrency.code || "GH₵";
+          if (latest.amountPaid) {
+            setFeedback({
+              type: "success",
+              message: `🎉 PAYMENT RECONCILED: Payment of ${sym} ${Number(latest.amountPaid).toFixed(2)} confirmed! Course registration and official report card updated.`
+            });
+          }
         }
       } catch (e) {
         console.error(e);
@@ -1932,40 +2345,15 @@ export function StudentDashboard({ initialTab } = {}) {
     };
 
     const handleGradesUpdate = () => {
-      try {
-        const saved = JSON.parse(localStorage.getItem("gbs_published_grades") || "[]");
-        if (Array.isArray(saved)) {
-          setPublishedGrades(saved);
-        }
-      } catch { }
+      fetchPublishedGrades();
     };
 
     const handleSubmissionsSync = () => {
-      try {
-        const saved = JSON.parse(localStorage.getItem("gbs_student_submissions") || "[]");
-        if (Array.isArray(saved) && saved.length > 0) {
-          const mapped = {};
-          saved.forEach((sub) => {
-            if (sub.assignmentId) {
-              mapped[sub.assignmentId] = {
-                content: sub.submittedContent,
-                submittedAt: sub.submittedAt,
-                status: sub.status,
-                grade: sub.score,
-                teacherRemarks: sub.teacherRemarks
-              };
-            }
-          });
-          setMySubmissions((prev) => ({ ...prev, ...mapped }));
-        }
-      } catch { }
+      fetchAssignments();
     };
 
     const handleAttendanceSync = () => {
-      try {
-        const saved = localStorage.getItem("gbs_student_attendance_summary");
-        if (saved) setAttendanceSummary(JSON.parse(saved));
-      } catch { }
+      fetchAttendance();
     };
 
     const handleExamPublishedSync = () => {
@@ -1988,9 +2376,6 @@ export function StudentDashboard({ initialTab } = {}) {
       } catch { }
     };
 
-    handleGradesUpdate();
-    handleSubmissionsSync();
-    handleAttendanceSync();
     handleLiveClassSync();
     handleExamGradesSync();
 
@@ -2009,6 +2394,7 @@ export function StudentDashboard({ initialTab } = {}) {
     window.addEventListener("storage", handleExamGradesSync);
     window.addEventListener("storage", handleLiveClassSync);
     return () => {
+      mounted = false;
       window.removeEventListener("gbs_payment_made", handlePaymentUpdate);
       window.removeEventListener("gbs_grades_updated", handleGradesUpdate);
       window.removeEventListener("gbs_submission_updated", handleSubmissionsSync);
@@ -2037,22 +2423,30 @@ export function StudentDashboard({ initialTab } = {}) {
   const handlePhotoUpload = (e) => {
     const file = e.target.files?.[0];
     if (!file) return;
+    if (file.size > 1.8 * 1024 * 1024) {
+      setFeedback({ type: "error", message: "Passport photo is too large. Please upload an image under 1.8 MB." });
+      return;
+    }
     const reader = new FileReader();
-    reader.onload = () => {
-      const result = reader.result;
-      setStudentPhoto(result);
-      localStorage.setItem("gbs_student_avatar", result);
-      setFeedback({ type: "success", message: "Student profile photograph updated and saved successfully!" });
+    reader.onload = async () => {
+      const result = String(reader.result || "");
+      try {
+        await apiClient.put("/users/me/id-card/photo", { photoDataUrl: result });
+        setStudentPhoto(result);
+        try { localStorage.setItem("gbs_student_avatar", result); } catch { }
+        setFeedback({ type: "success", message: "Student passport photograph saved across all devices and synced to your Digital ID Card!" });
+      } catch (err) {
+        setFeedback({ type: "error", message: err?.response?.data?.message || "Failed to save passport photo to server." });
+      }
     };
     reader.readAsDataURL(file);
   };
 
-  const handleSaveMeetingReference = (meeting) => {
+  const handleSaveMeetingReference = async (meeting) => {
     const exists = savedReferenceMeetings.some((m) => m.id === meeting.id);
     let updated;
     if (exists) {
       updated = savedReferenceMeetings.filter((m) => m.id !== meeting.id);
-      setFeedback({ type: "success", message: `Removed "${meeting.title}" from saved learning references.` });
     } else {
       const record = {
         id: meeting.id,
@@ -2063,10 +2457,20 @@ export function StudentDashboard({ initialTab } = {}) {
         savedAt: new Date().toISOString()
       };
       updated = [record, ...savedReferenceMeetings];
-      setFeedback({ type: "success", message: `💾 Saved "${meeting.title}" to your personal learning references!` });
     }
-    setSavedReferenceMeetings(updated);
-    localStorage.setItem("gbs_student_saved_meetings", JSON.stringify(updated));
+    try {
+      await apiClient.put("/student-ops/saved-meetings", { meetings: updated });
+      setSavedReferenceMeetings(updated);
+      try { localStorage.setItem("gbs_student_saved_meetings", JSON.stringify(updated)); } catch { }
+      setFeedback({
+        type: "success",
+        message: exists
+          ? `Removed "${meeting.title}" from saved learning references.`
+          : `💾 Saved "${meeting.title}" to your cross-device learning references!`
+      });
+    } catch (err) {
+      setFeedback({ type: "error", message: err?.response?.data?.message || "Failed to update saved meeting references." });
+    }
   };
 
   const WRITTEN_QUESTION_TYPES = ["THEORY_ESSAY", "SHORT_ANSWER", "CASE_STUDY"];
@@ -2214,10 +2618,38 @@ export function StudentDashboard({ initialTab } = {}) {
 
   const fetchAssignments = async () => {
     try {
-      const res = await apiClient.get("/assignments");
-      setAssignments(res.data?.data || []);
+      const res = await apiClient.get("/assignments/student/me");
+      const payload = res?.data?.data;
+      const list = Array.isArray(payload?.assignments) ? payload.assignments : (Array.isArray(payload) ? payload : []);
+      setAssignments(list);
+      const mapped = {};
+      list.forEach((a) => {
+        if (a?.submission) {
+          mapped[a.id] = {
+            content: a.submission.submissionContent || a.submission.attachmentUrl || "Submitted",
+            submittedAt: a.submission.submittedAt ? new Date(a.submission.submittedAt).toLocaleString() : "Submitted",
+            status: a.submission.status || "SUBMITTED",
+            grade: a.submission.grade !== null && a.submission.grade !== undefined ? a.submission.grade : undefined,
+            teacherRemarks: a.submission.feedback || ""
+          };
+        }
+      });
+      if (Object.keys(mapped).length > 0 || !isDemoTenant) {
+        setMySubmissions(mapped);
+      }
+      return { ok: true };
     } catch (err) {
-      console.warn("Could not load assignments:", err);
+      try {
+        const fallback = await apiClient.get("/assignments");
+        setAssignments(fallback.data?.data || []);
+        return { ok: true };
+      } catch (innerErr) {
+        if (innerErr?.response?.status === 401) {
+          clearAuthStorage();
+          navigate("/login/student");
+        }
+        return { ok: false, error: innerErr?.response?.data?.message || err?.message || "Could not load assignments." };
+      }
     }
   };
 
@@ -2351,6 +2783,9 @@ export function StudentDashboard({ initialTab } = {}) {
       }
 
       let data = res?.data?.data;
+      if (!data && !isDemoTenant) {
+        throw new Error("Could not reach the institutional exam grading server. Please check your internet connection and click Submit again.");
+      }
       if (!data) {
         // Compute authentic mixed score (auto-grade objective + queue Theory/Written items for Teacher review)
         const totalLocalMarks = questions.reduce((sum, q) => sum + (Number(q.marks) || 10), 0) || 100;
@@ -2619,14 +3054,14 @@ export function StudentDashboard({ initialTab } = {}) {
   const studentKpis = [
     {
       label: "Current GPA",
-      value: "3.88 / 4.0",
+      value: computedGpa ? `${computedGpa} / 4.0` : (isDemoTenant ? "3.88 / 4.0" : "Pending"),
       meta: `${academicLevel} • ${academicTerm}`,
       icon: "⭐",
       onClick: () => setActiveTab("report-card")
     },
     {
       label: "Scheduled Exams",
-      value: `${exams.length > 0 ? exams.length : 3}`,
+      value: `${isDemoTenant ? (exams.length > 0 ? exams.length : 3) : exams.length}`,
       meta: isExamPortalLocked ? "Exam clearance required" : "Multi-format CBT ready",
       icon: "🎯",
       onClick: () => setActiveTab("exams")
@@ -2640,12 +3075,16 @@ export function StudentDashboard({ initialTab } = {}) {
     },
     {
       label: "Attendance Rate",
-      value: `${attendanceSummary?.rate || "98.5%"}`,
-      meta: "Verified classroom roll-call",
+      value: `${attendanceSummary?.rate || "No roll-call yet"}`,
+      meta: attendanceSummary?.totalCount > 0
+        ? `${attendanceSummary.presentCount}/${attendanceSummary.totalCount} sessions verified`
+        : "Verified classroom roll-call",
       icon: "✅",
       onClick: () => setActiveTab("attendance")
     }
   ];
+
+  const normalizedQuery = studentSearchQuery.trim().toLowerCase();
 
   return (
     <div className="role-theme-student gbs-bp-light-surface">
@@ -2661,6 +3100,8 @@ export function StudentDashboard({ initialTab } = {}) {
         activeTab={activeTab}
         onSelectTab={(id) => setActiveTab(id)}
         searchPlaceholder="Search timetable, exams, assignments, library, fees..."
+        searchValue={studentSearchQuery}
+        onSearchChange={setStudentSearchQuery}
         notificationCount={assignments.length}
         onNotificationsClick={() => setActiveTab("assignments")}
         onMessagesClick={() => setActiveTab("peer-chat")}
@@ -2784,7 +3225,7 @@ export function StudentDashboard({ initialTab } = {}) {
                   Active Scholar
                 </span>
                 <span style={{ fontSize: "0.8rem", color: "#94a3b8", fontFamily: "monospace" }}>
-                  ID: GBS-STU-2026-084
+                  ID: {resolvedStudentCode}
                 </span>
               </div>
 
@@ -2825,12 +3266,16 @@ export function StudentDashboard({ initialTab } = {}) {
                   <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
                     <span>⚠️</span>
                     <span style={{ fontSize: "0.82rem", color: "#fca5a5" }}>
-                      <strong>FINANCIAL HOLD ACTIVE:</strong> Outstanding arrears of <strong>${feeArrears.toFixed(2)}</strong>. Course registration and verified results are restricted until settled with the Accountant.
+                      <strong>FINANCIAL HOLD ACTIVE:</strong> Outstanding arrears of <strong>{activeCurrency.symbol} {feeArrears.toFixed(2)}</strong>. Course registration and verified results are restricted until settled with the Accountant.
                     </span>
                   </div>
-                  <Link to="/portal/parent/dashboard" style={{ fontSize: "0.78rem", color: "#ef4444", fontWeight: "700", textDecoration: "underline" }}>
-                    Pay via Parent Portal →
-                  </Link>
+                  <button
+                    type="button"
+                    onClick={() => openStudentSelfPayment(null)}
+                    style={{ background: "#ef4444", color: "#ffffff", border: "none", borderRadius: "6px", padding: "5px 12px", fontSize: "0.78rem", fontWeight: "700", cursor: "pointer" }}
+                  >
+                    💳 Pay School Fees Now →
+                  </button>
                 </div>
               ) : (
                 <div style={{
@@ -2848,9 +3293,9 @@ export function StudentDashboard({ initialTab } = {}) {
                   <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
                     <span>✅</span>
                     <span style={{ fontSize: "0.82rem", color: "#a7f3d0" }}>
-                      <strong>FINANCIAL CLEARANCE VERIFIED ($0.00 Balance):</strong> Full course registration and official transcripts are unlocked.
+                      <strong>FINANCIAL CLEARANCE VERIFIED ({activeCurrency.symbol} 0.00 Balance):</strong> Full course registration and official transcripts are unlocked.
                       {lastPaymentNotice?.amountPaid && (
-                        <span> (Latest payment: ${lastPaymentNotice.amountPaid.toFixed(2)} confirmed • Ref: {lastPaymentNotice.transactionRef})</span>
+                        <span> (Latest payment: {activeCurrency.symbol} {Number(lastPaymentNotice.amountPaid).toFixed(2)} confirmed • Ref: {lastPaymentNotice.transactionRef || lastPaymentNotice.id})</span>
                       )}
                     </span>
                   </div>
@@ -2867,6 +3312,34 @@ export function StudentDashboard({ initialTab } = {}) {
           </div>
 
           {/* Blueprint Shell already renders the Royal Maroon/Gold Hero Banner and 4-Column KPI strip */}
+
+          {/* Honest Server Sync Error Notice */}
+          {portalSyncErrors.length > 0 && (
+            <div style={{
+              padding: "10px 16px",
+              borderRadius: "10px",
+              marginBottom: "1rem",
+              fontSize: "0.84rem",
+              fontWeight: 600,
+              backgroundColor: "rgba(245, 158, 11, 0.14)",
+              border: "1px solid rgba(245, 158, 11, 0.45)",
+              color: "#fcd34d",
+              display: "flex",
+              justifyContent: "space-between",
+              alignItems: "center",
+              gap: "10px",
+              flexWrap: "wrap"
+            }}>
+              <span>⚠️ Some live portal services reported an issue: {portalSyncErrors[0]}</span>
+              <button
+                type="button"
+                onClick={() => setPortalSyncErrors([])}
+                style={{ background: "transparent", border: "none", color: "#fcd34d", cursor: "pointer", fontWeight: 800 }}
+              >
+                ✕
+              </button>
+            </div>
+          )}
 
           {/* Feedback Alert */}
           {feedback && (
@@ -2941,7 +3414,16 @@ export function StudentDashboard({ initialTab } = {}) {
                 <button
                   type="button"
                   onClick={() => {
-                    setFeedback({ type: "success", message: `Class notes for "${concludedClassNotice.topic}" downloaded and saved.` });
+                    const ok = downloadTextFile(
+                      concludedClassNotice.notesFile || "Class_Notes.txt",
+                      `${concludedClassNotice.subject} - ${concludedClassNotice.topic}\nInstructor: ${concludedClassNotice.instructor}\nDate: ${concludedClassNotice.date} (${concludedClassNotice.duration})\n`
+                    );
+                    setFeedback({
+                      type: ok ? "success" : "error",
+                      message: ok
+                        ? `Class notes for "${concludedClassNotice.topic}" downloaded to your device.`
+                        : "Unable to generate notes download in this browser."
+                    });
                   }}
                   style={{
                     background: "rgba(255, 255, 255, 0.1)",
@@ -3063,44 +3545,71 @@ export function StudentDashboard({ initialTab } = {}) {
                     </tr>
                   </thead>
                   <tbody>
-                    {timetableSlots.length === 0 ? (
-                      <>
-                        <tr>
-                          <td><strong>Monday</strong></td>
-                          <td>08:30 AM - 09:45 AM</td>
-                          <td><strong>Advanced Mathematics</strong></td>
-                          <td>Dr. Robert Vance</td>
-                          <td>STEM Lab 201</td>
-                          <td><span className="badge-status badge-present">ACTIVE</span></td>
-                        </tr>
-                        <tr>
-                          <td><strong>Monday</strong></td>
-                          <td>10:00 AM - 11:15 AM</td>
-                          <td><strong>Physics & Mechanics</strong></td>
-                          <td>Prof. Eleanor Sterling</td>
-                          <td>Physics Lab 104</td>
-                          <td><span className="badge-status badge-present">ACTIVE</span></td>
-                        </tr>
-                        <tr>
-                          <td><strong>Tuesday</strong></td>
-                          <td>09:00 AM - 10:15 AM</td>
-                          <td><strong>World History & Literature</strong></td>
-                          <td>Ms. Claire Montgomery</td>
-                          <td>Humanities Wing A</td>
-                          <td><span className="badge-status badge-present">ACTIVE</span></td>
-                        </tr>
-                        <tr>
-                          <td><strong>Wednesday</strong></td>
-                          <td>11:30 AM - 12:45 PM</td>
-                          <td><strong>Computer Science & AI</strong></td>
-                          <td>Eng. Marcus Thorne</td>
-                          <td>Computer Lab 3</td>
-                          <td><span className="badge-status badge-present">ACTIVE</span></td>
-                        </tr>
-                      </>
-                    ) : (
-                      timetableSlots.map((slot, i) => (
-                        <tr key={i}>
+                    {(() => {
+                      const filteredSlots = timetableSlots.filter((slot) => {
+                        if (!normalizedQuery) return true;
+                        const hay = `${slot.dayOfWeek || ""} ${slot.subject?.name || ""} ${slot.teacher?.firstName || ""} ${slot.teacher?.lastName || ""} ${slot.roomNumber || ""}`.toLowerCase();
+                        return hay.includes(normalizedQuery);
+                      });
+
+                      if (filteredSlots.length === 0) {
+                        if (!isDemoTenant || normalizedQuery) {
+                          return (
+                            <tr>
+                              <td colSpan="6" style={{ textAlign: "center", padding: "2.25rem", color: "#94a3b8" }}>
+                                <div style={{ fontSize: "1.8rem", marginBottom: "6px" }}>🗓️</div>
+                                <strong style={{ display: "block", color: "#f8fafc", fontSize: "0.98rem" }}>
+                                  {normalizedQuery ? "No matching timetable slots found" : "No Weekly Class Timetable Published Yet"}
+                                </strong>
+                                <span style={{ fontSize: "0.84rem" }}>
+                                  {normalizedQuery
+                                    ? `No lesson slots matched "${studentSearchQuery}".`
+                                    : "Your class timetable slots will appear here automatically once scheduled by your Headmaster or Academic Coordinator."}
+                                </span>
+                              </td>
+                            </tr>
+                          );
+                        }
+                        return (
+                          <>
+                            <tr>
+                              <td><strong>Monday</strong></td>
+                              <td>08:30 AM - 09:45 AM</td>
+                              <td><strong>Advanced Mathematics</strong></td>
+                              <td>Dr. Robert Vance</td>
+                              <td>STEM Lab 201</td>
+                              <td><span className="badge-status badge-present">ACTIVE</span></td>
+                            </tr>
+                            <tr>
+                              <td><strong>Monday</strong></td>
+                              <td>10:00 AM - 11:15 AM</td>
+                              <td><strong>Physics & Mechanics</strong></td>
+                              <td>Prof. Eleanor Sterling</td>
+                              <td>Physics Lab 104</td>
+                              <td><span className="badge-status badge-present">ACTIVE</span></td>
+                            </tr>
+                            <tr>
+                              <td><strong>Tuesday</strong></td>
+                              <td>09:00 AM - 10:15 AM</td>
+                              <td><strong>World History & Literature</strong></td>
+                              <td>Ms. Claire Montgomery</td>
+                              <td>Humanities Wing A</td>
+                              <td><span className="badge-status badge-present">ACTIVE</span></td>
+                            </tr>
+                            <tr>
+                              <td><strong>Wednesday</strong></td>
+                              <td>11:30 AM - 12:45 PM</td>
+                              <td><strong>Computer Science & AI</strong></td>
+                              <td>Eng. Marcus Thorne</td>
+                              <td>Computer Lab 3</td>
+                              <td><span className="badge-status badge-present">ACTIVE</span></td>
+                            </tr>
+                          </>
+                        );
+                      }
+
+                      return filteredSlots.map((slot, i) => (
+                        <tr key={slot.id || i}>
                           <td><strong>{slot.dayOfWeek || "Monday"}</strong></td>
                           <td>{slot.startTime} - {slot.endTime}</td>
                           <td><strong>{slot.subject?.name || "Academic Subject"}</strong></td>
@@ -3108,8 +3617,8 @@ export function StudentDashboard({ initialTab } = {}) {
                           <td>{slot.roomNumber || "Hall 1"}</td>
                           <td><span className="badge-status badge-present">CONFIRMED</span></td>
                         </tr>
-                      ))
-                    )}
+                      ));
+                    })()}
                   </tbody>
                 </table>
               </div>
@@ -3127,14 +3636,28 @@ export function StudentDashboard({ initialTab } = {}) {
               </div>
 
               <div className="card-grid-3">
-                {assignments.length === 0 ? (
-                  <div className="item-card" style={{ gridColumn: "1 / -1", textAlign: "center", padding: "2.5rem" }}>
-                    <span style={{ fontSize: "2.5rem", display: "block", marginBottom: "8px" }}>🎉</span>
-                    <strong style={{ color: "#f8fafc", fontSize: "1.05rem" }}>No Pending Homework</strong>
-                    <p style={{ color: "#94a3b8", margin: "4px 0 0" }}>All lesson assignments are currently completed. Check back when teachers upload new coursework.</p>
-                  </div>
-                ) : (
-                  assignments.map((a) => {
+                {(() => {
+                  const visibleAssignments = assignments.filter((a) => {
+                    if (!normalizedQuery) return true;
+                    const hay = `${a.title || ""} ${a.description || ""} ${a.subject?.name || ""} ${a.teacher?.firstName || ""} ${a.teacher?.lastName || ""}`.toLowerCase();
+                    return hay.includes(normalizedQuery);
+                  });
+                  if (visibleAssignments.length === 0) {
+                    return (
+                      <div className="item-card" style={{ gridColumn: "1 / -1", textAlign: "center", padding: "2.5rem" }}>
+                        <span style={{ fontSize: "2.5rem", display: "block", marginBottom: "8px" }}>🎉</span>
+                        <strong style={{ color: "#f8fafc", fontSize: "1.05rem" }}>
+                          {normalizedQuery ? "No Matching Homework Found" : "No Pending Homework"}
+                        </strong>
+                        <p style={{ color: "#94a3b8", margin: "4px 0 0" }}>
+                          {normalizedQuery
+                            ? `No assignments matched "${studentSearchQuery}".`
+                            : "All lesson assignments are currently completed. Check back when teachers upload new coursework."}
+                        </p>
+                      </div>
+                    );
+                  }
+                  return visibleAssignments.map((a) => {
                     const submission = mySubmissions[a.id];
                     const teacherName = a.teacher ? `${a.teacher.firstName} ${a.teacher.lastName}` : "Faculty Instructor";
                     const subjectName = a.subject?.name || "General Academic Course";
@@ -3191,6 +3714,11 @@ export function StudentDashboard({ initialTab } = {}) {
                             <p style={{ margin: "6px 0 0", fontSize: "0.8rem", color: "#e2e8f0" }}>
                               <strong>Your Response:</strong> {submission.content}
                             </p>
+                            {submission.teacherRemarks && (
+                              <p style={{ margin: "4px 0 0", fontSize: "0.78rem", color: "#a7f3d0" }}>
+                                <strong>Teacher Remarks:</strong> {submission.teacherRemarks}
+                              </p>
+                            )}
                           </div>
                         ) : (
                           <div style={{ marginTop: "auto", display: "flex", flexDirection: "column", gap: "8px" }}>
@@ -3214,19 +3742,21 @@ export function StudentDashboard({ initialTab } = {}) {
                         )}
                       </div>
                     );
-                  })
-                )}
+                  });
+                })()}
               </div>
             </div>
           )}
 
           {/* TAB 3: ONLINE EXAMS & SCHEDULE */}
           {activeTab === "exams" && (() => {
-            const totalTermFees = 2500.00;
+            const liveBilled = Number(studentFeeStatement?.feeSummary?.totalBilled ?? 0);
+            const livePaid = Number(studentFeeStatement?.feeSummary?.totalPaid ?? 0);
             const currentArrears = typeof feeArrears === "number" ? feeArrears : parseFloat(feeArrears || 0);
-            const totalPaid = Math.max(0, totalTermFees - currentArrears);
-            const paidPercentage = Math.min(100, Math.round((totalPaid / totalTermFees) * 100));
-            const meets80PercentThreshold = currentArrears === 0 || paidPercentage >= 80;
+            const totalTermFees = liveBilled > 0 ? liveBilled : (currentArrears > 0 ? currentArrears : 0);
+            const totalPaid = liveBilled > 0 ? livePaid : Math.max(0, totalTermFees - currentArrears);
+            const paidPercentage = totalTermFees > 0 ? Math.min(100, Math.round((totalPaid / totalTermFees) * 100)) : 100;
+            const meets80PercentThreshold = currentArrears <= 0 || totalTermFees <= 0 || paidPercentage >= 80;
 
             return (
               <div className="role-workspace-card">
@@ -3237,7 +3767,7 @@ export function StudentDashboard({ initialTab } = {}) {
                   </div>
                   <div style={{ display: "flex", gap: "10px", alignItems: "center", flexWrap: "wrap" }}>
                     <span className="badge-status badge-present" style={{ fontSize: "0.85rem", padding: "6px 14px" }}>
-                      📋 Remaining to Write: <strong>{isExamPortalLocked ? "0 Exam(s) (Locked)" : (exams.length > 0 ? exams.length : 3) + " Exam(s)"}</strong>
+                      📋 Remaining to Write: <strong>{isExamPortalLocked ? "0 Exam(s) (Locked)" : (isDemoTenant ? (exams.length > 0 ? exams.length : 3) : exams.length) + " Exam(s)"}</strong>
                     </span>
                     <span style={{ fontSize: "0.8rem", color: "#94a3b8" }}>
                       Active Term: <strong style={{ color: "#38bdf8" }}>{academicTerm} ({academicLevel})</strong>
@@ -3303,11 +3833,7 @@ export function StudentDashboard({ initialTab } = {}) {
                       <button
                         type="button"
                         className="btn-primary"
-                        onClick={() => {
-                          const deficit = Math.max(0, (totalTermFees * 0.8) - totalPaid);
-                          setPaymentAmount(String(deficit > 0 ? deficit : 200));
-                          setShowFeePaymentModal(true);
-                        }}
+                        onClick={() => openStudentSelfPayment(null)}
                         style={{
                           background: "linear-gradient(135deg, #10b981, #059669)",
                           border: "none",
@@ -3316,7 +3842,7 @@ export function StudentDashboard({ initialTab } = {}) {
                           fontWeight: 800
                         }}
                       >
-                        💳 Make Instant Payment to Reach 80% & Unlock Exams (MoMo / Card)
+                        💳 Make Instant Payment to Reach 80% &amp; Unlock Exams (MoMo / Card)
                       </button>
                     </div>
                   </div>
@@ -3495,7 +4021,8 @@ export function StudentDashboard({ initialTab } = {}) {
                                       const isSubmitted = !!submittedExams[examId];
                                       const sTime = ex.startTime || defaultStart;
                                       const eTime = ex.endTime || defaultEnd;
-                                      const isRestricted = (ex.restrictBeforeStart || ex.isScheduled) && !unlockedExamIds.includes(examId);
+                                      const timeArrived = hasExamStartTimeArrived(ex);
+                                      const isRestricted = (ex.restrictBeforeStart || ex.isScheduled) && !timeArrived && !(isDemoTenant && unlockedExamIds.includes(examId));
 
                                       return (
                                         <tr key={examId}>
@@ -3536,17 +4063,19 @@ export function StudentDashboard({ initialTab } = {}) {
                                             ) : isRestricted ? (
                                               <div style={{ display: "flex", flexDirection: "column", gap: "6px" }}>
                                                 <span className="badge-status badge-absent" style={{ fontSize: "0.72rem", background: "rgba(239, 68, 68, 0.2)", color: "#fca5a5", border: "1px solid rgba(239, 68, 68, 0.4)" }}>
-                                                  🔒 Restricted (Opens at {sTime})
+                                                  🔒 Locked Until {sTime}
                                                 </span>
-                                                <button
-                                                  type="button"
-                                                  className="btn-secondary"
-                                                  style={{ padding: "4px 8px", fontSize: "0.7rem", borderColor: "#f59e0b", color: "#fbbf24", fontWeight: "700" }}
-                                                  onClick={() => handleUnlockExam({ id: examId, title: ex.title || fallbackTitle })}
-                                                  aria-label="Simulate scheduled start time arrived and unlock portal"
-                                                >
-                                                  ⏱️ Time Ready: Unlock Portal
-                                                </button>
+                                                {isDemoTenant && (
+                                                  <button
+                                                    type="button"
+                                                    className="btn-secondary"
+                                                    style={{ padding: "4px 8px", fontSize: "0.7rem", borderColor: "#f59e0b", color: "#fbbf24", fontWeight: "700" }}
+                                                    onClick={() => handleUnlockExam({ id: examId, title: ex.title || fallbackTitle })}
+                                                    aria-label="Demo: Simulate scheduled start time arrived and unlock portal"
+                                                  >
+                                                    ⏱️ Demo: Unlock Window
+                                                  </button>
+                                                )}
                                               </div>
                                             ) : (
                                               <button
@@ -3554,6 +4083,11 @@ export function StudentDashboard({ initialTab } = {}) {
                                                 className="btn-primary"
                                                 style={{ padding: "6px 14px", fontSize: "0.8rem", background: "linear-gradient(135deg, #10b981, #059669)", boxShadow: "0 4px 12px rgba(16, 185, 129, 0.4)" }}
                                                 onClick={() => {
+                                                  const bank = Array.isArray(ex.questionBank) ? ex.questionBank : [];
+                                                  if (bank.length === 0 && !isDemoTenant) {
+                                                    setFeedback({ type: "error", message: "This examination paper does not have published questions yet. Please contact your subject teacher." });
+                                                    return;
+                                                  }
                                                   setExamAnswers({});
                                                   setExamEssayAnswers({});
                                                   setExamQuestionIndex(0);
@@ -3565,7 +4099,7 @@ export function StudentDashboard({ initialTab } = {}) {
                                                     title: ex.title || fallbackTitle,
                                                     totalMarks: ex.totalMarks || 100,
                                                     passMarks: ex.passMarks || 50,
-                                                    questionBank: (ex.questionBank && ex.questionBank.length > 0) ? ex.questionBank : [
+                                                    questionBank: bank.length > 0 ? bank : [
                                                       { id: 101, questionNumber: 1, questionType: "MULTIPLE_CHOICE", questionText: "Which logic gate represents De Morgan's Law: (A ∧ B)' ≡ A' ∨ B'?", options: ["NAND Equivalence to Negative-OR", "NOR Equivalence to Negative-AND", "XOR Inversion", "AND Double Negation"], correctOption: "A", marks: 10 },
                                                       { id: 102, questionNumber: 2, questionType: "THEORY_ESSAY", questionText: "Solve for the derivative of f(x) = 4x^3 - 5x + 7 and explain each power-rule step clearly.", markingGuide: "Apply power rule: d/dx(4x^3)=12x^2, d/dx(-5x)=-5, constant=0. Final answer: 12x^2 - 5.", wordLimit: 120, marks: 20 },
                                                       { id: 103, questionNumber: 3, questionType: "TRUE_FALSE", questionText: "The limit of (sin x) / x as x approaches 0 is equal to 1.", options: ["True", "False"], correctOption: "A", marks: 10 },
@@ -3583,22 +4117,34 @@ export function StudentDashboard({ initialTab } = {}) {
                                       );
                                     };
 
-                                    if (exams.length === 0) {
+                                    const visibleExams = exams.filter((ex) => {
+                                      if (!normalizedQuery) return true;
+                                      const hay = `${ex.title || ""} ${ex.subjectName || ""} ${ex.class?.name || ""}`.toLowerCase();
+                                      return hay.includes(normalizedQuery);
+                                    });
+
+                                    if (visibleExams.length === 0) {
                                       return (
                                         <tr>
-                                          <td colSpan="6" style={{ textAlign: "center", padding: "2.5rem", color: "#94a3b8" }}>
+                                          <td colSpan="9" style={{ textAlign: "center", padding: "2.5rem", color: "#94a3b8" }}>
                                             <div style={{ fontSize: "2rem", marginBottom: "0.5rem" }}>📝</div>
-                                            <strong style={{ display: "block", color: "#f8fafc", fontSize: "1rem" }}>No Scheduled Online Examinations</strong>
-                                            <span style={{ fontSize: "0.85rem" }}>Your faculty instructors have not published any pending online exam papers for this term yet.</span>
+                                            <strong style={{ display: "block", color: "#f8fafc", fontSize: "1rem" }}>
+                                              {normalizedQuery ? "No Matching Online Examinations" : "No Scheduled Online Examinations"}
+                                            </strong>
+                                            <span style={{ fontSize: "0.85rem" }}>
+                                              {normalizedQuery
+                                                ? `No exams matched "${studentSearchQuery}".`
+                                                : "Your faculty instructors have not published any pending online exam papers for this term yet."}
+                                            </span>
                                           </td>
                                         </tr>
                                       );
                                     }
 
-                                    return exams.map((ex, idx) => {
+                                    return visibleExams.map((ex, idx) => {
                                       const defS = idx === 0 ? "09:00 AM" : idx === 1 ? "01:00 PM" : "10:30 AM";
                                       const defE = idx === 0 ? "11:30 AM" : idx === 1 ? "03:00 PM" : "12:30 PM";
-                                      return renderRow(ex, "STEM Curriculum", ex.title, defS, defE);
+                                      return renderRow(ex, "Curriculum Assessment", ex.title, defS, defE);
                                     });
                                   })()}
                                 </tbody>
@@ -3664,32 +4210,42 @@ export function StudentDashboard({ initialTab } = {}) {
                               </div>
                             </div>
 
-                            {/* Active Exam Ready Banner */}
-                            <div style={{ background: "rgba(2, 6, 23, 0.7)", padding: "1.75rem", borderRadius: "12px", textAlign: "center", border: "1px solid rgba(139, 92, 246, 0.3)" }}>
-                              <span style={{ fontSize: "2.5rem" }}>📝</span>
-                              <h3 style={{ margin: "0.5rem 0 0.25rem", color: "#f8fafc" }}>
-                                {activeExam ? activeExam.title : "Term 1 Advanced STEM & Academic Evaluation"}
-                              </h3>
-                              <p style={{ color: "#94a3b8", fontSize: "0.9rem", marginBottom: "1rem" }}>
-                                Class Level: <strong>{academicLevel}</strong> • Term: <strong>{academicTerm}</strong> • Start: <strong>09:00 AM</strong> • End: <strong>11:30 AM</strong> • Questions: {activeExam?.questionBank?.length || 10}
-                              </p>
-                              {submittedExams[activeExam?.id || "demo_1"] ? (
-                                <span className="badge-status badge-present" style={{ fontSize: "0.95rem", padding: "8px 20px" }}>
-                                  🔒 Exam Already Submitted & Locked (Score: {submittedExams[activeExam?.id || "demo_1"].score}%)
-                                </span>
-                              ) : (
-                                <button
-                                  type="button"
-                                  className="btn-primary"
-                                  style={{ fontSize: "1rem", padding: "12px 28px", background: "linear-gradient(135deg, #8b5cf6, #6d28d9)" }}
-                                  onClick={() => {
-                                    beginProctoredExam(null, activeExam?.durationMinutes ? activeExam.durationMinutes * 60 : 900);
-                                  }}
-                                >
-                                  🚀 Begin Active Examination Now
-                                </button>
-                              )}
-                            </div>
+                            {/* Active Exam Ready Banner — only displayed when an authentic published exam exists */}
+                            {(activeExam || isDemoTenant) && (
+                              <div style={{ background: "rgba(2, 6, 23, 0.7)", padding: "1.75rem", borderRadius: "12px", textAlign: "center", border: "1px solid rgba(139, 92, 246, 0.3)" }}>
+                                <span style={{ fontSize: "2.5rem" }}>📝</span>
+                                <h3 style={{ margin: "0.5rem 0 0.25rem", color: "#f8fafc" }}>
+                                  {activeExam ? activeExam.title : "Term 1 Advanced STEM & Academic Evaluation"}
+                                </h3>
+                                <p style={{ color: "#94a3b8", fontSize: "0.9rem", marginBottom: "1rem" }}>
+                                  Class Level: <strong>{academicLevel}</strong> • Term: <strong>{academicTerm}</strong> • Start: <strong>{activeExam?.startTime || "09:00 AM"}</strong> • End: <strong>{activeExam?.endTime || "11:30 AM"}</strong> • Questions: {activeExam?.questionBank?.length || (isDemoTenant ? 10 : 0)}
+                                </p>
+                                {submittedExams[activeExam?.id || "demo_1"] ? (
+                                  <span className="badge-status badge-present" style={{ fontSize: "0.95rem", padding: "8px 20px" }}>
+                                    🔒 Exam Already Submitted &amp; Locked (Score: {submittedExams[activeExam?.id || "demo_1"].score}%)
+                                  </span>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    className="btn-primary"
+                                    style={{ fontSize: "1rem", padding: "12px 28px", background: "linear-gradient(135deg, #8b5cf6, #6d28d9)" }}
+                                    onClick={() => {
+                                      if (!isDemoTenant && (!activeExam?.questionBank || activeExam.questionBank.length === 0)) {
+                                        setFeedback({ type: "error", message: "No published exam questions are loaded for this paper yet." });
+                                        return;
+                                      }
+                                      if (!isDemoTenant && !hasExamStartTimeArrived(activeExam)) {
+                                        setFeedback({ type: "error", message: `This examination is scheduled to open at ${activeExam?.startTime || "its scheduled time"}.` });
+                                        return;
+                                      }
+                                      beginProctoredExam(null, activeExam?.durationMinutes ? activeExam.durationMinutes * 60 : 900);
+                                    }}
+                                  >
+                                    🚀 Begin Active Examination Now
+                                  </button>
+                                )}
+                              </div>
+                            )}
 
                             {/* 🏛️ TERMLY & YEAR-BY-YEAR PAST QUESTIONS & EXAMINATION PAPERS ARCHIVE */}
                             <div style={{
@@ -3907,7 +4463,7 @@ export function StudentDashboard({ initialTab } = {}) {
                                   }
                                 ];
 
-                                const livePastPapers = (() => {
+                                const livePastPapers = publishedPastPapersLive.length > 0 ? publishedPastPapersLive : (() => {
                                   try {
                                     const saved = JSON.parse(localStorage.getItem("gbs_published_past_papers") || "[]");
                                     return Array.isArray(saved) ? saved : [];
@@ -3920,6 +4476,10 @@ export function StudentDashboard({ initialTab } = {}) {
                                 const filteredPapers = effectivePapers.filter((p) => {
                                   if (pastExamYearFilter !== "ALL" && p.year !== pastExamYearFilter) return false;
                                   if (pastExamTermFilter !== "ALL" && p.term !== pastExamTermFilter) return false;
+                                  if (normalizedQuery) {
+                                    const hay = `${p.title || ""} ${p.subject || ""} ${p.teacher || ""}`.toLowerCase();
+                                    if (!hay.includes(normalizedQuery)) return false;
+                                  }
                                   return true;
                                 });
 
@@ -4232,23 +4792,25 @@ export function StudentDashboard({ initialTab } = {}) {
                                           ? "🛡️ AI Proctoring Active (Tab & Anti-Copy Lock)"
                                           : "⏳ Starting AI Proctoring..."}
                                   </span>
-                                  <button
-                                    type="button"
-                                    onClick={() => triggerHeadMovementAlert("Manual test: Head movement alert verified.")}
-                                    style={{
-                                      background: "rgba(239, 68, 68, 0.15)",
-                                      border: "1px solid #ef4444",
-                                      color: "#f87171",
-                                      padding: "4px 10px",
-                                      borderRadius: "6px",
-                                      fontSize: "0.72rem",
-                                      fontWeight: 700,
-                                      cursor: "pointer"
-                                    }}
-                                    aria-label="Simulate head movement away to test proctoring alert and penalty deduction"
-                                  >
-                                    👁️ Test Proctoring Alert
-                                  </button>
+                                  {isDemoTenant && (
+                                    <button
+                                      type="button"
+                                      onClick={() => triggerHeadMovementAlert("Demo test: Head movement alert verified.")}
+                                      style={{
+                                        background: "rgba(239, 68, 68, 0.15)",
+                                        border: "1px solid #ef4444",
+                                        color: "#f87171",
+                                        padding: "4px 10px",
+                                        borderRadius: "6px",
+                                        fontSize: "0.72rem",
+                                        fontWeight: 700,
+                                        cursor: "pointer"
+                                      }}
+                                      aria-label="Demo: Simulate head movement away to test proctoring alert"
+                                    >
+                                      👁️ Demo: Test Alert
+                                    </button>
+                                  )}
                                 </div>
                               </div>
 
@@ -4747,6 +5309,45 @@ export function StudentDashboard({ initialTab } = {}) {
                   </div>
                 </div>
               </div>
+              <div className="role-table-responsive" style={{ marginTop: "1.25rem" }}>
+                <table className="role-table">
+                  <thead>
+                    <tr>
+                      <th>Date</th>
+                      <th>Class</th>
+                      <th>Subject</th>
+                      <th>Status</th>
+                      <th>Remarks</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {attendanceRecords.length === 0 ? (
+                      <tr>
+                        <td colSpan="5" style={{ textAlign: "center", padding: "1.5rem", color: "#94a3b8" }}>
+                          No daily attendance roll-call entries recorded yet. Your teacher&apos;s verified classroom attendance marks will appear here automatically.
+                        </td>
+                      </tr>
+                    ) : (
+                      attendanceRecords.slice(0, 40).map((rec, idx) => {
+                        const st = String(rec.status || "PRESENT").toUpperCase();
+                        return (
+                          <tr key={rec.id || idx}>
+                            <td>{rec.date ? new Date(rec.date).toLocaleDateString() : "—"}</td>
+                            <td>{rec.class?.name || academicLevel}</td>
+                            <td>{rec.subject?.name || "General Roll Call"}</td>
+                            <td>
+                              <span className={`badge-status ${st === "PRESENT" || st === "EXCUSED" ? "badge-present" : "badge-absent"}`}>
+                                {st}
+                              </span>
+                            </td>
+                            <td style={{ color: "#94a3b8", fontSize: "0.8rem" }}>{rec.remarks || "—"}</td>
+                          </tr>
+                        );
+                      })
+                    )}
+                  </tbody>
+                </table>
+              </div>
             </div>
           )}
 
@@ -4784,17 +5385,25 @@ export function StudentDashboard({ initialTab } = {}) {
                     OFFICIAL REPORT CARD & TRANSCRIPT LOCKED
                   </h2>
                   <p style={{ color: "#e2e8f0", maxWidth: "620px", margin: "0 auto 1.5rem", fontSize: "1rem", lineHeight: "1.6" }}>
-                    Access to your verified report card and official transcript has been withheld due to outstanding tuition/hostel balance of <strong style={{ color: "#fca5a5" }}>${feeArrears.toFixed(2)}</strong>.
+                    Access to your verified report card and official transcript has been withheld due to outstanding tuition/hostel balance of <strong style={{ color: "#fca5a5" }}>{activeCurrency.symbol} {feeArrears.toFixed(2)}</strong>.
                     Per {schoolOfficialName || getActiveSchoolName(studentProfile)} Financial Regulations, students in fee arrears cannot access academic results or register for new semester courses until cleared by the Accountant.
                   </p>
-                  <div style={{ display: "flex", gap: "12px", justifyContent: "center" }}>
+                  <div style={{ display: "flex", gap: "12px", justifyContent: "center", flexWrap: "wrap" }}>
                     <button
                       type="button"
                       className="btn-primary"
                       style={{ background: "linear-gradient(135deg, #10b981, #059669)" }}
-                      onClick={() => setFeedback({ type: "info", message: "Parent/Guardian notified to settle fees via Mobile Money / Bank Transfer." })}
+                      onClick={() => openStudentSelfPayment(null)}
                     >
-                      💳 Notify Parent for Immediate Fee Settlement
+                      💳 Pay School Fees Now
+                    </button>
+                    <button
+                      type="button"
+                      className="btn-secondary"
+                      disabled={loading}
+                      onClick={handleNotifyParentForFees}
+                    >
+                      📨 Notify Parent / Guardian for Fee Settlement
                     </button>
                   </div>
                 </div>
@@ -4862,7 +5471,7 @@ export function StudentDashboard({ initialTab } = {}) {
 
                   <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: "1rem", marginBottom: "1rem", fontSize: "0.85rem" }}>
                     <div><strong>Student Name:</strong> {currentUser.firstName} {currentUser.lastName}</div>
-                    <div><strong>Student ID:</strong> GBS-STU-2026-084</div>
+                    <div><strong>Student ID:</strong> {resolvedStudentCode}</div>
                     <div><strong>Enrolled Level:</strong> {academicLevel}</div>
                   </div>
 
@@ -4914,13 +5523,15 @@ export function StudentDashboard({ initialTab } = {}) {
 
                   <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginTop: "1.5rem", borderTop: "1px solid #e2e8f0", paddingTop: "1rem", flexWrap: "wrap", gap: "14px" }}>
                     <div>
-                      <span style={{ display: "block", fontSize: "0.9rem" }}>Cumulative GPA: <strong style={{ color: "#10b981", fontSize: "1.1rem" }}>3.88</strong></span>
+                      <span style={{ display: "block", fontSize: "0.9rem" }}>
+                        Cumulative GPA: <strong style={{ color: "#10b981", fontSize: "1.1rem" }}>{computedGpa || (isDemoTenant ? "3.88" : "Pending Published Grades")}</strong>
+                      </span>
                       <span style={{ display: "block", fontSize: "0.8rem", color: "#64748b" }}>
-                        Overall Attendance: <strong>{attendanceSummary?.rate || "98.5%"} Present ({attendanceSummary?.presentCount || 48}/{attendanceSummary?.totalCount || 50} Days Synced from Teacher Archives)</strong>
+                        Overall Attendance: <strong>{attendanceSummary?.totalCount > 0 ? `${attendanceSummary.rate} Present (${attendanceSummary.presentCount}/${attendanceSummary.totalCount} Sessions Synced)` : "No roll-call sessions recorded yet"}</strong>
                       </span>
                     </div>
                     <div style={{ textAlign: "center" }}>
-                      <OfficialInstitutionalSeal schoolName={schoolOfficialName} academicYear="2026-2027" size={90} />
+                      <OfficialInstitutionalSeal schoolName={schoolOfficialName} academicYear={publishedSchedule?.academicYear || "2026-2027"} size={90} />
                       <span style={{ display: "block", fontSize: "0.68rem", color: "#64748b", marginTop: "3px" }}>
                         INSTITUTIONAL ACCREDITATION SEAL
                       </span>
@@ -4928,7 +5539,7 @@ export function StudentDashboard({ initialTab } = {}) {
                     <div style={{ textAlign: "right" }}>
                       <span style={{ display: "block", fontSize: "0.75rem", color: "#64748b" }}>Registrar Signature: <em>Verified Digital Seal</em></span>
                       <span className="report-hash-badge">
-                        SHA-256: 8a7c29e41f0b99de23401fa91782e4c0
+                        {reportWrapInfo?.certificateId ? `CERT: ${reportWrapInfo.certificateId}` : `ID: ${resolvedStudentCode}`}
                       </span>
                     </div>
                   </div>
@@ -5215,16 +5826,17 @@ export function StudentDashboard({ initialTab } = {}) {
                     COURSE & CLASS REGISTRATION RESTRICTED
                   </h2>
                   <p style={{ color: "#e2e8f0", maxWidth: "640px", margin: "0 auto 1.5rem", fontSize: "1rem", lineHeight: "1.6" }}>
-                    Official semester course enrollment and class group selection are locked due to an outstanding fee balance of <strong style={{ color: "#fca5a5" }}>${feeArrears.toFixed(2)}</strong>.
+                    Official semester course enrollment and class group selection are locked due to an outstanding fee balance of <strong style={{ color: "#fca5a5" }}>{activeCurrency.symbol} {feeArrears.toFixed(2)}</strong>.
                     Once tuition and institutional fees are settled, the system automatically lifts the hold and authorizes full course registration.
                   </p>
-                  <Link
-                    to="/portal/parent/dashboard"
+                  <button
+                    type="button"
+                    onClick={() => openStudentSelfPayment(null)}
                     className="btn-primary"
-                    style={{ textDecoration: "none", display: "inline-flex", background: "linear-gradient(135deg, #10b981, #059669)", padding: "10px 22px" }}
+                    style={{ display: "inline-flex", background: "linear-gradient(135deg, #10b981, #059669)", padding: "10px 22px" }}
                   >
-                    💳 Settle Balance via Parent Portal →
-                  </Link>
+                    💳 Pay Outstanding Fees Now →
+                  </button>
                 </div>
               ) : (
                 <div>
@@ -5245,12 +5857,12 @@ export function StudentDashboard({ initialTab } = {}) {
                           Official Course Enrollment Authorized for {academicTerm} (2026-2027)
                         </h3>
                         <p style={{ margin: 0, fontSize: "0.82rem", color: "#cbd5e1" }}>
-                          All tuition fees cleared ($0.00 outstanding balance). Certified by GBS Academic Registry & Finance Directorate.
+                          All tuition fees cleared ({activeCurrency.symbol} 0.00 outstanding balance). Certified by GBS Academic Registry &amp; Finance Directorate.
                         </p>
                       </div>
                       <div style={{ textAlign: "right" }}>
-                        <span style={{ display: "block", fontSize: "0.78rem", color: "#94a3b8" }}>Tertiary Index Number</span>
-                        <strong style={{ fontSize: "1.05rem", color: "#f8fafc", fontFamily: "monospace" }}>UG/ENG/2026/084</strong>
+                        <span style={{ display: "block", fontSize: "0.78rem", color: "#94a3b8" }}>Student Index Number</span>
+                        <strong style={{ fontSize: "1.05rem", color: "#f8fafc", fontFamily: "monospace" }}>{resolvedStudentCode}</strong>
                       </div>
                     </div>
                   </div>
@@ -5319,7 +5931,24 @@ export function StudentDashboard({ initialTab } = {}) {
                         </tr>
                       </thead>
                       <tbody>
-                        {availableCourses.map((c) => {
+                        {(() => {
+                          const visibleCourses = availableCourses.filter((c) => {
+                            if (!normalizedQuery) return true;
+                            const hay = `${c.code || ""} ${c.title || ""} ${c.instructor || ""} ${c.hall || ""}`.toLowerCase();
+                            return hay.includes(normalizedQuery);
+                          });
+                          if (visibleCourses.length === 0) {
+                            return (
+                              <tr>
+                                <td colSpan="8" style={{ textAlign: "center", padding: "2rem", color: "#94a3b8" }}>
+                                  {normalizedQuery
+                                    ? `No subjects matched "${studentSearchQuery}".`
+                                    : "No curriculum subjects have been assigned to your class cohort yet. Once published by Academic Administration, they will appear here automatically."}
+                                </td>
+                              </tr>
+                            );
+                          }
+                          return visibleCourses.map((c) => {
                           const isRegistered = registeredCourseCodes.includes(c.code);
                           return (
                             <tr key={c.code} style={{ background: isRegistered ? "rgba(16, 185, 129, 0.05)" : "transparent" }}>
@@ -5391,7 +6020,8 @@ export function StudentDashboard({ initialTab } = {}) {
                               </td>
                             </tr>
                           );
-                        })}
+                        });
+                        })()}
                       </tbody>
                     </table>
                   </div>
@@ -5442,7 +6072,7 @@ export function StudentDashboard({ initialTab } = {}) {
                     📜 Access My Alumni Academic Records & Degree Archive
                   </button>
                   <span className="badge-status badge-present" style={{ fontSize: "0.85rem", padding: "6px 14px" }}>
-                    🌟 1,480+ Distinguished Graduates Worldwide
+                    🌟 {alumniList.length} Verified Graduate(s) in Institutional Directory
                   </span>
                 </div>
               </div>
@@ -5462,12 +6092,22 @@ export function StudentDashboard({ initialTab } = {}) {
 
               {/* Alumni Highlights Grid */}
               <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(320px, 1fr))", gap: "1.25rem", marginBottom: "2rem" }}>
-                {alumniList.length === 0 ? (
-                  <div style={{ gridColumn: "1 / -1", textAlign: "center", padding: "40px 20px", color: "#94a3b8", background: "rgba(15, 23, 42, 0.4)", borderRadius: "12px", border: "1px dashed #334155" }}>
-                    🎓 No alumni directory entries published yet. Graduated scholars will appear here upon completion of commencement.
-                  </div>
-                ) : (
-                  alumniList.map((alumnus) => (
+                {(() => {
+                  const visibleAlumni = alumniList.filter((alumnus) => {
+                    if (!normalizedQuery) return true;
+                    const hay = `${alumnus.name || ""} ${alumnus.degree || ""} ${alumnus.program || ""} ${alumnus.careerPlacement || ""}`.toLowerCase();
+                    return hay.includes(normalizedQuery);
+                  });
+                  if (visibleAlumni.length === 0) {
+                    return (
+                      <div style={{ gridColumn: "1 / -1", textAlign: "center", padding: "40px 20px", color: "#94a3b8", background: "rgba(15, 23, 42, 0.4)", borderRadius: "12px", border: "1px dashed #334155" }}>
+                        {normalizedQuery
+                          ? `🎓 No alumni profiles matched "${studentSearchQuery}".`
+                          : "🎓 No alumni directory entries published yet. Graduated scholars will appear here upon completion of commencement."}
+                      </div>
+                    );
+                  }
+                  return visibleAlumni.map((alumnus) => (
                     <div
                       key={alumnus.id}
                       style={{
@@ -5537,8 +6177,8 @@ export function StudentDashboard({ initialTab } = {}) {
                         </a>
                       </div>
                     </div>
-                  ))
-                )}
+                  ));
+                })()}
               </div>
 
               {/* Alumni Association Engagement & Mentorship Portal */}
@@ -5667,67 +6307,86 @@ export function StudentDashboard({ initialTab } = {}) {
                   <span>🏛️</span> Institutional Syllabus E-Book Catalog (Double-click to View Cover & Details):
                 </h3>
                 <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(280px, 1fr))", gap: "14px" }}>
-                  {LIBRARY_CATALOG.map((cat) => {
-                    const isAlreadyBorrowed = borrowedBooks.some((b) => b.title === cat.title);
-                    return (
-                      <div
-                        key={cat.id}
-                        onDoubleClick={() => setSelectedBookForPreview(cat)}
-                        aria-label="Double-click to view high-resolution cover and book details"
-                        style={{
-                          background: "rgba(15, 23, 42, 0.65)",
-                          border: "1px solid rgba(255, 255, 255, 0.08)",
-                          borderRadius: "12px",
-                          padding: "12px",
-                          display: "flex",
-                          gap: "12px",
-                          cursor: "pointer"
-                        }}
-                      >
-                        <img
-                          src={cat.cover}
-                          alt={cat.title}
-                          style={{ width: "65px", height: "90px", objectFit: "cover", borderRadius: "6px", boxShadow: "0 4px 8px rgba(0,0,0,0.3)" }}
-                        />
-                        <div style={{ flex: 1, display: "flex", flexDirection: "column", justifyContent: "space-between" }}>
-                          <div>
-                            <span style={{ fontSize: "0.68rem", background: "rgba(56, 189, 248, 0.15)", color: "#38bdf8", padding: "2px 6px", borderRadius: "4px", fontWeight: 700 }}>
-                              {cat.category}
-                            </span>
-                            <h4 style={{ margin: "4px 0 2px", fontSize: "0.85rem", color: "#f8fafc" }}>{cat.title}</h4>
-                            <div style={{ fontSize: "0.72rem", color: "#94a3b8" }}>{cat.author} • {cat.pages} pgs</div>
-                          </div>
-                          <div style={{ display: "flex", gap: "6px", marginTop: "6px" }}>
-                            <button
-                              type="button"
-                              onClick={(e) => { e.stopPropagation(); setSelectedBookForPreview(cat); }}
-                              style={{ background: "rgba(255, 255, 255, 0.08)", border: "1px solid rgba(255, 255, 255, 0.2)", color: "#cbd5e1", borderRadius: "6px", padding: "4px 8px", fontSize: "0.72rem", fontWeight: 700, cursor: "pointer" }}
-                            >
-                              🔍 View
-                            </button>
-                            <button
-                              type="button"
-                              disabled={isAlreadyBorrowed}
-                              onClick={(e) => { e.stopPropagation(); handleBorrowBook(cat); }}
-                              style={{
-                                flex: 1,
-                                background: isAlreadyBorrowed ? "rgba(255, 255, 255, 0.08)" : "linear-gradient(135deg, #0284c7, #0369a1)",
-                                border: "none",
-                                borderRadius: "6px",
-                                color: isAlreadyBorrowed ? "#64748b" : "#fff",
-                                padding: "6px 12px",
-                                fontSize: "0.75rem",
-                                fontWeight: 800,
-                                cursor: isAlreadyBorrowed ? "not-allowed" : "pointer"
-                              }}
-                            >
-                              {isAlreadyBorrowed ? "✓ Borrowed" : "📖 Borrow E-Book"}
-                            </button>
+                  {(() => {
+                    const visibleCatalog = libraryCatalog.filter((cat) => {
+                      if (!normalizedQuery) return true;
+                      const hay = `${cat.title || ""} ${cat.author || ""} ${cat.category || ""} ${cat.isbn || ""}`.toLowerCase();
+                      return hay.includes(normalizedQuery);
+                    });
+                    if (visibleCatalog.length === 0) {
+                      return (
+                        <div style={{ gridColumn: "1 / -1", background: "rgba(15, 23, 42, 0.5)", border: "1px dashed rgba(255, 255, 255, 0.15)", borderRadius: "12px", padding: "1.75rem", textAlign: "center", color: "#94a3b8" }}>
+                          {normalizedQuery
+                            ? `No textbooks in the school catalog matched "${studentSearchQuery}".`
+                            : "No books have been registered in the institutional library catalog yet. Books added by the School Librarian or Faculty will appear here automatically."}
+                        </div>
+                      );
+                    }
+                    return visibleCatalog.map((cat) => {
+                      const isAlreadyBorrowed = borrowedBooks.some((b) => String(b.bookId || b.title) === String(cat.id || cat.title) || b.title === cat.title);
+                      const isOutOfStock = cat.availableCopies !== undefined && Number(cat.availableCopies) <= 0;
+                      return (
+                        <div
+                          key={cat.id}
+                          onDoubleClick={() => setSelectedBookForPreview(cat)}
+                          aria-label="Double-click to view high-resolution cover and book details"
+                          style={{
+                            background: "rgba(15, 23, 42, 0.65)",
+                            border: "1px solid rgba(255, 255, 255, 0.08)",
+                            borderRadius: "12px",
+                            padding: "12px",
+                            display: "flex",
+                            gap: "12px",
+                            cursor: "pointer"
+                          }}
+                        >
+                          <img
+                            src={cat.cover || "/assets/gbs_crest_badge.jpg"}
+                            alt={cat.title}
+                            style={{ width: "65px", height: "90px", objectFit: "cover", borderRadius: "6px", boxShadow: "0 4px 8px rgba(0,0,0,0.3)" }}
+                          />
+                          <div style={{ flex: 1, display: "flex", flexDirection: "column", justifyContent: "space-between" }}>
+                            <div>
+                              <span style={{ fontSize: "0.68rem", background: "rgba(56, 189, 248, 0.15)", color: "#38bdf8", padding: "2px 6px", borderRadius: "4px", fontWeight: 700 }}>
+                                {cat.category}
+                              </span>
+                              <h4 style={{ margin: "4px 0 2px", fontSize: "0.85rem", color: "#f8fafc" }}>{cat.title}</h4>
+                              <div style={{ fontSize: "0.72rem", color: "#94a3b8" }}>
+                                {cat.author} • {cat.availableCopies !== undefined ? `${cat.availableCopies}/${cat.totalCopies || cat.availableCopies} copies available` : `${cat.pages || 320} pgs`}
+                              </div>
+                            </div>
+                            <div style={{ display: "flex", gap: "6px", marginTop: "6px" }}>
+                              <button
+                                type="button"
+                                onClick={(e) => { e.stopPropagation(); setSelectedBookForPreview(cat); }}
+                                style={{ background: "rgba(255, 255, 255, 0.08)", border: "1px solid rgba(255, 255, 255, 0.2)", color: "#cbd5e1", borderRadius: "6px", padding: "4px 8px", fontSize: "0.72rem", fontWeight: 700, cursor: "pointer" }}
+                              >
+                                🔍 View
+                              </button>
+                              <button
+                                type="button"
+                                disabled={isAlreadyBorrowed || isOutOfStock || loading}
+                                onClick={(e) => { e.stopPropagation(); handleBorrowBook(cat); }}
+                                style={{
+                                  flex: 1,
+                                  background: (isAlreadyBorrowed || isOutOfStock) ? "rgba(255, 255, 255, 0.08)" : "linear-gradient(135deg, #0284c7, #0369a1)",
+                                  border: "none",
+                                  borderRadius: "6px",
+                                  color: (isAlreadyBorrowed || isOutOfStock) ? "#64748b" : "#fff",
+                                  padding: "6px 12px",
+                                  fontSize: "0.75rem",
+                                  fontWeight: 800,
+                                  cursor: (isAlreadyBorrowed || isOutOfStock) ? "not-allowed" : "pointer"
+                                }}
+                              >
+                                {isAlreadyBorrowed ? "✓ Borrowed" : isOutOfStock ? "Out of Stock" : "📖 Borrow E-Book"}
+                              </button>
+                            </div>
                           </div>
                         </div>
-                      </div>
-                    );
-                  })}
+                      );
+                    });
+                  })()}
                 </div>
               </div>
             </div>
@@ -6250,12 +6909,7 @@ export function StudentDashboard({ initialTab } = {}) {
                         type="button"
                         onClick={() => {
                           const transcript = chatMessages.map((m) => `[${m.timestamp}] ${m.senderName}: ${m.text}`).join("\n");
-                          const blob = new Blob([transcript], { type: "text/plain" });
-                          const url = URL.createObjectURL(blob);
-                          const a = document.createElement("a");
-                          a.href = url;
-                          a.download = `Study_Chat_${activePeerChat.firstName}_${Date.now()}.txt`;
-                          a.click();
+                          downloadTextFile(`Study_Chat_${activePeerChat.firstName}_${Date.now()}.txt`, transcript);
                         }}
                         style={{
                           background: "rgba(56, 189, 248, 0.15)",
@@ -6422,7 +7076,22 @@ export function StudentDashboard({ initialTab } = {}) {
                     📚 Registered Cohort Directory & Verified Index Numbers
                   </h3>
                   <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(280px, 1fr))", gap: "14px" }}>
-                    {enrolledPeersList.map((peer) => (
+                    {(() => {
+                      const visiblePeers = enrolledPeersList.filter((peer) => {
+                        if (!normalizedQuery) return true;
+                        const hay = `${peer.firstName || ""} ${peer.lastName || ""} ${peer.indexNumber || ""} ${peer.currentClass || ""}`.toLowerCase();
+                        return hay.includes(normalizedQuery);
+                      });
+                      if (visiblePeers.length === 0) {
+                        return (
+                          <div style={{ gridColumn: "1 / -1", padding: "1.5rem", textAlign: "center", color: "#94a3b8", background: "rgba(15, 23, 42, 0.55)", borderRadius: "12px", border: "1px dashed rgba(255,255,255,0.15)" }}>
+                            {normalizedQuery
+                              ? `No classmates matched "${studentSearchQuery}".`
+                              : "No additional enrolled classmates registered in this institution yet."}
+                          </div>
+                        );
+                      }
+                      return visiblePeers.map((peer) => (
                       <div
                         key={peer.id}
                         style={{
@@ -6437,7 +7106,7 @@ export function StudentDashboard({ initialTab } = {}) {
                         }}
                       >
                         <img
-                          src={peer.photo || "https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=100&h=100&fit=crop"}
+                          src={peer.photo || "/assets/gbs_crest_badge.jpg"}
                           alt={peer.firstName}
                           style={{ width: "60px", height: "60px", borderRadius: "10px", objectFit: "cover", border: "1.5px solid #06b6d4" }}
                         />
@@ -6451,9 +7120,11 @@ export function StudentDashboard({ initialTab } = {}) {
                           <span style={{ fontSize: "0.72rem", color: "#94a3b8", display: "block" }}>
                             {peer.currentClass || peer.classCode}
                           </span>
-                          <span style={{ fontSize: "0.72rem", color: "#38bdf8", display: "block", marginTop: "2px" }}>
-                            📱 {peer.registeredMobile || peer.phone || "+233-24-000-0000"}
-                          </span>
+                          {peer.registeredMobile || peer.phone ? (
+                            <span style={{ fontSize: "0.72rem", color: "#38bdf8", display: "block", marginTop: "2px" }}>
+                              📱 {peer.registeredMobile || peer.phone}
+                            </span>
+                          ) : null}
                         </div>
                         <button
                           type="button"
@@ -6476,7 +7147,8 @@ export function StudentDashboard({ initialTab } = {}) {
                           💬 Chat
                         </button>
                       </div>
-                    ))}
+                      ));
+                    })()}
                   </div>
                 </div>
               )}
@@ -7156,13 +7828,8 @@ export function StudentDashboard({ initialTab } = {}) {
                   type="button"
                   className="btn-primary"
                   style={{ flex: 2, justifyContent: "center" }}
-                  onClick={() => {
-                    setShowMentorModal(false);
-                    setFeedback({
-                      type: "success",
-                      message: `Mentorship invitation successfully delivered to ${selectedMentorAlumnus.name} via the GBS Alumni Network!`
-                    });
-                  }}
+                  disabled={loading}
+                  onClick={handleDispatchMentorshipRequest}
                 >
                   ✉️ Dispatch Mentorship Invitation
                 </button>
@@ -7258,9 +7925,17 @@ export function StudentDashboard({ initialTab } = {}) {
                             className="btn-secondary"
                             style={{ padding: "4px 10px", fontSize: "0.75rem", borderColor: "#10b981", color: "#34d399" }}
                             onClick={() => {
+                              if (file.url) {
+                                window.open(file.url, "_blank", "noopener,noreferrer");
+                              } else {
+                                downloadTextFile(
+                                  `${file.name || "Course_Material"}.txt`,
+                                  `${selectedCourseForFiles.code}: ${selectedCourseForFiles.title}\nFile: ${file.name}\nTopic: ${file.topic || "Course Syllabus"}\nInstructor: ${selectedCourseForFiles.instructor}\n`
+                                );
+                              }
                               setFeedback({
                                 type: "success",
-                                message: `📥 Downloading ${file.name} (${file.size}) to your local device.`
+                                message: `📥 ${file.name} prepared for download.`
                               });
                             }}
                           >
@@ -7361,65 +8036,54 @@ export function StudentDashboard({ initialTab } = {}) {
 
             <div style={{ background: "rgba(255, 255, 255, 0.04)", borderRadius: "10px", padding: "1.25rem", border: "1px solid rgba(255, 255, 255, 0.08)", marginBottom: "1rem" }}>
               <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "12px", fontSize: "0.85rem" }}>
-                <div><span style={{ color: "#94a3b8" }}>Graduate Scholar:</span> <strong style={{ color: "#f8fafc" }}>{currentUser.firstName} {currentUser.lastName}</strong></div>
-                <div><span style={{ color: "#94a3b8" }}>Alumni Identifier:</span> <strong style={{ color: "#38bdf8" }}>GBS-ALM-2026-084</strong></div>
-                <div><span style={{ color: "#94a3b8" }}>Degree Awarded:</span> <strong style={{ color: "#34d399" }}>B.Sc. in Computer Science & AI (Honours)</strong></div>
-                <div><span style={{ color: "#94a3b8" }}>Cumulative CGPA:</span> <strong style={{ color: "#fbbf24" }}>3.88 / 4.00 (First Class)</strong></div>
-                <div><span style={{ color: "#94a3b8" }}>Graduation Date:</span> <strong style={{ color: "#cbd5e1" }}>June 18, 2026</strong></div>
-                <div><span style={{ color: "#94a3b8" }}>Status:</span> <span className="role-portal-badge" style={{ color: "#34d399" }}>Conferred & In Good Standing</span></div>
+                <div><span style={{ color: "#94a3b8" }}>Scholar Name:</span> <strong style={{ color: "#f8fafc" }}>{currentUser.firstName} {currentUser.lastName}</strong></div>
+                <div><span style={{ color: "#94a3b8" }}>Student Identifier:</span> <strong style={{ color: "#38bdf8", fontFamily: "monospace" }}>{resolvedStudentCode}</strong></div>
+                <div><span style={{ color: "#94a3b8" }}>Assigned Level / Class:</span> <strong style={{ color: "#34d399" }}>{academicLevel}</strong></div>
+                <div><span style={{ color: "#94a3b8" }}>Verified Cumulative GPA:</span> <strong style={{ color: "#fbbf24" }}>{computedGpa ? `${computedGpa} / 4.00` : "Pending Published Grades"}</strong></div>
+                <div><span style={{ color: "#94a3b8" }}>Academic Term:</span> <strong style={{ color: "#cbd5e1" }}>{academicTerm}</strong></div>
+                <div><span style={{ color: "#94a3b8" }}>Published Courses:</span> <span className="role-portal-badge" style={{ color: "#34d399" }}>{publishedGrades.length} Verified Entry(ies)</span></div>
               </div>
             </div>
 
             <h4 style={{ color: "#38bdf8", margin: "1rem 0 0.5rem", fontSize: "0.95rem" }}>
-              Permanent Certified Transcript Breakdown:
+              Verified Academic Record Breakdown:
             </h4>
             <div style={{ overflowX: "auto" }}>
               <table className="role-table" style={{ fontSize: "0.8rem" }}>
                 <thead>
                   <tr>
-                    <th>Academic Level</th>
+                    <th>Course / Subject</th>
                     <th>Term / Semester</th>
-                    <th>Credits Earned</th>
-                    <th>Term GPA</th>
-                    <th>Institutional Standing</th>
+                    <th>Score</th>
+                    <th>Grade</th>
+                    <th>Instructor</th>
                   </tr>
                 </thead>
                 <tbody>
-                  <tr>
-                    <td>Level 100 (Freshman)</td>
-                    <td>Semester 1 & 2</td>
-                    <td>36.0</td>
-                    <td>3.82</td>
-                    <td><span className="badge-status badge-present">Dean's Honour Roll</span></td>
-                  </tr>
-                  <tr>
-                    <td>Level 200 (Sophomore)</td>
-                    <td>Semester 1 & 2</td>
-                    <td>38.0</td>
-                    <td>3.89</td>
-                    <td><span className="badge-status badge-present">Dean's Honour Roll</span></td>
-                  </tr>
-                  <tr>
-                    <td>Level 300 (Junior)</td>
-                    <td>Semester 1 & 2</td>
-                    <td>36.0</td>
-                    <td>3.92</td>
-                    <td><span className="badge-status badge-present">President's Scholar</span></td>
-                  </tr>
-                  <tr>
-                    <td>Level 400 (Senior)</td>
-                    <td>Semester 1 & 2 (Capstone)</td>
-                    <td>34.0</td>
-                    <td>3.96</td>
-                    <td><span className="badge-status badge-present">Summa Cum Laude</span></td>
-                  </tr>
+                  {publishedGrades.length === 0 ? (
+                    <tr>
+                      <td colSpan="5" style={{ textAlign: "center", padding: "1.5rem", color: "#94a3b8" }}>
+                        No official published academic grades recorded yet. Verified grades published by faculty will automatically populate your permanent academic archive.
+                      </td>
+                    </tr>
+                  ) : (
+                    publishedGrades.map((g, idx) => (
+                      <tr key={g.id || idx}>
+                        <td><strong>{g.subjectName}</strong></td>
+                        <td>{g.term || academicTerm}</td>
+                        <td>{g.score}</td>
+                        <td><span className="badge-status badge-present">{g.grade || "Verified"}</span></td>
+                        <td>{g.teacherName || "Faculty Instructor"}</td>
+                      </tr>
+                    ))
+                  )}
                 </tbody>
               </table>
             </div>
 
-            <div style={{ marginTop: "1rem", padding: "10px", background: "rgba(16, 185, 129, 0.1)", border: "1px solid rgba(16, 185, 129, 0.3)", borderRadius: "8px", fontSize: "0.75rem", color: "#a7f3d0", display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-              <span>🔐 Verifiable Cryptographic Hash: SHA-256: 4f1a9b2d8e7c6b5a3f1e0d9c8b7a6f5e</span>
-              <span>Signed by Headmaster & Registrar</span>
+            <div style={{ marginTop: "1rem", padding: "10px", background: "rgba(16, 185, 129, 0.1)", border: "1px solid rgba(16, 185, 129, 0.3)", borderRadius: "8px", fontSize: "0.75rem", color: "#a7f3d0", display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "8px" }}>
+              <span>🔐 Institutional Record ID: {reportWrapInfo?.certificateId || resolvedStudentCode}</span>
+              <span>Certified by {schoolOfficialName} Academic Registry</span>
             </div>
 
             <div style={{ display: "flex", gap: "10px", marginTop: "1.5rem", justifyContent: "flex-end" }}>
@@ -7763,12 +8427,7 @@ export function StudentDashboard({ initialTab } = {}) {
                         type="button"
                         onClick={() => {
                           const transcript = (arch.messages || []).map((m) => `[${m.timestamp}] ${m.senderName}: ${m.text}`).join("\n");
-                          const blob = new Blob([transcript], { type: "text/plain" });
-                          const url = URL.createObjectURL(blob);
-                          const a = document.createElement("a");
-                          a.href = url;
-                          a.download = `Archived_Chat_${arch.peerName}_${Date.now()}.txt`;
-                          a.click();
+                          downloadTextFile(`Archived_Chat_${arch.peerName}_${Date.now()}.txt`, transcript);
                         }}
                         style={{
                           background: "rgba(148, 163, 184, 0.15)",
@@ -7788,115 +8447,6 @@ export function StudentDashboard({ initialTab } = {}) {
                 ))}
               </div>
             )}
-          </div>
-        </div>
-      )}
-
-      {/* MODAL: INSTANT FEE PAYMENT GATEWAY */}
-      {showFeePaymentModal && (
-        <div style={{
-          position: "fixed",
-          inset: 0,
-          background: "rgba(3, 7, 18, 0.85)",
-          backdropFilter: "blur(6px)",
-          display: "flex",
-          alignItems: "center",
-          justifyContent: "center",
-          zIndex: 999999,
-          padding: "20px"
-        }}>
-          <div style={{
-            background: "linear-gradient(145deg, #0f172a 0%, #1e293b 100%)",
-            border: "2px solid #10b981",
-            borderRadius: "18px",
-            maxWidth: "480px",
-            width: "100%",
-            padding: "26px",
-            boxShadow: "0 20px 50px rgba(0,0,0,0.8)",
-            color: "#f8fafc"
-          }}>
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "12px" }}>
-              <h3 style={{ margin: 0, color: "#34d399", fontSize: "1.15rem", display: "flex", alignItems: "center", gap: "8px" }}>
-                <span>💳</span> INSTANT TUITION & EXAMINATION PAYMENT
-              </h3>
-              <button
-                type="button"
-                onClick={() => setShowFeePaymentModal(false)}
-                style={{ background: "transparent", border: "none", color: "#94a3b8", fontSize: "1.2rem", cursor: "pointer" }}
-              >
-                ✕
-              </button>
-            </div>
-            <p style={{ fontSize: "0.82rem", color: "#cbd5e1", margin: "0 0 16px" }}>
-              Settling at least <strong>80% of term fees</strong> automatically unlocks examination hall entry and generates an official late exam clearance slip.
-            </p>
-
-            <form onSubmit={handleProcessFeePayment} style={{ display: "flex", flexDirection: "column", gap: "12px" }}>
-              <div>
-                <label style={{ display: "block", fontSize: "0.75rem", color: "#94a3b8", marginBottom: "4px" }}>
-                  Payment Method / Gateway *
-                </label>
-                <select
-                  value={paymentChannel}
-                  onChange={(e) => setPaymentChannel(e.target.value)}
-                  className="filter-select"
-                  style={{ width: "100%", padding: "8px 12px" }}
-                >
-                  <option value="MTN_MOMO">🟡 MTN Mobile Money (*170#)</option>
-                  <option value="TELECEL_CASH">🔴 Telecel Cash (*110#)</option>
-                  <option value="AIRTELTIGO_MONEY">🔵 AirtelTigo Money (*110#)</option>
-                  <option value="VISA_MASTERCARD">💳 Visa / Mastercard / Debit</option>
-                  <option value="BANK_DIRECT">🏦 Direct Commercial Bank Transfer</option>
-                </select>
-              </div>
-
-              <div>
-                <label style={{ display: "block", fontSize: "0.75rem", color: "#94a3b8", marginBottom: "4px" }}>
-                  Payment Amount ({activeCurrency.code} / {activeCurrency.symbol}) *
-                </label>
-                <input
-                  type="number"
-                  required
-                  min="1"
-                  value={paymentAmount}
-                  onChange={(e) => setPaymentAmount(e.target.value)}
-                  className="filter-input"
-                  style={{ width: "100%", padding: "8px 12px", fontFamily: "monospace", fontSize: "1.05rem" }}
-                />
-              </div>
-
-              <div>
-                <label style={{ display: "block", fontSize: "0.75rem", color: "#94a3b8", marginBottom: "4px" }}>
-                  Payer Mobile Number (for MoMo Prompt) *
-                </label>
-                <input
-                  type="tel"
-                  required
-                  value={payerPhone}
-                  onChange={(e) => setPayerPhone(e.target.value)}
-                  className="filter-input"
-                  style={{ width: "100%", padding: "8px 12px" }}
-                />
-              </div>
-
-              <div style={{ display: "flex", gap: "10px", marginTop: "12px" }}>
-                <button
-                  type="button"
-                  className="btn-secondary"
-                  onClick={() => setShowFeePaymentModal(false)}
-                  style={{ flex: 1, padding: "10px" }}
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  className="btn-primary"
-                  style={{ flex: 1, padding: "10px", background: "linear-gradient(135deg, #10b981, #059669)", fontWeight: 800 }}
-                >
-                  Confirm Payment ({activeCurrency.symbol} {parseFloat(paymentAmount || 0).toFixed(2)})
-                </button>
-              </div>
-            </form>
           </div>
         </div>
       )}
@@ -7958,7 +8508,7 @@ export function StudentDashboard({ initialTab } = {}) {
               </div>
               <div>
                 <span style={{ color: "#64748b", fontSize: "0.75rem", display: "block" }}>INDEX / ADMISSION NO.</span>
-                <strong style={{ fontFamily: "monospace" }}>GBS-STU-2026-084</strong>
+                <strong style={{ fontFamily: "monospace" }}>{resolvedStudentCode}</strong>
               </div>
               <div>
                 <span style={{ color: "#64748b", fontSize: "0.75rem", display: "block" }}>ACADEMIC LEVEL & TERM</span>
@@ -8601,9 +9151,13 @@ export function StudentDashboard({ initialTab } = {}) {
                       <button
                         type="button"
                         onClick={() => {
+                          downloadTextFile(
+                            concludedClassNotice.notesFile || "Lesson_Notes.txt",
+                            `${concludedClassNotice.subject}: ${concludedClassNotice.topic}\nInstructor: ${concludedClassNotice.instructor}\nDate: ${concludedClassNotice.date}\n`
+                          );
                           setFeedback({
                             type: "success",
-                            message: `📥 Downloading ${concludedClassNotice.notesFile} to local storage.`
+                            message: `📥 Downloaded ${concludedClassNotice.notesFile || "Lesson_Notes.txt"} to your device.`
                           });
                         }}
                         style={{

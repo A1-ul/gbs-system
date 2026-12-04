@@ -34,9 +34,23 @@ const communicationService = require('./communication.service');
 router.get('/messages', (req, res) => {
   const store = readPersistentStore();
   const tid = String(req.tenantId || req.user?.tenantId || '1');
-  const messages = (store.communicationMessages || []).filter(
+  const role = String(req.user?.role || '').toUpperCase();
+  const uid = String(req.user?.id || '');
+  let messages = (store.communicationMessages || []).filter(
     (m) => String(m.tenantId || '1') === tid
   );
+  if (role === 'STUDENT') {
+    messages = messages.filter((m) => {
+      const rType = String(m.recipientType || '').toUpperCase();
+      return (
+        (uid && String(m.senderId || '') === uid) ||
+        (uid && String(m.recipientId || '') === uid) ||
+        rType === 'ALL' ||
+        rType === 'STUDENTS' ||
+        rType === 'STUDENT'
+      );
+    });
+  }
   res.status(200).json({
     status: 'success',
     results: messages.length,

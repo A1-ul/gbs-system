@@ -150,7 +150,28 @@ router.get('/manual-written-exams', restrictTo(...SCHOOL_READ_ROLES), (req, res)
   const store = readPersistentStore();
   const bucket = getTenantBucket(store, req.tenantId);
   const role = String(req.user?.role || '').toUpperCase();
-  const list = (role === 'STUDENT' || role === 'PARENT')
+  if (role === 'STUDENT') {
+    const uid = String(req.user?.id || '');
+    const sid = String(req.user?.studentId || '');
+    const uEmail = String(req.user?.email || '').trim().toLowerCase();
+    const list = bucket.manualWrittenExams
+      .filter((ex) => Boolean(ex.published))
+      .map((ex) => {
+        const ownEntries = (Array.isArray(ex.studentEntries) ? ex.studentEntries : []).filter((entry) => {
+          const eid = String(entry?.studentId ?? '');
+          const eMail = String(entry?.studentEmail || entry?.email || '').trim().toLowerCase();
+          return (uid && eid === uid) || (sid && eid === sid) || (uEmail && eMail === uEmail);
+        });
+        return { ...ex, studentEntries: ownEntries };
+      })
+      .filter((ex) => ex.studentEntries.length > 0);
+    return res.status(200).json({
+      status: 'success',
+      results: list.length,
+      data: { records: list }
+    });
+  }
+  const list = role === 'PARENT'
     ? bucket.manualWrittenExams.filter((ex) => Boolean(ex.published))
     : bucket.manualWrittenExams;
   return res.status(200).json({
@@ -232,8 +253,15 @@ router.get('/published-grades', restrictTo(...SCHOOL_READ_ROLES), (req, res) => 
   const store = readPersistentStore();
   const bucket = getTenantBucket(store, req.tenantId);
   const role = String(req.user?.role || '').toUpperCase();
+  const uid = String(req.user?.id || '');
+  const sid = String(req.user?.studentId || '');
+  const uEmail = String(req.user?.email || '').trim().toLowerCase();
   const list = role === 'STUDENT'
-    ? bucket.publishedGrades.filter((g) => String(g.studentId) === String(req.user?.studentId || req.user?.id || ''))
+    ? bucket.publishedGrades.filter((g) => {
+        const gid = String(g.studentId || '');
+        const gEmail = String(g.studentEmail || g.email || '').trim().toLowerCase();
+        return (uid && gid === uid) || (sid && gid === sid) || (uEmail && gEmail === uEmail);
+      })
     : bucket.publishedGrades;
   return res.status(200).json({
     status: 'success',
@@ -281,10 +309,21 @@ router.post('/published-grades', restrictTo(...TEACHER_WRITE_ROLES), (req, res, 
 router.get('/submission-grades', restrictTo(...SCHOOL_READ_ROLES), (req, res) => {
   const store = readPersistentStore();
   const bucket = getTenantBucket(store, req.tenantId);
+  const role = String(req.user?.role || '').toUpperCase();
+  const uid = String(req.user?.id || '');
+  const sid = String(req.user?.studentId || '');
+  const uEmail = String(req.user?.email || '').trim().toLowerCase();
+  const list = role === 'STUDENT'
+    ? bucket.submissionGrades.filter((s) => {
+        const subSid = String(s?.studentId ?? '');
+        const subEmail = String(s?.studentEmail || s?.email || '').trim().toLowerCase();
+        return (uid && subSid === uid) || (sid && subSid === sid) || (uEmail && subEmail === uEmail);
+      })
+    : bucket.submissionGrades;
   return res.status(200).json({
     status: 'success',
-    results: bucket.submissionGrades.length,
-    data: { submissions: bucket.submissionGrades }
+    results: list.length,
+    data: { submissions: list }
   });
 });
 

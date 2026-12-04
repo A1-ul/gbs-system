@@ -204,13 +204,30 @@ const getExams = async (tenantId = 1, options = {}) => {
   }
 
   if (forStudent) {
-    return merged.filter((ex) => {
-      const vs = String(ex.vettingStatus || '').toUpperCase();
-      if (vs === 'PENDING_HEADMASTER_VETTING' || vs === 'REVISION_REQUESTED' || vs === 'REJECTED') {
-        return false;
-      }
-      return true;
-    });
+    return merged
+      .filter((ex) => {
+        const vs = String(ex.vettingStatus || '').toUpperCase();
+        if (vs === 'PENDING_HEADMASTER_VETTING' || vs === 'REVISION_REQUESTED' || vs === 'REJECTED') {
+          return false;
+        }
+        return true;
+      })
+      .map((ex) => ({
+        ...ex,
+        questionBank: Array.isArray(ex.questionBank)
+          ? ex.questionBank.map((q) => {
+              const {
+                correctOption,
+                correctAnswer,
+                acceptedAnswer,
+                acceptedKeywords,
+                markingGuide,
+                ...safeQuestion
+              } = q || {};
+              return safeQuestion;
+            })
+          : []
+      }));
   }
 
   return merged;
@@ -440,7 +457,7 @@ const submitAnswerSheet = async (
   }
 
   let questions = Array.isArray(exam.questionBank) ? exam.questionBank : [];
-  if (questions.length === 0 && typeof exam.id === 'number') {
+  if (questions.length === 0 && tid === 1 && typeof exam.id === 'number' && String(exam.title || '') === 'Term 1 Advanced STEM & Academic Evaluation') {
     questions = await ensureQuestionBank(exam.id);
   }
   questions = enrichQuestionsWithOptions(questions);
@@ -631,9 +648,10 @@ const submitAnswerSheet = async (
     });
   } else {
     maxPossibleMarks = Number(exam.totalMarks) || 100;
-    matchedAnswers = Math.round(totalQuestions * 0.8);
-    calculatedScore = Math.round(maxPossibleMarks * 0.8);
-    objectiveMarksObtained = calculatedScore;
+    matchedAnswers = 0;
+    calculatedScore = 0;
+    objectiveMarksObtained = 0;
+    hasManualTheoryReview = true;
   }
 
   const denom = maxPossibleMarks > 0 ? maxPossibleMarks : (Number(exam.totalMarks) || 100);

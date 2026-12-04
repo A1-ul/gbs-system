@@ -57,6 +57,7 @@ const permissionRoutes = require('../modules/permission/permission.routes');
 const positionsRoutes = require('../modules/positions/positions.routes');
 const headmasterOpsRoutes = require('../modules/headmaster-ops/headmasterOps.routes');
 const teacherOpsRoutes = require('../modules/teacher-ops/teacherOps.routes');
+const studentOpsRoutes = require('../modules/student/studentOps.routes');
 const { protect } = require('../middleware/auth.middleware');
 const { initializeSocket } = require('./socket/socketServer');
 
@@ -219,7 +220,7 @@ app.get('/api/v1/app-version', (req, res) => {
     status: 'success',
     data: {
       bundleHash,
-      swVersion: 'gbs-cache-v2026.23',
+      swVersion: 'gbs-cache-v2026.26',
       autoUpdateEnabled: true,
       checkedAt: new Date().toISOString()
     }
@@ -459,6 +460,7 @@ app.use('/api/v1/positions', positionsRoutes);
 app.use('/api/v1/institutional-positions', positionsRoutes);
 app.use('/api/v1/headmaster-ops', headmasterOpsRoutes);
 app.use('/api/v1/teacher-ops', teacherOpsRoutes);
+app.use('/api/v1/student-ops', studentOpsRoutes);
 
 // Procedure 3: Enterprise Advanced Modules
 app.use('/api/v1/facility', facilityRoutes);

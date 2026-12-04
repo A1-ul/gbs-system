@@ -5,7 +5,7 @@
 ================================================================================
 */
 
-const CACHE_NAME = "gbs-cache-v2026.25";
+const CACHE_NAME = "gbs-cache-v2026.26";
 const OFFLINE_URL = "/offline.html";
 
 const PRECACHE_ASSETS = [

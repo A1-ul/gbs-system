@@ -30,7 +30,7 @@ const getAssignments = async (req, res, next) => {
 
 const getAssignmentById = async (req, res, next) => {
   try {
-    const data = await assignmentService.getAssignmentById(req.tenantId, req.params.id);
+    const data = await assignmentService.getAssignmentById(req.tenantId, req.params.id, req.user);
     res.status(200).json({
       status: 'success',
       data
