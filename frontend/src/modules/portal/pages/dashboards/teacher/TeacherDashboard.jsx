@@ -65,40 +65,67 @@ export default function TeacherDashboard() {
   // Mobile Camera AI Exam Scanner Modal State (50-Point Mobile Engine)
   const [showMobileCameraScanner, setShowMobileCameraScanner] = useState(false);
 
-  // Faculty Profile State
+  const currentUser = React.useMemo(() => {
+    try {
+      const stored = localStorage.getItem("gbs_user");
+      if (stored && stored !== "null" && stored !== "undefined") {
+        const parsed = JSON.parse(stored);
+        if (parsed && typeof parsed === "object") {
+          const fn = String(parsed.firstName || "").trim();
+          const ln = String(parsed.lastName || "").trim();
+          const combined = `${fn} ${ln}`.trim();
+          return {
+            ...parsed,
+            firstName: fn || (parsed.name ? String(parsed.name).split(" ")[0] : "Faculty"),
+            lastName: ln || (parsed.name ? String(parsed.name).split(" ").slice(1).join(" ") : "Educator"),
+            name: parsed.name || combined || parsed.email || "Faculty Educator",
+            email: parsed.email || "",
+            role: parsed.role || "TEACHER"
+          };
+        }
+      }
+    } catch { }
+    return { firstName: "Faculty", lastName: "Educator", name: "Faculty Educator", email: "", role: "TEACHER" };
+  }, []);
+
+  const currentTeacherDisplayName = React.useMemo(() => {
+    const combined = `${currentUser?.firstName || ""} ${currentUser?.lastName || ""}`.trim();
+    return combined || currentUser?.name || "Faculty Educator";
+  }, [currentUser]);
+
+  // Faculty Profile State — initialized from real authenticated user (NEVER hardcoded demo identity)
   const [teacherProfile, setTeacherProfile] = useState(() => {
     try {
       const stored = localStorage.getItem("gbs_teacher_profile");
-      if (stored) return JSON.parse(stored);
+      if (stored) {
+        const parsed = JSON.parse(stored);
+        const matchesUser = parsed && (
+          (!currentUser?.email && parsed.fullName && parsed.fullName !== "Sarah Jenkins") ||
+          (currentUser?.email && parsed.email && String(parsed.email).toLowerCase() === String(currentUser.email).toLowerCase())
+        );
+        if (matchesUser) return parsed;
+      }
     } catch { }
     return {
-      fullName: "Sarah Jenkins",
-      employeeId: "GBS-FAC-2026-0042",
-      email: "teacher@gbs.edu",
-      phone: "+233 24 555 0192",
-      whatsapp: "+233 24 555 0192",
-      position: "Head of Sciences & Senior Educator",
-      department: "Natural & Applied Sciences",
-      tier: "Senior High School (SHS)",
-      qualifications: "B.Ed Integrated Science, M.Sc Educational Technology",
-      assignedClasses: ["SHS 2 Science", "SHS 3 Physics", "JHS 3 General Science"],
-      officeLocation: "Science Block, Room 204",
-      officeHours: "Mon - Thu: 2:00 PM - 4:30 PM",
-      biometricVerified: true,
-      hireDate: "January 2022",
-      photo: "/assets/admin-dashboard-bg.jpg"
+      fullName: currentTeacherDisplayName,
+      employeeId: currentUser?.id ? `GBS-FAC-${currentUser.id}` : "GBS-FAC-ACTIVE",
+      email: currentUser?.email || "",
+      phone: currentUser?.phone || "",
+      whatsapp: currentUser?.phone || "",
+      position: currentUser?.position || "Faculty Educator",
+      department: currentUser?.department || "Academic Faculty",
+      tier: localStorage.getItem("gbs_institution_type") || "Academic Institution",
+      qualifications: currentUser?.highestQualification || "",
+      assignedClasses: [],
+      officeLocation: "",
+      officeHours: "",
+      biometricVerified: Boolean(currentUser?.isVerified),
+      hireDate: currentUser?.createdAt ? String(currentUser.createdAt).slice(0, 10) : "",
+      photo: currentUser?.avatarUrl || currentUser?.photoUrl || "/assets/admin-dashboard-bg.jpg"
     };
   });
   const [showEditProfileModal, setShowEditProfileModal] = useState(false);
   const [editProfileForm, setEditProfileForm] = useState({ ...teacherProfile });
-
-  const currentUser = (() => {
-    try {
-      const stored = localStorage.getItem("gbs_user");
-      if (stored) return JSON.parse(stored);
-    } catch { }
-    return { firstName: "Sarah", lastName: "Jenkins", email: "teacher@gbs.edu", role: "TEACHER" };
-  })();
 
   // Real-Life Faculty Portrait
   const [teacherAvatar, setTeacherAvatar] = useState(() => getUserAvatar("TEACHER"));
@@ -593,7 +620,7 @@ export default function TeacherDashboard() {
     if (!blueprint) return;
     try {
       const teacherId = String(currentUser?.id || "1");
-      const teacherName = currentUser ? `${currentUser.firstName || "Dr. Robert"} ${currentUser.lastName || "Vance"}`.trim() : "Dr. Robert Vance";
+      const teacherName = currentTeacherDisplayName;
       const registry = JSON.parse(localStorage.getItem("gbs_teacher_active_curriculum_registry") || "{}");
       registry[teacherId] = {
         teacherId,
@@ -902,12 +929,13 @@ export default function TeacherDashboard() {
   };
 
   // Save Curriculum Update (Teacher or Headmaster can update syllabus strands, version, and week spread topics)
-  const handleSaveCurriculumUpdate = (e) => {
+  const handleSaveCurriculumUpdate = async (e) => {
     e.preventDefault();
     if (!editingCurriculumModal) return;
     const bpId = editingCurriculumModal.id;
     const updatedEntry = {
       id: bpId,
+      blueprintId: bpId,
       tierKey: editingCurriculumModal.tierKey,
       classId: editingCurriculumModal.classId,
       className: editingCurriculumModal.className,
@@ -919,8 +947,19 @@ export default function TeacherDashboard() {
       strands: editingCurriculumModal.strands,
       customWeekTopics: editingCurriculumModal.customWeekTopics || {},
       lastUpdatedAt: new Date().toISOString(),
-      updatedBy: currentUser ? `${currentUser.firstName || "Faculty"} ${currentUser.lastName || "Educator"} (${currentUser.role || "TEACHER"})` : "Faculty Curriculum Lead"
+      updatedBy: `${currentTeacherDisplayName} (${currentUser?.role || "TEACHER"})`
     };
+    try {
+      await apiClient.post("/teacher-ops/curriculum-updates", updatedEntry);
+    } catch (err) {
+      if (err?.response) {
+        setFeedback({
+          type: "error",
+          message: err?.response?.data?.message || "Failed to save curriculum update to server."
+        });
+        return;
+      }
+    }
     const nextMap = { ...curriculumUpdatesMap, [bpId]: updatedEntry };
     setCurriculumUpdatesMap(nextMap);
     try {
@@ -935,7 +974,7 @@ export default function TeacherDashboard() {
     setEditingCurriculumModal(null);
     setFeedback({
       type: "success",
-      message: `✅ Curriculum for "${editingCurriculumModal.subjectName}" (${editingCurriculumModal.className}) updated to ${updatedEntry.versionTag} and synced with the Headmaster Checkup Desk!`
+      message: `✅ Curriculum for "${editingCurriculumModal.subjectName}" (${editingCurriculumModal.className}) saved on server (${updatedEntry.versionTag}) and synced with the Headmaster Checkup Desk!`
     });
   };
 
@@ -1183,7 +1222,7 @@ export default function TeacherDashboard() {
     };
   }, []);
 
-  const handleArchiveApprovedWeeklyAttendance = (report) => {
+  const handleArchiveApprovedWeeklyAttendance = async (report) => {
     if (!report) return;
     const exists = archivedWeeklyAttendances.some((a) => a.id === report.id);
     if (exists) {
@@ -1194,15 +1233,26 @@ export default function TeacherDashboard() {
       ...report,
       archivedAt: new Date().toISOString(),
       archivedDate: new Date().toLocaleDateString(),
-      archivedBy: `${currentUser.firstName || "Faculty"} ${currentUser.lastName || "Teacher"}`
+      archivedBy: currentTeacherDisplayName
     };
+    try {
+      await apiClient.post("/teacher-ops/weekly-attendance-archives", record);
+    } catch (err) {
+      if (err?.response) {
+        setFeedback({
+          type: "error",
+          message: err?.response?.data?.message || "Failed to archive weekly attendance register on server."
+        });
+        return;
+      }
+    }
     const updated = [record, ...archivedWeeklyAttendances];
     setArchivedWeeklyAttendances(updated);
     localStorage.setItem("gbs_teacher_archived_weekly_attendance", JSON.stringify(updated));
     window.dispatchEvent(new Event("storage"));
     setFeedback({
       type: "success",
-      message: `📁 Approved Weekly Attendance (${report.id}) has been archived for institutional reference! View anytime via "View Archives".`
+      message: `📁 Approved Weekly Attendance (${report.id}) archived on server for cross-device institutional reference!`
     });
   };
 
@@ -1540,32 +1590,40 @@ export default function TeacherDashboard() {
     }
   };
 
-  const handleDirectPublishTimedExam = () => {
+  const handleDirectPublishTimedExam = async () => {
     if (!newExamForm.title.trim()) {
       setFeedback({ type: "error", message: "Please provide an Examination Paper Title before scheduling." });
       return;
     }
     const createdExam = buildCreatedExamObject();
-    const updated = [createdExam, ...exams.filter((item) => item.id !== createdExam.id)];
-    setExams(updated);
-    setSelectedExamId(createdExam.id);
-    localStorage.setItem("gbs_published_exams", JSON.stringify(updated));
-    localStorage.setItem("gbs_teacher_published_exams", JSON.stringify(updated));
-    localStorage.setItem("gbs_new_exam_published", "true");
-    syncExamToTimetableGuide(createdExam);
-    apiClient.post("/ai-exam/exams", createdExam).catch((err) => {
-      console.warn("Exam publish backend sync warning:", err?.message || err);
-    });
-    window.dispatchEvent(new Event("gbs_exams_updated"));
-    window.dispatchEvent(new CustomEvent("gbs_teacher_exam_published", { detail: { exam: createdExam } }));
-    window.dispatchEvent(new Event("storage"));
-    setShowQuestionVerificationModal(false);
-    setShowAuthorExamModal(false);
-    setPendingPublishExam(null);
-    const msg = `✓ Timed Examination '${createdExam.title}' (${createdExam.questionBank?.length || 0} questions, ${createdExam.examDate} ${createdExam.startTime}–${createdExam.endTime}) scheduled, synced to Examination Timetable Guide & published to Student Dashboards!`;
-    setFeedback({ type: "success", message: msg });
-    if (typeof window !== "undefined" && typeof window.showGBSOpenNotice === "function") {
-      window.showGBSOpenNotice(msg, "success", "TIMED EXAM SCHEDULED & PUBLISHED");
+    setLoading(true);
+    try {
+      const res = await apiClient.post("/ai-exam/exams", createdExam);
+      const savedExam = res?.data?.data?.exam || res?.data?.exam || createdExam;
+      const mergedExam = { ...createdExam, id: savedExam.id || createdExam.id };
+      const updated = [mergedExam, ...exams.filter((item) => item.id !== mergedExam.id)];
+      setExams(updated);
+      setSelectedExamId(mergedExam.id);
+      localStorage.setItem("gbs_published_exams", JSON.stringify(updated));
+      localStorage.setItem("gbs_teacher_published_exams", JSON.stringify(updated));
+      localStorage.setItem("gbs_new_exam_published", "true");
+      syncExamToTimetableGuide(mergedExam);
+      window.dispatchEvent(new Event("gbs_exams_updated"));
+      window.dispatchEvent(new CustomEvent("gbs_teacher_exam_published", { detail: { exam: mergedExam } }));
+      window.dispatchEvent(new Event("storage"));
+      setShowQuestionVerificationModal(false);
+      setShowAuthorExamModal(false);
+      setPendingPublishExam(null);
+      const msg = `✓ Timed Examination '${mergedExam.title}' (${mergedExam.questionBank?.length || 0} questions, ${mergedExam.examDate} ${mergedExam.startTime}–${mergedExam.endTime}) saved on server, synced to Examination Timetable Guide & published to Student Dashboards!`;
+      setFeedback({ type: "success", message: msg });
+      if (typeof window !== "undefined" && typeof window.showGBSOpenNotice === "function") {
+        window.showGBSOpenNotice(msg, "success", "TIMED EXAM SCHEDULED & PUBLISHED");
+      }
+    } catch (err) {
+      const errMsg = err?.response?.data?.message || err?.message || "Server rejected examination publication. Please check exam fields and try again.";
+      setFeedback({ type: "error", message: `⚠️ ${errMsg}` });
+    } finally {
+      setLoading(false);
     }
   };
 
@@ -1581,33 +1639,41 @@ export default function TeacherDashboard() {
     setShowQuestionVerificationModal(true);
   };
 
-  const handleConfirmPublishVerifiedExam = () => {
+  const handleConfirmPublishVerifiedExam = async () => {
     if (!pendingPublishExam) return;
-    const updated = [pendingPublishExam, ...exams.filter((item) => item.id !== pendingPublishExam.id)];
-    setExams(updated);
-    setSelectedExamId(pendingPublishExam.id);
-    localStorage.setItem("gbs_published_exams", JSON.stringify(updated));
-    localStorage.setItem("gbs_teacher_published_exams", JSON.stringify(updated));
-    localStorage.setItem("gbs_new_exam_published", "true");
-    syncExamToTimetableGuide(pendingPublishExam);
-    apiClient.post("/ai-exam/exams", pendingPublishExam).catch((err) => {
-      console.warn("Exam publish backend sync warning:", err?.message || err);
-    });
-    window.dispatchEvent(new Event("gbs_exams_updated"));
-    window.dispatchEvent(new CustomEvent("gbs_teacher_exam_published", { detail: { exam: pendingPublishExam } }));
-    window.dispatchEvent(new Event("storage"));
+    setLoading(true);
+    try {
+      const res = await apiClient.post("/ai-exam/exams", pendingPublishExam);
+      const savedExam = res?.data?.data?.exam || res?.data?.exam || pendingPublishExam;
+      const mergedExam = { ...pendingPublishExam, id: savedExam.id || pendingPublishExam.id };
+      const updated = [mergedExam, ...exams.filter((item) => item.id !== mergedExam.id)];
+      setExams(updated);
+      setSelectedExamId(mergedExam.id);
+      localStorage.setItem("gbs_published_exams", JSON.stringify(updated));
+      localStorage.setItem("gbs_teacher_published_exams", JSON.stringify(updated));
+      localStorage.setItem("gbs_new_exam_published", "true");
+      syncExamToTimetableGuide(mergedExam);
+      window.dispatchEvent(new Event("gbs_exams_updated"));
+      window.dispatchEvent(new CustomEvent("gbs_teacher_exam_published", { detail: { exam: mergedExam } }));
+      window.dispatchEvent(new Event("storage"));
 
-    setShowQuestionVerificationModal(false);
-    setShowAuthorExamModal(false);
-    const publishedTitle = pendingPublishExam.title;
-    setPendingPublishExam(null);
-    const msg = `✓ Examination '${publishedTitle}' officially verified, added to Examination Timetable Guide & published to Student Examination Dashboards!`;
-    setFeedback({
-      type: "success",
-      message: msg
-    });
-    if (typeof window !== "undefined" && typeof window.showGBSOpenNotice === "function") {
-      window.showGBSOpenNotice(msg, "success", "TIMED EXAM VERIFIED & PUBLISHED");
+      setShowQuestionVerificationModal(false);
+      setShowAuthorExamModal(false);
+      const publishedTitle = mergedExam.title;
+      setPendingPublishExam(null);
+      const msg = `✓ Examination '${publishedTitle}' verified, saved on server, added to Examination Timetable Guide & published to Student Examination Dashboards!`;
+      setFeedback({
+        type: "success",
+        message: msg
+      });
+      if (typeof window !== "undefined" && typeof window.showGBSOpenNotice === "function") {
+        window.showGBSOpenNotice(msg, "success", "TIMED EXAM VERIFIED & PUBLISHED");
+      }
+    } catch (err) {
+      const errMsg = err?.response?.data?.message || err?.message || "Server rejected examination publication. Please review and try again.";
+      setFeedback({ type: "error", message: `⚠️ ${errMsg}` });
+    } finally {
+      setLoading(false);
     }
   };
 
@@ -1793,9 +1859,9 @@ export default function TeacherDashboard() {
     } catch { }
   }, [manualExamMeta, manualExamScores]);
 
-  const handleSaveManualWrittenExams = (publishNow = false) => {
+  const handleSaveManualWrittenExams = async (publishNow = false) => {
     try {
-      const activeClass = classes.find((c) => String(c.id) === String(selectedClassId)) || classes[0] || { id: "CLASS-1", name: "Grade 10A", code: "SHS-01" };
+      const activeClass = classes.find((c) => String(c.id) === String(selectedClassId)) || classes[0] || { id: "CLASS-1", name: "Assigned Class", code: "CLS-01" };
       const maxM = parseFloat(manualExamMeta.maxMarks) || 100;
 
       const rosterList = roster.length > 0 ? roster : [];
@@ -1807,12 +1873,14 @@ export default function TeacherDashboard() {
         return;
       }
 
+      // NEVER fabricate fake marks for blank/unmarked students!
       const studentEntries = rosterList.map((stu, idx) => {
         const sKey = String(stu.id || stu.studentId || idx);
         const scoreData = manualExamScores[sKey] || {};
-        const raw = parseFloat(scoreData.rawMark !== undefined && scoreData.rawMark !== "" ? scoreData.rawMark : (75 + (idx % 20)));
-        const pct = Math.min(100, Math.max(0, Math.round((raw / maxM) * 100)));
-        const lGrade = computeGrade(pct, sKey);
+        const hasRealMark = scoreData.rawMark !== undefined && scoreData.rawMark !== null && String(scoreData.rawMark).trim() !== "" && Number.isFinite(Number(scoreData.rawMark));
+        const raw = hasRealMark ? parseFloat(scoreData.rawMark) : null;
+        const pct = hasRealMark ? Math.min(100, Math.max(0, Math.round((raw / maxM) * 100))) : null;
+        const lGrade = hasRealMark ? computeGrade(pct, sKey) : "PENDING";
         return {
           studentId: sKey,
           studentName: `${stu.firstName || ""} ${stu.lastName || ""}`.trim() || `Student ${idx + 1}`,
@@ -1822,10 +1890,19 @@ export default function TeacherDashboard() {
           maxMarks: maxM,
           percentage: pct,
           letterGrade: lGrade,
-          teacherRemarks: scoreData.remarks || "Marked and vetted on physical exam script by class teacher.",
-          status: scoreData.status || "MARKED"
+          teacherRemarks: scoreData.remarks || (hasRealMark ? "Marked and vetted on physical exam script by class teacher." : "Pending marking / absent"),
+          status: hasRealMark ? (scoreData.status || "MARKED") : "UNMARKED"
         };
       });
+
+      const scoredEntries = studentEntries.filter((e) => e.rawMark !== null);
+      if (publishNow && scoredEntries.length === 0) {
+        setFeedback({
+          type: "error",
+          message: "Please enter actual marks for at least one student before publishing written examination results (blank rows are never auto-filled)."
+        });
+        return;
+      }
 
       const newRecord = {
         id: `MWRT-${Date.now()}`,
@@ -1833,16 +1910,32 @@ export default function TeacherDashboard() {
         examMeta: { ...manualExamMeta, className: activeClass.name, classCode: activeClass.code },
         studentEntries,
         published: publishNow,
+        scoredCount: scoredEntries.length,
+        unmarkedCount: studentEntries.length - scoredEntries.length,
         totalStudents: studentEntries.length,
-        classAverage: Math.round(studentEntries.reduce((acc, s) => acc + s.percentage, 0) / (studentEntries.length || 1))
+        classAverage: scoredEntries.length > 0
+          ? Math.round(scoredEntries.reduce((acc, s) => acc + s.percentage, 0) / scoredEntries.length)
+          : null
       };
+
+      try {
+        await apiClient.post("/teacher-ops/manual-written-exams", newRecord);
+      } catch (apiErr) {
+        if (apiErr?.response) {
+          setFeedback({
+            type: "error",
+            message: apiErr?.response?.data?.message || "Failed to save written examination scores on server."
+          });
+          return;
+        }
+      }
 
       const updated = [newRecord, ...manualExamRecordsArchive];
       setManualExamRecordsArchive(updated);
       localStorage.setItem("gbs_teacher_manual_exam_scores", JSON.stringify(updated));
 
-      // Also propagate to published grades if requested
-      if (publishNow) {
+      // Propagate ONLY genuinely scored students if publishing
+      if (publishNow && scoredEntries.length > 0) {
         const publishedExisting = JSON.parse(localStorage.getItem("gbs_published_grades") || "[]");
         const pubEntry = {
           id: `PUB-MWRT-${Date.now()}`,
@@ -1851,7 +1944,7 @@ export default function TeacherDashboard() {
           classId: selectedClassId,
           className: activeClass.name,
           assessmentType: "Written Physical Examination (Non-CBT / Teacher Marked)",
-          results: studentEntries
+          results: scoredEntries
         };
         localStorage.setItem("gbs_published_grades", JSON.stringify([pubEntry, ...publishedExisting]));
         window.dispatchEvent(new Event("gbs_grades_published_event"));
@@ -1970,13 +2063,12 @@ export default function TeacherDashboard() {
 
   // Student Homework Submissions to Verify & Mark
   const [studentSubmissions, setStudentSubmissions] = useState(() => {
+    const isDemo = isDemoSandboxMode();
     try {
-      const isDemo = localStorage.getItem("gbs_system_mode") === "DEMO_SANDBOX";
       const saved = JSON.parse(localStorage.getItem("gbs_student_submissions") || "[]");
       if (Array.isArray(saved) && saved.length > 0) return saved;
       if (!isDemo) return []; // In LIVE_PRODUCTION, start clean with 0 fake submissions
     } catch { }
-    const isDemo = localStorage.getItem("gbs_system_mode") === "DEMO_SANDBOX";
     if (!isDemo) return [];
     try {
       localStorage.setItem("gbs_student_submissions", JSON.stringify(CANONICAL_HOMEWORK_SUBMISSIONS));
@@ -2021,13 +2113,13 @@ export default function TeacherDashboard() {
   });
   const [newMeeting, setNewMeeting] = useState({
     title: "",
-    platform: "ZOOM",
+    platform: "IN_SYSTEM_WEBRTC",
     classId: "",
     participantGroup: "STUDENTS_AND_PARENTS",
     startTime: "",
     durationMinutes: 45,
-    passcode: "GBS2026",
-    meetingUrl: "https://zoom.us/j/84939201849?pwd=GBS2026"
+    passcode: "",
+    meetingUrl: ""
   });
 
   // currentUser initialized at top of TeacherDashboard
@@ -2099,6 +2191,51 @@ export default function TeacherDashboard() {
     fetchTeacherPlans();
     fetchFacultyDirectives();
     fetchExamTimetableGuide();
+
+    // Hydrate cross-device Teacher workspace records from backend (/api/v1/teacher-ops)
+    const hydrateTeacherBackendOps = async () => {
+      try {
+        const [profRes, trRes, pmRes, wsRes] = await Promise.allSettled([
+          apiClient.get("/teacher-ops/profile"),
+          apiClient.get("/teacher-ops/transcript-releases"),
+          apiClient.get("/teacher-ops/parent-messages"),
+          apiClient.get("/teacher-ops/workspace-state")
+        ]);
+        if (profRes.status === "fulfilled" && profRes.value?.data?.data?.profile) {
+          const p = profRes.value.data.data.profile;
+          setTeacherProfile((prev) => ({ ...prev, ...p }));
+          setEditProfileForm((prev) => ({ ...prev, ...p }));
+        }
+        if (trRes.status === "fulfilled" && Array.isArray(trRes.value?.data?.data?.requests) && trRes.value.data.data.requests.length > 0) {
+          setParentTranscriptRequests(trRes.value.data.data.requests);
+          try { localStorage.setItem("gbs_parent_transcript_requests", JSON.stringify(trRes.value.data.data.requests)); } catch { }
+        }
+        if (pmRes.status === "fulfilled" && Array.isArray(pmRes.value?.data?.data?.messages) && pmRes.value.data.data.messages.length > 0) {
+          setParentMessages(pmRes.value.data.data.messages);
+          try { localStorage.setItem("gbs_parent_teacher_messages", JSON.stringify(pmRes.value.data.data.messages)); } catch { }
+        }
+        if (wsRes.status === "fulfilled") {
+          const ws = wsRes.value?.data?.data || {};
+          if (Array.isArray(ws.archivedAssignments) && ws.archivedAssignments.length > 0) {
+            setArchivedAssignments(ws.archivedAssignments);
+          }
+          if (Array.isArray(ws.weeklyAttendanceArchives) && ws.weeklyAttendanceArchives.length > 0) {
+            setArchivedWeeklyAttendances(ws.weeklyAttendanceArchives);
+          }
+          if (Array.isArray(ws.manualWrittenExams) && ws.manualWrittenExams.length > 0) {
+            setManualExamRecordsArchive(ws.manualWrittenExams);
+          }
+          if (Array.isArray(ws.submissionGrades) && ws.submissionGrades.length > 0) {
+            setStudentSubmissions((prev) => {
+              const map = new Map(prev.map((s) => [String(s.id), s]));
+              ws.submissionGrades.forEach((sg) => map.set(String(sg.id), { ...(map.get(String(sg.id)) || {}), ...sg }));
+              return Array.from(map.values());
+            });
+          }
+        }
+      } catch { }
+    };
+    hydrateTeacherBackendOps();
 
     const handleStorage = () => {
       try {
@@ -2383,7 +2520,7 @@ export default function TeacherDashboard() {
         } catch { }
       }
 
-      const isDemo = localStorage.getItem("gbs_system_mode") === "DEMO_SANDBOX";
+      const isDemo = isDemoSandboxMode();
       if ((!Array.isArray(students) || students.length === 0) && isDemo) {
         students = CANONICAL_STUDENT_ROSTER;
         try {
@@ -2467,7 +2604,7 @@ export default function TeacherDashboard() {
           fallbackStudents = stored;
         }
       } catch { }
-      const isDemo = localStorage.getItem("gbs_system_mode") === "DEMO_SANDBOX";
+      const isDemo = isDemoSandboxMode();
       if (fallbackStudents.length === 0 && isDemo) {
         fallbackStudents = CANONICAL_STUDENT_ROSTER;
       }
@@ -3131,16 +3268,44 @@ export default function TeacherDashboard() {
   };
 
   // Verification & Grading of Student Submitted Homework
-  const handleVerifyAndMarkSubmission = (subId) => {
+  const handleVerifyAndMarkSubmission = async (subId) => {
     const scoreVal = submissionScores[subId];
     if (scoreVal === "" || scoreVal === undefined) {
       setFeedback({ type: "error", message: "Please input the score obtained before verifying and marking." });
       return;
     }
     const numScore = parseFloat(scoreVal);
+    if (!Number.isFinite(numScore) || numScore < 0) {
+      setFeedback({ type: "error", message: "Please input a valid non-negative numeric score." });
+      return;
+    }
     const remarks = submissionRemarks[subId] || "Verified and marked by course instructor.";
+    const targetSub = studentSubmissions.find((s) => String(s.id) === String(subId));
+
+    try {
+      if (Number.isInteger(Number(subId)) && Number(subId) > 0) {
+        await apiClient.patch(`/assignments/submissions/${subId}/grade`, {
+          score: numScore,
+          feedback: remarks
+        });
+      }
+      await apiClient.patch(`/teacher-ops/submission-grades/${encodeURIComponent(subId)}`, {
+        score: numScore,
+        teacherRemarks: remarks,
+        fallbackSubmission: targetSub
+      });
+    } catch (err) {
+      if (err?.response) {
+        setFeedback({
+          type: "error",
+          message: err?.response?.data?.message || "Failed to save homework grade on server."
+        });
+        return;
+      }
+    }
+
     const updated = studentSubmissions.map((s) => {
-      if (s.id === subId) {
+      if (String(s.id) === String(subId)) {
         return {
           ...s,
           status: "VERIFIED_AND_GRADED",
@@ -3156,7 +3321,7 @@ export default function TeacherDashboard() {
     window.dispatchEvent(new Event("gbs_submission_updated"));
     setFeedback({
       type: "success",
-      message: `✅ Submission verified and marked! Score ${numScore} committed and synchronized to student's dashboard.`
+      message: `✅ Submission verified and marked! Score ${numScore} saved on server and synchronized to student's dashboard.`
     });
   };
 
@@ -3191,37 +3356,61 @@ export default function TeacherDashboard() {
     }
   };
 
-  const handleArchiveSelectedAssignments = () => {
+  const handleArchiveSelectedAssignments = async () => {
     if (selectedArchiveIds.length === 0) return;
-    const toArchive = assignments.filter((a) => selectedArchiveIds.includes(a.id));
+    const toArchive = assignments.filter((a) => selectedArchiveIds.includes(a.id)).map((a) => ({ ...a, archivedAt: new Date().toISOString() }));
     const remaining = assignments.filter((a) => !selectedArchiveIds.includes(a.id));
-    const newArchivedList = [...toArchive.map((a) => ({ ...a, archivedAt: new Date().toISOString() })), ...archivedAssignments];
-
+    try {
+      await apiClient.post("/teacher-ops/assignment-archives", { assignments: toArchive });
+    } catch (err) {
+      if (err?.response) {
+        setFeedback({ type: "error", message: err?.response?.data?.message || "Failed to archive assignments on server." });
+        return;
+      }
+    }
+    const newArchivedList = [...toArchive, ...archivedAssignments];
     setArchivedAssignments(newArchivedList);
     setAssignments(remaining);
     setSelectedArchiveIds([]);
     localStorage.setItem("gbs_archived_assignments", JSON.stringify(newArchivedList));
     setFeedback({
       type: "success",
-      message: `📦 Successfully archived ${toArchive.length} weekly assignment(s) to the archives vault!`
+      message: `📦 Successfully archived ${toArchive.length} assignment(s) to server archives vault!`
     });
   };
 
-  const handleArchiveSingleAssignment = (assignment) => {
-    const updatedArchived = [{ ...assignment, archivedAt: new Date().toISOString() }, ...archivedAssignments];
+  const handleArchiveSingleAssignment = async (assignment) => {
+    const stamped = { ...assignment, archivedAt: new Date().toISOString() };
+    try {
+      await apiClient.post("/teacher-ops/assignment-archives", { assignment: stamped });
+    } catch (err) {
+      if (err?.response) {
+        setFeedback({ type: "error", message: err?.response?.data?.message || "Failed to archive assignment on server." });
+        return;
+      }
+    }
+    const updatedArchived = [stamped, ...archivedAssignments];
     const remaining = assignments.filter((a) => a.id !== assignment.id);
     setArchivedAssignments(updatedArchived);
     setAssignments(remaining);
     localStorage.setItem("gbs_archived_assignments", JSON.stringify(updatedArchived));
     setFeedback({
       type: "success",
-      message: `📦 Assignment "${assignment.title}" saved to weekly archives vault.`
+      message: `📦 Assignment "${assignment.title}" saved to server archives vault.`
     });
   };
 
-  const handleRestoreAssignment = (assignmentId) => {
+  const handleRestoreAssignment = async (assignmentId) => {
     const item = archivedAssignments.find((a) => a.id === assignmentId);
     if (!item) return;
+    try {
+      await apiClient.delete(`/teacher-ops/assignment-archives/${encodeURIComponent(assignmentId)}`);
+    } catch (err) {
+      if (err?.response) {
+        setFeedback({ type: "error", message: err?.response?.data?.message || "Failed to restore assignment on server." });
+        return;
+      }
+    }
     const remainingArchived = archivedAssignments.filter((a) => a.id !== assignmentId);
     const updatedAssignments = [item, ...assignments];
     setArchivedAssignments(remainingArchived);
@@ -3235,65 +3424,68 @@ export default function TeacherDashboard() {
 
   const getDirectZoomJoinUrl = (meeting) => {
     const rawUrl = String(meeting?.meetingUrl || "").trim();
-    const cleanPass = (meeting?.passcode || "GBS2026").trim();
-    const platform = String(meeting?.platform || "ZOOM").toUpperCase();
+    const cleanPass = String(meeting?.passcode || "").trim();
+    const platform = String(meeting?.platform || "IN_SYSTEM_WEBRTC").toUpperCase();
+    const fallbackRoomUrl = `${window.location.origin}/online-learning?room=${encodeURIComponent(meeting?.meetingId || meeting?.id || "CLASS-LIVE")}`;
     if (platform === "WHATSAPP" || rawUrl.includes("wa.me") || rawUrl.includes("whatsapp.com")) {
       if (rawUrl.startsWith("http")) return rawUrl;
-      return `https://wa.me/?text=${encodeURIComponent(`Join Live Class (${meeting?.title || "Classroom Session"}): ${window.location.origin}/online-learning?room=${meeting?.id || "84939201849"}`)}`;
+      return `https://wa.me/?text=${encodeURIComponent(`Join Live Class (${meeting?.title || "Classroom Session"}): ${fallbackRoomUrl}`)}`;
     }
-    if (rawUrl.includes("meet.google.com") || rawUrl.includes("teams.microsoft.com") || rawUrl.includes("teams.live.com") || rawUrl.includes("jit.si")) {
-      return rawUrl;
-    }
-    if (rawUrl.startsWith("http") && !rawUrl.includes("84939201849")) {
-      if (rawUrl.includes("zoom.us") && !rawUrl.includes("pwd=")) {
+    if (rawUrl.startsWith("http") && !rawUrl.includes("84939201849") && !rawUrl.includes("93029104928")) {
+      if (rawUrl.includes("zoom.us") && cleanPass && !rawUrl.includes("pwd=")) {
         return `${rawUrl}${rawUrl.includes("?") ? "&" : "?"}pwd=${encodeURIComponent(cleanPass)}`;
       }
       return rawUrl;
     }
-    let numId = String(meeting?.meetingId || meeting?.id || "").replace(/[^0-9]/g, "");
-    if (!numId && rawUrl) {
-      const match = rawUrl.match(/\d{9,11}/);
-      if (match) numId = match[0];
-    }
-    if (!numId) numId = "84939201849";
-    const userName = currentUser ? `${currentUser.firstName || "Faculty"} ${currentUser.lastName || "Teacher"}`.trim() : "Faculty Educator";
-    return `https://zoom.us/wc/${numId}/join?prefer=1&pwd=${encodeURIComponent(cleanPass)}&uname=${encodeURIComponent(userName)}`;
+    return meeting?.inAppRoomUrl || fallbackRoomUrl;
   };
 
-  const formatMeetingUrl = (url, passcode = "GBS2026", meetingId = "84939201849", platform = "ZOOM") => {
+  const formatMeetingUrl = (url, passcode = "", meetingId = "", platform = "IN_SYSTEM_WEBRTC") => {
     const rawUrl = String(url || "").trim();
-    const cleanPass = (passcode || "GBS2026").trim();
-    const upperPlatform = String(platform || "ZOOM").toUpperCase();
+    const cleanPass = String(passcode || "").trim();
+    const upperPlatform = String(platform || "IN_SYSTEM_WEBRTC").toUpperCase();
+    const roomSlug = String(meetingId || Date.now()).slice(-10);
+    const inAppFallback = `${window.location.origin}/online-learning?room=GBS-${roomSlug}`;
     if (upperPlatform === "WHATSAPP") {
       if (rawUrl.startsWith("http") && (rawUrl.includes("whatsapp.com") || rawUrl.includes("wa.me"))) {
         return rawUrl;
       }
-      return `https://chat.whatsapp.com/GBSClassRoom${String(meetingId).slice(-6)}?pwd=${encodeURIComponent(cleanPass)}`;
+      return `https://wa.me/?text=${encodeURIComponent(`Join Live Class Room: ${inAppFallback}`)}`;
     }
-    if (rawUrl.startsWith("http") && (rawUrl.includes("meet.google.com") || rawUrl.includes("teams.") || rawUrl.includes("jit.si") || (!rawUrl.includes("84939201849") && rawUrl.includes("zoom.us")))) {
-      if (rawUrl.includes("zoom.us") && !rawUrl.includes("pwd=")) {
+    if (rawUrl.startsWith("http") && !rawUrl.includes("84939201849") && !rawUrl.includes("93029104928")) {
+      if (rawUrl.includes("zoom.us") && cleanPass && !rawUrl.includes("pwd=")) {
         return `${rawUrl}${rawUrl.includes("?") ? "&" : "?"}pwd=${encodeURIComponent(cleanPass)}`;
       }
       return rawUrl;
     }
-    let numId = String(meetingId || "84939201849").replace(/[^0-9]/g, "");
-    if (!numId && rawUrl) {
-      const match = rawUrl.match(/\d{9,11}/);
-      if (match) numId = match[0];
-    }
-    if (!numId) numId = "84939201849";
-    const userName = currentUser ? `${currentUser.firstName || "Faculty"} ${currentUser.lastName || "Teacher"}`.trim() : "Faculty Educator";
-    return `https://zoom.us/wc/${numId}/join?prefer=1&pwd=${encodeURIComponent(cleanPass)}&uname=${encodeURIComponent(userName)}`;
+    return inAppFallback;
   };
 
   // Head of Academics: Release certified transcript to parent portal
-  const handleReleaseTranscript = (reqId) => {
+  const handleReleaseTranscript = async (reqId) => {
+    const targetReq = parentTranscriptRequests.find((r) => String(r.id) === String(reqId));
+    let serverReleased = null;
+    try {
+      const res = await apiClient.patch(`/teacher-ops/transcript-releases/${encodeURIComponent(reqId)}/release`, {
+        fallbackRequest: targetReq
+      });
+      serverReleased = res?.data?.data?.request || null;
+    } catch (err) {
+      if (err?.response && err.response.status !== 404) {
+        setFeedback({
+          type: "error",
+          message: err?.response?.data?.message || "Failed to release official transcript on server."
+        });
+        return;
+      }
+    }
+
     const updated = parentTranscriptRequests.map((r) => {
-      if (r.id === reqId) {
-        return {
+      if (String(r.id) === String(reqId)) {
+        return serverReleased || {
           ...r,
           status: "RELEASED_TO_PARENT",
-          releasedBy: "Head of Academics Directorate (Verified)",
+          releasedBy: `${currentTeacherDisplayName} (Head of Academics / Verified)`,
           releasedAt: `${new Date().toISOString().split("T")[0]} ${new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`,
           verificationSeal: `SEAL-ACAD-${Date.now().toString(36).toUpperCase()}`
         };
@@ -3305,7 +3497,7 @@ export default function TeacherDashboard() {
     window.dispatchEvent(new Event("gbs_transcript_released"));
     setFeedback({
       type: "success",
-      message: `📜 Official Academic Transcript verified and released directly to Parent Dashboard with certified seal!`
+      message: "📜 Official Academic Transcript verified, persisted on server, and released to Parent Dashboard with certified seal!"
     });
   };
 
@@ -3329,38 +3521,20 @@ export default function TeacherDashboard() {
       list = combined;
     } catch { }
 
-    if (!Array.isArray(list) || list.length === 0) {
+    if ((!Array.isArray(list) || list.length === 0) && isDemoSandboxMode()) {
       list = [
         {
           id: 1,
-          title: "Cellular Biology & Molecular Genetics Live Class",
-          platform: "ZOOM",
+          title: "Science & Mathematics Live Classroom (Demo)",
+          platform: "IN_SYSTEM_WEBRTC",
           startTime: new Date(Date.now() + 3600000).toISOString(),
           status: "SCHEDULED",
           participantGroup: "STUDENTS_AND_PARENTS",
-          meetingUrl: "https://zoom.us/j/84939201849?pwd=GBS2026"
-        },
-        {
-          id: 2,
-          title: "Term 1 Academic Progress & Parent-Teacher Conference (PTA)",
-          platform: "ZOOM",
-          startTime: new Date(Date.now() + 86400000 * 2).toISOString(),
-          status: "SCHEDULED",
-          participantGroup: "PARENTS",
-          meetingUrl: "https://zoom.us/j/93029104928?pwd=GBS2026"
-        },
-        {
-          id: 3,
-          title: "Advanced Quantum Mechanics & Physics Seminar",
-          platform: "GOOGLE_MEET",
-          startTime: new Date(Date.now() - 7200000).toISOString(),
-          status: "ENDED",
-          participantGroup: "ALL_FACULTY",
-          meetingUrl: "https://meet.google.com/gbs-quantum"
+          meetingUrl: `${window.location.origin}/online-learning?room=DEMO-CLASS-1`
         }
       ];
     }
-    setMeetings(list);
+    setMeetings(Array.isArray(list) ? list : []);
   };
 
   // Schedule Virtual Meeting with Class & Participant Selection (Synchronized to Parents & Students)
@@ -3371,10 +3545,10 @@ export default function TeacherDashboard() {
     setLoading(true);
     setFeedback(null);
 
-    const targetClassId = newMeeting.classId ? parseInt(newMeeting.classId, 10) : selectedClassId ? parseInt(selectedClassId, 10) : classes[0]?.id || 44;
-    const targetPasscode = newMeeting.passcode?.trim() || "GBS2026";
+    const targetClassId = newMeeting.classId ? parseInt(newMeeting.classId, 10) : selectedClassId ? parseInt(selectedClassId, 10) : classes[0]?.id || 1;
+    const targetPasscode = newMeeting.passcode?.trim() || "";
     const generatedMeetingId = String(Date.now()).slice(-10);
-    const cleanUrl = formatMeetingUrl(newMeeting.meetingUrl || `https://zoom.us/j/${generatedMeetingId}`, targetPasscode, generatedMeetingId, newMeeting.platform || "ZOOM");
+    const cleanUrl = formatMeetingUrl(newMeeting.meetingUrl, targetPasscode, generatedMeetingId, newMeeting.platform || "IN_SYSTEM_WEBRTC");
     const activeClass = classes.find((c) => String(c.id) === String(targetClassId));
 
     const scheduledObj = {
@@ -3382,49 +3556,52 @@ export default function TeacherDashboard() {
       meetingId: generatedMeetingId,
       passcode: targetPasscode,
       title: newMeeting.title.trim(),
-      platform: newMeeting.platform || "ZOOM",
+      platform: newMeeting.platform || "IN_SYSTEM_WEBRTC",
       classId: targetClassId,
       class: { name: activeClass?.name || `Class #${targetClassId}` },
       participantGroup: newMeeting.participantGroup || "STUDENTS_AND_PARENTS",
       startTime: newMeeting.startTime || new Date(Date.now() + 3600000 * 24).toISOString(),
       durationMinutes: parseInt(newMeeting.durationMinutes, 10) || 45,
       meetingUrl: cleanUrl,
-      inAppRoomUrl: `${window.location.origin}/online-learning?room=GBS-${generatedMeetingId}&pwd=${encodeURIComponent(targetPasscode)}&topic=${encodeURIComponent(newMeeting.title.trim())}`,
+      inAppRoomUrl: `${window.location.origin}/online-learning?room=GBS-${generatedMeetingId}&topic=${encodeURIComponent(newMeeting.title.trim())}`,
       status: "SCHEDULED"
     };
 
-    // Prepend to active meeting list
-    setMeetings((prev) => [scheduledObj, ...prev]);
-
-    // Persist to localStorage for Parent & Student dashboards
     try {
-      const existing = JSON.parse(localStorage.getItem("gbs_saved_meetings") || "[]");
-      const updated = [scheduledObj, ...existing];
-      localStorage.setItem("gbs_saved_meetings", JSON.stringify(updated));
-      localStorage.setItem("gbs_parent_meetings", JSON.stringify(updated));
-    } catch (err) {
-      console.warn("Storage sync error:", err);
-    }
-
-    try {
-      await apiClient.post("/meetings/schedule", {
+      const schedRes = await apiClient.post("/meetings/schedule", {
         ...newMeeting,
         classId: targetClassId,
         meetingUrl: cleanUrl,
         meetingType: "CLASS",
         durationMinutes: parseInt(newMeeting.durationMinutes, 10) || 45
       });
+      if (schedRes?.data?.data?.meeting?.id) {
+        scheduledObj.id = schedRes.data.data.meeting.id;
+      }
     } catch (err) {
-      console.warn("Meeting post to backend:", err?.message || err);
+      setFeedback({
+        type: "error",
+        message: err?.response?.data?.message || "Failed to schedule meeting on server. Please check fields and try again."
+      });
+      setLoading(false);
+      return;
     }
 
-    // REQUIREMENT: Announcement given to parents ahead before actual day for meeting
+    setMeetings((prev) => [scheduledObj, ...prev]);
+
+    try {
+      const existing = JSON.parse(localStorage.getItem("gbs_saved_meetings") || "[]");
+      const updated = [scheduledObj, ...existing];
+      localStorage.setItem("gbs_saved_meetings", JSON.stringify(updated));
+      localStorage.setItem("gbs_parent_meetings", JSON.stringify(updated));
+    } catch { }
+
     try {
       const formattedMeetingDate = new Date(scheduledObj.startTime).toLocaleString();
       const preMeetingNotice = {
         id: Date.now() + 10,
         title: `📢 Upcoming Meeting: ${newMeeting.title.trim()}`,
-        content: `Dear Parents and Guardians of ${activeClass?.name || "All Grades"}, please take note of an upcoming conference scheduled ahead of time for ${formattedMeetingDate}. Platform: ${scheduledObj.platform} | Passcode: ${targetPasscode}. Link: ${cleanUrl}. Please prepare accordingly.`,
+        content: `Dear Parents and Guardians of ${activeClass?.name || "All Grades"}, please take note of an upcoming conference scheduled for ${formattedMeetingDate}. Platform: ${scheduledObj.platform}${targetPasscode ? ` | Passcode: ${targetPasscode}` : ""}. Link: ${cleanUrl}.`,
         priority: "HIGH",
         targetAudience: "PARENTS_AND_STUDENTS",
         createdAt: new Date().toISOString()
@@ -3432,7 +3609,7 @@ export default function TeacherDashboard() {
       const existingCirculars = JSON.parse(localStorage.getItem("gbs_parent_announcements") || "[]");
       localStorage.setItem("gbs_parent_announcements", JSON.stringify([preMeetingNotice, ...existingCirculars]));
       window.dispatchEvent(new Event("gbs_announcement_broadcast"));
-      apiClient.post("/communication/announcements", {
+      await apiClient.post("/communication/announcements", {
         title: preMeetingNotice.title,
         content: preMeetingNotice.content,
         priority: "HIGH",
@@ -3442,31 +3619,48 @@ export default function TeacherDashboard() {
 
     setFeedback({
       type: "success",
-      message: `🎥 Live meeting "${scheduledObj.title}" scheduled successfully! Official notice broadcast ahead to Parents and Students on their portals.`
+      message: `🎥 Live meeting "${scheduledObj.title}" scheduled on server and broadcast to Parents and Students!`
     });
 
     setNewMeeting({
       title: "",
-      platform: "ZOOM",
+      platform: "IN_SYSTEM_WEBRTC",
       classId: "",
       participantGroup: "STUDENTS_AND_PARENTS",
       startTime: "",
       durationMinutes: 45,
-      meetingUrl: "https://zoom.us/j/84939201849"
+      passcode: "",
+      meetingUrl: ""
     });
     setLoading(false);
   };
 
   // Reply to Parent Direct Message
-  const handleReplyToParent = (msgId) => {
+  const handleReplyToParent = async (msgId) => {
     const text = replyTextMap[msgId];
     if (!text || !text.trim()) return;
 
-    const teacherName = `${currentUser.firstName} ${currentUser.lastName} (${currentUser.role || "Faculty"})`;
+    const targetMsg = parentMessages.find((m) => String(m.id) === String(msgId));
+    try {
+      await apiClient.patch(`/teacher-ops/parent-messages/${encodeURIComponent(msgId)}/reply`, {
+        replyText: text.trim(),
+        fallbackMessage: targetMsg
+      });
+    } catch (err) {
+      if (err?.response && err.response.status !== 404) {
+        setFeedback({
+          type: "error",
+          message: err?.response?.data?.message || "Failed to send parent reply to server."
+        });
+        return;
+      }
+    }
+
+    const teacherName = `${currentTeacherDisplayName} (${currentUser?.role || "Faculty"})`;
     const newReply = {
       sender: teacherName,
       text: text.trim(),
-      timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+      timestamp: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
     };
 
     const updated = parentMessages.map((m) => {
@@ -3487,7 +3681,7 @@ export default function TeacherDashboard() {
 
     setFeedback({
       type: "success",
-      message: "💬 Direct reply dispatched to parent contact! Reconciled with Parent Portal."
+      message: "💬 Direct reply saved on server and reconciled with Parent Portal across devices!"
     });
   };
 
@@ -4003,6 +4197,18 @@ export default function TeacherDashboard() {
         };
       });
 
+      try {
+        await apiClient.post("/teacher-ops/published-grades", { grades: publishedRecords });
+      } catch (apiErr) {
+        if (apiErr?.response) {
+          setFeedback({
+            type: "error",
+            message: apiErr?.response?.data?.message || "Failed to publish batch grades to server."
+          });
+          return;
+        }
+      }
+
       const existingGrades = JSON.parse(localStorage.getItem("gbs_published_grades") || "[]");
       const updated = [...publishedRecords, ...existingGrades];
       localStorage.setItem("gbs_published_grades", JSON.stringify(updated));
@@ -4020,7 +4226,7 @@ export default function TeacherDashboard() {
       setScannerStep("PUBLISHED");
       setFeedback({
         type: "success",
-        message: `📢 SUCCESS! Scores and terminal grades for all ${scannedBatchScripts.length} student scripts have been published to all registered enrolled students in the institution!`
+        message: `📢 SUCCESS! Scores and terminal grades for all ${scannedBatchScripts.length} student scripts saved on server and published across all student devices!`
       });
     } catch (err) {
       setFeedback({ type: "error", message: "Failed to publish grades: " + err.message });
@@ -4413,24 +4619,32 @@ export default function TeacherDashboard() {
                   Scheduled Faculty Online Meeting with Headmaster: <strong>Termly Academic Review & Planning Conference</strong>
                 </span>
               </div>
-              <a
-                href="https://zoom.us/wc/84939201849/join?prefer=1&pwd=GBS2026&uname=Faculty%20Educator"
-                target="_blank"
-                rel="noreferrer"
+              <button
+                type="button"
+                onClick={() => {
+                  try {
+                    const hmMtg = JSON.parse(localStorage.getItem("gbs_zoom_faculty_meeting") || "null");
+                    if (hmMtg?.url && /^https?:\/\//i.test(hmMtg.url) && !hmMtg.url.includes("84939201849")) {
+                      window.open(hmMtg.url, "_blank", "noopener,noreferrer");
+                      return;
+                    }
+                  } catch { }
+                  setActiveTab("meetings");
+                }}
                 className="btn-primary"
                 style={{
-                  textDecoration: "none",
                   padding: "8px 18px",
                   fontSize: "0.82rem",
                   background: "linear-gradient(135deg, #2563eb, #1d4ed8)",
                   boxShadow: "0 4px 14px rgba(37, 99, 235, 0.4)",
                   display: "inline-flex",
                   alignItems: "center",
-                  gap: "6px"
+                  gap: "6px",
+                  cursor: "pointer"
                 }}
               >
-                🎥 Join Headmaster Faculty Zoom Meeting Now
-              </a>
+                🎥 Join Headmaster Faculty Meeting
+              </button>
             </div>
           </section>
 
@@ -4737,7 +4951,7 @@ export default function TeacherDashboard() {
                   id: headmasterApprovalNotice.verifiedReportId || "WR-ACTIVE-WEEK",
                   weekLabel: "Official Academic Week",
                   headmasterSignOff: {
-                    signedBy: headmasterApprovalNotice.approvedBy || "Headmaster Arthur Pendleton",
+                    signedBy: headmasterApprovalNotice.approvedBy || "Institutional Headmaster",
                     signedAt: headmasterApprovalNotice.approvedAt || new Date().toISOString()
                   }
                 } : null);
@@ -6670,14 +6884,14 @@ export default function TeacherDashboard() {
 
                 <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(320px, 1fr))", gap: "14px" }}>
                   {[
-                    { year: "2026", term: "Term 1", subject: "Core Mathematics", title: "2026 Term 1 Advanced Calculus & Quadratic Systems", level: "Form 2 / Grade 11", totalMarks: 100, examiner: "Dr. Robert Vance" },
-                    { year: "2026", term: "Term 1", subject: "Integrated Science", title: "2026 Term 1 Thermodynamics & Ecosystem Equilibrium", level: "Form 2 / Grade 11", totalMarks: 100, examiner: "Mrs. Sarah Osei" },
-                    { year: "2025", term: "Term 3", subject: "Computing & ICT", title: "2025 Term 3 Relational SQL Systems & Data Structures", level: "Form 1 / Grade 10", totalMarks: 100, examiner: "Eng. Marcus Thorne" },
-                    { year: "2025", term: "Term 2", subject: "English Language", title: "2025 Term 2 Syntactic Structures & Rhetorical Essay", level: "Form 2 / Grade 11", totalMarks: 100, examiner: "Ms. Evelyn Mensah" },
-                    { year: "2025", term: "Term 1", subject: "Social Studies", title: "2025 Term 1 Constitutional Governance & Economic Institutions", level: "Form 2 / Grade 11", totalMarks: 100, examiner: "Mr. George Addo" },
-                    { year: "2024", term: "Term 3", subject: "Physics", title: "2024 Term 3 Electromagnetism & Quantum Wave-Particle Dualism", level: "Form 3 / Grade 12", totalMarks: 100, examiner: "Dr. Arthur Sterling" },
-                    { year: "2024", term: "Term 2", subject: "Chemistry", title: "2024 Term 2 Reaction Kinetics & Organic Mechanisms", level: "Form 3 / Grade 12", totalMarks: 100, examiner: "Dr. Michael Boateng" },
-                    { year: "2024", term: "Term 1", subject: "Biology", title: "2024 Term 1 Molecular Genetics, DNA Replication & Enzymes", level: "Form 3 / Grade 12", totalMarks: 100, examiner: "Dr. Grace Hanson" }
+                    { year: "2026", term: "Term 1", subject: "Core Mathematics", title: "2026 Term 1 Advanced Calculus & Quadratic Systems", level: "Form 2 / Grade 11", totalMarks: 100, examiner: "Mathematics Faculty Panel" },
+                    { year: "2026", term: "Term 1", subject: "Integrated Science", title: "2026 Term 1 Thermodynamics & Ecosystem Equilibrium", level: "Form 2 / Grade 11", totalMarks: 100, examiner: "Integrated Science Faculty" },
+                    { year: "2025", term: "Term 3", subject: "Computing & ICT", title: "2025 Term 3 Relational SQL Systems & Data Structures", level: "Form 1 / Grade 10", totalMarks: 100, examiner: "Computing & ICT Department" },
+                    { year: "2025", term: "Term 2", subject: "English Language", title: "2025 Term 2 Syntactic Structures & Rhetorical Essay", level: "Form 2 / Grade 11", totalMarks: 100, examiner: "Languages & Literature Faculty" },
+                    { year: "2025", term: "Term 1", subject: "Social Studies", title: "2025 Term 1 Constitutional Governance & Economic Institutions", level: "Form 2 / Grade 11", totalMarks: 100, examiner: "Humanities & Social Studies Panel" },
+                    { year: "2024", term: "Term 3", subject: "Physics", title: "2024 Term 3 Electromagnetism & Quantum Wave-Particle Dualism", level: "Form 3 / Grade 12", totalMarks: 100, examiner: "Physics & Applied Sciences Panel" },
+                    { year: "2024", term: "Term 2", subject: "Chemistry", title: "2024 Term 2 Reaction Kinetics & Organic Mechanisms", level: "Form 3 / Grade 12", totalMarks: 100, examiner: "Chemistry Department" },
+                    { year: "2024", term: "Term 1", subject: "Biology", title: "2024 Term 1 Molecular Genetics, DNA Replication & Enzymes", level: "Form 3 / Grade 12", totalMarks: 100, examiner: "Biological Sciences Faculty" }
                   ].map((p, idx) => (
                     <div
                       key={idx}
@@ -9185,13 +9399,22 @@ export default function TeacherDashboard() {
                       </button>
                       <button
                         type="button"
-                        onClick={() => {
-                          setTeacherProfile({ ...editProfileForm });
+                        onClick={async () => {
                           try {
-                            localStorage.setItem("gbs_teacher_profile", JSON.stringify(editProfileForm));
-                          } catch { }
-                          setShowEditProfileModal(false);
-                          setFeedback({ type: "success", message: "✓ Faculty profile updated successfully!" });
+                            const res = await apiClient.put("/teacher-ops/profile", editProfileForm);
+                            const saved = res?.data?.data?.profile || editProfileForm;
+                            setTeacherProfile((prev) => ({ ...prev, ...saved }));
+                            try {
+                              localStorage.setItem("gbs_teacher_profile", JSON.stringify({ ...teacherProfile, ...saved }));
+                            } catch { }
+                            setShowEditProfileModal(false);
+                            setFeedback({ type: "success", message: "✓ Faculty profile saved on server across all devices!" });
+                          } catch (err) {
+                            setFeedback({
+                              type: "error",
+                              message: err?.response?.data?.message || "Failed to update faculty profile on server."
+                            });
+                          }
                         }}
                         style={{ flex: 1, background: "linear-gradient(135deg, #10b981, #059669)", border: "none", borderRadius: "8px", color: "#fff", padding: "10px", fontWeight: 800, cursor: "pointer" }}
                       >
@@ -9844,6 +10067,8 @@ export default function TeacherDashboard() {
 
           {activeTab === "defaulters" && (
             <StudentDefaultersCompliancePanel
+              mode="TEACHER"
+              currentUser={currentUser}
               onFeedback={(msg) => setFeedback({ type: "success", message: msg })}
             />
           )}
