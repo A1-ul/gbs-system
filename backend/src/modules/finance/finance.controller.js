@@ -4,6 +4,10 @@ const financeService = require('./finance.service');
 const prisma = require('../../core/database/prisma.client');
 const logger = require('../../utils/logger') || console;
 
+const FINANCE_FULL_READ_ROLES = new Set([
+  'SUPER_ADMIN', 'ADMIN', 'HEADMASTER', 'PRINCIPAL', 'CHANCELLOR', 'ACCOUNTANT', 'DEVELOPER'
+]);
+
 const resolveParentLinkedStudentIds = async (tenantId, user) => {
   const tid = parseInt(tenantId, 10) || 1;
   const pid = parseInt(user?.id, 10);
@@ -22,7 +26,8 @@ const resolveParentLinkedStudentIds = async (tenantId, user) => {
 // 1. Status
 const getStatus = async (req, res, next) => {
   try {
-    const data = await financeService.getStatus();
+    const tenantId = req.tenantId || req.user?.tenantId || 1;
+    const data = await financeService.getStatus(tenantId);
     res.status(200).json({
       status: 'success',
       data
@@ -64,13 +69,13 @@ const createFeeStructure = async (req, res, next) => {
 // 3. Invoices
 const generateInvoice = async (req, res, next) => {
   try {
-    const tenantId = req.tenantId || req.user?.tenantId || req.headers['x-tenant-id'] || 1;
+    const tenantId = req.tenantId || req.user?.tenantId || 1;
     const effAmount = req.body.amount !== undefined ? req.body.amount : req.body.grossAmount;
-    const effStudentId = req.body.studentId || 3;
-    if (effAmount === undefined) {
+    const effStudentId = parseInt(req.body.studentId, 10);
+    if (!Number.isInteger(effStudentId) || effStudentId <= 0 || effAmount === undefined) {
       return res.status(400).json({
         status: 'fail',
-        message: 'studentId and amount are required to generate an invoice.'
+        message: 'A valid studentId and amount are required to generate an invoice.'
       });
     }
     const payload = { ...req.body, studentId: effStudentId, amount: effAmount };
@@ -87,7 +92,7 @@ const generateInvoice = async (req, res, next) => {
 
 const getInvoices = async (req, res, next) => {
   try {
-    const tenantId = req.tenantId || req.user?.tenantId || req.headers['x-tenant-id'] || 1;
+    const tenantId = req.tenantId || req.user?.tenantId || 1;
     const role = String(req.user?.role || '').trim().toUpperCase();
     const filters = {
       status: req.query.status,
@@ -121,6 +126,11 @@ const getInvoices = async (req, res, next) => {
         results: allInvoices.length,
         data: { invoices: allInvoices }
       });
+    } else if (!FINANCE_FULL_READ_ROLES.has(role)) {
+      return res.status(403).json({
+        status: 'fail',
+        message: 'Access denied: You are not authorized to inspect school student billing invoices.'
+      });
     }
 
     const invoices = await financeService.getInvoices(tenantId, filters);
@@ -136,8 +146,14 @@ const getInvoices = async (req, res, next) => {
 
 const getInvoiceById = async (req, res, next) => {
   try {
-    const tenantId = req.tenantId || req.user?.tenantId || req.headers['x-tenant-id'] || 1;
+    const tenantId = req.tenantId || req.user?.tenantId || 1;
     const role = String(req.user?.role || '').trim().toUpperCase();
+    if (role !== 'STUDENT' && role !== 'PARENT' && !FINANCE_FULL_READ_ROLES.has(role)) {
+      return res.status(403).json({
+        status: 'fail',
+        message: 'Access denied: You are not authorized to view student billing invoices.'
+      });
+    }
     const invoice = await financeService.getInvoiceById(tenantId, req.params.id);
 
     if (invoice && role === 'STUDENT') {
@@ -234,6 +250,11 @@ const getPayments = async (req, res, next) => {
         const payerId = Number(p.paidByUserId || p.receivedById);
         return linkedIds.includes(invSid) || (Number.isInteger(ownId) && payerId === ownId);
       });
+    } else if (!FINANCE_FULL_READ_ROLES.has(role)) {
+      return res.status(403).json({
+        status: 'fail',
+        message: 'Access denied: You are not authorized to inspect school payment transactions.'
+      });
     }
 
     res.status(200).json({
@@ -328,7 +349,8 @@ const createSalaryGrade = async (req, res, next) => {
 
 const getEmployeeSalaryProfiles = async (req, res, next) => {
   try {
-    const profiles = await financeService.getEmployeeSalaryProfiles();
+    const tenantId = req.tenantId || req.user?.tenantId || 1;
+    const profiles = await financeService.getEmployeeSalaryProfiles(tenantId);
     res.status(200).json({
       status: 'success',
       results: profiles.length,
@@ -341,7 +363,8 @@ const getEmployeeSalaryProfiles = async (req, res, next) => {
 
 const getLoanApplications = async (req, res, next) => {
   try {
-    const loans = await financeService.getLoanApplications();
+    const tenantId = req.tenantId || req.user?.tenantId || 1;
+    const loans = await financeService.getLoanApplications(tenantId, req.user);
     res.status(200).json({
       status: 'success',
       results: loans.length,
@@ -354,7 +377,8 @@ const getLoanApplications = async (req, res, next) => {
 
 const createLoanApplication = async (req, res, next) => {
   try {
-    const loan = await financeService.createLoanApplication(req.body);
+    const tenantId = req.tenantId || req.user?.tenantId || 1;
+    const loan = await financeService.createLoanApplication(tenantId, req.body, req.user);
     res.status(201).json({
       status: 'success',
       data: { loan }
@@ -366,7 +390,7 @@ const createLoanApplication = async (req, res, next) => {
 
 const getClassFeeMatrix = async (req, res, next) => {
   try {
-    const tenantId = req.tenantId || req.user?.tenantId || req.headers['x-tenant-id'] || 1;
+    const tenantId = req.tenantId || req.user?.tenantId || 1;
     const data = await financeService.getClassFeeMatrix(tenantId);
     res.status(200).json({
       status: 'success',
@@ -379,11 +403,149 @@ const getClassFeeMatrix = async (req, res, next) => {
 
 const updateClassFeeIncrement = async (req, res, next) => {
   try {
-    const tenantId = req.tenantId || req.user?.tenantId || req.headers['x-tenant-id'] || 1;
+    const tenantId = req.tenantId || req.user?.tenantId || 1;
     const data = await financeService.updateClassFeeIncrement(tenantId, req.body);
     res.status(200).json({
       status: 'success',
-      message: `Tuition fee for class '${data.className}' updated to ${data.feePerStudent} per student.`,
+      message: data.className
+        ? `Tuition fee for class '${data.className}' updated to ${data.feePerStudent} per student.`
+        : 'Class fee matrix updated and persisted across devices.',
+      data
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+const getDebtors = async (req, res, next) => {
+  try {
+    const tenantId = req.tenantId || req.user?.tenantId || 1;
+    const debtors = await financeService.listDebtors(tenantId);
+    res.status(200).json({
+      status: 'success',
+      results: debtors.length,
+      data: { debtors }
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+const sendDebtorReminder = async (req, res, next) => {
+  try {
+    const tenantId = req.tenantId || req.user?.tenantId || 1;
+    const result = await financeService.sendDebtorReminder(tenantId, req.params.studentId, req.user, req.body);
+    res.status(200).json({
+      status: 'success',
+      message: `Arrears reminder logged & dispatched for ${result.reminder.studentName}.`,
+      data: result
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+const clearDebtorHold = async (req, res, next) => {
+  try {
+    const tenantId = req.tenantId || req.user?.tenantId || 1;
+    const result = await financeService.clearDebtorHold(tenantId, req.params.studentId, req.user, req.body);
+    res.status(200).json({
+      status: 'success',
+      message: `Administrative hold cleared for ${result.studentName}.`,
+      data: result
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+const getArchivedExpenses = async (req, res, next) => {
+  try {
+    const tenantId = req.tenantId || req.user?.tenantId || 1;
+    const expenses = await financeService.listArchivedExpenses(tenantId);
+    res.status(200).json({
+      status: 'success',
+      results: expenses.length,
+      data: { expenses }
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+const archiveExpense = async (req, res, next) => {
+  try {
+    const tenantId = req.tenantId || req.user?.tenantId || 1;
+    const expense = await financeService.archiveExpense(tenantId, req.params.id, req.user);
+    res.status(200).json({
+      status: 'success',
+      message: `Expense '${expense.title}' archived permanently.`,
+      data: { expense }
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+const getProcurements = async (req, res, next) => {
+  try {
+    const tenantId = req.tenantId || req.user?.tenantId || 1;
+    const data = await financeService.listProcurements(tenantId);
+    res.status(200).json({
+      status: 'success',
+      results: data.procurements.length,
+      data
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+const createProcurement = async (req, res, next) => {
+  try {
+    const tenantId = req.tenantId || req.user?.tenantId || 1;
+    const procurement = await financeService.createProcurement(tenantId, req.user, req.body);
+    res.status(201).json({
+      status: 'success',
+      message: `Procurement ${procurement.id} recorded and audited.`,
+      data: { procurement }
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+const getFiscalYears = async (req, res, next) => {
+  try {
+    const tenantId = req.tenantId || req.user?.tenantId || 1;
+    const data = await financeService.getFiscalYearState(tenantId);
+    res.status(200).json({ status: 'success', data });
+  } catch (error) {
+    next(error);
+  }
+};
+
+const wrapFiscalYear = async (req, res, next) => {
+  try {
+    const tenantId = req.tenantId || req.user?.tenantId || 1;
+    const data = await financeService.wrapFiscalYear(tenantId, req.user, req.body);
+    res.status(200).json({
+      status: 'success',
+      message: 'Financial year report wrapped with SHA-256 checksum and archived.',
+      data
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+const startNextFiscalYear = async (req, res, next) => {
+  try {
+    const tenantId = req.tenantId || req.user?.tenantId || 1;
+    const data = await financeService.startNextFiscalYear(tenantId, req.user);
+    res.status(200).json({
+      status: 'success',
+      message: `Financial Year ${data.currentFinancialYear} initialized.`,
       data
     });
   } catch (error) {
@@ -605,6 +767,16 @@ module.exports = {
   createLoanApplication,
   getClassFeeMatrix,
   updateClassFeeIncrement,
+  getDebtors,
+  sendDebtorReminder,
+  clearDebtorHold,
+  getArchivedExpenses,
+  archiveExpense,
+  getProcurements,
+  createProcurement,
+  getFiscalYears,
+  wrapFiscalYear,
+  startNextFiscalYear,
   getAlumniGifts,
   createAlumniGift,
   updateAlumniGift,

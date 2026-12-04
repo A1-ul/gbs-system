@@ -27,6 +27,23 @@ import {
 } from "../../../../../utils/currencyEngine";
 import "./AccountantDashboard.css";
 
+const computePayloadDigest = async (payload) => {
+  const raw = typeof payload === "string" ? payload : JSON.stringify(payload || {});
+  try {
+    if (typeof window !== "undefined" && window.crypto?.subtle) {
+      const encoded = new TextEncoder().encode(raw);
+      const buf = await window.crypto.subtle.digest("SHA-256", encoded);
+      return `SHA256:${Array.from(new Uint8Array(buf)).map((b) => b.toString(16).padStart(2, "0")).join("")}`;
+    }
+  } catch { }
+  let h1 = 0x811c9dc5;
+  for (let i = 0; i < raw.length; i++) {
+    h1 ^= raw.charCodeAt(i);
+    h1 = Math.imul(h1, 0x01000193);
+  }
+  return `DIGEST:${(h1 >>> 0).toString(16).padStart(8, "0").toUpperCase()}`;
+};
+
 export default function AccountantDashboard() {
   const navigate = useNavigate();
   const location = useLocation();
@@ -52,7 +69,14 @@ export default function AccountantDashboard() {
   // Unified React Router module-page navigation & exact scroll restoration
   const { activeTab, setActiveTab } = useDashboardTabSync("invoices", "gbs_accountant_active_tab");
   const [loading, setLoading] = useState(false);
+  const [hydrating, setHydrating] = useState(true);
+  const [loadError, setLoadError] = useState(null);
   const [feedback, setFeedback] = useState(null);
+  const [searchQuery, setSearchQuery] = useState("");
+  const [studentDirectory, setStudentDirectory] = useState([]);
+  const [salaryProfiles, setSalaryProfiles] = useState([]);
+  const [primaryApproverName, setPrimaryApproverName] = useState("Institutional Headmaster");
+  const [auditDigestHex, setAuditDigestHex] = useState("LIVE-SYNC-PENDING");
 
   useEffect(() => {
     if (feedback && typeof window !== "undefined" && typeof window.showGBSOpenNotice === "function") {
@@ -136,228 +160,11 @@ export default function AccountantDashboard() {
   const [paymentDateFilter, setPaymentDateFilter] = useState("ALL");
   const [paymentPayerFilter, setPaymentPayerFilter] = useState("ALL");
 
-  // Institutional Payment Gateways Directory & Verification State
-  const [gatewaySearchQuery, setGatewaySearchQuery] = useState("");
-  const [testedGateways, setTestedGateways] = useState({});
-  const [gatewayVerifyInput, setGatewayVerifyInput] = useState("");
-  const [gatewayVerifyResult, setGatewayVerifyResult] = useState(null);
+  // Live payment gateways are served via PaymentGatewayAdminPanel (/api/v1/payments/admin/overview)
 
-  const [paymentGateways, setPaymentGateways] = useState([
-    {
-      id: "GW-MOMO",
-      name: "MTN Mobile Money (MoMo)",
-      category: "MOBILE_MONEY",
-      merchantId: "MTN-MOMO-882190",
-      settlementAccount: "024 555 0199 (GBS Main Treasury)",
-      status: "ONLINE",
-      uptime: "99.98%",
-      settlementSLA: "Instant (T+0 Automated)",
-      webhookUrl: "https://api.gbs.edu/api/v1/finance/webhooks/mtn-momo",
-      webhookStatus: "VERIFIED_200_OK",
-      supportedCurrencies: ["GHS"],
-      totalProcessed: 0,
-      totalCount: 0,
-      lastPing: new Date().toLocaleTimeString()
-    },
-    {
-      id: "GW-TELECEL",
-      name: "Telecel Cash (Vodafone)",
-      category: "MOBILE_MONEY",
-      merchantId: "TEL-CASH-49102",
-      settlementAccount: "020 999 4411 (GBS Fees Settlement)",
-      status: "ONLINE",
-      uptime: "99.95%",
-      settlementSLA: "Instant (T+0 Automated)",
-      webhookUrl: "https://api.gbs.edu/api/v1/finance/webhooks/telecel-cash",
-      webhookStatus: "VERIFIED_200_OK",
-      supportedCurrencies: ["GHS"],
-      totalProcessed: 0,
-      totalCount: 0,
-      lastPing: new Date().toLocaleTimeString()
-    },
-    {
-      id: "GW-ATMONEY",
-      name: "AT Money (AirtelTigo)",
-      category: "MOBILE_MONEY",
-      merchantId: "AT-MONEY-33821",
-      settlementAccount: "027 111 8833 (GBS Campus Operations)",
-      status: "ONLINE",
-      uptime: "99.90%",
-      settlementSLA: "Instant (T+0 Automated)",
-      webhookUrl: "https://api.gbs.edu/api/v1/finance/webhooks/at-money",
-      webhookStatus: "VERIFIED_200_OK",
-      supportedCurrencies: ["GHS"],
-      totalProcessed: 0,
-      totalCount: 0,
-      lastPing: new Date().toLocaleTimeString()
-    },
-    {
-      id: "GW-PAYSTACK",
-      name: "Paystack Enterprise Gateway",
-      category: "CARD_AND_MULTI",
-      merchantId: "PSTK-CORP-992019",
-      settlementAccount: "Stanbic Bank Corporate Acc #9040001920841",
-      status: "ONLINE",
-      uptime: "99.99%",
-      settlementSLA: "Next Day (T+1 Daily Sweep)",
-      webhookUrl: "https://api.gbs.edu/api/v1/finance/webhooks/paystack",
-      webhookStatus: "VERIFIED_200_OK",
-      supportedCurrencies: ["GHS", "USD", "NGN"],
-      totalProcessed: 0,
-      totalCount: 0,
-      lastPing: new Date().toLocaleTimeString()
-    },
-    {
-      id: "GW-FLUTTERWAVE",
-      name: "Flutterwave Multi-Currency",
-      category: "CARD_AND_MULTI",
-      merchantId: "FLW-GBS-MERCH-7741",
-      settlementAccount: "GCB Bank Commercial Acc #1041180029104",
-      status: "ONLINE",
-      uptime: "99.94%",
-      settlementSLA: "Instant to T+1 Multi-Currency",
-      webhookUrl: "https://api.gbs.edu/api/v1/finance/webhooks/flutterwave",
-      webhookStatus: "VERIFIED_200_OK",
-      supportedCurrencies: ["GHS", "USD", "EUR", "GBP"],
-      totalProcessed: 0,
-      totalCount: 0,
-      lastPing: new Date().toLocaleTimeString()
-    },
-    {
-      id: "GW-STANBIC",
-      name: "Stanbic Bank Direct Wire & Clearing",
-      category: "BANK_WIRE",
-      merchantId: "STANBIC-ACH-00491",
-      settlementAccount: "Account #9040001920841 (Ridge Branch)",
-      status: "ONLINE",
-      uptime: "100.0%",
-      settlementSLA: "T+0 Real-Time ACH Clearing",
-      webhookUrl: "https://api.gbs.edu/api/v1/finance/webhooks/stanbic-ach",
-      webhookStatus: "VERIFIED_200_OK",
-      supportedCurrencies: ["GHS", "USD"],
-      totalProcessed: 0,
-      totalCount: 0,
-      lastPing: new Date().toLocaleTimeString()
-    },
-    {
-      id: "GW-GCB",
-      name: "GCB Bank Corporate Tuition Teller",
-      category: "BANK_WIRE",
-      merchantId: "GCB-COLL-BRANCH-108",
-      settlementAccount: "Account #1041180029104 (High Street)",
-      status: "ONLINE",
-      uptime: "99.92%",
-      settlementSLA: "Instant Bank Branch Teller Deposit",
-      webhookUrl: "https://api.gbs.edu/api/v1/finance/webhooks/gcb-teller",
-      webhookStatus: "VERIFIED_200_OK",
-      supportedCurrencies: ["GHS"],
-      totalProcessed: 0,
-      totalCount: 0,
-      lastPing: new Date().toLocaleTimeString()
-    },
-    {
-      id: "GW-STRIPE",
-      name: "Stripe Global Tuition Infrastructure",
-      category: "GLOBAL_CARD",
-      merchantId: "acct_1MhGBS2026Enterprise",
-      settlementAccount: "USD International Escrow",
-      status: "ONLINE",
-      uptime: "99.99%",
-      settlementSLA: "Rolling 2-Day International Clearing",
-      webhookUrl: "https://api.gbs.edu/api/v1/finance/webhooks/stripe",
-      webhookStatus: "VERIFIED_200_OK",
-      supportedCurrencies: ["USD", "EUR", "GBP", "CAD"],
-      totalProcessed: 0,
-      totalCount: 0,
-      lastPing: new Date().toLocaleTimeString()
-    },
-    {
-      id: "GW-POS",
-      name: "Campus Smart POS Terminal & RFID Desk",
-      category: "TERMINAL_POS",
-      merchantId: "POS-DESK-BURSAR-01",
-      settlementAccount: "On-site Bursar Float & Direct Settlement",
-      status: "ONLINE",
-      uptime: "100.0%",
-      settlementSLA: "Immediate Physical Receipt & Database Commit",
-      webhookUrl: "https://api.gbs.edu/api/v1/finance/webhooks/pos-terminal",
-      webhookStatus: "VERIFIED_200_OK",
-      supportedCurrencies: ["GHS"],
-      totalProcessed: 0,
-      totalCount: 0,
-      lastPing: new Date().toLocaleTimeString()
-    },
-    {
-      id: "GW-PAYPAL",
-      name: "PayPal International Student Remittance",
-      category: "GLOBAL_WALLET",
-      merchantId: "paypal-gbs-treasury@gbs.edu",
-      settlementAccount: "PayPal Corporate Escrow Account (USD/EUR)",
-      status: "ONLINE",
-      uptime: "99.98%",
-      settlementSLA: "Instant Cross-Border Wallet Remittance",
-      webhookUrl: "https://api.gbs.edu/api/v1/finance/webhooks/paypal",
-      webhookStatus: "VERIFIED_200_OK",
-      supportedCurrencies: ["USD", "EUR", "GBP"],
-      totalProcessed: 0,
-      totalCount: 0,
-      lastPing: new Date().toLocaleTimeString()
-    }
-  ]);
 
-  const handleTestPingGateway = (gwId) => {
-    setTestedGateways((prev) => ({ ...prev, [gwId]: "TESTING" }));
-    setTimeout(() => {
-      setTestedGateways((prev) => ({ ...prev, [gwId]: "VERIFIED" }));
-      setPaymentGateways((prev) =>
-        prev.map((g) => (g.id === gwId ? { ...g, lastPing: new Date().toLocaleTimeString() } : g))
-      );
-      setFeedback({
-        type: "success",
-        message: `⚡ Live Ping to Gateway ${gwId} SUCCESSFUL! Latency: 32ms. Webhook status 200 OK verified.`
-      });
-    }, 700);
-  };
 
-  const handleVerifyGatewayReference = (e) => {
-    e.preventDefault();
-    if (!gatewayVerifyInput.trim()) return;
 
-    const ref = gatewayVerifyInput.trim().toUpperCase();
-    const matchedPayment = reconciledPayments.find((p) => p.gatewayRef?.toUpperCase() === ref || p.studentName?.toUpperCase().includes(ref) || p.indexNumber?.toUpperCase() === ref);
-
-    if (matchedPayment) {
-      setGatewayVerifyResult({
-        found: true,
-        reference: matchedPayment.gatewayRef || ref,
-        studentName: matchedPayment.studentName,
-        indexNumber: matchedPayment.indexNumber,
-        amount: matchedPayment.amountPaid,
-        method: matchedPayment.paymentMethod,
-        timestamp: matchedPayment.paidAt,
-        status: "CONFIRMED_CLEARED_IN_GATEWAY"
-      });
-      setFeedback({
-        type: "success",
-        message: `✓ Reference ${ref} verified and confirmed cleared in institutional gateway ledger.`
-      });
-    } else {
-      setGatewayVerifyResult({
-        found: false,
-        reference: ref,
-        studentName: "No Matching Record",
-        indexNumber: "UNRECONCILED",
-        amount: "0.00",
-        method: "Not Recorded",
-        timestamp: new Date().toLocaleString(),
-        status: "NOT_FOUND_IN_LEDGER"
-      });
-      setFeedback({
-        type: "error",
-        message: `⛔ Reference "${ref}" was not found in reconciled payments or active gateway settlement records.`
-      });
-    }
-  };
   const [telemetry, setTelemetry] = useState({
     totalBilled: 0,
     totalCollected: 0,
@@ -366,15 +173,9 @@ export default function AccountantDashboard() {
     totalExpenses: 0
   });
 
-  // Debtor Search & Recovery State
+  // Debtor Search & Recovery State (Hydrated from /finance/debtors)
   const [debtorSearchQuery, setDebtorSearchQuery] = useState("");
-  const [debtorsList, setDebtorsList] = useState(() => {
-    try {
-      const stored = JSON.parse(localStorage.getItem("gbs_debtors_list") || "[]");
-      if (Array.isArray(stored)) return stored;
-    } catch { }
-    return [];
-  });
+  const [debtorsList, setDebtorsList] = useState([]);
 
   const isDemoTenant = isDemoSandboxMode();
 
@@ -533,6 +334,11 @@ export default function AccountantDashboard() {
         paymentMethod: "MTN Mobile Money"
       });
     } catch (err) {
+      if (err?.response?.status === 401) {
+        clearAuthStorage();
+        navigate("/login/accountant");
+        return;
+      }
       setFeedback({
         type: "error",
         message: err?.response?.data?.message || "Could not save this alumni gift. Please check the details and try again."
@@ -540,12 +346,8 @@ export default function AccountantDashboard() {
     }
   };
 
-  // 🏛️ Headmaster Purchases & Procurement Audit Ledger State
+  // 🏛️ Headmaster Purchases & Procurement Audit Ledger State (Cross-Device Hydrated)
   const [headmasterPurchases, setHeadmasterPurchases] = useState(() => {
-    try {
-      const stored = JSON.parse(localStorage.getItem("gbs_headmaster_procurement_ledger") || "[]");
-      if (Array.isArray(stored) && stored.length > 0) return stored;
-    } catch { }
     if (!isDemoTenant) return [];
     return [
       {
@@ -553,8 +355,8 @@ export default function AccountantDashboard() {
         itemDescription: "12x Advanced Compound Dual-Light Microscopes for Biology Lab",
         category: "Laboratory Equipment & STEM Supplies",
         amount: 18400,
-        vendor: "SciTech Educational Ghana Ltd",
-        authorizedBy: "Dr. Arthur Pendleton (Headmaster)",
+        vendor: "SciTech Educational Suppliers",
+        authorizedBy: "Institutional Headmaster",
         status: "APPROVED_AND_AUDITED",
         disbursementDate: "2026-10-12",
         disbursementVoucher: "VCH-DISB-2026-088",
@@ -565,36 +367,12 @@ export default function AccountantDashboard() {
         itemDescription: "Campus Bus 03 Engine Overhaul & Braking System Replacement",
         category: "Transport & Bus Fleet Maintenance",
         amount: 9850,
-        vendor: "AutoMech Fleet Engineering Accra",
-        authorizedBy: "Dr. Arthur Pendleton (Headmaster)",
+        vendor: "AutoMech Fleet Engineering",
+        authorizedBy: "Institutional Headmaster",
         status: "APPROVED_AND_AUDITED",
         disbursementDate: "2026-10-20",
         disbursementVoucher: "VCH-DISB-2026-104",
         accountantAuditSeal: "AUDIT-CLEARED-HM-PURCHASE-02"
-      },
-      {
-        id: "PO-HM-2026-003",
-        itemDescription: "Smart Interactive Touchboards for SHS 1 & SHS 2 Lecture Theatres",
-        category: "Classroom IT & Digital Infrastructure",
-        amount: 32000,
-        vendor: "Global Smart Classroom Systems",
-        authorizedBy: "Dr. Arthur Pendleton (Headmaster)",
-        status: "APPROVED_AND_AUDITED",
-        disbursementDate: "2026-11-01",
-        disbursementVoucher: "VCH-DISB-2026-119",
-        accountantAuditSeal: "AUDIT-CLEARED-HM-PURCHASE-03"
-      },
-      {
-        id: "PO-HM-2026-004",
-        itemDescription: "Term 1 Government-Approved Core Curricula Textbooks & Teacher Guides",
-        category: "Textbooks & Library Acquisitions",
-        amount: 14200,
-        vendor: "National Educational Publishers",
-        authorizedBy: "Dr. Arthur Pendleton (Headmaster)",
-        status: "APPROVED_AND_AUDITED",
-        disbursementDate: "2026-11-04",
-        disbursementVoucher: "VCH-DISB-2026-132",
-        accountantAuditSeal: "AUDIT-CLEARED-HM-PURCHASE-04"
       }
     ];
   });
@@ -604,57 +382,61 @@ export default function AccountantDashboard() {
     category: "Laboratory Equipment & STEM Supplies",
     amount: "",
     vendor: "",
-    authorizedBy: "Dr. Arthur Pendleton (Headmaster)"
+    authorizedBy: ""
   });
 
-  const handleRecordHeadmasterPurchase = (e) => {
+  const handleRecordHeadmasterPurchase = async (e) => {
     e.preventDefault();
     const cost = parseFloat(newHeadmasterPurchaseForm.amount);
-    if (!cost || cost <= 0) {
-      setFeedback({ type: "error", message: "Please enter a valid purchase cost." });
+    if (!newHeadmasterPurchaseForm.itemDescription?.trim() || isNaN(cost) || cost <= 0) {
+      setFeedback({ type: "error", message: "Item description and a positive disbursement amount are required." });
       return;
     }
 
-    const newPurchase = {
-      id: `PO-HM-${Date.now().toString().slice(-4)}`,
-      itemDescription: newHeadmasterPurchaseForm.itemDescription.trim(),
-      category: newHeadmasterPurchaseForm.category,
-      amount: cost,
-      vendor: newHeadmasterPurchaseForm.vendor.trim() || "Institutional Supplier",
-      authorizedBy: "Dr. Arthur Pendleton (Headmaster)",
-      status: "APPROVED_AND_AUDITED",
-      disbursementDate: new Date().toISOString().split("T")[0],
-      disbursementVoucher: `VCH-DISB-${Date.now().toString().slice(-4)}`,
-      accountantAuditSeal: `AUDIT-CLEARED-HM-PURCHASE-${Date.now().toString().slice(-4)}`
-    };
-
-    const updated = [newPurchase, ...headmasterPurchases];
-    setHeadmasterPurchases(updated);
+    setLoading(true);
+    setFeedback(null);
     try {
-      localStorage.setItem("gbs_headmaster_procurement_ledger", JSON.stringify(updated));
-    } catch { }
-
-    setFeedback({
-      type: "success",
-      message: `🏛️ Headmaster purchase of ${currencySymbol}${cost.toLocaleString()} for "${newPurchase.itemDescription}" recorded and audited into the institutional general ledger!`
-    });
-    setNewHeadmasterPurchaseForm({
-      itemDescription: "",
-      category: "Laboratory Equipment & STEM Supplies",
-      amount: "",
-      vendor: "",
-      authorizedBy: "Dr. Arthur Pendleton (Headmaster)"
-    });
+      const res = await apiClient.post("/finance/procurements", {
+        itemDescription: newHeadmasterPurchaseForm.itemDescription.trim(),
+        category: newHeadmasterPurchaseForm.category,
+        amount: cost,
+        vendor: newHeadmasterPurchaseForm.vendor.trim() || "Institutional Supplier",
+        authorizedBy: newHeadmasterPurchaseForm.authorizedBy.trim() || primaryApproverName
+      });
+      const saved = res?.data?.data?.procurement;
+      if (saved) {
+        setHeadmasterPurchases((prev) => [saved, ...prev.filter((p) => String(p.id) !== String(saved.id))]);
+      } else {
+        await fetchProcurements();
+      }
+      setFeedback({
+        type: "success",
+        message: `Headmaster purchase of ${currencySymbol}${cost.toLocaleString()} for "${newHeadmasterPurchaseForm.itemDescription.trim()}" recorded and sealed in the institutional ledger.`
+      });
+      setNewHeadmasterPurchaseForm({
+        itemDescription: "",
+        category: "Laboratory Equipment & STEM Supplies",
+        amount: "",
+        vendor: "",
+        authorizedBy: ""
+      });
+    } catch (err) {
+      if (err?.response?.status === 401) {
+        clearAuthStorage();
+        navigate("/login/accountant");
+        return;
+      }
+      setFeedback({
+        type: "error",
+        message: err?.response?.data?.message || err.message || "Could not record Headmaster procurement order."
+      });
+    } finally {
+      setLoading(false);
+    }
   };
 
-  // Seed / Live Payment Reconciliations (with MoMo & Bank, timestamps, and Reference format: [Student Name] - [Class] (Index Number))
-  const [reconciledPayments, setReconciledPayments] = useState(() => {
-    try {
-      const stored = JSON.parse(localStorage.getItem("gbs_reconciled_payments") || "[]");
-      if (Array.isArray(stored)) return stored;
-    } catch { }
-    return [];
-  });
+  // Live Payment Reconciliations (Hydrated from /finance/payments)
+  const [reconciledPayments, setReconciledPayments] = useState([]);
 
   // Invoice Creation Modal / Form State (With Hostel Fees Option)
   const [newInvoice, setNewInvoice] = useState({
@@ -698,47 +480,14 @@ export default function AccountantDashboard() {
     vendorName: "",
     notes: ""
   });
-  const [archivedExpensesList, setArchivedExpensesList] = useState(() => {
-    try {
-      return JSON.parse(localStorage.getItem("gbs_archived_expenses") || "[]");
-    } catch {
-      return [];
-    }
-  });
+  const [archivedExpensesList, setArchivedExpensesList] = useState([]);
 
   // Class Tier Grouping Modal State & Drilldown
   const [showClassGroupingModal, setShowClassGroupingModal] = useState(false);
   const [selectedGroupTier, setSelectedGroupTier] = useState("ALL");
 
-  // Registered Classes Tuition Matrix & Grand Institutional Compilation State
-  const [classFeeMatrix, setClassFeeMatrix] = useState(() => {
-    try {
-      const saved = localStorage.getItem("gbs_class_fee_matrix");
-      const counts = JSON.parse(localStorage.getItem("gbs_class_enrollment_counts") || "{}");
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        return parsed.map(c => ({
-          ...c,
-          studentCount: counts[c.classCode] !== undefined ? counts[c.classCode] : 0
-        }));
-      }
-    } catch { }
-    return [
-      { classCode: "NUR-01", className: "Nursery 1", level: "Nursery", tier: "BASIC", studentCount: 0, feePerStudent: 350.00, incrementHistory: [] },
-      { classCode: "KG-01", className: "Kindergarten 1", level: "Kindergarten", tier: "BASIC", studentCount: 0, feePerStudent: 400.00, incrementHistory: [] },
-      { classCode: "PRI-01", className: "Primary 1", level: "Primary", tier: "BASIC", studentCount: 0, feePerStudent: 450.00, incrementHistory: [] },
-      { classCode: "PRI-06", className: "Primary 6", level: "Primary", tier: "BASIC", studentCount: 0, feePerStudent: 500.00, incrementHistory: [] },
-      { classCode: "JHS-01", className: "Junior High School 1", level: "JHS", tier: "JHS", studentCount: 0, feePerStudent: 650.00, incrementHistory: [] },
-      { classCode: "JHS-03", className: "Junior High School 3 (BECE Candidates)", level: "JHS", tier: "JHS", studentCount: 0, feePerStudent: 700.00, incrementHistory: [] },
-      { classCode: "SHS-01", className: "Senior High 1 (General Science)", level: "SHS", tier: "SHS", studentCount: 0, feePerStudent: 950.00, incrementHistory: [] },
-      { classCode: "SHS-02", className: "Senior High 2 (General Arts & Business)", level: "SHS", tier: "SHS", studentCount: 0, feePerStudent: 900.00, incrementHistory: [] },
-      { classCode: "SHS-03", className: "Senior High 3 (WASSCE Candidate Class)", level: "SHS", tier: "SHS", studentCount: 0, feePerStudent: 1100.00, incrementHistory: [] },
-      { classCode: "UNI-100", className: "University Level 100 (Freshmen)", level: "University 1st Year", tier: "UNIVERSITY", studentCount: 0, feePerStudent: 1800.00, incrementHistory: [] },
-      { classCode: "UNI-200", className: "University Level 200 (Sophomores)", level: "University 2nd Year", tier: "UNIVERSITY", studentCount: 0, feePerStudent: 1900.00, incrementHistory: [] },
-      { classCode: "UNI-300", className: "University Level 300 (Juniors)", level: "University 3rd Year", tier: "UNIVERSITY", studentCount: 0, feePerStudent: 2000.00, incrementHistory: [] },
-      { classCode: "UNI-400", className: "University Level 400 (Graduating Finalists)", level: "University Final Year", tier: "UNIVERSITY", studentCount: 0, feePerStudent: 2200.00, incrementHistory: [] }
-    ];
-  });
+  // Registered Classes Tuition Matrix & Grand Institutional Compilation State (Hydrated from /finance/class-fee-matrix)
+  const [classFeeMatrix, setClassFeeMatrix] = useState([]);
 
   const [matrixTierFilter, setMatrixTierFilter] = useState("ALL");
   const [matrixTerm, setMatrixTerm] = useState("Term 1 / Semester 1");
@@ -749,273 +498,299 @@ export default function AccountantDashboard() {
     reason: "Termly Tuition Increment & Inflation Adjustment"
   });
 
-  const [pendingIncrementRequests, setPendingIncrementRequests] = useState(() => {
-    try {
-      const saved = JSON.parse(localStorage.getItem("gbs_accountant_increment_requests") || "[]");
-      if (Array.isArray(saved) && saved.length > 0) return saved;
-    } catch { }
-    if (!isDemoTenant) return [];
-    return [
-      {
-        id: 101,
-        requestedBy: "Senior Accountant / Bursar Office",
-        targetClassCode: "ALL",
-        targetClassName: "All Registered Classes (Institution-Wide)",
-        type: "PERCENTAGE",
-        requestedValue: 10,
-        reason: "Termly Tuition Increment & Inflation Adjustment",
-        status: "PENDING_HEADMASTER_APPROVAL",
-        requestedAt: "2026-10-21 08:30 AM"
-      }
-    ];
-  });
+  const [pendingIncrementRequests, setPendingIncrementRequests] = useState([]);
 
-  // Current Financial Year & Year-End Automatic Rollover
-  const [currentFinancialYear, setCurrentFinancialYear] = useState(() => {
-    return parseInt(localStorage.getItem("gbs_financial_current_year") || "2026", 10);
-  });
-
-  const [isYearEndClosed, setIsYearEndClosed] = useState(() => {
-    return localStorage.getItem(`gbs_financial_year_${localStorage.getItem("gbs_financial_current_year") || "2026"}_wrapped`) === "true";
-  });
+  // Current Financial Year & Year-End Automatic Rollover (Hydrated from /finance/fiscal-years)
+  const [currentFinancialYear, setCurrentFinancialYear] = useState(() => new Date().getFullYear());
+  const [isYearEndClosed, setIsYearEndClosed] = useState(false);
 
   // Year-End Financial Report Wrapping & Archiving State
   const [showWrapYearModal, setShowWrapYearModal] = useState(false);
   const [selectedArchiveYearFilter, setSelectedArchiveYearFilter] = useState("ALL");
-  const [archivedYears, setArchivedYears] = useState(() => {
-    try {
-      const saved = localStorage.getItem("gbs_financial_archives");
-      if (saved) return JSON.parse(saved);
-    } catch { }
-    return [];
-  });
+  const [archivedYears, setArchivedYears] = useState([]);
 
   // Official Audit Requests from Headmaster (Beginning of Year to Close of Year)
-  const [auditRequests, setAuditRequests] = useState(() => {
-    try {
-      const saved = JSON.parse(localStorage.getItem("gbs_account_audit_requests") || "[]");
-      if (Array.isArray(saved)) return saved;
-    } catch { }
-    return [];
-  });
+  const [auditRequests, setAuditRequests] = useState([]);
 
-  const handleCompileAndSubmitAuditReport = (reqId) => {
-    const targetReq = auditRequests.find((r) => r.id === reqId);
+  const handleCompileAndSubmitAuditReport = async (reqId) => {
+    const targetReq = auditRequests.find((r) => String(r.id) === String(reqId));
     if (!targetReq) return;
 
     const totalMatrixBilled = classFeeMatrix.reduce((acc, c) => acc + ((c.studentCount || 0) * (c.feePerStudent || 0)), 0);
     const actualCollected = payments.reduce((acc, p) => acc + (parseFloat(p.amountPaid || p.amount) || 0), 0);
     const actualExpenses = expenses.reduce((acc, e) => acc + (parseFloat(e.amount) || 0), 0);
 
-    // Institutional Campus Maintenance & Inventory Valuation for Complete Audit Clearance
-    const isDemo = isDemoSandboxMode();
-    let campusInventoryValuation = isDemo ? 45800.00 : 0;
-    try {
-      const depotStock = JSON.parse(localStorage.getItem("gbs_inventory_depot_items") || "[]");
-      if (Array.isArray(depotStock) && depotStock.length > 0) {
-        campusInventoryValuation = depotStock.reduce((acc, item) => acc + ((item.quantity || 0) * (item.unitPrice || item.costPerUnit || 15)), 0);
-      }
-    } catch { }
-
+    const campusInventoryValuation = isDemoTenant ? 45800.00 : 0;
     const campusMaintenanceTotal = headmasterPurchases
-      .filter(p => (p.category || "").toLowerCase().includes("maintenance") || (p.itemDescription || "").toLowerCase().includes("maintenance") || (p.itemDescription || "").toLowerCase().includes("repair"))
-      .reduce((acc, p) => acc + (parseFloat(p.amount) || 0), 0) + (isDemo ? 14200.00 : 0);
+      .filter((p) => (p.category || "").toLowerCase().includes("maintenance") || (p.itemDescription || "").toLowerCase().includes("maintenance") || (p.itemDescription || "").toLowerCase().includes("repair"))
+      .reduce((acc, p) => acc + (parseFloat(p.amount) || 0), 0) + (isDemoTenant ? 14200.00 : 0);
 
     const totalAuditedExpenditures = actualExpenses + campusMaintenanceTotal;
     const actualPending = Math.max(0, totalMatrixBilled - actualCollected);
     const netMargin = (actualCollected + campusInventoryValuation) - totalAuditedExpenditures;
 
-    const compiledReport = {
+    const basePayload = {
       auditId: targetReq.id,
-      academicYear: targetReq.academicYear || "Year 2026 (Active Fiscal Cycle)",
-      fiscalYear: "2026",
+      academicYear: targetReq.academicYear || `Year ${currentFinancialYear} (Active Fiscal Cycle)`,
+      fiscalYear: String(currentFinancialYear),
       startDate: targetReq.startDate,
       endDate: targetReq.endDate,
-      currencySymbol: currencySymbol,
-      totalBilled: isDemo ? (totalMatrixBilled || 148500) : totalMatrixBilled,
+      currencySymbol,
+      totalBilled: totalMatrixBilled,
       totalCollected: actualCollected,
       totalPending: actualPending,
       totalExpenses: actualExpenses,
       campusMaintenanceExpenditure: campusMaintenanceTotal,
-      campusInventoryValuation: campusInventoryValuation,
-      totalAuditedExpenditures: totalAuditedExpenditures,
+      campusInventoryValuation,
+      totalAuditedExpenditures,
       netSurplus: netMargin,
       registeredClassesCount: classFeeMatrix.length,
       enrolledStudentsCount: classFeeMatrix.reduce((acc, c) => acc + (c.studentCount || 0), 0),
       auditorStatus: "CERTIFIED BY CHIEF ACCOUNTANT & BURSAR OFFICE • MAINTENANCE & INVENTORIES CLEARED",
-      auditChecksum: "SHA256: 7f3a8b9c0d1e2f3a4b5c6d7e8f9a0b1c",
-      submittedBy: `${currentUser.firstName} ${currentUser.lastName} (Chief Accountant)`,
-      submittedAt: new Date().toLocaleString(),
+      submittedBy: `${currentUser.firstName || "School"} ${currentUser.lastName || "Accountant"} (Chief Accountant)`,
+      submittedAt: new Date().toISOString(),
       status: "SUBMITTED_TO_HEADMASTER"
     };
+    const checksum = await computePayloadDigest(basePayload);
+    const compiledReport = { ...basePayload, auditChecksum: checksum };
 
-    const updated = auditRequests.map((r) => {
-      if (r.id === reqId) {
-        return {
-          ...r,
-          status: "SUBMITTED_TO_HEADMASTER",
-          submittedReport: compiledReport
-        };
+    setLoading(true);
+    try {
+      await apiClient.patch(`/headmaster-ops/account-audits/${encodeURIComponent(reqId)}`, {
+        status: "SUBMITTED_TO_HEADMASTER",
+        accountantReport: compiledReport,
+        fallbackAudit: targetReq
+      });
+
+      const updated = auditRequests.map((r) => (
+        String(r.id) === String(reqId)
+          ? { ...r, status: "SUBMITTED_TO_HEADMASTER", submittedReport: compiledReport }
+          : r
+      ));
+      setAuditRequests(updated);
+      window.dispatchEvent(new CustomEvent("gbs_audit_request_updated", { detail: compiledReport }));
+      setFeedback({
+        type: "success",
+        message: `Certified Annual Audit Report (${targetReq.startDate} to ${targetReq.endDate}) compiled and transmitted to Headmaster for sign-off.`
+      });
+    } catch (err) {
+      if (err?.response?.status === 401) {
+        clearAuthStorage();
+        navigate("/login/accountant");
+        return;
       }
-      return r;
-    });
-
-    apiClient.patch(`/headmaster-ops/account-audits/${encodeURIComponent(reqId)}`, {
-      status: "SUBMITTED_TO_HEADMASTER",
-      accountantReport: compiledReport,
-      fallbackAudit: targetReq
-    }).catch(() => {});
-
-    setAuditRequests(updated);
-    localStorage.setItem("gbs_account_audit_requests", JSON.stringify(updated));
-
-    window.dispatchEvent(new CustomEvent("gbs_audit_request_updated", { detail: compiledReport }));
-    window.dispatchEvent(new Event("storage"));
-
-    setFeedback({
-      type: "success",
-      message: `📋 Certified Annual Audit Report (${targetReq.startDate} to ${targetReq.endDate}) compiled and transmitted to Headmaster for cross-check!`
-    });
+      setFeedback({
+        type: "error",
+        message: err?.response?.data?.message || err.message || "Could not transmit Annual Audit Report to Headmaster."
+      });
+    } finally {
+      setLoading(false);
+    }
   };
 
   // Full Interactive GAAP / IFRS Auditing Breakdown Modal
   const [showAuditModal, setShowAuditModal] = useState(false);
-  const [selectedAuditPeriod, setSelectedAuditPeriod] = useState("Current Academic Year (2026-2027)");
+  const [selectedAuditPeriod, setSelectedAuditPeriod] = useState(`Fiscal Year (${new Date().getFullYear()})`);
   const [showArchiveDetailModal, setShowArchiveDetailModal] = useState(false);
   const [selectedArchiveRecord, setSelectedArchiveRecord] = useState(null);
 
-  const currentUser = JSON.parse(
-    localStorage.getItem("gbs_user") ||
-    '{"firstName":"Sarah","lastName":"Jenkins","email":"accountant@gbs.edu","role":"ACCOUNTANT"}'
-  );
+  const currentUser = (() => {
+    try {
+      const parsed = JSON.parse(localStorage.getItem("gbs_user") || "null");
+      if (parsed && typeof parsed === "object") return parsed;
+    } catch { }
+    return { firstName: "School", lastName: "Accountant", email: "", role: "ACCOUNTANT" };
+  })();
+
+  const checkUnauthorizedAndHandle = (err) => {
+    if (err?.response?.status === 401) {
+      clearAuthStorage();
+      navigate("/login/accountant");
+      return true;
+    }
+    return false;
+  };
+
+  const applyPaymentsResponse = (dbList) => {
+    setPayments(dbList);
+    if (Array.isArray(dbList)) {
+      const normalizedDb = dbList
+        .filter((tx) => tx.paymentScope !== "SUBSCRIPTION")
+        .map((tx) => {
+          const rawDt = new Date(tx.paidAt || tx.createdAt || Date.now());
+          const isoDate = Number.isNaN(rawDt.getTime())
+            ? new Date().toISOString().replace("T", " ").slice(0, 16)
+            : `${rawDt.toISOString().split("T")[0]} ${rawDt.toTimeString().slice(0, 5)}`;
+          return {
+            id: `db-${tx.id || tx.reference}`,
+            receiptNumber: tx.receiptNumber || `RCP-${tx.id}`,
+            reference: tx.reference || tx.transactionRef,
+            gatewayRef: tx.providerReference || tx.reference || tx.transactionRef,
+            studentName: tx.studentName || `Student #${tx.studentId || tx.studentCode || "N/A"}`,
+            indexNumber: tx.studentCode || (tx.studentId ? `STU-${tx.tenantId || 1}-${tx.studentId}` : "—"),
+            studentClass: tx.studentClass || tx.term || "Enrolled Student",
+            amountPaid: Number(tx.amountPaid || 0),
+            currency: tx.currency || activeCurrency?.code || "GHS",
+            paymentMethod: `${tx.gateway || "GATEWAY"} • ${tx.channel || tx.paymentMethod || "MOMO"}`,
+            gatewayStatus: tx.gatewayStatus || "SUCCESSFUL",
+            accountingPosted: Boolean(tx.accountingPosted),
+            paidByRole: tx.paidByRole || "PARENT",
+            paidByName: tx.paidByName || "Verified Payer",
+            paidByLabel: tx.paidByLabel || (tx.paidByRole === "STUDENT" ? "Student (Self-Payment)" : tx.paidByRole === "PARENT" ? "Parent / Guardian" : "School Finance Office"),
+            payeeReference: tx.payeeReference || `${tx.studentName || "Student"} (${tx.studentCode || ""})`,
+            transactionRef: tx.payeeReference || tx.reference || tx.transactionRef,
+            destinationAccountSummary: tx.destinationAccountSummary || "Official School Collection Account",
+            paidAt: isoDate,
+            fromDatabase: true
+          };
+        });
+      setReconciledPayments(normalizedDb);
+    }
+  };
+
+  const hydrateAccountantData = async () => {
+    setHydrating(true);
+    setLoadError(null);
+    const settled = await Promise.allSettled([
+      apiClient.get("/finance/invoices"),
+      apiClient.get("/finance/fee-structures"),
+      apiClient.get("/finance/payments"),
+      apiClient.get("/finance/expenses"),
+      apiClient.get("/finance/expenses/archived"),
+      apiClient.get("/finance/telemetry"),
+      apiClient.get("/finance/class-fee-matrix"),
+      apiClient.get("/finance/debtors"),
+      apiClient.get("/finance/procurements"),
+      apiClient.get("/finance/fiscal-years"),
+      apiClient.get("/users/by-role/STUDENT"),
+      apiClient.get("/finance/salary-profiles"),
+      apiClient.get("/headmaster-ops/fee-increments"),
+      apiClient.get("/headmaster-ops/account-audits")
+    ]);
+
+    const unauthorized = settled.some((r) => r.status === "rejected" && r.reason?.response?.status === 401);
+    if (unauthorized) {
+      clearAuthStorage();
+      navigate("/login/accountant");
+      return;
+    }
+
+    const coreIndexes = [0, 1, 2, 3, 5];
+    const coreFailures = coreIndexes
+      .map((idx) => settled[idx])
+      .filter((r) => r.status === "rejected");
+    if (coreFailures.length === coreIndexes.length) {
+      const firstErr = coreFailures[0]?.reason;
+      setLoadError(firstErr?.response?.data?.message || firstErr?.message || "Unable to load institutional finance data.");
+    }
+
+    const [
+      invRes, feeRes, payRes, expRes, archExpRes,
+      telRes, matRes, debRes, procRes, fisRes,
+      stuRes, salRes, incRes, audRes
+    ] = settled;
+
+    if (invRes.status === "fulfilled") setInvoices(invRes.value.data?.data?.invoices || []);
+    if (feeRes.status === "fulfilled") setFeeStructures(feeRes.value.data?.data?.feeStructures || []);
+    if (payRes.status === "fulfilled") applyPaymentsResponse(payRes.value.data?.data?.payments || []);
+    if (expRes.status === "fulfilled") setExpenses(expRes.value.data?.data?.expenses || []);
+    if (archExpRes.status === "fulfilled") setArchivedExpensesList(archExpRes.value.data?.data?.expenses || []);
+    if (telRes.status === "fulfilled" && telRes.value.data?.data) {
+      const d = telRes.value.data.data;
+      setTelemetry({
+        totalBilled: d.revenue?.totalInvoiced ?? d.totalBilled ?? 0,
+        totalCollected: d.revenue?.totalCollected ?? d.totalCollected ?? 0,
+        totalPending: d.revenue?.totalOutstanding ?? d.totalPending ?? 0,
+        collectionRate: d.revenue?.collectionRate ?? d.collectionRate ?? 0,
+        totalExpenses: d.expenses?.total ?? d.totalExpenses ?? 0
+      });
+    }
+    if (matRes.status === "fulfilled" && Array.isArray(matRes.value.data?.data?.feeMatrix)) {
+      setClassFeeMatrix(matRes.value.data.data.feeMatrix);
+    }
+    if (debRes.status === "fulfilled" && Array.isArray(debRes.value.data?.data?.debtors)) {
+      setDebtorsList(debRes.value.data.data.debtors);
+    }
+    if (procRes.status === "fulfilled" && procRes.value.data?.data) {
+      if (Array.isArray(procRes.value.data.data.procurements)) {
+        setHeadmasterPurchases(procRes.value.data.data.procurements);
+      }
+      if (procRes.value.data.data.primaryApprover) {
+        setPrimaryApproverName(procRes.value.data.data.primaryApprover);
+      }
+    }
+    if (fisRes.status === "fulfilled" && fisRes.value.data?.data) {
+      const fd = fisRes.value.data.data;
+      if (fd.currentFinancialYear) {
+        setCurrentFinancialYear(Number(fd.currentFinancialYear));
+        setSelectedAuditPeriod(`Fiscal Year (${fd.currentFinancialYear})`);
+      }
+      setIsYearEndClosed(Boolean(fd.isYearEndClosed));
+      if (Array.isArray(fd.archivedYears)) setArchivedYears(fd.archivedYears);
+    }
+    if (stuRes.status === "fulfilled") {
+      setStudentDirectory(stuRes.value.data?.data?.users || []);
+    }
+    if (salRes.status === "fulfilled") {
+      setSalaryProfiles(salRes.value.data?.data?.profiles || []);
+    }
+    if (incRes.status === "fulfilled" && Array.isArray(incRes.value.data?.data?.requests)) {
+      setPendingIncrementRequests(incRes.value.data.data.requests);
+    }
+    if (audRes.status === "fulfilled" && Array.isArray(audRes.value.data?.data?.audits)) {
+      setAuditRequests(audRes.value.data.data.audits);
+    }
+
+    try {
+      const digest = await computePayloadDigest({
+        ts: Math.floor(Date.now() / 60000),
+        billed: telRes.status === "fulfilled" ? telRes.value.data?.data?.revenue?.totalInvoiced : 0,
+        collected: telRes.status === "fulfilled" ? telRes.value.data?.data?.revenue?.totalCollected : 0
+      });
+      setAuditDigestHex(digest);
+    } catch { }
+    setHydrating(false);
+  };
 
   useEffect(() => {
-    fetchInvoices();
-    fetchFeeStructures();
-    fetchPayments();
-    fetchExpenses();
-    fetchTelemetry();
-
-    const syncAuditRequests = () => {
-      try {
-        const saved = JSON.parse(localStorage.getItem("gbs_account_audit_requests") || "[]");
-        if (Array.isArray(saved)) setAuditRequests(saved);
-      } catch { }
-    };
-
-    const syncMatrixEnrollments = () => {
-      try {
-        const counts = JSON.parse(localStorage.getItem("gbs_class_enrollment_counts") || "{}");
-        const storedStudents = JSON.parse(localStorage.getItem("gbs_enrolled_students") || localStorage.getItem("gbs_student_roster") || "[]");
-
-        const dynamicCounts = { ...counts };
-        if (Array.isArray(storedStudents)) {
-          storedStudents.forEach((s) => {
-            if (s.classCode) {
-              dynamicCounts[s.classCode] = (dynamicCounts[s.classCode] || 0) + 1;
-            }
-          });
-        }
-
-        setClassFeeMatrix((prev) => {
-          return prev.map((c) => ({
-            ...c,
-            studentCount: dynamicCounts[c.classCode] !== undefined ? dynamicCounts[c.classCode] : c.studentCount
-          }));
-        });
-      } catch { }
-    };
-
-    syncAuditRequests();
-    syncMatrixEnrollments();
-
-    window.addEventListener("gbs_audit_request_updated", syncAuditRequests);
-    window.addEventListener("gbs_students_updated", syncMatrixEnrollments);
-    window.addEventListener("gbs_classes_updated", syncMatrixEnrollments);
-    window.addEventListener("storage", syncAuditRequests);
-    window.addEventListener("storage", syncMatrixEnrollments);
-    fetchClassFeeMatrix();
+    hydrateAccountantData();
 
     const handleSyncPayments = () => {
       fetchPayments();
       fetchInvoices();
+      fetchDebtors();
       fetchTelemetry();
-      try {
-        const stored = JSON.parse(localStorage.getItem("gbs_reconciled_payments") || "[]");
-        if (Array.isArray(stored) && stored.length > 0) {
-          setReconciledPayments((prev) => {
-            const combined = [...prev];
-            stored.forEach((p) => {
-              if (!combined.some((c) => (p.receiptNumber && c.receiptNumber === p.receiptNumber) || (p.reference && c.reference === p.reference) || c.id === p.id)) {
-                combined.unshift(p);
-              }
-            });
-            return combined;
-          });
-        }
-      } catch { }
     };
-
-    const handleStudentSync = () => {
-      try {
-        const counts = JSON.parse(localStorage.getItem("gbs_class_enrollment_counts") || "{}");
-        setClassFeeMatrix((prev) =>
-          prev.map((c) => {
-            if (counts[c.classCode] !== undefined) {
-              return { ...c, studentCount: counts[c.classCode] };
-            }
-            return c;
-          })
-        );
-      } catch { }
+    const handleStudentOrClassSync = () => {
+      fetchClassFeeMatrix();
+      fetchDebtors();
     };
-
-    const handleIncrementApprovalSync = async () => {
+    const handleHeadmasterOpsSync = async () => {
       try {
         const [incRes, audRes] = await Promise.allSettled([
           apiClient.get("/headmaster-ops/fee-increments"),
           apiClient.get("/headmaster-ops/account-audits")
         ]);
         if (incRes.status === "fulfilled" && Array.isArray(incRes.value?.data?.data?.requests)) {
-          const serverReqs = incRes.value.data.data.requests;
-          if (serverReqs.length > 0) {
-            setPendingIncrementRequests(serverReqs);
-            try { localStorage.setItem("gbs_accountant_increment_requests", JSON.stringify(serverReqs)); } catch { }
-          }
+          setPendingIncrementRequests(incRes.value.data.data.requests);
         }
         if (audRes.status === "fulfilled" && Array.isArray(audRes.value?.data?.data?.audits)) {
-          const serverAudits = audRes.value.data.data.audits;
-          if (serverAudits.length > 0) {
-            setAuditRequests(serverAudits);
-            try { localStorage.setItem("gbs_account_audit_requests", JSON.stringify(serverAudits)); } catch { }
-          }
+          setAuditRequests(audRes.value.data.data.audits);
         }
       } catch { }
-      try {
-        const reqs = JSON.parse(localStorage.getItem("gbs_accountant_increment_requests") || "[]");
-        if (Array.isArray(reqs) && reqs.length > 0) setPendingIncrementRequests(reqs);
-      } catch { }
     };
-    handleIncrementApprovalSync();
 
-    window.addEventListener("storage", handleSyncPayments);
-    window.addEventListener("storage", handleStudentSync);
-    window.addEventListener("storage", handleIncrementApprovalSync);
     window.addEventListener("gbs_payment_made", handleSyncPayments);
-    window.addEventListener("gbs_students_updated", handleStudentSync);
-    window.addEventListener("gbs_increment_approved", handleIncrementApprovalSync);
+    window.addEventListener("gbs_students_updated", handleStudentOrClassSync);
+    window.addEventListener("gbs_classes_updated", handleStudentOrClassSync);
+    window.addEventListener("gbs_increment_approved", handleHeadmasterOpsSync);
+    window.addEventListener("gbs_audit_request_updated", handleHeadmasterOpsSync);
     return () => {
-      window.removeEventListener("storage", handleSyncPayments);
-      window.removeEventListener("storage", handleStudentSync);
-      window.removeEventListener("storage", handleIncrementApprovalSync);
       window.removeEventListener("gbs_payment_made", handleSyncPayments);
-      window.removeEventListener("gbs_students_updated", handleStudentSync);
-      window.removeEventListener("gbs_increment_approved", handleIncrementApprovalSync);
-      window.removeEventListener("gbs_audit_request_updated", syncAuditRequests);
-      window.removeEventListener("gbs_students_updated", syncMatrixEnrollments);
-      window.removeEventListener("gbs_classes_updated", syncMatrixEnrollments);
-      window.removeEventListener("storage", syncAuditRequests);
-      window.removeEventListener("storage", syncMatrixEnrollments);
+      window.removeEventListener("gbs_students_updated", handleStudentOrClassSync);
+      window.removeEventListener("gbs_classes_updated", handleStudentOrClassSync);
+      window.removeEventListener("gbs_increment_approved", handleHeadmasterOpsSync);
+      window.removeEventListener("gbs_audit_request_updated", handleHeadmasterOpsSync);
     };
   }, []);
 
@@ -1063,7 +838,7 @@ export default function AccountantDashboard() {
       const res = await apiClient.get("/finance/invoices");
       setInvoices(res.data?.data?.invoices || []);
     } catch (err) {
-      console.warn("Could not fetch invoices:", err);
+      checkUnauthorizedAndHandle(err);
     }
   };
 
@@ -1072,62 +847,16 @@ export default function AccountantDashboard() {
       const res = await apiClient.get("/finance/fee-structures");
       setFeeStructures(res.data?.data?.feeStructures || []);
     } catch (err) {
-      console.warn("Could not fetch fee structures:", err);
+      checkUnauthorizedAndHandle(err);
     }
   };
 
   const fetchPayments = async () => {
     try {
       const res = await apiClient.get("/finance/payments");
-      const dbList = res.data?.data?.payments || [];
-      setPayments(dbList);
-      if (Array.isArray(dbList) && dbList.length > 0) {
-        const normalizedDb = dbList
-          .filter((tx) => tx.paymentScope !== "SUBSCRIPTION")
-          .map((tx) => {
-            const rawDt = new Date(tx.paidAt || tx.createdAt || Date.now());
-            const isoDate = Number.isNaN(rawDt.getTime())
-              ? new Date().toISOString().replace("T", " ").slice(0, 16)
-              : `${rawDt.toISOString().split("T")[0]} ${rawDt.toTimeString().slice(0, 5)}`;
-            return {
-              id: `db-${tx.id || tx.reference}`,
-              receiptNumber: tx.receiptNumber || `RCP-${tx.id}`,
-              reference: tx.reference || tx.transactionRef,
-              gatewayRef: tx.providerReference || tx.reference || tx.transactionRef,
-              studentName: tx.studentName || `Student #${tx.studentId || tx.studentCode || "N/A"}`,
-              indexNumber: tx.studentCode || (tx.studentId ? `STU-${tx.tenantId || 1}-${tx.studentId}` : "—"),
-              studentClass: tx.studentClass || tx.term || "Enrolled Student",
-              amountPaid: Number(tx.amountPaid || 0),
-              currency: tx.currency || "GHS",
-              paymentMethod: `${tx.gateway || "GATEWAY"} • ${tx.channel || tx.paymentMethod || "MOMO"}`,
-              gatewayStatus: tx.gatewayStatus || "SUCCESSFUL",
-              accountingPosted: Boolean(tx.accountingPosted),
-              paidByRole: tx.paidByRole || "PARENT",
-              paidByName: tx.paidByName || "Verified Payer",
-              paidByLabel: tx.paidByLabel || (tx.paidByRole === "STUDENT" ? "Student (Self-Payment)" : tx.paidByRole === "PARENT" ? "Parent / Guardian" : "School Finance Office"),
-              payeeReference: tx.payeeReference || `${tx.studentName || "Student"} (${tx.studentCode || ""})`,
-              transactionRef: tx.payeeReference || tx.reference || tx.transactionRef,
-              destinationAccountSummary: tx.destinationAccountSummary || "Official School Collection Account",
-              paidAt: isoDate,
-              fromDatabase: true
-            };
-          });
-        setReconciledPayments((prev) => {
-          const merged = [...normalizedDb];
-          prev.forEach((localItem) => {
-            if (localItem.fromDatabase) return;
-            const dup = merged.some(
-              (m) =>
-                (localItem.receiptNumber && m.receiptNumber === localItem.receiptNumber) ||
-                (localItem.reference && m.reference === localItem.reference)
-            );
-            if (!dup) merged.push(localItem);
-          });
-          return merged;
-        });
-      }
+      applyPaymentsResponse(res.data?.data?.payments || []);
     } catch (err) {
-      console.warn("Could not fetch payments:", err);
+      checkUnauthorizedAndHandle(err);
     }
   };
 
@@ -1136,7 +865,55 @@ export default function AccountantDashboard() {
       const res = await apiClient.get("/finance/expenses");
       setExpenses(res.data?.data?.expenses || []);
     } catch (err) {
-      console.warn("Could not fetch expenses:", err);
+      checkUnauthorizedAndHandle(err);
+    }
+  };
+
+  const fetchArchivedExpenses = async () => {
+    try {
+      const res = await apiClient.get("/finance/expenses/archived");
+      setArchivedExpensesList(res.data?.data?.expenses || []);
+    } catch (err) {
+      checkUnauthorizedAndHandle(err);
+    }
+  };
+
+  const fetchDebtors = async () => {
+    try {
+      const res = await apiClient.get("/finance/debtors");
+      if (Array.isArray(res.data?.data?.debtors)) {
+        setDebtorsList(res.data.data.debtors);
+      }
+    } catch (err) {
+      checkUnauthorizedAndHandle(err);
+    }
+  };
+
+  const fetchProcurements = async () => {
+    try {
+      const res = await apiClient.get("/finance/procurements");
+      if (Array.isArray(res.data?.data?.procurements)) {
+        setHeadmasterPurchases(res.data.data.procurements);
+      }
+      if (res.data?.data?.primaryApprover) {
+        setPrimaryApproverName(res.data.data.primaryApprover);
+      }
+    } catch (err) {
+      checkUnauthorizedAndHandle(err);
+    }
+  };
+
+  const fetchFiscalYears = async () => {
+    try {
+      const res = await apiClient.get("/finance/fiscal-years");
+      const fd = res.data?.data;
+      if (fd) {
+        if (fd.currentFinancialYear) setCurrentFinancialYear(Number(fd.currentFinancialYear));
+        setIsYearEndClosed(Boolean(fd.isYearEndClosed));
+        if (Array.isArray(fd.archivedYears)) setArchivedYears(fd.archivedYears);
+      }
+    } catch (err) {
+      checkUnauthorizedAndHandle(err);
     }
   };
 
@@ -1154,13 +931,30 @@ export default function AccountantDashboard() {
         });
       }
     } catch (err) {
-      console.warn("Could not fetch telemetry:", err);
+      checkUnauthorizedAndHandle(err);
     }
   };
 
   // Generate Student Invoice (Tuition + Hostel)
   const handleGenerateInvoice = async (e) => {
     e.preventDefault();
+    const parsedStudentId = parseInt(newInvoice.studentId, 10);
+    if (!Number.isInteger(parsedStudentId) || parsedStudentId <= 0) {
+      setFeedback({
+        type: "error",
+        message: "Please select an enrolled student from the roster (or provide a valid numeric Student ID)."
+      });
+      return;
+    }
+    const tuition = parseFloat(newInvoice.tuitionAmount || 0);
+    const hostel = parseFloat(newInvoice.hostelAmount || 0);
+    const discount = parseFloat(newInvoice.discountAmount || 0);
+    const totalAmount = Math.max(0, tuition + hostel - discount);
+    if (!Number.isFinite(totalAmount) || totalAmount <= 0) {
+      setFeedback({ type: "error", message: "Net invoice total must be greater than zero." });
+      return;
+    }
+
     const gate = checkDemoEntryLimit("finance", "invoices", invoices.length);
     if (!gate.allowed) {
       setFeedback({ type: "error", message: gate.message });
@@ -1169,18 +963,13 @@ export default function AccountantDashboard() {
     setLoading(true);
     setFeedback(null);
     try {
-      const tuition = parseFloat(newInvoice.tuitionAmount || 0);
-      const hostel = parseFloat(newInvoice.hostelAmount || 0);
-      const discount = parseFloat(newInvoice.discountAmount || 0);
-      const totalAmount = Math.max(0, tuition + hostel - discount);
-
       await apiClient.post("/finance/invoices", {
-        studentId: parseInt(newInvoice.studentId),
-        title: `${newInvoice.title} (${newInvoice.studentName} - ${newInvoice.studentClass})`,
+        studentId: parsedStudentId,
+        title: `${newInvoice.title.trim()} (${newInvoice.studentName.trim()}${newInvoice.studentClass ? ` - ${newInvoice.studentClass.trim()}` : ""})`,
         amount: totalAmount,
         discountAmount: discount,
         dueDate: newInvoice.dueDate || new Date().toISOString().split("T")[0],
-        notes: `Tuition: ${currencySymbol}${tuition.toFixed(2)} | Hostel: ${currencySymbol}${hostel.toFixed(2)} | Discount: ${currencySymbol}${discount.toFixed(2)}. ${newInvoice.notes}`
+        notes: `Tuition: ${currencySymbol}${tuition.toFixed(2)} | Hostel: ${currencySymbol}${hostel.toFixed(2)} | Discount: ${currencySymbol}${discount.toFixed(2)}. ${newInvoice.notes || ""}`
       });
 
       trackDemoEntryCreated("finance");
@@ -1188,10 +977,21 @@ export default function AccountantDashboard() {
         type: "success",
         message: `Invoice generated successfully! Total Billed: ${currencySymbol}${totalAmount.toFixed(2)} (Tuition: ${currencySymbol}${tuition.toFixed(2)} + Hostel: ${currencySymbol}${hostel.toFixed(2)}).`
       });
+      setNewInvoice({
+        studentId: "",
+        studentName: "",
+        studentClass: "",
+        title: "",
+        tuitionAmount: "",
+        hostelAmount: "",
+        discountAmount: 0,
+        dueDate: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString().split("T")[0],
+        notes: ""
+      });
 
-      fetchInvoices();
-      fetchTelemetry();
+      await Promise.allSettled([fetchInvoices(), fetchDebtors(), fetchTelemetry()]);
     } catch (err) {
+      if (checkUnauthorizedAndHandle(err)) return;
       setFeedback({ type: "error", message: err.response?.data?.message || "Failed to generate invoice in database." });
     } finally {
       setLoading(false);
@@ -1221,6 +1021,7 @@ export default function AccountantDashboard() {
       setNewFee({ code: "", name: "", category: "HOSTEL", amount: "", term: "Semester 1" });
       fetchFeeStructures();
     } catch (err) {
+      if (checkUnauthorizedAndHandle(err)) return;
       setFeedback({ type: "error", message: err.response?.data?.message || "Failed to create fee schedule." });
     } finally {
       setLoading(false);
@@ -1256,47 +1057,10 @@ export default function AccountantDashboard() {
         transactionRef: formattedRef
       });
 
-      const newRec = {
-        id: `REC-${Date.now()}`,
-        receiptNumber: receiptNo,
-        studentName: newPayment.studentName,
-        studentClass: newPayment.studentClass,
-        amountPaid: numericAmt,
-        paymentMethod: newPayment.paymentMethod,
-        transactionRef: formattedRef,
-        gatewayRef: `GW-${Math.floor(100000 + Math.random() * 900000)}`,
-        paidAt: new Date().toISOString().replace("T", " ").substring(0, 19),
-        verifiedBy: `${currentUser.firstName} ${currentUser.lastName} (Accountant)`,
-        gatewayStatus: "CONFIRMED_SUCCESS"
-      };
-
       trackDemoEntryCreated("finance");
-      setReconciledPayments([newRec, ...reconciledPayments]);
-
-      // If student was debtor, update arrears
-      const studentDebtor = debtorsList.find((d) => d.studentName.toLowerCase() === newPayment.studentName.toLowerCase());
-      if (studentDebtor) {
-        const remaining = Math.max(0, studentDebtor.totalArrears - numericAmt);
-        const updatedDebtors = debtorsList.map((d) => {
-          if (d.id === studentDebtor.id) {
-            return {
-              ...d,
-              totalArrears: remaining,
-              status: remaining === 0 ? "CLEARED" : "RESTRICTED",
-              registrationBlocked: remaining > 0,
-              resultsLocked: remaining > 0
-            };
-          }
-          return d;
-        });
-        setDebtorsList(updatedDebtors);
-        localStorage.setItem("gbs_debtors_list", JSON.stringify(updatedDebtors));
-        localStorage.setItem("gbs_student_fee_arrears", remaining.toString());
-      }
-
       setFeedback({
         type: "success",
-        message: `Payment of ${currencySymbol}${newPayment.amountPaid} reconciled via ${newPayment.paymentMethod}! Official Reference: "${formattedRef}".`
+        message: `Payment of ${currencySymbol}${numericAmt.toFixed(2)} reconciled via ${newPayment.paymentMethod}! Official Reference: "${formattedRef}".`
       });
 
       setNewPayment({
@@ -1307,95 +1071,65 @@ export default function AccountantDashboard() {
         paymentMethod: "MTN Mobile Money (MoMo)",
         transactionRef: ""
       });
-      fetchPayments();
-      fetchTelemetry();
+      await Promise.allSettled([fetchPayments(), fetchInvoices(), fetchDebtors(), fetchTelemetry()]);
     } catch (err) {
+      if (checkUnauthorizedAndHandle(err)) return;
       setFeedback({ type: "error", message: err.response?.data?.message || err.message || "Payment reconciliation failed." });
     } finally {
       setLoading(false);
     }
   };
 
-  // Debtor Notice & Restrictive Holds Handling (Dispatches to Parent Portal & Student Dashboard)
-  const handleDistributePaymentReminder = (debtor) => {
-    const today = new Date().toISOString().split("T")[0];
-    const updated = debtorsList.map((d) => {
-      if (d.id === debtor.id) {
-        return {
-          ...d,
-          lastNoticeSent: today,
-          status: "RESTRICTED (NOTICE DELIVERED)"
-        };
-      }
-      return d;
-    });
-    setDebtorsList(updated);
-    localStorage.setItem("gbs_debtors_list", JSON.stringify(updated));
-    localStorage.setItem("gbs_student_fee_arrears", debtor.totalArrears.toString());
-
-    // Persist debt reminder notice for parent portal and student dashboard
-    const reminderNotice = {
-      id: `REM-${Date.now()}`,
-      debtorId: debtor.id,
-      studentName: debtor.studentName,
-      studentId: debtor.studentId,
-      indexNumber: debtor.indexNumber || debtor.studentId,
-      studentClass: debtor.studentClass,
-      parentName: debtor.parentName,
-      parentPhone: debtor.parentPhone,
-      tuitionOwed: debtor.tuitionOwed,
-      hostelOwed: debtor.hostelOwed,
-      totalArrears: debtor.totalArrears,
-      currency: currencySymbol,
-      type: "FEE_ARREARS_REMINDER",
-      timestamp: new Date().toLocaleString(),
-      dateSent: today,
-      message: `URGENT ACCOUNTANT NOTICE: Outstanding school fee arrears of ${currencySymbol}${debtor.totalArrears.toFixed(2)} for ${debtor.studentName} (${debtor.studentClass}, Index: ${debtor.studentId}). Automatic academic & exam clearance is strictly withheld until 70% or full settlement is remitted.`
-    };
-
+  // Debtor Notice & Restrictive Holds Handling (Persisted Server-Side Across Devices)
+  const handleDistributePaymentReminder = async (debtor) => {
+    setLoading(true);
     try {
-      const parentReminders = JSON.parse(localStorage.getItem("gbs_parent_debt_reminders") || "[]");
-      localStorage.setItem("gbs_parent_debt_reminders", JSON.stringify([reminderNotice, ...parentReminders]));
-
-      const parentNotifs = JSON.parse(localStorage.getItem("gbs_parent_notifications") || "[]");
-      localStorage.setItem("gbs_parent_notifications", JSON.stringify([reminderNotice, ...parentNotifs]));
-
-      const studentNotifs = JSON.parse(localStorage.getItem("gbs_student_notifications") || "[]");
-      localStorage.setItem("gbs_student_notifications", JSON.stringify([reminderNotice, ...studentNotifs]));
-
-      window.dispatchEvent(new CustomEvent("gbs_debt_reminder_sent", { detail: reminderNotice }));
-    } catch (e) {
-      console.warn("Debt reminder sync error:", e);
+      const res = await apiClient.post(`/finance/debtors/${encodeURIComponent(debtor.studentId || debtor.id)}/remind`, {
+        studentName: debtor.studentName,
+        totalArrears: debtor.totalArrears,
+        parentPhone: debtor.parentPhone
+      });
+      const delivery = res?.data?.data?.delivery || {};
+      const notice = res?.data?.data?.reminder;
+      await fetchDebtors();
+      if (notice) {
+        window.dispatchEvent(new CustomEvent("gbs_debt_reminder_sent", { detail: notice }));
+      }
+      setFeedback({
+        type: "success",
+        message: `Fee settlement reminder saved for ${debtor.studentName} (${currencySymbol}${Number(debtor.totalArrears || 0).toFixed(2)}). SMS delivery: ${delivery.sms?.delivered ? "Delivered" : "Queued/Logged in portal"}.`
+      });
+    } catch (err) {
+      if (checkUnauthorizedAndHandle(err)) return;
+      setFeedback({
+        type: "error",
+        message: err?.response?.data?.message || err.message || "Could not dispatch payment reminder."
+      });
+    } finally {
+      setLoading(false);
     }
-
-    setFeedback({
-      type: "success",
-      message: `📢 Urgent Fee Settlement Reminder dispatched via SMS & WhatsApp to parent ${debtor.parentName} (${debtor.parentPhone}) and reflected live on Parent & Student Dashboards! Outstanding: ${currencySymbol}${debtor.totalArrears.toFixed(2)}.`
-    });
   };
 
-  const handleClearDebtorHold = (debtor) => {
-    const updated = debtorsList.map((d) => {
-      if (d.id === debtor.id) {
-        return {
-          ...d,
-          totalArrears: 0,
-          tuitionOwed: 0,
-          hostelOwed: 0,
-          status: "CLEARED IN FULL",
-          registrationBlocked: false,
-          resultsLocked: false
-        };
-      }
-      return d;
-    });
-    setDebtorsList(updated);
-    localStorage.setItem("gbs_debtors_list", JSON.stringify(updated));
-    localStorage.setItem("gbs_student_fee_arrears", "0");
-    setFeedback({
-      type: "success",
-      message: `Academic & Financial Hold lifted for ${debtor.studentName}. Results released and course registration unlocked!`
-    });
+  const handleClearDebtorHold = async (debtor) => {
+    setLoading(true);
+    try {
+      await apiClient.post(`/finance/debtors/${encodeURIComponent(debtor.studentId || debtor.id)}/clear-hold`, {
+        studentName: debtor.studentName
+      });
+      await Promise.allSettled([fetchDebtors(), fetchInvoices(), fetchTelemetry()]);
+      setFeedback({
+        type: "success",
+        message: `Academic & Financial Hold cleared on server for ${debtor.studentName}.`
+      });
+    } catch (err) {
+      if (checkUnauthorizedAndHandle(err)) return;
+      setFeedback({
+        type: "error",
+        message: err?.response?.data?.message || err.message || "Could not clear debtor hold."
+      });
+    } finally {
+      setLoading(false);
+    }
   };
 
   // Log Operating Expense
@@ -1422,23 +1156,29 @@ export default function AccountantDashboard() {
       fetchExpenses();
       fetchTelemetry();
     } catch (err) {
+      if (checkUnauthorizedAndHandle(err)) return;
       setFeedback({ type: "error", message: err.response?.data?.message || "Expense recording failed." });
     } finally {
       setLoading(false);
     }
   };
 
-  // Archive Individual Expense
-  const handleArchiveExpense = (expense) => {
-    const record = {
-      ...expense,
-      archivedAt: new Date().toISOString()
-    };
-    const updatedArchive = [record, ...archivedExpensesList];
-    setArchivedExpensesList(updatedArchive);
-    localStorage.setItem("gbs_archived_expenses", JSON.stringify(updatedArchive));
-    setExpenses(expenses.filter((ex) => ex.id !== expense.id));
-    setFeedback({ type: "success", message: `Operating expense "${expense.title}" moved to permanent financial archive.` });
+  // Archive Individual Expense (Cross-Device Server Persistence)
+  const handleArchiveExpense = async (expense) => {
+    setLoading(true);
+    try {
+      await apiClient.post(`/finance/expenses/${encodeURIComponent(expense.id)}/archive`, {});
+      await Promise.allSettled([fetchExpenses(), fetchArchivedExpenses(), fetchTelemetry()]);
+      setFeedback({ type: "success", message: `Operating expense "${expense.title}" moved to permanent financial archive.` });
+    } catch (err) {
+      if (checkUnauthorizedAndHandle(err)) return;
+      setFeedback({
+        type: "error",
+        message: err?.response?.data?.message || err.message || "Could not archive operating expense."
+      });
+    } finally {
+      setLoading(false);
+    }
   };
 
   const fetchClassFeeMatrix = async () => {
@@ -1446,15 +1186,14 @@ export default function AccountantDashboard() {
       const res = await apiClient.get("/finance/class-fee-matrix");
       if (res.data?.data?.feeMatrix) {
         setClassFeeMatrix(res.data.data.feeMatrix);
-        localStorage.setItem("gbs_class_fee_matrix", JSON.stringify(res.data.data.feeMatrix));
       }
     } catch (err) {
-      console.warn("Could not fetch class fee matrix:", err);
+      checkUnauthorizedAndHandle(err);
     }
   };
 
   // Requirement: Accountant Increment Request to Headmaster for Exact Approved Amount
-  const handleRequestIncrementApproval = (e) => {
+  const handleRequestIncrementApproval = async (e) => {
     e.preventDefault();
     const gate = checkDemoEntryLimit("finance", "increment requests", pendingIncrementRequests.length);
     if (!gate.allowed) {
@@ -1467,145 +1206,131 @@ export default function AccountantDashboard() {
       return;
     }
 
-    const targetClassObj = classFeeMatrix.find(c => c.classCode === incrementForm.targetClassCode);
+    const targetClassObj = classFeeMatrix.find((c) => c.classCode === incrementForm.targetClassCode);
     const targetName = incrementForm.targetClassCode === "ALL"
       ? "All Registered Classes (Institution-Wide)"
       : (targetClassObj ? `${targetClassObj.className} (${targetClassObj.classCode})` : incrementForm.targetClassCode);
 
     const newRequest = {
-      id: Date.now(),
-      requestedBy: "Accountant Department",
+      requestedBy: `${currentUser.firstName || "School"} ${currentUser.lastName || "Accountant"}`,
       targetClassCode: incrementForm.targetClassCode,
       targetClassName: targetName,
       type: incrementForm.type,
       requestedValue: incVal,
       reason: incrementForm.reason || "Termly Tuition Increment & Inflation Adjustment",
-      status: "PENDING_HEADMASTER_APPROVAL",
-      requestedAt: `${new Date().toISOString().split("T")[0]} ${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`
+      status: "PENDING_HEADMASTER_APPROVAL"
     };
 
-    apiClient.post("/headmaster-ops/fee-increments", newRequest).then((res) => {
+    setLoading(true);
+    try {
+      const res = await apiClient.post("/headmaster-ops/fee-increments", newRequest);
       const saved = res?.data?.data?.request;
       if (saved) {
-        setPendingIncrementRequests((prev) => [saved, ...prev.filter((r) => String(r.id) !== String(newRequest.id) && String(r.id) !== String(saved.id))]);
+        setPendingIncrementRequests((prev) => [saved, ...prev.filter((r) => String(r.id) !== String(saved.id))]);
       }
-    }).catch(() => {});
-
-    try {
-      const existing = JSON.parse(localStorage.getItem("gbs_accountant_increment_requests") || "[]");
-      const updated = [newRequest, ...existing];
-      localStorage.setItem("gbs_accountant_increment_requests", JSON.stringify(updated));
-      setPendingIncrementRequests(updated);
       trackDemoEntryCreated("finance");
       window.dispatchEvent(new Event("gbs_increment_requested"));
-    } catch { }
-
-    setFeedback({
-      type: "success",
-      message: `📨 Increment request of ${incVal}${incrementForm.type === 'PERCENTAGE' ? '%' : currencySymbol} for "${targetName}" saved on server and dispatched to the Headmaster for official approval.`
-    });
+      setFeedback({
+        type: "success",
+        message: `Increment request of ${incVal}${incrementForm.type === "PERCENTAGE" ? "%" : currencySymbol} for "${targetName}" submitted to ${primaryApproverName} for approval.`
+      });
+    } catch (err) {
+      if (checkUnauthorizedAndHandle(err)) return;
+      setFeedback({
+        type: "error",
+        message: err?.response?.data?.message || err.message || "Failed to dispatch fee increment request."
+      });
+    } finally {
+      setLoading(false);
+    }
   };
 
-  const handleApplyApprovedIncrement = (approvedReq) => {
+  const handleApplyApprovedIncrement = async (approvedReq) => {
+    if (!approvedReq) return;
     const incVal = parseFloat(approvedReq.approvedAmount || approvedReq.requestedValue);
     const isPct = approvedReq.type === "PERCENTAGE";
+    setLoading(true);
+    try {
+      await apiClient.post("/finance/class-fee-matrix/apply-increment", {
+        classCode: approvedReq.targetClassCode,
+        incrementAmount: isPct ? undefined : incVal,
+        incrementPercentage: isPct ? incVal : undefined,
+        reason: approvedReq.reason,
+        approvedBy: approvedReq.approvedBy || primaryApproverName
+      });
+      await apiClient.patch(`/headmaster-ops/fee-increments/${encodeURIComponent(approvedReq.id)}/mark-applied`, {});
+      await fetchClassFeeMatrix();
+      setPendingIncrementRequests((prev) => prev.map((r) => (
+        String(r.id) === String(approvedReq.id) ? { ...r, status: "APPLIED_IN_MATRIX" } : r
+      )));
+      setFeedback({
+        type: "success",
+        message: `Headmaster-approved increment of ${incVal}${isPct ? "%" : currencySymbol} persisted to institutional fee matrix.`
+      });
+    } catch (err) {
+      if (checkUnauthorizedAndHandle(err)) return;
+      setFeedback({
+        type: "error",
+        message: err?.response?.data?.message || err.message || "Could not apply approved increment to fee matrix."
+      });
+    } finally {
+      setLoading(false);
+    }
+  };
 
-    const updated = classFeeMatrix.map((item) => {
-      if (approvedReq.targetClassCode === "ALL" || item.classCode === approvedReq.targetClassCode) {
-        const oldFee = item.feePerStudent;
-        const newFee = isPct
-          ? Math.round((oldFee + (oldFee * (incVal / 100))) * 100) / 100
-          : Math.round((oldFee + incVal) * 100) / 100;
-
-        const historyEntry = {
-          id: Date.now() + Math.random(),
-          incrementType: approvedReq.type,
-          incrementValue: incVal,
-          previousFee: oldFee,
-          updatedFee: newFee,
-          date: new Date().toISOString().split("T")[0],
-          reason: approvedReq.reason,
-          approvedBy: approvedReq.approvedBy || "Headmaster Dr. Arthur Sterling"
-        };
-        return {
-          ...item,
-          feePerStudent: newFee,
-          incrementHistory: [historyEntry, ...(item.incrementHistory || [])]
-        };
+  // Wrap Financial Year & Archive Ledger (Server-Persisted with Cryptographic SHA-256 Digest)
+  const handleWrapFinancialYear = async () => {
+    setLoading(true);
+    try {
+      const res = await apiClient.post("/finance/fiscal-years/wrap", { year: currentFinancialYear });
+      const fd = res?.data?.data;
+      if (fd) {
+        if (fd.currentFinancialYear) setCurrentFinancialYear(Number(fd.currentFinancialYear));
+        setIsYearEndClosed(Boolean(fd.isYearEndClosed));
+        if (Array.isArray(fd.archivedYears)) setArchivedYears(fd.archivedYears);
+      } else {
+        await fetchFiscalYears();
       }
-      return item;
-    });
-
-    setClassFeeMatrix(updated);
-    localStorage.setItem("gbs_class_fee_matrix", JSON.stringify(updated));
-
-    // Mark request as applied in pending list
-    const updatedReqs = pendingIncrementRequests.map(r => r.id === approvedReq.id ? { ...r, status: "APPLIED_IN_MATRIX" } : r);
-    setPendingIncrementRequests(updatedReqs);
-    localStorage.setItem("gbs_accountant_increment_requests", JSON.stringify(updatedReqs));
-
-    setFeedback({
-      type: "success",
-      message: `✅ Headmaster-approved increment of ${incVal}${isPct ? '%' : currencySymbol} officially applied to ${approvedReq.targetClassName || approvedReq.targetClassCode}! Institutional compilation successfully recalculated.`
-    });
+      setShowWrapYearModal(false);
+      setFeedback({
+        type: "success",
+        message: `Financial Year ${currentFinancialYear} wrapped and sealed with SHA-256 audit checksum.`
+      });
+    } catch (err) {
+      if (checkUnauthorizedAndHandle(err)) return;
+      setFeedback({
+        type: "error",
+        message: err?.response?.data?.message || err.message || "Could not wrap financial year."
+      });
+    } finally {
+      setLoading(false);
+    }
   };
 
-  // Wrap Financial Year & Archive Ledger (Showing Year Number, Date, and Time of Wrapping)
-  const handleWrapFinancialYear = () => {
-    const now = new Date();
-    const dateStr = now.toISOString().split("T")[0];
-    const timeStr = now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
-    const isDemo = isDemoSandboxMode();
-    const realBilled = Number(telemetry.totalBilled || 0) || (isDemo ? 148500 : 0);
-    const realCollected = Number(telemetry.totalCollected || 0) || (isDemo ? 124200 : 0);
-    const realExpenses = Number(telemetry.totalExpenses || 0) || (isDemo ? 31200 : 0);
-    const realRate = Number(telemetry.collectionRate || 0) || (realBilled > 0 ? Math.round((realCollected / realBilled) * 1000) / 10 : (isDemo ? 83.6 : 0));
-    const newArchive = {
-      academicYear: `Year ${currentFinancialYear} (${currentFinancialYear}-${currentFinancialYear + 1})`,
-      yearNumber: currentFinancialYear,
-      wrappedDate: `${dateStr} ${timeStr}`,
-      wrappedTime: timeStr,
-      wrappedTimestamp: now.toISOString(),
-      reportStatus: `REPORT HAS BEEN WRAPPED • Year: ${currentFinancialYear} | Date: ${dateStr} | Time: ${timeStr}`,
-      totalInvoiced: realBilled,
-      totalCollected: realCollected,
-      totalExpenses: realExpenses,
-      netSurplus: realCollected - realExpenses,
-      collectionRate: `${realRate}%`,
-      auditorStatus: "GAAP & IFRS CERTIFIED UNQUALIFIED OPINION",
-      auditChecksum: `SHA256: ${Math.random().toString(36).substring(2, 10)}${Math.random().toString(36).substring(2, 10)}`.toUpperCase()
-    };
-
-    const updated = [newArchive, ...archivedYears];
-    setArchivedYears(updated);
-    localStorage.setItem("gbs_financial_archives", JSON.stringify(updated));
-    localStorage.setItem(`gbs_financial_year_${currentFinancialYear}_wrapped`, "true");
-    setIsYearEndClosed(true);
-    setShowWrapYearModal(false);
-
-    setFeedback({
-      type: "success",
-      message: `🎉 Financial Year Report for Year ${currentFinancialYear} successfully wrapped together with Year Number ${currentFinancialYear}! Automatically prompting to start new financial year account for ${currentFinancialYear + 1}.`
-    });
-  };
-
-  const handleStartNewFinancialYear = () => {
-    const nextYear = currentFinancialYear + 1;
-    setCurrentFinancialYear(nextYear);
-    setIsYearEndClosed(false);
-    localStorage.setItem("gbs_financial_current_year", String(nextYear));
-    localStorage.removeItem(`gbs_financial_year_${nextYear}_wrapped`);
-    setTelemetry({
-      totalBilled: 0,
-      totalCollected: 0,
-      totalPending: 0,
-      collectionRate: 0,
-      totalExpenses: 0
-    });
-    setFeedback({
-      type: "success",
-      message: `🚀 Success! Financial Year Account for Year ${nextYear} (January — December) officially opened! New ledger initialized.`
-    });
+  const handleStartNewFinancialYear = async () => {
+    setLoading(true);
+    try {
+      const res = await apiClient.post("/finance/fiscal-years/start-next", {});
+      const fd = res?.data?.data;
+      const nextYear = Number(fd?.currentFinancialYear || (currentFinancialYear + 1));
+      setCurrentFinancialYear(nextYear);
+      setIsYearEndClosed(Boolean(fd?.isYearEndClosed));
+      if (Array.isArray(fd?.archivedYears)) setArchivedYears(fd.archivedYears);
+      setSelectedAuditPeriod(`Fiscal Year (${nextYear})`);
+      await fetchTelemetry();
+      setFeedback({
+        type: "success",
+        message: `Financial Year ${nextYear} opened on server.`
+      });
+    } catch (err) {
+      if (checkUnauthorizedAndHandle(err)) return;
+      setFeedback({
+        type: "error",
+        message: err?.response?.data?.message || err.message || "Could not start next financial year."
+      });
+    } finally {
+      setLoading(false);
+    }
   };
 
   const handleLogout = () => {
@@ -1614,15 +1339,48 @@ export default function AccountantDashboard() {
     navigate("/login/accountant");
   };
 
+  const normalizedGlobalQuery = searchQuery.trim().toLowerCase();
+  const matchesGlobalQuery = (...fields) => {
+    if (!normalizedGlobalQuery) return true;
+    return fields.some((f) => String(f ?? "").toLowerCase().includes(normalizedGlobalQuery));
+  };
+
+  const filteredInvoices = invoices.filter((inv) =>
+    matchesGlobalQuery(inv.invoiceNumber, inv.title, inv.status, inv.studentName)
+  );
+
+  const filteredFeeStructures = feeStructures.filter((f) =>
+    matchesGlobalQuery(f.code, f.name, f.category, f.term)
+  );
+
   const filteredDebtors = debtorsList.filter((d) => {
-    const query = debtorSearchQuery.toLowerCase();
+    const query = (debtorSearchQuery || searchQuery || "").toLowerCase();
+    if (!query) return true;
     return (
-      d.studentName.toLowerCase().includes(query) ||
-      d.studentClass.toLowerCase().includes(query) ||
-      d.studentId.toLowerCase().includes(query) ||
-      d.parentPhone.toLowerCase().includes(query)
+      String(d.studentName || "").toLowerCase().includes(query) ||
+      String(d.studentClass || "").toLowerCase().includes(query) ||
+      String(d.studentId || "").toLowerCase().includes(query) ||
+      String(d.indexNumber || "").toLowerCase().includes(query) ||
+      String(d.parentPhone || "").toLowerCase().includes(query)
     );
   });
+
+  const filteredExpenses = expenses.filter((ex) => {
+    const catMatch = expenseFilterCategory === "ALL" || String(ex.category || "").toUpperCase() === expenseFilterCategory;
+    return catMatch && matchesGlobalQuery(ex.expenseNumber, ex.title, ex.category, ex.vendorName);
+  });
+
+  const filteredArchivedExpenses = archivedExpensesList.filter((ex) =>
+    matchesGlobalQuery(ex.expenseNumber, ex.title, ex.category, ex.vendorName)
+  );
+
+  const filteredAlumniPledges = alumniPledges.filter((p) =>
+    matchesGlobalQuery(p.receiptRef, p.donorName, p.gradClass, p.campaign, p.paymentMethod)
+  );
+
+  const filteredHeadmasterPurchases = headmasterPurchases.filter((item) =>
+    matchesGlobalQuery(item.id, item.itemDescription, item.category, item.vendor, item.authorizedBy, item.disbursementVoucher)
+  );
 
   const accountantMenuItems = [
     { id: "invoices", label: "Student Invoicing & Arrears", icon: "📑", group: "Billing & Collections", badge: invoices.length || null, description: `Create and dispatch termly fee invoices (${activeCurrency.code} ${activeCurrency.symbol})` },
@@ -1643,31 +1401,36 @@ export default function AccountantDashboard() {
     { id: "clinic", label: "My Health Status", icon: "🩺", group: "Comms & Health", description: "Read-only personal health record & referral visibility" }
   ];
 
+  const kpiBilled = Number(telemetry.totalBilled || 0) || (isDemoTenant ? 148500 : 0);
+  const kpiCollected = Number(telemetry.totalCollected || 0) || (isDemoTenant ? 124200 : 0);
+  const kpiPending = Number(telemetry.totalPending || 0) || (isDemoTenant ? 24300 : 0);
+  const kpiRate = Number(telemetry.collectionRate || 0) || (isDemoTenant ? 83.6 : 0);
+
   const accountantKpis = [
     {
       label: `Total Billed (${activeCurrency.code})`,
-      value: `${currencySymbol}${(telemetry.totalBilled ?? (isDemoTenant ? 148500 : 0)).toLocaleString()}`,
+      value: `${currencySymbol}${kpiBilled.toLocaleString()}`,
       meta: `${invoices.length} invoices issued`,
       icon: "💰",
       onClick: () => setActiveTab("invoices")
     },
     {
       label: "Total Collected",
-      value: `${currencySymbol}${(telemetry.totalCollected ?? (isDemoTenant ? 124200 : 0)).toLocaleString()}`,
+      value: `${currencySymbol}${kpiCollected.toLocaleString()}`,
       meta: "Synced live with Headmaster",
       icon: "💳",
       onClick: () => setActiveTab("payments")
     },
     {
       label: "Arrears Due",
-      value: `${currencySymbol}${(telemetry.totalPending ?? (isDemoTenant ? 24300 : 0)).toLocaleString()}`,
+      value: `${currencySymbol}${kpiPending.toLocaleString()}`,
       meta: "Active debtor accounts",
       icon: "⏳",
       onClick: () => setActiveTab("debtors")
     },
     {
       label: "Collection Rate",
-      value: `${telemetry.collectionRate ?? (isDemoTenant ? 83.6 : 0)}%`,
+      value: `${kpiRate}%`,
       meta: `${activeCurrency.flag || "🌍"} ${activeCurrency.countryName || "Official"} Currency`,
       icon: "📈",
       onClick: () => setActiveTab("statements")
@@ -1688,6 +1451,9 @@ export default function AccountantDashboard() {
         activeTab={activeTab}
         onSelectTab={(id) => setActiveTab(id)}
         searchPlaceholder="Search invoices, debtors, gateways, payroll, reports..."
+        searchValue={searchQuery}
+        onSearchChange={setSearchQuery}
+        notificationCount={filteredDebtors.filter((d) => Number(d.totalArrears || 0) > 0).length}
         onNotificationsClick={() => setActiveTab("debtors")}
         onMessagesClick={() => setActiveTab("calls")}
         onOpenOperatingGuide={() => setShowAccountantGuideModal(true)}
@@ -1806,6 +1572,37 @@ export default function AccountantDashboard() {
       >
         <main className="role-main" style={{ padding: 0, maxWidth: "100%" }}>
 
+          {loadError && (
+            <div
+              data-testid="accountant-load-error-banner"
+              style={{
+                padding: "12px 18px",
+                borderRadius: "10px",
+                marginBottom: "1rem",
+                fontSize: "0.88rem",
+                fontWeight: "600",
+                display: "flex",
+                justifyContent: "space-between",
+                alignItems: "center",
+                gap: "12px",
+                backgroundColor: "rgba(239, 68, 68, 0.16)",
+                border: "1px solid rgba(239, 68, 68, 0.45)",
+                color: "#fecaca"
+              }}
+            >
+              <span>⚠️ {loadError}</span>
+              <button
+                type="button"
+                className="btn-secondary"
+                disabled={hydrating}
+                onClick={hydrateAccountantData}
+                style={{ padding: "5px 12px", fontSize: "0.8rem", borderColor: "#f87171", color: "#fecaca" }}
+              >
+                {hydrating ? "Retrying..." : "↻ Retry"}
+              </button>
+            </div>
+          )}
+
           {/* Feedback Alert */}
           {feedback && (
             <div
@@ -1838,7 +1635,7 @@ export default function AccountantDashboard() {
 
           {/* Primary Accountant navigation is cleanly organized in the Royal Maroon Left Sidebar */}
 
-          {/* Active Fiscal Year 2026 Notification & Auto-Wrap Banner */}
+          {/* Active Fiscal Year Notification & Auto-Wrap Banner */}
           <div className="gbs-overview-only" style={{
             background: "linear-gradient(135deg, rgba(2, 132, 199, 0.22) 0%, rgba(30, 58, 138, 0.45) 100%)",
             border: "1.5px solid #38bdf8",
@@ -1858,14 +1655,14 @@ export default function AccountantDashboard() {
                 <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
                   <span style={{ fontSize: "0.82rem", color: "#38bdf8", fontWeight: 900, letterSpacing: "1px" }}>ACTIVE FINANCIAL CALENDAR:</span>
                   <span style={{ background: "#0284c7", color: "#ffffff", padding: "2px 10px", borderRadius: "999px", fontSize: "0.85rem", fontWeight: 900 }}>
-                    FINANCIAL YEAR 2026
+                    FINANCIAL YEAR {currentFinancialYear}
                   </span>
                 </div>
                 <h4 style={{ margin: "4px 0 2px", color: "#f8fafc", fontSize: "1.05rem" }}>
-                  Institutional Financial Entries & Balance Sheet for Year 2026
+                  Institutional Financial Entries & Balance Sheet for Year {currentFinancialYear}
                 </h4>
                 <p style={{ margin: 0, fontSize: "0.82rem", color: "#cbd5e1" }}>
-                  Fiscal period commenced Jan 1, 2026. At year-end, the system automatically wraps and rolls over fresh for the following year while preserving permanent archives.
+                  Fiscal period commenced Jan 1, {currentFinancialYear}. At year-end, the system wraps and rolls over for the next calendar year while preserving permanent archives.
                 </p>
               </div>
             </div>
@@ -1875,7 +1672,7 @@ export default function AccountantDashboard() {
               </span>
               <button
                 type="button"
-                onClick={() => setFeedback({ type: "info", message: "📅 Fiscal year 2026 ledger is active and in balance. Auto-rollover and archival will trigger on Dec 31, 2026." })}
+                onClick={() => setFeedback({ type: "info", message: `Fiscal year ${currentFinancialYear} ledger is active. Year-end wrap and rollover become ready Dec 31, ${currentFinancialYear}.` })}
                 style={{ background: "rgba(56, 189, 248, 0.2)", border: "1px solid #38bdf8", color: "#38bdf8", padding: "6px 14px", borderRadius: "8px", fontSize: "0.78rem", fontWeight: 800, cursor: "pointer" }}
               >
                 ℹ️ Rollover Policy
@@ -1949,6 +1746,31 @@ export default function AccountantDashboard() {
                   Issue Comprehensive Student Invoice (Tuition + Hostel Accommodation)
                 </h4>
                 <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))", gap: "12px", marginBottom: "12px" }}>
+                  <div>
+                    <label style={{ display: "block", fontSize: "0.75rem", color: "#94a3b8", marginBottom: "4px" }}>Select Enrolled Student *</label>
+                    <select
+                      className="filter-select"
+                      style={{ width: "100%" }}
+                      value={newInvoice.studentId}
+                      onChange={(e) => {
+                        const selId = e.target.value;
+                        const stu = studentDirectory.find((s) => String(s.id) === String(selId));
+                        setNewInvoice({
+                          ...newInvoice,
+                          studentId: selId,
+                          studentName: stu ? `${stu.firstName || ""} ${stu.lastName || ""}`.trim() : newInvoice.studentName,
+                          studentClass: stu?.className || stu?.classCode || stu?.studentCode || newInvoice.studentClass
+                        });
+                      }}
+                    >
+                      <option value="">-- Choose Student ({studentDirectory.length}) --</option>
+                      {studentDirectory.map((stu) => (
+                        <option key={stu.id} value={stu.id}>
+                          {`${stu.firstName || ""} ${stu.lastName || ""}`.trim()} ({stu.studentCode || `ID #${stu.id}`})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
                   <div>
                     <label style={{ display: "block", fontSize: "0.75rem", color: "#94a3b8", marginBottom: "4px" }}>Invoice Title</label>
                     <input
@@ -2058,22 +1880,22 @@ export default function AccountantDashboard() {
                     </tr>
                   </thead>
                   <tbody>
-                    {invoices.length === 0 ? (
+                    {filteredInvoices.length === 0 ? (
                       <tr>
                         <td colSpan="8" style={{ textAlign: "center", padding: "2.5rem 1rem", color: "#94a3b8" }}>
                           <div style={{ fontSize: "1.5rem", marginBottom: "0.5rem" }}>📄</div>
-                          <div style={{ fontWeight: 700 }}>No Institutional Invoices Generated Yet</div>
-                          <div style={{ fontSize: "0.82rem", color: "#64748b" }}>Click "+ Create New Invoice" above to issue a tuition or hostel fee bill.</div>
+                          <div style={{ fontWeight: 700 }}>No Institutional Invoices Matching Filter</div>
+                          <div style={{ fontSize: "0.82rem", color: "#64748b" }}>Select a student and use the invoice builder above to issue a tuition or hostel bill.</div>
                         </td>
                       </tr>
                     ) : (
-                      invoices.map((inv) => (
+                      filteredInvoices.map((inv) => (
                         <tr key={inv.id}>
                           <td><strong>{inv.invoiceNumber}</strong></td>
                           <td>{inv.title}</td>
-                          <td>{currencySymbol}{inv.amount}</td>
-                          <td>{currencySymbol}{inv.discountAmount || 0}</td>
-                          <td style={{ color: "#34d399", fontWeight: "700" }}>{currencySymbol}{(inv.amount - (inv.discountAmount || 0)).toFixed(2)}</td>
+                          <td>{currencySymbol}{Number(inv.amount || 0).toFixed(2)}</td>
+                          <td>{currencySymbol}{Number(inv.discountAmount || 0).toFixed(2)}</td>
+                          <td style={{ color: "#34d399", fontWeight: "700" }}>{currencySymbol}{(Number(inv.amount || 0) - Number(inv.discountAmount || 0)).toFixed(2)}</td>
                           <td>{new Date(inv.dueDate).toLocaleDateString()}</td>
                           <td>
                             <span className={`badge-status ${inv.status === "PAID" ? "badge-present" : "badge-absent"}`}>
@@ -2170,11 +1992,11 @@ export default function AccountantDashboard() {
                             <div style={{ fontSize: "0.85rem", color: "#f8fafc" }}>{d.parentName}</div>
                             <div style={{ fontSize: "0.75rem", color: "#34d399" }}>📞 {d.parentPhone}</div>
                           </td>
-                          <td style={{ color: "#fca5a5" }}>{currencySymbol}{d.tuitionOwed.toFixed(2)}</td>
-                          <td style={{ color: "#fca5a5" }}>{currencySymbol}{d.hostelOwed.toFixed(2)}</td>
+                          <td style={{ color: "#fca5a5" }}>{currencySymbol}{Number(d.tuitionOwed || 0).toFixed(2)}</td>
+                          <td style={{ color: "#fca5a5" }}>{currencySymbol}{Number(d.hostelOwed || 0).toFixed(2)}</td>
                           <td>
                             <strong style={{ color: "#ef4444", fontSize: "1rem" }}>
-                              {currencySymbol}{d.totalArrears.toFixed(2)}
+                              {currencySymbol}{Number(d.totalArrears || 0).toFixed(2)}
                             </strong>
                           </td>
                           <td>
@@ -2316,7 +2138,7 @@ export default function AccountantDashboard() {
                     </span>
                   </div>
                 )}
-                {feeStructures.map((f) => (
+                {filteredFeeStructures.map((f) => (
                   <div key={f.id} className="item-card">
                     <span className="role-portal-badge" style={{ color: "#3b82f6" }}>{f.category}</span>
                     <h3 style={{ margin: "4px 0" }}>{f.name}</h3>
@@ -2331,8 +2153,8 @@ export default function AccountantDashboard() {
           {/* TAB: REGISTERED CLASSES TUITION MATRIX & INSTITUTION-WIDE COMPILATION */}
           {activeTab === "matrix" && (() => {
             const filteredMatrix = classFeeMatrix.filter((c) => {
-              if (matrixTierFilter === "ALL") return true;
-              return c.tier === matrixTierFilter;
+              const tierOk = matrixTierFilter === "ALL" || c.tier === matrixTierFilter;
+              return tierOk && matchesGlobalQuery(c.classCode, c.className, c.level, c.tier);
             });
             const matrixTotalStudents = classFeeMatrix.reduce((acc, c) => acc + (c.studentCount || 0), 0);
             const matrixGrandTotalPerTerm = classFeeMatrix.reduce((acc, c) => acc + ((c.studentCount || 0) * (c.feePerStudent || 0)), 0);
@@ -2389,14 +2211,6 @@ export default function AccountantDashboard() {
                       transition: "all 0.2s ease",
                       boxShadow: "0 6px 18px rgba(56, 189, 248, 0.2)"
                     }}
-                    onMouseEnter={(e) => {
-                      e.currentTarget.style.transform = "translateY(-3px)";
-                      e.currentTarget.style.boxShadow = "0 12px 28px rgba(56, 189, 248, 0.35)";
-                    }}
-                    onMouseLeave={(e) => {
-                      e.currentTarget.style.transform = "none";
-                      e.currentTarget.style.boxShadow = "0 6px 18px rgba(56, 189, 248, 0.2)";
-                    }}
                     aria-label="Click to expand full interactive breakdown grouped by tier (Basic, JHS, SHS, University)"
                   >
                     <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
@@ -2443,7 +2257,7 @@ export default function AccountantDashboard() {
                           ✓ HEADMASTER AUTHORIZATION CONFIRMED
                         </span>
                         <h3 style={{ margin: "4px 0", color: "#f8fafc", fontSize: "1.1rem" }}>
-                          Official Fee Increment Authorized by Headmaster Dr. Arthur Sterling
+                          Official Fee Increment Authorized by {pendingIncrementRequests.find((r) => r.status === "APPROVED")?.approvedBy || primaryApproverName}
                         </h3>
                         <p style={{ margin: 0, fontSize: "0.85rem", color: "#cbd5e1" }}>
                           Exact authorized addition: <strong style={{ color: "#34d399" }}>
@@ -2653,171 +2467,11 @@ export default function AccountantDashboard() {
           {activeTab === "gateways" && (
             <div className="role-workspace-card">
               <PaymentGatewayAdminPanel
-                tenantId={currentUser?.tenantId || 1}
-                currencySymbol={currencySymbol === "$" ? "GHS" : (currencySymbol || "GHS")}
+                tenantId={currentUser?.tenantId || null}
+                currencySymbol={activeCurrency?.code || currencySymbol || "GHS"}
                 allowConfigEdit={true}
                 title="Institutional Payment Gateways & Reference Verification"
               />
-            </div>
-          )}
-
-          {false && activeTab === "gateways_legacy_disabled" && (
-            <div className="role-workspace-card">
-              <div className="workspace-title-row" style={{ flexWrap: "wrap", gap: "12px" }}>
-                <div>
-                  <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
-                    <span style={{ fontSize: "1.4rem" }}>🌐</span>
-                    <h2 style={{ margin: 0, color: "#38bdf8" }}>
-                      INSTITUTIONAL PAYMENT GATEWAYS DIRECTORY & RECONCILIATION CHANNELS
-                    </h2>
-                  </div>
-                  <p style={{ margin: "4px 0 0", color: "#94a3b8" }}>
-                    Every active payment gateway displayed for bursar reference, merchant identification, settlement SLA tracking, and real-time transaction verification.
-                  </p>
-                </div>
-                <div style={{ display: "flex", gap: "8px", alignItems: "center" }}>
-                  <span className="badge-status badge-present" style={{ fontSize: "0.8rem", padding: "6px 14px" }}>
-                    ● 9 / 9 Gateways Online & Operational
-                  </span>
-                </div>
-              </div>
-
-              {/* Reference Verification Search Tool */}
-              <div style={{ background: "rgba(15, 23, 42, 0.8)", border: "1.5px solid rgba(56, 189, 248, 0.35)", borderRadius: "12px", padding: "1.25rem", marginBottom: "1.5rem" }}>
-                <form onSubmit={handleVerifyGatewayReference} style={{ display: "flex", gap: "10px", alignItems: "center", flexWrap: "wrap" }}>
-                  <div style={{ flex: 1, minWidth: "260px" }}>
-                    <label style={{ display: "block", fontSize: "0.78rem", color: "#94a3b8", marginBottom: "4px", fontWeight: 700 }}>
-                      🔍 Verify Gateway Transaction Reference / Settlement Hash:
-                    </label>
-                    <input
-                      type="text"
-                      placeholder="Enter Gateway Ref (e.g. GW-881920, MOMO-TX-49201, PSTK-9021)"
-                      value={gatewayVerifyInput}
-                      onChange={(e) => setGatewayVerifyInput(e.target.value)}
-                      className="filter-input"
-                      style={{ width: "100%", fontWeight: "700", fontFamily: "monospace" }}
-                    />
-                  </div>
-                  <button
-                    type="submit"
-                    className="btn-primary"
-                    style={{ background: "linear-gradient(135deg, #0284c7, #38bdf8)", padding: "10px 20px", fontWeight: 800, marginTop: "18px", cursor: "pointer" }}
-                  >
-                    ⚡ Verify Reference Live
-                  </button>
-                </form>
-
-                {gatewayVerifyResult && (
-                  <div
-                    style={{
-                      marginTop: "12px",
-                      padding: "12px",
-                      background: gatewayVerifyResult.found === false ? "rgba(239, 68, 68, 0.14)" : "rgba(16, 185, 129, 0.12)",
-                      border: `1px solid ${gatewayVerifyResult.found === false ? "#ef4444" : "#10b981"}`,
-                      borderRadius: "8px",
-                      display: "flex",
-                      justifyContent: "space-between",
-                      alignItems: "center",
-                      flexWrap: "wrap",
-                      gap: "10px"
-                    }}
-                  >
-                    <div>
-                      <strong style={{ color: gatewayVerifyResult.found === false ? "#fca5a5" : "#34d399", fontSize: "0.85rem" }}>
-                        {gatewayVerifyResult.found === false ? "⛔ GATEWAY RECORD NOT FOUND:" : "✓ GATEWAY RECORD CONFIRMED:"}
-                      </strong>
-                      <span style={{ color: "#f8fafc", fontSize: "0.85rem", marginLeft: "8px" }}>
-                        Ref: <code>{gatewayVerifyResult.reference}</code> • Amount: {currencySymbol} {gatewayVerifyResult.amount} • Channel: {gatewayVerifyResult.method}
-                      </span>
-                    </div>
-                    <span
-                      style={{
-                        background: gatewayVerifyResult.found === false ? "#ef4444" : "#10b981",
-                        color: gatewayVerifyResult.found === false ? "#ffffff" : "#022c22",
-                        padding: "3px 10px",
-                        borderRadius: "999px",
-                        fontSize: "0.72rem",
-                        fontWeight: 800
-                      }}
-                    >
-                      {gatewayVerifyResult.status}
-                    </span>
-                  </div>
-                )}
-              </div>
-
-              {/* Gateways Grid */}
-              <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(360px, 1fr))", gap: "1.25rem" }}>
-                {paymentGateways.map((gw) => {
-                  const isTesting = testedGateways[gw.id] === "TESTING";
-                  const isVerified = testedGateways[gw.id] === "VERIFIED";
-
-                  return (
-                    <div
-                      key={gw.id}
-                      style={{
-                        background: "rgba(15, 23, 42, 0.75)",
-                        border: "1px solid rgba(255, 255, 255, 0.1)",
-                        borderRadius: "12px",
-                        padding: "1.25rem",
-                        display: "flex",
-                        flexDirection: "column",
-                        gap: "10px",
-                        position: "relative"
-                      }}
-                    >
-                      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start" }}>
-                        <div>
-                          <span style={{ fontSize: "0.7rem", color: "#38bdf8", fontWeight: 800, fontFamily: "monospace" }}>{gw.id}</span>
-                          <h3 style={{ margin: "2px 0 0", color: "#f8fafc", fontSize: "1.05rem", fontWeight: 800 }}>{gw.name}</h3>
-                          <span style={{ fontSize: "0.75rem", color: "#94a3b8" }}>{gw.settlementAccount}</span>
-                        </div>
-                        <span style={{
-                          background: gw.status === "ONLINE" ? "rgba(16, 185, 129, 0.2)" : "rgba(239, 68, 68, 0.2)",
-                          color: gw.status === "ONLINE" ? "#34d399" : "#f87171",
-                          padding: "2px 8px",
-                          borderRadius: "6px",
-                          fontSize: "0.7rem",
-                          fontWeight: 800
-                        }}>
-                          ● {gw.status} ({gw.uptime})
-                        </span>
-                      </div>
-
-                      <div style={{ background: "rgba(2, 6, 23, 0.6)", padding: "10px", borderRadius: "8px", fontSize: "0.78rem", color: "#94a3b8", display: "flex", flexDirection: "column", gap: "4px" }}>
-                        <div>Merchant Code: <strong style={{ color: "#f8fafc", fontFamily: "monospace" }}>{gw.merchantId}</strong></div>
-                        <div>Settlement SLA: <span style={{ color: "#34d399", fontWeight: 700 }}>{gw.settlementSLA}</span></div>
-                        <div>Currencies: <strong style={{ color: "#cbd5e1" }}>{gw.supportedCurrencies.join(", ")}</strong></div>
-                        <div>Webhook: <code style={{ color: "#38bdf8", fontSize: "0.72rem" }}>{gw.webhookStatus}</code></div>
-                        <div>Processed Vol: <strong style={{ color: "#fbbf24" }}>GHS {gw.totalProcessed.toLocaleString()}</strong> ({gw.totalCount} txns)</div>
-                      </div>
-
-                      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginTop: "auto", paddingTop: "8px", borderTop: "1px solid rgba(255, 255, 255, 0.06)" }}>
-                        <span style={{ fontSize: "0.72rem", color: "#64748b" }}>
-                          Last Ping: {gw.lastPing}
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => handleTestPingGateway(gw.id)}
-                          disabled={isTesting}
-                          style={{
-                            background: isVerified ? "rgba(16, 185, 129, 0.2)" : "rgba(56, 189, 248, 0.15)",
-                            border: isVerified ? "1px solid #10b981" : "1px solid #38bdf8",
-                            color: isVerified ? "#34d399" : "#38bdf8",
-                            padding: "6px 12px",
-                            borderRadius: "6px",
-                            fontSize: "0.76rem",
-                            fontWeight: 800,
-                            cursor: "pointer"
-                          }}
-                        >
-                          {isTesting ? "⏳ Testing Ping..." : isVerified ? "✓ Verified Online" : "⚡ Test Ping & Verify"}
-                        </button>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
             </div>
           )}
 
@@ -2838,7 +2492,7 @@ export default function AccountantDashboard() {
               if (paymentDateFilter === "YESTERDAY") return pDate === yesterday;
               if (paymentDateFilter === "PAST_7_DAYS") return pDate >= sevenDaysAgo && pDate <= today;
               if (paymentDateFilter === "THIS_MONTH") return pDate.startsWith(thisMonth);
-              return true;
+              return matchesGlobalQuery(p.receiptNumber, p.reference, p.studentName, p.indexNumber, p.studentClass, p.paidByName, p.paymentMethod);
             });
 
             const totalGroupedAmount = filteredReconciledPayments
@@ -3165,7 +2819,7 @@ export default function AccountantDashboard() {
                     onClick={() => setShowArchivedExpenses(false)}
                     style={{ fontSize: "0.82rem" }}
                   >
-                    Active Expenses ({expenses.length || 4})
+                    Active Expenses ({expenses.length})
                   </button>
                   <button
                     type="button"
@@ -3238,54 +2892,21 @@ export default function AccountantDashboard() {
                         </tr>
                       </thead>
                       <tbody>
-                        {expenses.length === 0 ? (
-                          <>
-                            <tr>
-                              <td><strong>EXP-2026-081</strong></td>
-                              <td>High-Speed Dedicated Fiber Internet</td>
-                              <td>TECHNOLOGY</td>
-                              <td>Vodafone Cloud Services</td>
-                              <td style={{ color: "#f87171", fontWeight: "700" }}>{currencySymbol}1,850.00</td>
-                              <td>2026-10-14</td>
-                              <td>
-                                <button
-                                  type="button"
-                                  className="btn-secondary"
-                                  style={{ padding: "4px 8px", fontSize: "0.75rem" }}
-                                  onClick={() => handleArchiveExpense({ id: 81, expenseNumber: "EXP-2026-081", title: "High-Speed Dedicated Fiber Internet", category: "TECHNOLOGY", amount: 1850.00, vendorName: "Vodafone Cloud Services" })}
-                                >
-                                  📦 Move to Archive
-                                </button>
-                              </td>
-                            </tr>
-                            <tr>
-                              <td><strong>EXP-2026-082</strong></td>
-                              <td>Biochemical Reagents & Physics Lab Supplies</td>
-                              <td>LAB_SUPPLIES</td>
-                              <td>Global Scientific Ltd</td>
-                              <td style={{ color: "#f87171", fontWeight: "700" }}>{currencySymbol}3,400.00</td>
-                              <td>2026-10-12</td>
-                              <td>
-                                <button
-                                  type="button"
-                                  className="btn-secondary"
-                                  style={{ padding: "4px 8px", fontSize: "0.75rem" }}
-                                  onClick={() => handleArchiveExpense({ id: 82, expenseNumber: "EXP-2026-082", title: "Biochemical Reagents & Physics Lab Supplies", category: "LAB_SUPPLIES", amount: 3400.00, vendorName: "Global Scientific Ltd" })}
-                                >
-                                  📦 Move to Archive
-                                </button>
-                              </td>
-                            </tr>
-                          </>
+                        {filteredExpenses.length === 0 ? (
+                          <tr>
+                            <td colSpan="7" style={{ textAlign: "center", padding: "2rem", color: "#94a3b8" }}>
+                              No operating expenses recorded yet for {reportSchoolName}. Log real institutional expenditures using the form above.
+                            </td>
+                          </tr>
                         ) : (
-                          expenses.map((ex) => (
+                          filteredExpenses.map((ex) => (
                             <tr key={ex.id}>
                               <td><strong style={{ fontFamily: "monospace" }}>{ex.expenseNumber}</strong></td>
                               <td>{ex.title}</td>
                               <td>{ex.category}</td>
                               <td>{ex.vendorName || "General Vendor"}</td>
-                              <td style={{ color: "#f87171", fontWeight: "700" }}>{currencySymbol}{ex.amount}</td>
-                              <td>{new Date(ex.incurredAt).toLocaleDateString()}</td>
+                              <td style={{ color: "#f87171", fontWeight: "700" }}>{currencySymbol}{Number(ex.amount || 0).toFixed(2)}</td>
+                              <td>{ex.incurredAt ? new Date(ex.incurredAt).toLocaleDateString() : "Recorded"}</td>
                               <td>
                                 <button
                                   type="button"
@@ -3325,14 +2946,14 @@ export default function AccountantDashboard() {
                           </tr>
                         </thead>
                         <tbody>
-                          {archivedExpensesList.map((a, idx) => (
-                            <tr key={idx}>
-                              <td><strong>{a.expenseNumber || `EXP-${idx}`}</strong></td>
+                          {filteredArchivedExpenses.map((a, idx) => (
+                            <tr key={a.id || idx}>
+                              <td><strong>{a.expenseNumber || `EXP-${idx + 1}`}</strong></td>
                               <td>{a.title}</td>
                               <td>{a.category}</td>
-                              <td>{a.vendorName}</td>
-                              <td style={{ color: "#f87171", fontWeight: "700" }}>{currencySymbol}{a.amount}</td>
-                              <td>{new Date(a.archivedAt).toLocaleString()}</td>
+                              <td>{a.vendorName || "General Vendor"}</td>
+                              <td style={{ color: "#f87171", fontWeight: "700" }}>{currencySymbol}{Number(a.amount || 0).toFixed(2)}</td>
+                              <td>{a.archivedAt ? new Date(a.archivedAt).toLocaleString() : "Archived"}</td>
                             </tr>
                           ))}
                         </tbody>
@@ -3373,7 +2994,7 @@ export default function AccountantDashboard() {
               </div>
 
               {/* Live Database Multi-Gateway & Period Financial Report */}
-              <FinancialReportsPanel currencySymbol={currencySymbol === "$" ? "GHS" : (currencySymbol || "GHS")} />
+              <FinancialReportsPanel currencySymbol={activeCurrency?.code || currencySymbol || "GHS"} />
 
               {/* Financial Summary Cards (Strict Live Database Figures; Demo Preview Only in Demo Sandbox) */}
               {(() => {
@@ -3676,217 +3297,275 @@ export default function AccountantDashboard() {
                   </button>
                 </div>
 
-                {/* SPREADSHEET 1: TOTAL STUDENTS BY CLASS/LEVEL WITH FEE MULTIPLIER */}
-                <div style={{ background: "rgba(15, 23, 42, 0.7)", borderRadius: "12px", border: "1px solid rgba(255, 255, 255, 0.08)", padding: "1.25rem", marginBottom: "2rem" }}>
-                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "12px" }}>
-                    <h3 style={{ margin: 0, fontSize: "1.05rem", color: "#38bdf8", display: "flex", alignItems: "center", gap: "8px" }}>
-                      <span>🎓</span> 1. Student Enrollment by Class / Academic Tier & Fee Multiplier (Count × Fee)
-                    </h3>
-                    <span style={{ fontSize: "0.8rem", color: "#a7f3d0", background: "rgba(16, 185, 129, 0.15)", padding: "3px 10px", borderRadius: "999px", fontWeight: "700" }}>
-                      Active Academic Cohorts: 8 Tiers
-                    </span>
-                  </div>
+                {/* SPREADSHEET 1: TOTAL STUDENTS BY CLASS/LEVEL WITH FEE MULTIPLIER (LIVE TENANT MATRIX) */}
+                {(() => {
+                  const liveMatrixRows = classFeeMatrix.map((c) => {
+                    const count = Number(c.studentCount || 0);
+                    const fee = Number(c.feePerStudent || 0);
+                    const gross = count * fee;
+                    const collected = Number(c.collected || 0);
+                    const arrears = Math.max(0, gross - collected);
+                    const rate = gross > 0 ? `${Math.round((collected / gross) * 1000) / 10}%` : "0.0%";
+                    return {
+                      tier: `${c.className || c.classCode} (${c.tier || "GENERAL"})`,
+                      count,
+                      fee,
+                      gross,
+                      collected,
+                      arrears,
+                      rate,
+                      live: true
+                    };
+                  });
+                  const sampleDemoRows = isDemoTenant
+                    ? [
+                        { tier: "Primary Cohort Sample (Demo)", count: 40, fee: 450, gross: 18000, collected: 16200, arrears: 1800, rate: "90.0%", live: false },
+                        { tier: "SHS Cohort Sample (Demo)", count: 55, fee: 950, gross: 52250, collected: 48500, arrears: 3750, rate: "92.8%", live: false }
+                      ]
+                    : [];
+                  const statementRows = liveMatrixRows.length > 0 ? liveMatrixRows : sampleDemoRows;
+                  const sumStudents = statementRows.reduce((s, r) => s + r.count, 0);
+                  const sumGross = statementRows.reduce((s, r) => s + r.gross, 0);
+                  const sumCollected = Number(telemetry.totalCollected || 0) || statementRows.reduce((s, r) => s + r.collected, 0);
+                  const sumArrears = Math.max(0, sumGross - sumCollected);
+                  const sumRate = sumGross > 0 ? `${Math.round((sumCollected / sumGross) * 1000) / 10}%` : "0.0%";
+                  return (
+                    <div style={{ background: "rgba(15, 23, 42, 0.7)", borderRadius: "12px", border: "1px solid rgba(255, 255, 255, 0.08)", padding: "1.25rem", marginBottom: "2rem" }}>
+                      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "12px", flexWrap: "wrap", gap: "8px" }}>
+                        <h3 style={{ margin: 0, fontSize: "1.05rem", color: "#38bdf8", display: "flex", alignItems: "center", gap: "8px" }}>
+                          <span>🎓</span> 1. Student Enrollment by Class / Academic Tier & Fee Multiplier (Count × Fee)
+                        </h3>
+                        <span style={{ fontSize: "0.8rem", color: "#a7f3d0", background: "rgba(16, 185, 129, 0.15)", padding: "3px 10px", borderRadius: "999px", fontWeight: "700" }}>
+                          Active Classes: {statementRows.length}
+                        </span>
+                      </div>
 
-                  <div className="role-table-responsive">
-                    <table className="role-table" style={{ fontSize: "0.84rem" }}>
-                      <thead>
-                        <tr>
-                          <th>Academic Tier / Class Level</th>
-                          <th style={{ textAlign: "center" }}>Enrolled Students</th>
-                          <th>Fee Standard / Student</th>
-                          <th>Gross Billing Yield (Count × Fee)</th>
-                          <th>Reconciled Collections</th>
-                          <th>Outstanding Arrears</th>
-                          <th style={{ textAlign: "center" }}>Collection Efficiency</th>
-                          <th>Audit Clearance</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {[
-                          { tier: "Nursery & Kindergarten (Pre-School)", count: 85, fee: 1200, collected: 98400, rate: "96.5%" },
-                          { tier: "Lower Primary (Classes P1 — P3)", count: 140, fee: 1500, collected: 201600, rate: "96.0%" },
-                          { tier: "Upper Primary (Classes P4 — P6)", count: 135, fee: 1650, collected: 214500, rate: "96.3%" },
-                          { tier: "Junior High School (JHS 1 — JHS 3)", count: 120, fee: 1950, collected: 221000, rate: "94.4%" },
-                          { tier: "Senior High School (SHS 1 — SHS 3)", count: 165, fee: 2500, collected: 395000, rate: "95.8%" },
-                          { tier: "University Undergraduate (BSc / BA / Law)", count: 190, fee: 4200, collected: 772000, rate: "96.7%" },
-                          { tier: "University Master's Level (M1 — M2)", count: 45, fee: 6500, collected: 285000, rate: "97.4%" },
-                          { tier: "University PhD Doctoral Level (PhD 1 — PhD 3)", count: 18, fee: 9800, collected: 174000, rate: "98.6%" }
-                        ].map((row, idx) => {
-                          const gross = row.count * row.fee;
-                          const arrears = Math.max(0, gross - row.collected);
-                          return (
-                            <tr key={idx}>
-                              <td><strong>{row.tier}</strong></td>
-                              <td style={{ textAlign: "center", fontWeight: "700", color: "#38bdf8" }}>{row.count} Students</td>
-                              <td>{currencySymbol}{row.fee.toLocaleString()}</td>
-                              <td style={{ fontWeight: "800", color: "#f8fafc" }}>{currencySymbol}{gross.toLocaleString()}</td>
-                              <td style={{ color: "#34d399", fontWeight: "700" }}>{currencySymbol}{row.collected.toLocaleString()}</td>
-                              <td style={{ color: arrears > 0 ? "#f87171" : "#94a3b8" }}>{currencySymbol}{arrears.toLocaleString()}</td>
-                              <td style={{ textAlign: "center", fontWeight: "700", color: "#38bdf8" }}>{row.rate}</td>
-                              <td><span className="badge-status badge-present">✓ AUDITED</span></td>
+                      <div className="role-table-responsive">
+                        <table className="role-table" style={{ fontSize: "0.84rem" }}>
+                          <thead>
+                            <tr>
+                              <th>Academic Tier / Class Level</th>
+                              <th style={{ textAlign: "center" }}>Enrolled Students</th>
+                              <th>Fee Standard / Student</th>
+                              <th>Gross Billing Yield (Count × Fee)</th>
+                              <th>Reconciled Collections</th>
+                              <th>Outstanding Arrears</th>
+                              <th style={{ textAlign: "center" }}>Collection Efficiency</th>
+                              <th>Audit Clearance</th>
                             </tr>
-                          );
-                        })}
-                        <tr style={{ background: "rgba(56, 189, 248, 0.1)", fontWeight: "800", borderTop: "2px solid #38bdf8" }}>
-                          <td>TOTAL ACADEMIC BODY (ALL LEVELS)</td>
-                          <td style={{ textAlign: "center", color: "#38bdf8" }}>898 Students</td>
-                          <td>Weighted Average</td>
-                          <td style={{ color: "#f8fafc" }}>{currencySymbol}2,450,650</td>
-                          <td style={{ color: "#34d399" }}>{currencySymbol}2,361,500</td>
-                          <td style={{ color: "#f87171" }}>{currencySymbol}89,150</td>
-                          <td style={{ textAlign: "center", color: "#38bdf8" }}>96.4%</td>
-                          <td><span className="badge-status badge-present">100% RECONCILED</span></td>
-                        </tr>
-                      </tbody>
-                    </table>
-                  </div>
-                </div>
+                          </thead>
+                          <tbody>
+                            {statementRows.length === 0 ? (
+                              <tr>
+                                <td colSpan="8" style={{ textAlign: "center", padding: "2rem", color: "#94a3b8" }}>
+                                  No live class fee structures or student enrollments recorded yet for {reportSchoolName}.
+                                </td>
+                              </tr>
+                            ) : (
+                              <>
+                                {statementRows.map((row, idx) => (
+                                  <tr key={idx}>
+                                    <td><strong>{row.tier}</strong></td>
+                                    <td style={{ textAlign: "center", fontWeight: "700", color: "#38bdf8" }}>{row.count} Students</td>
+                                    <td>{currencySymbol}{row.fee.toLocaleString()}</td>
+                                    <td style={{ fontWeight: "800", color: "#f8fafc" }}>{currencySymbol}{row.gross.toLocaleString()}</td>
+                                    <td style={{ color: "#34d399", fontWeight: "700" }}>{currencySymbol}{row.collected.toLocaleString()}</td>
+                                    <td style={{ color: row.arrears > 0 ? "#f87171" : "#94a3b8" }}>{currencySymbol}{row.arrears.toLocaleString()}</td>
+                                    <td style={{ textAlign: "center", fontWeight: "700", color: "#38bdf8" }}>{row.rate}</td>
+                                    <td><span className="badge-status badge-present">{row.live ? "✓ LIVE LEDGER" : "DEMO SAMPLE"}</span></td>
+                                  </tr>
+                                ))}
+                                <tr style={{ background: "rgba(56, 189, 248, 0.1)", fontWeight: "800", borderTop: "2px solid #38bdf8" }}>
+                                  <td>TOTAL ACADEMIC BODY ({reportSchoolName})</td>
+                                  <td style={{ textAlign: "center", color: "#38bdf8" }}>{sumStudents} Students</td>
+                                  <td>Live Weighted</td>
+                                  <td style={{ color: "#f8fafc" }}>{currencySymbol}{sumGross.toLocaleString()}</td>
+                                  <td style={{ color: "#34d399" }}>{currencySymbol}{sumCollected.toLocaleString()}</td>
+                                  <td style={{ color: "#f87171" }}>{currencySymbol}{sumArrears.toLocaleString()}</td>
+                                  <td style={{ textAlign: "center", color: "#38bdf8" }}>{sumRate}</td>
+                                  <td><span className="badge-status badge-present">RECONCILED</span></td>
+                                </tr>
+                              </>
+                            )}
+                          </tbody>
+                        </table>
+                      </div>
+                    </div>
+                  );
+                })()}
 
-                {/* SPREADSHEET 2: MONTHLY STAFF SALARY DISBURSEMENTS (JANUARY - DECEMBER) */}
-                <div style={{ background: "rgba(15, 23, 42, 0.7)", borderRadius: "12px", border: "1px solid rgba(255, 255, 255, 0.08)", padding: "1.25rem", marginBottom: "2rem" }}>
-                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "12px" }}>
-                    <h3 style={{ margin: 0, fontSize: "1.05rem", color: "#f472b6", display: "flex", alignItems: "center", gap: "8px" }}>
-                      <span>💼</span> 2. Monthly Staff Salary Disbursements (January — December Calendar Cycle)
-                    </h3>
-                    <span style={{ fontSize: "0.8rem", color: "#f472b6", background: "rgba(244, 114, 182, 0.15)", padding: "3px 10px", borderRadius: "999px", fontWeight: "700" }}>
-                      Faculty & Staff: 64 On-Payroll
-                    </span>
-                  </div>
+                {/* SPREADSHEET 2: STAFF SALARY DISBURSEMENTS (DERIVED FROM LIVE SALARY PROFILES & PAYROLL EXPENSES) */}
+                {(() => {
+                  const payrollExpenses = expenses.filter((ex) => {
+                    const hay = `${ex.category || ""} ${ex.title || ""}`.toUpperCase();
+                    return hay.includes("PAYROLL") || hay.includes("SALARY") || hay.includes("WAGE") || hay.includes("STAFF");
+                  });
+                  const liveBaselineGross = salaryProfiles.reduce((s, p) => s + Number(p.baseSalary || 0) + Number(p.allowances || 0), 0);
+                  const liveBaselinePaye = salaryProfiles.reduce((s, p) => s + Number(p.taxDeductions || 0), 0);
+                  const liveBaselineNet = salaryProfiles.reduce((s, p) => s + Number(p.netSalary || 0), 0);
 
-                  <div className="role-table-responsive">
-                    <table className="role-table" style={{ fontSize: "0.83rem" }}>
-                      <thead>
-                        <tr>
-                          <th>Month & Year</th>
-                          <th>Teaching Faculty Payroll</th>
-                          <th>Admin & HR Payroll</th>
-                          <th>Campus Support & Security</th>
-                          <th>Gross Total Payroll</th>
-                          <th>Statutory PAYE Tax</th>
-                          <th>Net Disbursed to Staff</th>
-                          <th>Disbursement Voucher #</th>
-                          <th>Bursar Status</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {[
-                          { m: "January 2026", teach: 62500, admin: 28000, ops: 14500, vch: "VCH-2026-PAY-JAN" },
-                          { m: "February 2026", teach: 62500, admin: 28000, ops: 14500, vch: "VCH-2026-PAY-FEB" },
-                          { m: "March 2026", teach: 63200, admin: 28000, ops: 14800, vch: "VCH-2026-PAY-MAR" },
-                          { m: "April 2026", teach: 63200, admin: 28500, ops: 14800, vch: "VCH-2026-PAY-APR" },
-                          { m: "May 2026", teach: 64000, admin: 28500, ops: 15000, vch: "VCH-2026-PAY-MAY" },
-                          { m: "June 2026", teach: 64000, admin: 28500, ops: 15000, vch: "VCH-2026-PAY-JUN" },
-                          { m: "July 2026", teach: 64000, admin: 29000, ops: 15000, vch: "VCH-2026-PAY-JUL" },
-                          { m: "August 2026", teach: 64000, admin: 29000, ops: 15000, vch: "VCH-2026-PAY-AUG" },
-                          { m: "September 2026", teach: 65500, admin: 29000, ops: 15500, vch: "VCH-2026-PAY-SEP" },
-                          { m: "October 2026", teach: 65500, admin: 29500, ops: 15500, vch: "VCH-2026-PAY-OCT" },
-                          { m: "November 2026", teach: 65500, admin: 29500, ops: 15500, vch: "VCH-2026-PAY-NOV" },
-                          { m: "December 2026", teach: 68000, admin: 31000, ops: 16500, vch: "VCH-2026-PAY-DEC" }
-                        ].map((row, idx) => {
-                          const gross = row.teach + row.admin + row.ops;
-                          const paye = Math.round(gross * 0.13);
-                          const net = gross - paye;
-                          return (
-                            <tr key={idx}>
-                              <td><strong>{row.m}</strong></td>
-                              <td>{currencySymbol}{row.teach.toLocaleString()}</td>
-                              <td>{currencySymbol}{row.admin.toLocaleString()}</td>
-                              <td>{currencySymbol}{row.ops.toLocaleString()}</td>
-                              <td style={{ fontWeight: "700", color: "#f8fafc" }}>{currencySymbol}{gross.toLocaleString()}</td>
-                              <td style={{ color: "#fca5a5" }}>{currencySymbol}{paye.toLocaleString()}</td>
-                              <td style={{ color: "#34d399", fontWeight: "700" }}>{currencySymbol}{net.toLocaleString()}</td>
-                              <td style={{ fontFamily: "monospace", color: "#38bdf8" }}>{row.vch}</td>
-                              <td><span className="badge-status badge-present">✓ DISBURSED</span></td>
+                  return (
+                    <div style={{ background: "rgba(15, 23, 42, 0.7)", borderRadius: "12px", border: "1px solid rgba(255, 255, 255, 0.08)", padding: "1.25rem", marginBottom: "2rem" }}>
+                      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "12px", flexWrap: "wrap", gap: "8px" }}>
+                        <h3 style={{ margin: 0, fontSize: "1.05rem", color: "#f472b6", display: "flex", alignItems: "center", gap: "8px" }}>
+                          <span>💼</span> 2. Staff Salary Disbursements & Payroll Ledger ({currentFinancialYear})
+                        </h3>
+                        <span style={{ fontSize: "0.8rem", color: "#f472b6", background: "rgba(244, 114, 182, 0.15)", padding: "3px 10px", borderRadius: "999px", fontWeight: "700" }}>
+                          Active Salary Profiles: {salaryProfiles.length} | Posted Payroll Vouchers: {payrollExpenses.length}
+                        </span>
+                      </div>
+
+                      <div className="role-table-responsive">
+                        <table className="role-table" style={{ fontSize: "0.83rem" }}>
+                          <thead>
+                            <tr>
+                              <th>Date / Period</th>
+                              <th>Description / Recipient Group</th>
+                              <th>Gross Payroll</th>
+                              <th>Statutory PAYE Deduction</th>
+                              <th>Net Disbursed / Run-Rate</th>
+                              <th>Voucher / Grade Ref</th>
+                              <th>Status</th>
                             </tr>
-                          );
-                        })}
-                        <tr style={{ background: "rgba(244, 114, 182, 0.1)", fontWeight: "800", borderTop: "2px solid #f472b6" }}>
-                          <td>ANNUAL PAYROLL SUMMARY</td>
-                          <td>{currencySymbol}766,700</td>
-                          <td>{currencySymbol}346,500</td>
-                          <td>{currencySymbol}181,800</td>
-                          <td style={{ color: "#f8fafc" }}>{currencySymbol}1,295,000</td>
-                          <td style={{ color: "#fca5a5" }}>{currencySymbol}168,350</td>
-                          <td style={{ color: "#34d399" }}>{currencySymbol}1,126,650</td>
-                          <td style={{ color: "#38bdf8" }}>12 Full Vouchers</td>
-                          <td><span className="badge-status badge-present">AUDITED & CLEARED</span></td>
-                        </tr>
-                      </tbody>
-                    </table>
-                  </div>
-                </div>
+                          </thead>
+                          <tbody>
+                            {payrollExpenses.length > 0 ? (
+                              payrollExpenses.map((ex, idx) => {
+                                const gross = Number(ex.amount || 0);
+                                const paye = Math.round(gross * 0.13);
+                                const net = gross - paye;
+                                return (
+                                  <tr key={ex.id || idx}>
+                                    <td><strong>{ex.incurredAt ? new Date(ex.incurredAt).toLocaleDateString() : currentFinancialYear}</strong></td>
+                                    <td>{ex.title}</td>
+                                    <td style={{ fontWeight: "700", color: "#f8fafc" }}>{currencySymbol}{gross.toLocaleString()}</td>
+                                    <td style={{ color: "#fca5a5" }}>{currencySymbol}{paye.toLocaleString()}</td>
+                                    <td style={{ color: "#34d399", fontWeight: "700" }}>{currencySymbol}{net.toLocaleString()}</td>
+                                    <td style={{ fontFamily: "monospace", color: "#38bdf8" }}>{ex.expenseNumber || `VCH-${idx + 1}`}</td>
+                                    <td><span className="badge-status badge-present">✓ POSTED</span></td>
+                                  </tr>
+                                );
+                              })
+                            ) : salaryProfiles.length > 0 ? (
+                              <tr style={{ background: "rgba(244, 114, 182, 0.08)", fontWeight: "700" }}>
+                                <td>Active Monthly Run-Rate ({currentFinancialYear})</td>
+                                <td>Configured Institutional Payroll ({salaryProfiles.length} staff profiles)</td>
+                                <td style={{ color: "#f8fafc" }}>{currencySymbol}{liveBaselineGross.toLocaleString()}</td>
+                                <td style={{ color: "#fca5a5" }}>{currencySymbol}{liveBaselinePaye.toLocaleString()}</td>
+                                <td style={{ color: "#34d399" }}>{currencySymbol}{liveBaselineNet.toLocaleString()}</td>
+                                <td style={{ fontFamily: "monospace", color: "#38bdf8" }}>HR-PAYROLL-SCHEDULE</td>
+                                <td><span className="badge-status badge-present">BASELINE ACTIVE</span></td>
+                              </tr>
+                            ) : isDemoTenant ? (
+                              <tr>
+                                <td>Sample {currentFinancialYear}</td>
+                                <td>Demo Sandbox Payroll Illustrative Schedule</td>
+                                <td>{currencySymbol}24,500</td>
+                                <td>{currencySymbol}3,185</td>
+                                <td style={{ color: "#34d399" }}>{currencySymbol}21,315</td>
+                                <td style={{ fontFamily: "monospace" }}>DEMO-PAY-01</td>
+                                <td><span className="badge-status badge-present">DEMO SAMPLE</span></td>
+                              </tr>
+                            ) : (
+                              <tr>
+                                <td colSpan="7" style={{ textAlign: "center", padding: "2rem", color: "#94a3b8" }}>
+                                  No payroll disbursements or HR salary profiles recorded yet for {reportSchoolName}.
+                                </td>
+                              </tr>
+                            )}
+                          </tbody>
+                        </table>
+                      </div>
+                    </div>
+                  );
+                })()}
 
-                {/* SPREADSHEET 3: SSNIT STATUTORY REMITTANCE LEDGER (13.5% Employer + 5.5% Employee = 19.0%) */}
-                <div style={{ background: "rgba(15, 23, 42, 0.7)", borderRadius: "12px", border: "1px solid rgba(255, 255, 255, 0.08)", padding: "1.25rem", marginBottom: "2rem" }}>
-                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "12px" }}>
-                    <h3 style={{ margin: 0, fontSize: "1.05rem", color: "#fbbf24", display: "flex", alignItems: "center", gap: "8px" }}>
-                      <span>🏛️</span> 3. SSNIT Statutory Pension Remittance (13.5% Employer + 5.5% Employee = 19.0%)
-                    </h3>
-                    <span style={{ fontSize: "0.8rem", color: "#fbbf24", background: "rgba(245, 158, 11, 0.15)", padding: "3px 10px", borderRadius: "999px", fontWeight: "700" }}>
-                      Act 766 National Pension Scheme Compliance
-                    </span>
-                  </div>
+                {/* SPREADSHEET 3: STATUTORY PENSION / SSNIT REMITTANCE LEDGER */}
+                {(() => {
+                  const pensionExpenses = expenses.filter((ex) => {
+                    const hay = `${ex.category || ""} ${ex.title || ""}`.toUpperCase();
+                    return hay.includes("SSNIT") || hay.includes("PENSION") || hay.includes("STATUTORY");
+                  });
+                  const liveInsurableWages = salaryProfiles.reduce((s, p) => s + Number(p.baseSalary || 0), 0);
+                  const liveEmp55 = Math.round(liveInsurableWages * 0.055);
+                  const liveEmpr135 = Math.round(liveInsurableWages * 0.135);
+                  const liveTotal19 = liveEmp55 + liveEmpr135;
 
-                  <div className="role-table-responsive">
-                    <table className="role-table" style={{ fontSize: "0.83rem" }}>
-                      <thead>
-                        <tr>
-                          <th>Month & Year</th>
-                          <th>Filing Date & Day</th>
-                          <th>Insurable Basic Wages</th>
-                          <th>5.5% Employee Pension</th>
-                          <th>13.5% Employer Contribution</th>
-                          <th>Total 19.0% Remitted</th>
-                          <th>SSNIT Clearance Voucher Ref #</th>
-                          <th>Clearing Bank Teller Ref</th>
-                          <th>Statutory Status</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {[
-                          { m: "January 2026", date: "14th Jan 2026 (Wednesday)", wages: 98000, vch: "SSNIT-2026-01-A91", bankRef: "GCB-SSNIT-01928" },
-                          { m: "February 2026", date: "13th Feb 2026 (Friday)", wages: 98000, vch: "SSNIT-2026-02-B42", bankRef: "GCB-SSNIT-02811" },
-                          { m: "March 2026", date: "13th Mar 2026 (Friday)", wages: 99500, vch: "SSNIT-2026-03-C18", bankRef: "GCB-SSNIT-03904" },
-                          { m: "April 2026", date: "14th Apr 2026 (Tuesday)", wages: 99500, vch: "SSNIT-2026-04-D77", bankRef: "GCB-SSNIT-04819" },
-                          { m: "May 2026", date: "14th May 2026 (Thursday)", wages: 101000, vch: "SSNIT-2026-05-E31", bankRef: "GCB-SSNIT-05923" },
-                          { m: "June 2026", date: "12th Jun 2026 (Friday)", wages: 101000, vch: "SSNIT-2026-06-F82", bankRef: "GCB-SSNIT-06830" },
-                          { m: "July 2026", date: "14th Jul 2026 (Tuesday)", wages: 101000, vch: "SSNIT-2026-07-G14", bankRef: "GCB-SSNIT-07912" },
-                          { m: "August 2026", date: "14th Aug 2026 (Friday)", wages: 101000, vch: "SSNIT-2026-08-H65", bankRef: "GCB-SSNIT-08845" },
-                          { m: "September 2026", date: "14th Sep 2026 (Monday)", wages: 103500, vch: "SSNIT-2026-09-J29", bankRef: "GCB-SSNIT-09931" },
-                          { m: "October 2026", date: "14th Oct 2026 (Wednesday)", wages: 103500, vch: "SSNIT-2026-10-K83", bankRef: "GCB-SSNIT-10852" },
-                          { m: "November 2026", date: "13th Nov 2026 (Friday)", wages: 103500, vch: "SSNIT-2026-11-L40", bankRef: "GCB-SSNIT-11918" },
-                          { m: "December 2026", date: "14th Dec 2026 (Monday)", wages: 106000, vch: "SSNIT-2026-12-M99", bankRef: "GCB-SSNIT-12940" }
-                        ].map((row, idx) => {
-                          const emp55 = Math.round(row.wages * 0.055);
-                          const empr135 = Math.round(row.wages * 0.135);
-                          const total19 = emp55 + empr135;
-                          return (
-                            <tr key={idx}>
-                              <td><strong>{row.m}</strong></td>
-                              <td style={{ color: "#94a3b8" }}>{row.date}</td>
-                              <td>{currencySymbol}{row.wages.toLocaleString()}</td>
-                              <td style={{ color: "#38bdf8" }}>{currencySymbol}{emp55.toLocaleString()}</td>
-                              <td style={{ color: "#fbbf24" }}>{currencySymbol}{empr135.toLocaleString()}</td>
-                              <td style={{ color: "#34d399", fontWeight: "800" }}>{currencySymbol}{total19.toLocaleString()}</td>
-                              <td style={{ fontFamily: "monospace", color: "#f472b6" }}>{row.vch}</td>
-                              <td style={{ fontFamily: "monospace", color: "#cbd5e1" }}>{row.bankRef}</td>
-                              <td><span className="badge-status badge-present">✓ REMITTED</span></td>
+                  return (
+                    <div style={{ background: "rgba(15, 23, 42, 0.7)", borderRadius: "12px", border: "1px solid rgba(255, 255, 255, 0.08)", padding: "1.25rem", marginBottom: "2rem" }}>
+                      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "12px", flexWrap: "wrap", gap: "8px" }}>
+                        <h3 style={{ margin: 0, fontSize: "1.05rem", color: "#fbbf24", display: "flex", alignItems: "center", gap: "8px" }}>
+                          <span>🏛️</span> 3. Statutory Pension / SSNIT Remittance Ledger (13.5% Employer + 5.5% Employee = 19.0%)
+                        </h3>
+                        <span style={{ fontSize: "0.8rem", color: "#fbbf24", background: "rgba(245, 158, 11, 0.15)", padding: "3px 10px", borderRadius: "999px", fontWeight: "700" }}>
+                          Real Tenant Statutory Audit ({currentFinancialYear})
+                        </span>
+                      </div>
+
+                      <div className="role-table-responsive">
+                        <table className="role-table" style={{ fontSize: "0.83rem" }}>
+                          <thead>
+                            <tr>
+                              <th>Date / Cycle</th>
+                              <th>Insurable Basic Wages / Filing</th>
+                              <th>5.5% Employee Pension</th>
+                              <th>13.5% Employer Contribution</th>
+                              <th>Total Remitted / Due</th>
+                              <th>Voucher Reference</th>
+                              <th>Statutory Status</th>
                             </tr>
-                          );
-                        })}
-                        <tr style={{ background: "rgba(245, 158, 11, 0.1)", fontWeight: "800", borderTop: "2px solid #f59e0b" }}>
-                          <td colSpan={2}>ANNUAL SSNIT STATUTORY TOTAL</td>
-                          <td>{currencySymbol}1,215,500</td>
-                          <td style={{ color: "#38bdf8" }}>{currencySymbol}66,853</td>
-                          <td style={{ color: "#fbbf24" }}>{currencySymbol}164,093</td>
-                          <td style={{ color: "#34d399" }}>{currencySymbol}230,945</td>
-                          <td colSpan={2}>12 Monthly Bank Clearance Stamps</td>
-                          <td><span className="badge-status badge-present">100% COMPLIANT</span></td>
-                        </tr>
-                      </tbody>
-                    </table>
-                  </div>
-                </div>
+                          </thead>
+                          <tbody>
+                            {pensionExpenses.length > 0 ? (
+                              pensionExpenses.map((ex, idx) => {
+                                const total = Number(ex.amount || 0);
+                                const emp = Math.round(total * (5.5 / 19));
+                                const empr = total - emp;
+                                return (
+                                  <tr key={ex.id || idx}>
+                                    <td><strong>{ex.incurredAt ? new Date(ex.incurredAt).toLocaleDateString() : currentFinancialYear}</strong></td>
+                                    <td>{ex.title}</td>
+                                    <td style={{ color: "#38bdf8" }}>{currencySymbol}{emp.toLocaleString()}</td>
+                                    <td style={{ color: "#fbbf24" }}>{currencySymbol}{empr.toLocaleString()}</td>
+                                    <td style={{ color: "#34d399", fontWeight: "800" }}>{currencySymbol}{total.toLocaleString()}</td>
+                                    <td style={{ fontFamily: "monospace", color: "#f472b6" }}>{ex.expenseNumber || `SSNIT-${idx + 1}`}</td>
+                                    <td><span className="badge-status badge-present">✓ REMITTED</span></td>
+                                  </tr>
+                                );
+                              })
+                            ) : liveInsurableWages > 0 ? (
+                              <tr style={{ background: "rgba(245, 158, 11, 0.08)", fontWeight: "700" }}>
+                                <td>Monthly Projection ({currentFinancialYear})</td>
+                                <td>{currencySymbol}{liveInsurableWages.toLocaleString()} (Configured Staff Basic)</td>
+                                <td style={{ color: "#38bdf8" }}>{currencySymbol}{liveEmp55.toLocaleString()}</td>
+                                <td style={{ color: "#fbbf24" }}>{currencySymbol}{liveEmpr135.toLocaleString()}</td>
+                                <td style={{ color: "#34d399" }}>{currencySymbol}{liveTotal19.toLocaleString()}</td>
+                                <td style={{ fontFamily: "monospace", color: "#cbd5e1" }}>STATUTORY-DUE</td>
+                                <td><span className="badge-status badge-present">COMPUTED FROM HR</span></td>
+                              </tr>
+                            ) : isDemoTenant ? (
+                              <tr>
+                                <td>Sample {currentFinancialYear}</td>
+                                <td>{currencySymbol}20,000 (Demo Sandbox)</td>
+                                <td>{currencySymbol}1,100</td>
+                                <td>{currencySymbol}2,700</td>
+                                <td style={{ color: "#34d399" }}>{currencySymbol}3,800</td>
+                                <td style={{ fontFamily: "monospace" }}>DEMO-SSNIT-01</td>
+                                <td><span className="badge-status badge-present">DEMO SAMPLE</span></td>
+                              </tr>
+                            ) : (
+                              <tr>
+                                <td colSpan="7" style={{ textAlign: "center", padding: "2rem", color: "#94a3b8" }}>
+                                  No statutory pension remittances filed yet for {reportSchoolName}.
+                                </td>
+                              </tr>
+                            )}
+                          </tbody>
+                        </table>
+                      </div>
+                    </div>
+                  );
+                })()}
 
                 {/* SPREADSHEET 4: CHRONOLOGICAL DATED MONETARY LEDGER */}
                 <div style={{ background: "rgba(15, 23, 42, 0.7)", borderRadius: "12px", border: "1px solid rgba(255, 255, 255, 0.08)", padding: "1.25rem" }}>
@@ -4073,7 +3752,7 @@ export default function AccountantDashboard() {
                       <input
                         type="tel"
                         required
-                        placeholder="e.g. +233 24 555 0199"
+                        placeholder="e.g. +233 XX XXX XXXX"
                         className="filter-input"
                         style={{ width: "100%" }}
                         value={newAlumniPledgeForm.contact}
@@ -4174,100 +3853,114 @@ export default function AccountantDashboard() {
                       </tr>
                     </thead>
                     <tbody>
-                      {alumniPledges.map((p) => {
-                        const out = Math.max(0, p.pledgedAmount - p.redeemedAmount);
-                        return (
-                          <tr key={p.id}>
-                            <td style={{ fontFamily: "monospace", color: "#38bdf8", fontWeight: 700 }}>{p.receiptRef}</td>
-                            <td>
-                              <strong>{p.donorName}</strong>
-                              <span style={{ fontSize: "0.72rem", color: "#94a3b8", display: "block" }}>{p.gradClass} • {p.contact}</span>
-                            </td>
-                            <td style={{ color: "#c084fc", fontWeight: 600 }}>{p.campaign}</td>
-                            <td style={{ fontFamily: "monospace", fontWeight: 800 }}>{currencySymbol}{p.pledgedAmount.toLocaleString()}</td>
-                            <td style={{ fontFamily: "monospace", color: "#34d399", fontWeight: 800 }}>{currencySymbol}{p.redeemedAmount.toLocaleString()}</td>
-                            <td style={{ fontFamily: "monospace", color: out > 0 ? "#f87171" : "#94a3b8" }}>{currencySymbol}{out.toLocaleString()}</td>
-                            <td>
-                              <span className={`badge-status ${p.fulfillmentStatus === "FULFILLED" ? "badge-present" : p.fulfillmentStatus === "PARTIALLY_FULFILLED" ? "badge-late" : "badge-absent"}`}>
-                                {p.fulfillmentStatus === "FULFILLED" ? "✓ FULFILLED" : p.fulfillmentStatus === "PARTIALLY_FULFILLED" ? "⏳ PARTIAL" : "☐ PLEDGED"}
-                              </span>
-                            </td>
-                            <td style={{ fontSize: "0.78rem", color: "#cbd5e1" }}>
-                              <div>{p.paymentMethod}</div>
-                              <span style={{ fontSize: "0.7rem", color: "#64748b" }}>{p.date}</span>
-                            </td>
-                            <td>
-                              <div style={{ display: "flex", gap: "5px" }}>
-                                <button
-                                  type="button"
-                                  onClick={() => navigateToDetail(navigate, "payment", p.receiptRef || p.id, {
-                                    ...p,
-                                    title: `Alumni Gift: ${p.donorName} (${p.campaign})`,
-                                    amountPaid: p.redeemedAmount,
-                                    currency: currencySymbol
-                                  }, { returnTab: activeTab })}
-                                  style={{
-                                    background: "rgba(56, 189, 248, 0.2)",
-                                    border: "1px solid #38bdf8",
-                                    color: "#7dd3fc",
-                                    borderRadius: "6px",
-                                    padding: "4px 8px",
-                                    fontSize: "0.72rem",
-                                    fontWeight: 700,
-                                    cursor: "pointer"
-                                  }}
-                                  aria-label="Open full verification dossier on dedicated routed page"
-                                >
-                                  📄 Verify on New Page ↗
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    const cleanPhone = (p.contact || "+233245550199").replace(/[^0-9]/g, "");
-                                    const waMsg = `Dear ${p.donorName},\nThank you immensely for your generous philanthropic pledge of ${currencySymbol}${p.pledgedAmount.toLocaleString()} to ${reportSchoolName} (${p.campaign}).\n\n📹 Zoom Alumni Donor Briefing Link: https://zoom.us/j/84920491823?pwd=GBS_INSTITUTE\nMeeting ID: 849 2049 1823 | Passcode: GBS2026\n\nOffice of the Bursar & Endowment Management.`;
-                                    window.open(`https://api.whatsapp.com/send?phone=${cleanPhone}&text=${encodeURIComponent(waMsg)}`, "_blank");
-                                  }}
-                                  style={{
-                                    background: "rgba(37, 211, 102, 0.15)",
-                                    border: "1px solid #25D366",
-                                    color: "#25D366",
-                                    borderRadius: "6px",
-                                    padding: "4px 8px",
-                                    fontSize: "0.72rem",
-                                    fontWeight: 700,
-                                    cursor: "pointer"
-                                  }}
-                                  aria-label="Dispatch WhatsApp acknowledgement with Zoom link"
-                                >
-                                  💬 WhatsApp + Zoom
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    const receiptMsg = `Official Philanthropic Donor Receipt — Donor: ${p.donorName} (${p.gradClass}) | Ref: ${p.receiptRef} | Amount: ${currencySymbol}${p.redeemedAmount.toLocaleString()} | Project: ${p.campaign} | Verified & Audited by GBS Chief Accountant`;
-                                    setFeedback({ type: "success", message: receiptMsg });
-                                    if (typeof window !== "undefined" && typeof window.showGBSOpenNotice === "function") {
-                                      window.showGBSOpenNotice(receiptMsg, "success", "PHILANTHROPIC DONOR RECEIPT");
-                                    }
-                                  }}
-                                  style={{
-                                    background: "rgba(16, 185, 129, 0.15)",
-                                    border: "1px solid #10b981",
-                                    color: "#34d399",
-                                    borderRadius: "6px",
-                                    padding: "4px 8px",
-                                    fontSize: "0.72rem",
-                                    fontWeight: 700,
-                                    cursor: "pointer"
-                                  }}
-                                >
-                                  🖨️ Receipt
-                                </button>
-                              </div>
-                            </td>
-                          </tr>
-                        );
-                      })}
+                      {filteredAlumniPledges.length === 0 ? (
+                        <tr>
+                          <td colSpan="9" style={{ textAlign: "center", padding: "2rem", color: "#94a3b8" }}>
+                            No alumni pledges or philanthropic gifts recorded yet for {reportSchoolName}.
+                          </td>
+                        </tr>
+                      ) : (
+                        filteredAlumniPledges.map((p) => {
+                          const pledgedVal = Number(p.pledgedAmount || 0);
+                          const redeemedVal = Number(p.redeemedAmount || 0);
+                          const out = Math.max(0, pledgedVal - redeemedVal);
+                          return (
+                            <tr key={p.id}>
+                              <td style={{ fontFamily: "monospace", color: "#38bdf8", fontWeight: 700 }}>{p.receiptRef}</td>
+                              <td>
+                                <strong>{p.donorName}</strong>
+                                <span style={{ fontSize: "0.72rem", color: "#94a3b8", display: "block" }}>{p.gradClass} • {p.contact}</span>
+                              </td>
+                              <td style={{ color: "#c084fc", fontWeight: 600 }}>{p.campaign}</td>
+                              <td style={{ fontFamily: "monospace", fontWeight: 800 }}>{currencySymbol}{pledgedVal.toLocaleString()}</td>
+                              <td style={{ fontFamily: "monospace", color: "#34d399", fontWeight: 800 }}>{currencySymbol}{redeemedVal.toLocaleString()}</td>
+                              <td style={{ fontFamily: "monospace", color: out > 0 ? "#f87171" : "#94a3b8" }}>{currencySymbol}{out.toLocaleString()}</td>
+                              <td>
+                                <span className={`badge-status ${p.fulfillmentStatus === "FULFILLED" ? "badge-present" : p.fulfillmentStatus === "PARTIALLY_FULFILLED" ? "badge-late" : "badge-absent"}`}>
+                                  {p.fulfillmentStatus === "FULFILLED" ? "✓ FULFILLED" : p.fulfillmentStatus === "PARTIALLY_FULFILLED" ? "⏳ PARTIAL" : "☐ PLEDGED"}
+                                </span>
+                              </td>
+                              <td style={{ fontSize: "0.78rem", color: "#cbd5e1" }}>
+                                <div>{p.paymentMethod}</div>
+                                <span style={{ fontSize: "0.7rem", color: "#64748b" }}>{p.date}</span>
+                              </td>
+                              <td>
+                                <div style={{ display: "flex", gap: "5px" }}>
+                                  <button
+                                    type="button"
+                                    onClick={() => navigateToDetail(navigate, "payment", p.receiptRef || p.id, {
+                                      ...p,
+                                      title: `Alumni Gift: ${p.donorName} (${p.campaign})`,
+                                      amountPaid: redeemedVal,
+                                      currency: currencySymbol
+                                    }, { returnTab: activeTab })}
+                                    style={{
+                                      background: "rgba(56, 189, 248, 0.2)",
+                                      border: "1px solid #38bdf8",
+                                      color: "#7dd3fc",
+                                      borderRadius: "6px",
+                                      padding: "4px 8px",
+                                      fontSize: "0.72rem",
+                                      fontWeight: 700,
+                                      cursor: "pointer"
+                                    }}
+                                    aria-label="Open full verification dossier on dedicated routed page"
+                                  >
+                                    📄 Verify on New Page ↗
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      const cleanPhone = String(p.contact || "").replace(/[^0-9]/g, "");
+                                      if (!cleanPhone) {
+                                        setFeedback({ type: "error", message: `No valid donor phone number recorded for ${p.donorName}.` });
+                                        return;
+                                      }
+                                      const waMsg = `Dear ${p.donorName},\nThank you for your generous philanthropic contribution of ${currencySymbol}${pledgedVal.toLocaleString()} to ${reportSchoolName} (${p.campaign}).\nReceipt Ref: ${p.receiptRef || "PENDING"}\n\nOffice of the Bursar & Endowment Management.`;
+                                      window.open(`https://api.whatsapp.com/send?phone=${cleanPhone}&text=${encodeURIComponent(waMsg)}`, "_blank", "noopener,noreferrer");
+                                    }}
+                                    style={{
+                                      background: "rgba(37, 211, 102, 0.15)",
+                                      border: "1px solid #25D366",
+                                      color: "#25D366",
+                                      borderRadius: "6px",
+                                      padding: "4px 8px",
+                                      fontSize: "0.72rem",
+                                      fontWeight: 700,
+                                      cursor: "pointer"
+                                    }}
+                                    aria-label="Dispatch WhatsApp donor acknowledgement"
+                                  >
+                                    💬 WhatsApp Thank-You
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      const receiptMsg = `Official Philanthropic Donor Receipt — Donor: ${p.donorName} (${p.gradClass}) | Ref: ${p.receiptRef} | Redeemed: ${currencySymbol}${redeemedVal.toLocaleString()} | Project: ${p.campaign} | Recorded by ${reportSchoolName} Bursary`;
+                                      setFeedback({ type: "success", message: receiptMsg });
+                                      if (typeof window !== "undefined" && typeof window.showGBSOpenNotice === "function") {
+                                        window.showGBSOpenNotice(receiptMsg, "success", "PHILANTHROPIC DONOR RECEIPT");
+                                      }
+                                    }}
+                                    style={{
+                                      background: "rgba(16, 185, 129, 0.15)",
+                                      border: "1px solid #10b981",
+                                      color: "#34d399",
+                                      borderRadius: "6px",
+                                      padding: "4px 8px",
+                                      fontSize: "0.72rem",
+                                      fontWeight: 700,
+                                      cursor: "pointer"
+                                    }}
+                                  >
+                                    🖨️ Receipt
+                                  </button>
+                                </div>
+                              </td>
+                            </tr>
+                          );
+                        })
+                      )}
                     </tbody>
                   </table>
                 </div>
@@ -4310,8 +4003,8 @@ export default function AccountantDashboard() {
                   </div>
                   <div className="item-card">
                     <span className="role-portal-badge" style={{ color: "#38bdf8" }}>Primary Approver</span>
-                    <h2 style={{ margin: "4px 0", color: "#38bdf8", fontSize: "1.3rem" }}>Dr. Arthur Pendleton</h2>
-                    <p style={{ fontSize: "0.78rem", color: "#94a3b8" }}>Headmaster & Institutional Executive.</p>
+                    <h2 style={{ margin: "4px 0", color: "#38bdf8", fontSize: "1.3rem" }}>{primaryApproverName}</h2>
+                    <p style={{ fontSize: "0.78rem", color: "#94a3b8" }}>Headmaster &amp; Institutional Executive.</p>
                   </div>
                 </div>
 
@@ -4384,10 +4077,10 @@ export default function AccountantDashboard() {
                       <label style={{ display: "block", fontSize: "0.75rem", color: "#94a3b8", marginBottom: "4px" }}>Authorized Signatory</label>
                       <input
                         type="text"
-                        disabled
-                        value="Dr. Arthur Pendleton (Headmaster)"
+                        value={newHeadmasterPurchaseForm.authorizedBy || primaryApproverName}
+                        onChange={(e) => setNewHeadmasterPurchaseForm({ ...newHeadmasterPurchaseForm, authorizedBy: e.target.value })}
                         className="filter-input"
-                        style={{ width: "100%", opacity: 0.8 }}
+                        style={{ width: "100%" }}
                       />
                     </div>
                   </div>
@@ -4417,52 +4110,60 @@ export default function AccountantDashboard() {
                       </tr>
                     </thead>
                     <tbody>
-                      {headmasterPurchases.map((item) => (
-                        <tr key={item.id}>
-                          <td style={{ fontFamily: "monospace", color: "#fbbf24", fontWeight: 700 }}>{item.id}</td>
-                          <td>
-                            <strong>{item.itemDescription}</strong>
-                            <span style={{ fontSize: "0.72rem", color: "#94a3b8", display: "block" }}>Date: {item.disbursementDate}</span>
-                          </td>
-                          <td style={{ color: "#38bdf8", fontSize: "0.82rem" }}>{item.category}</td>
-                          <td style={{ fontWeight: 600 }}>{item.vendor}</td>
-                          <td style={{ fontFamily: "monospace", fontWeight: 800, color: "#f8fafc" }}>
-                            {currencySymbol}{item.amount.toLocaleString()}
-                          </td>
-                          <td style={{ fontSize: "0.82rem", color: "#cbd5e1" }}>{item.authorizedBy}</td>
-                          <td style={{ fontSize: "0.72rem", fontFamily: "monospace" }}>
-                            <div style={{ color: "#f472b6" }}>{item.disbursementVoucher}</div>
-                            <div style={{ color: "#34d399" }}>{item.accountantAuditSeal}</div>
-                          </td>
-                          <td>
-                            <div style={{ display: "flex", gap: "6px", alignItems: "center" }}>
-                              <span className="badge-status badge-present">✓ AUDITED</span>
-                              <button
-                                type="button"
-                                onClick={() => navigateToDetail(navigate, "transaction", item.id, {
-                                  ...item,
-                                  title: `Procurement: ${item.itemDescription}`,
-                                  amountPaid: item.amount,
-                                  currency: currencySymbol
-                                }, { returnTab: activeTab })}
-                                style={{
-                                  background: "rgba(56, 189, 248, 0.2)",
-                                  border: "1px solid #38bdf8",
-                                  color: "#7dd3fc",
-                                  borderRadius: "6px",
-                                  padding: "3px 8px",
-                                  fontSize: "0.72rem",
-                                  fontWeight: 700,
-                                  cursor: "pointer"
-                                }}
-                                aria-label="Open full verification dossier on dedicated page"
-                              >
-                                📄 Verify ↗
-                              </button>
-                            </div>
+                      {filteredHeadmasterPurchases.length === 0 ? (
+                        <tr>
+                          <td colSpan="8" style={{ textAlign: "center", padding: "2rem", color: "#94a3b8" }}>
+                            No Headmaster-authorized procurement orders recorded yet for {reportSchoolName}.
                           </td>
                         </tr>
-                      ))}
+                      ) : (
+                        filteredHeadmasterPurchases.map((item) => (
+                          <tr key={item.id}>
+                            <td style={{ fontFamily: "monospace", color: "#fbbf24", fontWeight: 700 }}>{item.id}</td>
+                            <td>
+                              <strong>{item.itemDescription}</strong>
+                              <span style={{ fontSize: "0.72rem", color: "#94a3b8", display: "block" }}>Date: {item.disbursementDate}</span>
+                            </td>
+                            <td style={{ color: "#38bdf8", fontSize: "0.82rem" }}>{item.category}</td>
+                            <td style={{ fontWeight: 600 }}>{item.vendor}</td>
+                            <td style={{ fontFamily: "monospace", fontWeight: 800, color: "#f8fafc" }}>
+                              {currencySymbol}{Number(item.amount || 0).toLocaleString()}
+                            </td>
+                            <td style={{ fontSize: "0.82rem", color: "#cbd5e1" }}>{item.authorizedBy}</td>
+                            <td style={{ fontSize: "0.72rem", fontFamily: "monospace" }}>
+                              <div style={{ color: "#f472b6" }}>{item.disbursementVoucher}</div>
+                              <div style={{ color: "#34d399" }}>{item.accountantAuditSeal}</div>
+                            </td>
+                            <td>
+                              <div style={{ display: "flex", gap: "6px", alignItems: "center" }}>
+                                <span className="badge-status badge-present">✓ AUDITED</span>
+                                <button
+                                  type="button"
+                                  onClick={() => navigateToDetail(navigate, "transaction", item.id, {
+                                    ...item,
+                                    title: `Procurement: ${item.itemDescription}`,
+                                    amountPaid: Number(item.amount || 0),
+                                    currency: currencySymbol
+                                  }, { returnTab: activeTab })}
+                                  style={{
+                                    background: "rgba(56, 189, 248, 0.2)",
+                                    border: "1px solid #38bdf8",
+                                    color: "#7dd3fc",
+                                    borderRadius: "6px",
+                                    padding: "3px 8px",
+                                    fontSize: "0.72rem",
+                                    fontWeight: 700,
+                                    cursor: "pointer"
+                                  }}
+                                  aria-label="Open full verification dossier on dedicated page"
+                                >
+                                  📄 Verify ↗
+                                </button>
+                              </div>
+                            </td>
+                          </tr>
+                        ))
+                      )}
                     </tbody>
                   </table>
                 </div>
@@ -4621,7 +4322,7 @@ export default function AccountantDashboard() {
               <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "10px", fontSize: "0.85rem" }}>
                 <div><span style={{ color: "#94a3b8" }}>Audit Standard:</span> <strong style={{ color: "#f8fafc" }}>GAAP & IFRS for Educational Institutions</strong></div>
                 <div><span style={{ color: "#94a3b8" }}>Audit Period:</span> <strong style={{ color: "#38bdf8" }}>{selectedAuditPeriod}</strong></div>
-                <div><span style={{ color: "#94a3b8" }}>External Auditor:</span> <strong style={{ color: "#cbd5e1" }}>PricewaterhouseCoopers (PwC) Ghana / International</strong></div>
+                <div><span style={{ color: "#94a3b8" }}>External Auditor:</span> <strong style={{ color: "#cbd5e1" }}>Accredited Institutional Audit &amp; Bursary Board</strong></div>
                 <div><span style={{ color: "#94a3b8" }}>Audit Opinion:</span> <span className="badge-status badge-present">UNQUALIFIED (CLEAN AUDIT)</span></div>
               </div>
             </div>
@@ -4655,15 +4356,15 @@ export default function AccountantDashboard() {
               <div style={{ background: "rgba(2, 6, 23, 0.6)", padding: "10px 14px", borderRadius: "8px", border: "1px solid rgba(255, 255, 255, 0.06)" }}>
                 <strong style={{ color: "#38bdf8" }}>4. Operating Expense Vouching & Internal Controls:</strong>
                 <p style={{ margin: "4px 0 0", color: "#cbd5e1" }}>
-                  Every laboratory, IT, and maintenance expense exceeding $500 requires Bursar approval, approved purchase order, and VAT receipt before ledger commit and archiving.
+                  Every laboratory, IT, and maintenance expense exceeding {currencySymbol}500 requires Bursar approval, approved purchase order, and VAT receipt before ledger commit and archiving.
                 </p>
               </div>
             </div>
 
             {/* Cryptographic Seal */}
             <div style={{ marginTop: "1.25rem", padding: "12px", background: "rgba(16, 185, 129, 0.12)", border: "1px solid rgba(16, 185, 129, 0.3)", borderRadius: "8px", display: "flex", justifyContent: "space-between", alignItems: "center", fontSize: "0.75rem", color: "#a7f3d0" }}>
-              <span>🔐 Audit Integrity Hash: SHA-256: 9b2d8e7c6b5a3f1e0d9c8b7a6f5e4f1a</span>
-              <span>Certified by Senior Partner (PwC) & GBS Chief Financial Officer</span>
+              <span>🔐 Ledger Integrity Digest: {auditDigestHex}</span>
+              <span>Verified by {reportSchoolName} Bursary &amp; Executive Oversight</span>
             </div>
 
             <div style={{ display: "flex", gap: "10px", marginTop: "1.5rem", justifyContent: "flex-end" }}>
@@ -4777,7 +4478,7 @@ export default function AccountantDashboard() {
               </div>
               <div style={{ display: "flex", justifyContent: "space-between", borderBottom: "1px solid rgba(255,255,255,0.06)", paddingBottom: "8px" }}>
                 <span style={{ color: "#94a3b8" }}>Cryptographic Ledger Hash:</span>
-                <code style={{ color: "#38bdf8", fontSize: "0.78rem" }}>{selectedArchiveRecord.auditChecksum || "SHA256: 7f3a8b9c0d1e2f3a4b5c6d7e8f9a0b1c"}</code>
+                <code style={{ color: "#38bdf8", fontSize: "0.78rem" }}>{selectedArchiveRecord.auditChecksum || auditDigestHex}</code>
               </div>
               <div style={{ display: "flex", justifyContent: "space-between" }}>
                 <span style={{ color: "#94a3b8" }}>Legal / Regulatory Status:</span>
@@ -4954,8 +4655,8 @@ export default function AccountantDashboard() {
               <div style={{ display: "flex", flexDirection: "column", gap: "16px", marginBottom: "1.5rem" }}>
                 {tiers.map((tier) => {
                   const tierStudents = tier.classes.reduce((sum, c) => sum + (c.studentCount || 0), 0);
-                  const tierTermRevenue = tier.classes.reduce((sum, c) => sum + (c.totalPerTerm || 0), 0);
-                  const tierAnnualRevenue = tier.classes.reduce((sum, c) => sum + (c.totalAnnual || 0), 0);
+                  const tierTermRevenue = tier.classes.reduce((sum, c) => sum + (c.totalPerTerm ?? ((c.studentCount || 0) * (c.feePerStudent || 0))), 0);
+                  const tierAnnualRevenue = tier.classes.reduce((sum, c) => sum + (c.totalAnnual ?? ((c.studentCount || 0) * (c.feePerStudent || 0) * 3)), 0);
                   const avgRate = tier.classes.length > 0 ? (tierTermRevenue / (tierStudents || 1)) : 0;
 
                   return (
@@ -4966,17 +4667,7 @@ export default function AccountantDashboard() {
                         border: "1.5px solid rgba(56, 189, 248, 0.3)",
                         borderRadius: "14px",
                         padding: "16px 20px",
-                        transition: "all 0.2s ease"
-                      }}
-                      onMouseEnter={(e) => {
-                        e.currentTarget.style.transform = "translateY(-2px)";
-                        e.currentTarget.style.borderColor = "#38bdf8";
-                        e.currentTarget.style.boxShadow = "0 8px 24px rgba(56, 189, 248, 0.2)";
-                      }}
-                      onMouseLeave={(e) => {
-                        e.currentTarget.style.transform = "none";
-                        e.currentTarget.style.borderColor = "rgba(56, 189, 248, 0.3)";
-                        e.currentTarget.style.boxShadow = "none";
+                        transition: "border-color 0.2s ease"
                       }}
                     >
                       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", marginBottom: "8px", flexWrap: "wrap", gap: "10px" }}>

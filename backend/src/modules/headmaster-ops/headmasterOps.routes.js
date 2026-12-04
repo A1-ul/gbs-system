@@ -9,7 +9,7 @@ const { readPersistentStore, writePersistentStore } = require('../../core/databa
 const prisma = require('../../core/database/prisma.client');
 const { AppError } = require('../../middleware/error.middleware');
 
-const HEADMASTER_ROLES = ['SUPER_ADMIN', 'ADMIN', 'HEADMASTER', 'PRINCIPAL', 'DEVELOPER'];
+const HEADMASTER_ROLES = ['SUPER_ADMIN', 'ADMIN', 'HEADMASTER', 'PRINCIPAL', 'CHANCELLOR', 'DEVELOPER'];
 const FINANCE_AUDIT_ROLES = [...HEADMASTER_ROLES, 'ACCOUNTANT'];
 const HR_AUDIT_ROLES = [...HEADMASTER_ROLES, 'HR'];
 const INQUIRY_ROLES = [...HEADMASTER_ROLES, 'SECRETARY', 'PARENT'];
@@ -195,6 +195,46 @@ router.patch('/fee-increments/:id/decision', restrictTo(...HEADMASTER_ROLES), (r
     message: decision === 'APPROVED'
       ? `Fee increment ${id} approved by ${actorName}.`
       : `Fee increment ${id} rejected by ${actorName}.`,
+    data: { request: updatedRecord }
+  });
+});
+
+router.patch('/fee-increments/:id/mark-applied', restrictTo(...FINANCE_AUDIT_ROLES), (req, res, next) => {
+  const { id } = req.params;
+  const actorName = resolveActorName(req.user);
+  const now = new Date().toISOString();
+  let updatedRecord = null;
+  let errorStatus = null;
+
+  mutateTenantBucket(req.tenantId, (bucket) => {
+    const idx = bucket.feeIncrements.findIndex((r) => String(r.id) === String(id));
+    if (idx === -1) return;
+    const curr = bucket.feeIncrements[idx];
+    const currentStatus = String(curr.status || '').toUpperCase();
+    if (currentStatus !== 'APPROVED' && currentStatus !== 'APPLIED_IN_MATRIX') {
+      errorStatus = 'NOT_APPROVED';
+      return;
+    }
+    updatedRecord = {
+      ...curr,
+      status: 'APPLIED_IN_MATRIX',
+      appliedBy: actorName,
+      appliedAt: now,
+      updatedAt: now
+    };
+    bucket.feeIncrements[idx] = updatedRecord;
+  });
+
+  if (errorStatus === 'NOT_APPROVED') {
+    return next(new AppError('Only Headmaster-approved fee increment requests can be marked as applied.', 400));
+  }
+  if (!updatedRecord) {
+    return next(new AppError(`Fee increment request ${id} not found for this institution.`, 404));
+  }
+  emitTenantEvent(req, 'headmaster:fee_increment_updated', { action: 'APPLIED_IN_MATRIX', request: updatedRecord });
+  return res.status(200).json({
+    status: 'success',
+    message: `Fee increment ${id} marked as applied to fee matrix by ${actorName}.`,
     data: { request: updatedRecord }
   });
 });

@@ -11,7 +11,26 @@ function bindIo(req) {
 }
 
 function getTenantIdFromReq(req) {
-  return req.tenantId || req.user?.tenantId || req.headers['x-tenant-id'] || req.query.tenantId || 1;
+  const ownTid = parseInt(req.tenantId || req.user?.tenantId || 1, 10) || 1;
+  if (String(req.user?.role || '').toUpperCase() === 'DEVELOPER' && req.query?.tenantId) {
+    return parseInt(req.query.tenantId, 10) || ownTid;
+  }
+  return ownTid;
+}
+
+function assertTenantOverrideAllowed(req, requestedTenantId) {
+  const ownTid = parseInt(req.tenantId || req.user?.tenantId || 1, 10) || 1;
+  const isDev = String(req.user?.role || '').toUpperCase() === 'DEVELOPER';
+  if (requestedTenantId !== undefined && requestedTenantId !== null && String(requestedTenantId).trim() !== '') {
+    const reqTid = parseInt(requestedTenantId, 10);
+    if (!isDev && Number.isInteger(reqTid) && reqTid !== ownTid) {
+      const err = new Error('Access denied: Cross-tenant payment gateway inspection or modification is strictly forbidden.');
+      err.statusCode = 403;
+      throw err;
+    }
+    if (isDev && Number.isInteger(reqTid) && reqTid > 0) return reqTid;
+  }
+  return ownTid;
 }
 
 function getOriginUrl(req) {
@@ -355,10 +374,41 @@ async function getTransactionStatus(req, res, next) {
 
 async function listTransactions(req, res, next) {
   try {
-    const tenantId = req.user?.role === 'DEVELOPER' && req.query.allTenants === 'true'
+    const role = String(req.user?.role || '').trim().toUpperCase();
+    const isDev = role === 'DEVELOPER';
+    const fullRoles = new Set(['SUPER_ADMIN', 'ADMIN', 'HEADMASTER', 'PRINCIPAL', 'CHANCELLOR', 'ACCOUNTANT', 'DEVELOPER']);
+    const tenantId = isDev && req.query.allTenants === 'true'
       ? 'ALL'
       : getTenantIdFromReq(req);
-    const studentId = req.user?.role === 'STUDENT' ? req.user.id : req.query.studentId;
+
+    let studentId = req.query.studentId;
+    if (role === 'STUDENT') {
+      if (studentId && String(studentId) !== String(req.user?.id)) {
+        return res.status(403).json({ success: false, message: 'Access denied: Students can only view their own payment history.' });
+      }
+      studentId = req.user.id;
+    } else if (role === 'PARENT') {
+      const links = await prisma.parentStudentLink.findMany({
+        where: { tenantId: parseInt(tenantId, 10) || 1, parentId: parseInt(req.user?.id, 10) || 0 },
+        select: { studentId: true }
+      }).catch(() => []);
+      const linkedIds = links.map((l) => Number(l.studentId));
+      if (studentId && !linkedIds.includes(parseInt(studentId, 10))) {
+        return res.status(403).json({ success: false, message: 'Access denied: Parents can only view payment history for their own linked children.' });
+      }
+      let transactions = await paymentsService.listTransactions({
+        tenantId,
+        studentId,
+        status: req.query.status,
+        gateway: req.query.gateway,
+        scope: req.query.scope
+      });
+      transactions = transactions.filter((t) => linkedIds.includes(Number(t.studentId)) || Number(t.payerUserId) === Number(req.user?.id));
+      return res.status(200).json({ success: true, results: transactions.length, data: { transactions } });
+    } else if (!fullRoles.has(role)) {
+      return res.status(403).json({ success: false, message: 'Access denied: You are not authorized to inspect school payment history.' });
+    }
+
     const transactions = await paymentsService.listTransactions({
       tenantId,
       studentId,
@@ -383,6 +433,25 @@ async function getReceipt(req, res, next) {
       tenantId,
       receiptOrRef: req.params.receiptOrRef
     });
+    const role = String(req.user?.role || '').trim().toUpperCase();
+    const fullRoles = new Set(['SUPER_ADMIN', 'ADMIN', 'HEADMASTER', 'PRINCIPAL', 'CHANCELLOR', 'ACCOUNTANT', 'DEVELOPER']);
+    if (!fullRoles.has(role)) {
+      if (role === 'STUDENT' && Number(receipt.studentId) !== Number(req.user?.id)) {
+        return res.status(403).json({ success: false, message: 'Access denied: You can only view your own payment receipts.' });
+      }
+      if (role === 'PARENT') {
+        const link = await prisma.parentStudentLink.findFirst({
+          where: { tenantId: parseInt(tenantId, 10) || 1, parentId: parseInt(req.user?.id, 10) || 0, studentId: Number(receipt.studentId || 0) },
+          select: { id: true }
+        }).catch(() => null);
+        if (!link) {
+          return res.status(403).json({ success: false, message: 'Access denied: Parents can only view receipts for their own linked children.' });
+        }
+      }
+      if (role !== 'STUDENT' && role !== 'PARENT') {
+        return res.status(403).json({ success: false, message: 'Access denied: You are not authorized to view student payment receipts.' });
+      }
+    }
     return res.status(200).json({ success: true, data: { receipt } });
   } catch (err) {
     return next(err);
@@ -456,7 +525,10 @@ async function retryWebhooks(req, res, next) {
 
 async function getAdminOverview(req, res, next) {
   try {
-    const tenantId = req.query.tenantId ? parseInt(req.query.tenantId, 10) : (req.user?.role === 'DEVELOPER' ? null : getTenantIdFromReq(req));
+    const isDev = String(req.user?.role || '').toUpperCase() === 'DEVELOPER';
+    const tenantId = req.query.tenantId
+      ? assertTenantOverrideAllowed(req, req.query.tenantId)
+      : (isDev ? null : getTenantIdFromReq(req));
     const data = await paymentsService.getAdminOverview(tenantId);
     return res.status(200).json({ success: true, data });
   } catch (err) {
@@ -466,7 +538,7 @@ async function getAdminOverview(req, res, next) {
 
 async function updateGatewayConfig(req, res, next) {
   try {
-    const targetTenantId = req.body.tenantId !== undefined ? req.body.tenantId : getTenantIdFromReq(req);
+    const targetTenantId = assertTenantOverrideAllowed(req, req.body?.tenantId);
     const updated = await paymentsService.upsertTenantGatewayConfig(
       targetTenantId,
       req.params.gateway,
@@ -485,7 +557,7 @@ async function updateGatewayConfig(req, res, next) {
 
 async function testGatewayConnectivity(req, res, next) {
   try {
-    const targetTenantId = req.body?.tenantId !== undefined ? req.body.tenantId : getTenantIdFromReq(req);
+    const targetTenantId = assertTenantOverrideAllowed(req, req.body?.tenantId);
     const result = await paymentsService.testGatewayConnectivity(targetTenantId, req.params.gateway);
     return res.status(200).json({
       success: true,

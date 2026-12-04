@@ -62,45 +62,45 @@ router.post('/:reference/sandbox-confirm', paymentWriteLimiter, controller.trigg
 router.get('/:reference/verify', controller.verifyTransaction);
 router.get('/:reference/status', controller.getTransactionStatus);
 
-// 5. Financial Reports & Administration (Accountant, School Admin, Developer)
+// 5. Financial Reports & Administration (Accountant, Headmaster/Admin, Developer)
 router.get(
   '/reports/summary',
-  restrictTo('ADMIN', 'SUPER_ADMIN', 'ACCOUNTANT', 'DEVELOPER'),
+  restrictTo('ADMIN', 'SUPER_ADMIN', 'HEADMASTER', 'PRINCIPAL', 'CHANCELLOR', 'ACCOUNTANT', 'DEVELOPER'),
   controller.getFinancialReports
 );
 router.get(
   '/reports/export',
-  restrictTo('ADMIN', 'SUPER_ADMIN', 'ACCOUNTANT', 'DEVELOPER'),
+  restrictTo('ADMIN', 'SUPER_ADMIN', 'HEADMASTER', 'PRINCIPAL', 'CHANCELLOR', 'ACCOUNTANT', 'DEVELOPER'),
   controller.exportFinancialReportsCsv
 );
 router.post(
   '/:reference/admin-action',
-  restrictTo('ADMIN', 'SUPER_ADMIN', 'ACCOUNTANT', 'DEVELOPER'),
+  restrictTo('ADMIN', 'SUPER_ADMIN', 'HEADMASTER', 'PRINCIPAL', 'CHANCELLOR', 'ACCOUNTANT', 'DEVELOPER'),
   controller.adminAction
 );
 router.post(
   '/reconcile',
-  restrictTo('ADMIN', 'SUPER_ADMIN', 'ACCOUNTANT', 'DEVELOPER'),
+  restrictTo('ADMIN', 'SUPER_ADMIN', 'HEADMASTER', 'PRINCIPAL', 'CHANCELLOR', 'ACCOUNTANT', 'DEVELOPER'),
   controller.reconcilePending
 );
 router.get(
   '/admin/overview',
-  restrictTo('ADMIN', 'SUPER_ADMIN', 'ACCOUNTANT', 'DEVELOPER'),
+  restrictTo('ADMIN', 'SUPER_ADMIN', 'HEADMASTER', 'PRINCIPAL', 'CHANCELLOR', 'ACCOUNTANT', 'DEVELOPER'),
   controller.getAdminOverview
 );
 router.put(
   '/admin/config/:gateway',
-  restrictTo('ADMIN', 'SUPER_ADMIN', 'ACCOUNTANT', 'DEVELOPER'),
+  restrictTo('ADMIN', 'SUPER_ADMIN', 'HEADMASTER', 'PRINCIPAL', 'CHANCELLOR', 'ACCOUNTANT', 'DEVELOPER'),
   controller.updateGatewayConfig
 );
 router.post(
   '/admin/test-gateway/:gateway',
-  restrictTo('ADMIN', 'SUPER_ADMIN', 'ACCOUNTANT', 'DEVELOPER'),
+  restrictTo('ADMIN', 'SUPER_ADMIN', 'HEADMASTER', 'PRINCIPAL', 'CHANCELLOR', 'ACCOUNTANT', 'DEVELOPER'),
   controller.testGatewayConnectivity
 );
 router.post(
   '/admin/webhooks/retry',
-  restrictTo('ADMIN', 'SUPER_ADMIN', 'ACCOUNTANT', 'DEVELOPER'),
+  restrictTo('ADMIN', 'SUPER_ADMIN', 'HEADMASTER', 'PRINCIPAL', 'CHANCELLOR', 'ACCOUNTANT', 'DEVELOPER'),
   controller.retryWebhooks
 );
 

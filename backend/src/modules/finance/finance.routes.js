@@ -16,37 +16,54 @@ router.use(protect);
 router.use(tenantStatusGuard);
 router.use(tenantIsolationGuard);
 
+const BURSAR_OPS_ROLES = ['SUPER_ADMIN', 'ADMIN', 'HEADMASTER', 'PRINCIPAL', 'CHANCELLOR', 'ACCOUNTANT', 'DEVELOPER'];
+
 // 2. Financial Telemetry & Key Ratios (Blueprint Box 15)
-router.get('/telemetry', restrictTo('SUPER_ADMIN', 'ADMIN', 'ACCOUNTANT', 'DEVELOPER'), financeController.getFinancialTelemetry);
+router.get('/telemetry', restrictTo(...BURSAR_OPS_ROLES), financeController.getFinancialTelemetry);
 
 // 3. Fee Schedules & Institutional Tariffs (Blueprint Box 14)
 router.get('/fee-structures', financeController.getFeeStructures);
-router.post('/fee-structures', restrictTo('SUPER_ADMIN', 'ADMIN', 'ACCOUNTANT', 'DEVELOPER'), financeController.createFeeStructure);
+router.post('/fee-structures', restrictTo(...BURSAR_OPS_ROLES), financeController.createFeeStructure);
 
 // 4. Student Invoicing & Accounts Receivable (Blueprint Box 14)
 router.get('/invoices', financeController.getInvoices);
-router.post('/invoices', restrictTo('SUPER_ADMIN', 'ADMIN', 'ACCOUNTANT', 'DEVELOPER'), financeController.generateInvoice);
+router.post('/invoices', restrictTo(...BURSAR_OPS_ROLES), financeController.generateInvoice);
 router.get('/invoices/:id', financeController.getInvoiceById);
 
 // 5. Payments & Gateway Transactions (Blueprint Box 14 & 15)
-router.post('/payments', restrictTo('SUPER_ADMIN', 'ADMIN', 'ACCOUNTANT', 'PARENT', 'STUDENT', 'DEVELOPER'), financeController.recordPayment);
+router.post('/payments', restrictTo(...BURSAR_OPS_ROLES, 'PARENT', 'STUDENT'), financeController.recordPayment);
 router.get('/payments', financeController.getPayments);
 
-// 6. Operating Expenses
-router.get('/expenses', restrictTo('SUPER_ADMIN', 'ADMIN', 'ACCOUNTANT', 'DEVELOPER'), financeController.getExpenses);
-router.post('/expenses', restrictTo('SUPER_ADMIN', 'ADMIN', 'ACCOUNTANT', 'DEVELOPER'), financeController.createExpense);
+// 6. Operating Expenses & Permanent Expense Archive
+router.get('/expenses', restrictTo(...BURSAR_OPS_ROLES), financeController.getExpenses);
+router.post('/expenses', restrictTo(...BURSAR_OPS_ROLES), financeController.createExpense);
+router.get('/expenses/archived', restrictTo(...BURSAR_OPS_ROLES), financeController.getArchivedExpenses);
+router.post('/expenses/:id/archive', restrictTo(...BURSAR_OPS_ROLES), financeController.archiveExpense);
 
 // 7. HR Salary Grading & Loans
-router.get('/salary-grades', restrictTo('SUPER_ADMIN', 'ADMIN', 'HEADMASTER', 'PRINCIPAL', 'ACCOUNTANT', 'HR', 'DEVELOPER'), financeController.getSalaryGrades);
-router.post('/salary-grades', restrictTo('SUPER_ADMIN', 'ADMIN', 'HEADMASTER', 'PRINCIPAL', 'ACCOUNTANT', 'DEVELOPER'), financeController.createSalaryGrade);
-router.get('/salary-profiles', restrictTo('SUPER_ADMIN', 'ADMIN', 'HEADMASTER', 'PRINCIPAL', 'ACCOUNTANT', 'HR', 'DEVELOPER'), financeController.getEmployeeSalaryProfiles);
-router.get('/loans', restrictTo('SUPER_ADMIN', 'ADMIN', 'HEADMASTER', 'PRINCIPAL', 'ACCOUNTANT', 'HR', 'TEACHER', 'STAFF', 'SECRETARY', 'CLINIC_DOCTOR', 'CLINIC_NURSE', 'DEVELOPER'), financeController.getLoanApplications);
-router.post('/loans', restrictTo('SUPER_ADMIN', 'ADMIN', 'HEADMASTER', 'PRINCIPAL', 'ACCOUNTANT', 'HR', 'TEACHER', 'STAFF', 'SECRETARY', 'CLINIC_DOCTOR', 'CLINIC_NURSE', 'DEVELOPER'), financeController.createLoanApplication);
+router.get('/salary-grades', restrictTo(...BURSAR_OPS_ROLES, 'HR'), financeController.getSalaryGrades);
+router.post('/salary-grades', restrictTo(...BURSAR_OPS_ROLES), financeController.createSalaryGrade);
+router.get('/salary-profiles', restrictTo(...BURSAR_OPS_ROLES, 'HR'), financeController.getEmployeeSalaryProfiles);
+router.get('/loans', restrictTo(...BURSAR_OPS_ROLES, 'HR', 'TEACHER', 'STAFF', 'SECRETARY', 'CLINIC_DOCTOR', 'CLINIC_NURSE'), financeController.getLoanApplications);
+router.post('/loans', restrictTo(...BURSAR_OPS_ROLES, 'HR', 'TEACHER', 'STAFF', 'SECRETARY', 'CLINIC_DOCTOR', 'CLINIC_NURSE'), financeController.createLoanApplication);
 
 // 8. Class Fee Collection Matrix & Increments (Requirement 8)
 router.get('/class-fee-matrix', financeController.getClassFeeMatrix);
-router.post('/class-fee-increment', restrictTo('SUPER_ADMIN', 'ADMIN', 'ACCOUNTANT', 'DEVELOPER'), financeController.updateClassFeeIncrement);
-router.put('/class-fee-increment', restrictTo('SUPER_ADMIN', 'ADMIN', 'ACCOUNTANT', 'DEVELOPER'), financeController.updateClassFeeIncrement);
+router.post('/class-fee-increment', restrictTo(...BURSAR_OPS_ROLES), financeController.updateClassFeeIncrement);
+router.put('/class-fee-increment', restrictTo(...BURSAR_OPS_ROLES), financeController.updateClassFeeIncrement);
+router.post('/class-fee-matrix/apply-increment', restrictTo(...BURSAR_OPS_ROLES), financeController.updateClassFeeIncrement);
+
+// 8b. Debtor Registry, Arrears Holds, Headmaster Procurements & Fiscal Year Archives (Cross-Device)
+router.get('/debtors', restrictTo(...BURSAR_OPS_ROLES), financeController.getDebtors);
+router.post('/debtors/:studentId/remind', restrictTo(...BURSAR_OPS_ROLES), financeController.sendDebtorReminder);
+router.post('/debtors/:studentId/clear-hold', restrictTo(...BURSAR_OPS_ROLES), financeController.clearDebtorHold);
+
+router.get('/procurements', restrictTo(...BURSAR_OPS_ROLES), financeController.getProcurements);
+router.post('/procurements', restrictTo(...BURSAR_OPS_ROLES), financeController.createProcurement);
+
+router.get('/fiscal-years', restrictTo(...BURSAR_OPS_ROLES), financeController.getFiscalYears);
+router.post('/fiscal-years/wrap', restrictTo(...BURSAR_OPS_ROLES), financeController.wrapFiscalYear);
+router.post('/fiscal-years/start-next', restrictTo(...BURSAR_OPS_ROLES), financeController.startNextFiscalYear);
 
 // 9. Cross-Dashboard Alumni Endowment Gifts & Pledges (Alumni <-> Accountant Live Sync)
 router.get('/alumni-gifts', restrictTo('ALUMNI', 'ACCOUNTANT', 'ADMIN', 'SUPER_ADMIN', 'HEADMASTER', 'PRINCIPAL', 'DEVELOPER'), financeController.getAlumniGifts);
