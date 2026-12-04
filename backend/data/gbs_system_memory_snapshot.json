@@ -1,7 +1,7 @@
 {
   "systemName": "GBS MANAGEMENT SYSTEM (Global Brightest Stars Educational Management System)",
-  "version": "3.2.11-TEACHER-DASHBOARD-CROSS-DEVICE-PERSISTENCE-ZERO-FABRICATED-SCORES",
-  "savedAt": "2026-12-04T16:21:00Z",
+  "version": "3.2.12-HEADMASTER-SUBSCRIPTION-RENEWAL-MOMO-CALL-AND-DEVELOPER-DEDICATED-PAGES-LANDLORD-HARDENING",
+  "savedAt": "2026-12-04T17:08:00Z",
   "status": "PRODUCTION_READY_VERIFIED",
   "architecture": {
     "frontend": {
@@ -810,16 +810,23 @@
       "rootCause": "Legacy TeacherDashboard.jsx handlers persisted exclusively to localStorage, auto-filled missing marks with synthetic fallback math (75 + idx % 20), used non-awaited apiClient.post calls with warning-only catches, initialized teacherProfile with static demo constants, and ran un-memoized JSON.parse for currentUser.",
       "resolution": "Created tenant-isolated, RBAC-protected backend/src/modules/teacher-ops/teacherOps.routes.js (/api/v1/teacher-ops) backed by persistentStore + Prisma User sync + Socket.IO; updated TeacherDashboard.jsx to never fabricate marks for unmarked students (rejecting 0-scored publish with 400 and keeping blank rows UNMARKED/null), initialize and sync teacherProfile from authenticated user + /teacher-ops/profile, wire all 8 cross-device workflows (including existing PATCH /assignments/submissions/:id/grade), await and honestly report exam publish responses, replace fake Zoom URLs/demo examiner names with live in-system rooms and departmental labels, gate demo seeds strictly via isDemoSandboxMode(), memoize currentUser, and pass explicit mode=\"TEACHER\" and currentUser to StudentDefaultersCompliancePanel.",
       "status": "PERMANENTLY_GUARDED"
+    },
+    {
+      "issueCode": "DIAG-V3212-HEADMASTER-SUBSCRIPTION-RENEWAL-MOMO-CALL-AND-DEVELOPER-DEDICATED-PAGES-LANDLORD-HARDENING",
+      "symptom": "(1) Headmaster/Chancellor had no dedicated sidebar Subscription Renewal tab showing official MoMo 0554594193 (GABRIEL KUBI OSEI-APPIAH), mandatory exact School Name payment reference, and direct call-to-verify payment confirmation, and residual AdminDashboard.jsx spots still carried robert.vance@gbs.edu and 84939201849 fallback Zoom ID. (2) Developer Dashboard did not open tabs as clean dedicated new pages (GBSDashboardBlueprintShell forced isDedicatedModulePage=false when isDeveloper=true). (3) Developer Dashboard had 10 real landlord linkage, data honesty, and security defects: unauthenticated/404 /intrusion-violations calls, localStorage-only MoMo reconciliations and Headmaster replacement approvals, hardcoded fake 98.9% MATCH wireframe, hardcoded predecessor phone numbers (+233-24-998-1100/+233-24-332-9988), synthetic biometric gate values (livenessScore 0.995 / HW-BIO-ENC-8819), silent catches on directives/replies, localStorage-only renewal broadcasts/platform settings/breach summons, and weak Headmaster sender/tenant checks on POST /dev-control/headmaster-messages & replies.",
+      "rootCause": "GBSDashboardBlueprintShell.jsx gated isDedicatedModulePage on !isDeveloper; legacy DeveloperDashboard.jsx handlers persisted critical multi-tenant landlord actions in localStorage without backend APIs; headmasterOps.routes.js expected APPROVED/REJECTED instead of APPROVED_BY_DEVELOPER/REJECTED_BY_DEVELOPER; and devControl.controller.js createHeadmasterMessage/replyToHeadmasterMessage lacked strict non-Developer sender & tenant ownership enforcement.",
+      "resolution": "1) Added dedicated Headmaster/Chancellor Subscription Renewal tab (subscriptionRenewal) in AdminDashboard.jsx + systemGuideRegistry.js featuring official MoMo 0554594193 (GABRIEL KUBI OSEI-APPIAH), 1-click Copy MoMo & School Name Reference, direct Call 0554594193 to Verify Payment (tel:0554594193), Live In-System Voice Call to Developer, WhatsApp Receipt link, student-based renewal calculator + MoMo reference submission, and cross-device history synced via enriched POST /api/v1/subscriptions/calculate-and-subscribe, GET /api/v1/subscriptions/my-history, and POST /api/v1/subscriptions/:id/log-verification-call; cleaned final robert.vance@gbs.edu and 84939201849 fallbacks in AdminDashboard.jsx. 2) Enabled dedicated new-page tab navigation on Developer Dashboard in GBSDashboardBlueprintShell.jsx, globalNavigationScrollManager.js, globals.css, and DeveloperDashboard.jsx (each of the 18 tabs opens cleanly at scrollY=0 with Back restoring exact previous scroll, Switch Module dropdown, and Dashboard Overview button while strictly preserving LIVE_PRODUCTION, isolated locale, zero Demo Mode, and 403 ID Card exclusion). 3) Fixed all 10 Developer landlord & security issues: added strictly requireDev endpoints (/momo-reconciliations GET/PATCH verify/DELETE, /platform-settings GET/PUT, /broadcast-renewal-reminder POST, /intrusion-violations GET alias, /security/staff-breach-action(s)), hardened createHeadmasterMessage/replyToHeadmasterMessage anti-spoofing & tenant ownership (403 cross-tenant reply) + tenant-scoped /sync-to-cloud, normalized headmasterOps replacement-requests status & fields, wired Developer Dashboard live across all tenants, purged fake 98.9% MATCH, fake phones, and synthetic biometric hashes, and enforced instant 401/403 JWT eviction. Verified 22/22 local API + Chrome CDP E2E (including 480px exact Developer Back scroll restore) and 5/5 live Render HTTPS.",
+      "status": "PERMANENTLY_GUARDED"
     }
   ],
   "verificationSummary": {
-    "latestVerifiedCommit": "3b69405",
-    "latestLiveBundleHash": "index-CX511Iv3.js",
+    "latestVerifiedCommit": "137aa75",
+    "latestLiveBundleHash": "index-CcpDWU7w.js",
     "liveProductionUrl": "https://gbs-system.onrender.com",
     "autoMemoryRuleFile": "AGENTS.md",
-    "backendTestSuitesPassed": "10/10 local API + RBAC + zero-fabricated-score + cross-device persistence checks passed (401 unauth, 403 Student RBAC, 400 zero-scored publish reject, 200/201 all /teacher-ops workflows)",
-    "chromeE2EDashboardsVerified": "6/6 real headless Chrome CDP E2E Teacher checks passed (16/16 total, 0 uncaught JS errors, 0 Sarah Jenkins/Robert Vance/Arthur Pendleton/fake Zoom/demo submission leaks)",
-    "liveRenderHttpAuditPassed": "5/5 live Render HTTPS checks passed on https://gbs-system.onrender.com (index-CX511Iv3.js 200, /health 200, /teacher-ops/profile unauth 401, /video/calls/incoming unauth 401)",
+    "backendTestSuitesPassed": "14/14 local API, RBAC, anti-spoofing, Headmaster MoMo renewal + call verification -> Developer reconciliation/unlock, Headmaster Replacement -> Developer approval, Developer landlord endpoints, and Teacher regression checks passed (401 unauth, 403 RBAC/cross-tenant, 400 zero-score reject, 200/201 all workflows)",
+    "chromeE2EDashboardsVerified": "8/8 real headless Chrome CDP E2E checks passed across Headmaster Subscription Renewal Tab, Teacher Regression, and Developer Dedicated New-Page Navigation + exact 480px Back scroll restoration (22/22 total, 0 uncaught JS errors, 0 tooltips, 0 fake strings/phones/ID Card on Developer)",
+    "liveRenderHttpAuditPassed": "5/5 live Render HTTPS checks passed on https://gbs-system.onrender.com (index-CcpDWU7w.js & index-Bogkk1VF.css live, sw.js gbs-cache-v2026.24 200, /health 200, 4 dedicated SPA routes 200, 9/9 protected endpoints strictly 401 unauth, 4/4 updated chunks 200)",
     "institutionSeparationUniversityClinicVoiceVerified": "2026-11-20 Tier-Tailored School Portals (JHS/SHS/TVET/University), Separated Internships/Attachments, Clinic Privacy & Non-Disclosure Verified",
     "multiMillionSchoolDatabaseMandate": {
       "enforced": true,
