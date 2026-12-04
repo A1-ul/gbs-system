@@ -237,13 +237,32 @@ async function listClinicProfiles(req) {
   // 3. Prisma database users + admission applications when PostgreSQL is active
   try {
     const dbUsers = await prisma.user.findMany({
-      where: { tenantId: tidNum, isDeleted: false, role: { in: ['STUDENT', 'TEACHER', 'STAFF'] } },
+      where: {
+        tenantId: tidNum,
+        isDeleted: false,
+        role: { in: ['STUDENT', 'TEACHER', 'STAFF', 'HR', 'ACCOUNTANT', 'SECRETARY', 'ADMIN', 'SUPER_ADMIN', 'CLINIC_DOCTOR', 'CLINIC_NURSE'] }
+      },
       include: { registrationProfile: true }
     }).catch(() => []);
     dbUsers.forEach((u) => {
       const rp = u.registrationProfile || {};
       const key = normalizeEmail(u.email) || `db_${u.id}`;
       if (!profileMap.has(key)) {
+        const deptFallback = u.role === 'TEACHER'
+          ? 'Academic Faculty'
+          : ['CLINIC_DOCTOR', 'CLINIC_NURSE', 'DOCTOR', 'NURSE', 'CLINIC'].includes(String(u.role || '').toUpperCase())
+            ? 'School Clinic (Medical)'
+            : ['ADMIN', 'SUPER_ADMIN'].includes(String(u.role || '').toUpperCase())
+              ? 'School Administration'
+              : u.role === 'HR'
+                ? 'Human Resources'
+                : u.role === 'ACCOUNTANT'
+                  ? 'Finance & Accounts'
+                  : u.role === 'SECRETARY'
+                    ? 'Front Office & Secretariat'
+                    : u.role === 'STAFF'
+                      ? 'Campus Operations'
+                      : 'Enrolled Student';
         addOrMergeProfile({
           id: `db_usr_${u.id}`,
           tenantId: tidStr,
@@ -253,7 +272,7 @@ async function listClinicProfiles(req) {
           email: u.email,
           phone: rp.phone || u.phone || null,
           admissionNumber: rp.employeeId || `GBS-${u.id}`,
-          classOrDepartment: rp.department || (u.role === 'TEACHER' ? 'Academic Faculty' : 'Enrolled Student'),
+          classOrDepartment: rp.department || deptFallback,
           admissionDate: new Date(u.createdAt || Date.now()).toISOString().slice(0, 10),
           bloodGroup: rp.bloodGroup || 'Pending Screening',
           genotype: 'Pending Screening',
@@ -311,13 +330,10 @@ async function listClinicProfiles(req) {
     return allProfiles;
   }
 
-  // Strictly personal read-only health status visibility for all non-Clinic roles (never expose school-wide clinic operations)
+  // Strictly personal read-only health status visibility for all non-Clinic roles (never expose school-wide clinic operations or unlinked students)
   if (role === 'PARENT') {
     const linkedWards = await resolveParentLinkedWards(tidNum, req.user);
-    const parentMatches = allProfiles.filter((p) => matchesParentWardProfile(p, req.user, linkedWards));
-    if (parentMatches.length > 0) return parentMatches;
-    const isDemo = String(req.headers?.['x-system-mode'] || '').toUpperCase() === 'DEMO_SANDBOX';
-    return isDemo ? allProfiles.filter((p) => p.personRole === 'STUDENT').slice(0, 1) : [];
+    return allProfiles.filter((p) => matchesParentWardProfile(p, req.user, linkedWards));
   }
 
   const ownMatches = allProfiles.filter((p) => matchesCallerIdentity(p, req.user));
@@ -383,7 +399,6 @@ async function listClinicVisits(req) {
     }
   }
 
-  const profiles = await listClinicProfiles(req);
   const activeSickbay = visits.filter((v) => v.disposition === 'ADMITTED_TO_SICKBAY' && !v.dischargedAt);
 
   if (!isClinicOperatorView) {
@@ -395,7 +410,8 @@ async function listClinicVisits(req) {
     };
   }
 
-  const inventory = listInventoryInternal(tidStr, store);
+  const profiles = await listClinicProfiles(req);
+  const inventory = await listInventoryInternal(tidStr, store);
 
   return {
     ownHealthOnly: false,
@@ -422,14 +438,29 @@ async function listClinicVisits(req) {
   };
 }
 
+function logClinicAuditNonPhi(tidStr, req, action, details) {
+  const tidNum = parseInt(tidStr, 10) || 1;
+  const uid = Number.isInteger(Number(req?.user?.id)) ? Number(req.user.id) : null;
+  return prisma.auditLog.create({
+    data: {
+      tenantId: tidNum,
+      userId: uid,
+      module: 'CLINIC',
+      action,
+      details
+    }
+  }).catch(() => {});
+}
+
 function listInventoryInternal(tidStr, store) {
   let items = (store.schoolClinicInventory || []).filter((m) => String(m.tenantId || '1') === tidStr);
   if (items.length === 0) {
     items = STARTER_PHARMACY_INVENTORY(tidStr);
-    writePersistentStore((curr) => ({
-      ...curr,
-      schoolClinicInventory: [...items, ...(curr.schoolClinicInventory || [])]
-    }));
+    writePersistentStore((curr) => {
+      const existing = Array.isArray(curr.schoolClinicInventory) ? curr.schoolClinicInventory : [];
+      if (existing.some((m) => String(m.tenantId || '1') === tidStr)) return curr;
+      return { ...curr, schoolClinicInventory: [...items, ...existing] };
+    });
   }
   return items;
 }
@@ -446,15 +477,31 @@ async function upsertInventoryItem(req) {
   const itemName = String(body.itemName || '').trim();
   if (!itemName) throw new AppError('Medicine or medical supply name is required.', 400);
 
+  if (body.quantity !== undefined && body.quantity !== null && String(body.quantity).trim() !== '') {
+    const q = Number(body.quantity);
+    if (!Number.isFinite(q) || q < 0) throw new AppError('Inventory quantity must be a valid non-negative number.', 400);
+  }
+  if (body.addStock !== undefined && body.addStock !== null && String(body.addStock).trim() !== '') {
+    const a = Number(body.addStock);
+    if (!Number.isFinite(a) || a < 0) throw new AppError('Added stock quantity must be a valid non-negative number.', 400);
+  }
+  if (body.reorderLevel !== undefined && body.reorderLevel !== null && String(body.reorderLevel).trim() !== '') {
+    const rl = Number(body.reorderLevel);
+    if (!Number.isFinite(rl) || rl < 0) throw new AppError('Reorder level must be a valid non-negative number.', 400);
+  }
+
   let savedItem = null;
   writePersistentStore((curr) => {
-    const list = listInventoryInternal(tidStr, curr);
-    const existingIdx = (curr.schoolClinicInventory || []).findIndex(
+    const rawInv = Array.isArray(curr.schoolClinicInventory) ? curr.schoolClinicInventory : [];
+    const baseInv = rawInv.some((m) => String(m.tenantId || '1') === tidStr)
+      ? rawInv
+      : [...STARTER_PHARMACY_INVENTORY(tidStr), ...rawInv];
+    const existingIdx = baseInv.findIndex(
       (i) => String(i.tenantId || '1') === tidStr && String(i.itemName || '').toLowerCase() === itemName.toLowerCase()
     );
 
     if (existingIdx >= 0) {
-      const existing = curr.schoolClinicInventory[existingIdx];
+      const existing = baseInv[existingIdx];
       savedItem = {
         ...existing,
         quantity: body.addStock != null
@@ -463,7 +510,7 @@ async function upsertInventoryItem(req) {
         reorderLevel: Number(body.reorderLevel ?? existing.reorderLevel ?? 10),
         updatedAt: new Date().toISOString()
       };
-      const next = [...(curr.schoolClinicInventory || [])];
+      const next = [...baseInv];
       next[existingIdx] = savedItem;
       return { ...curr, schoolClinicInventory: next };
     }
@@ -473,14 +520,15 @@ async function upsertInventoryItem(req) {
       tenantId: tidStr,
       itemName,
       category: String(body.category || 'GENERAL').toUpperCase(),
-      quantity: Math.max(0, Number(body.quantity || body.addStock || 50)),
-      reorderLevel: Math.max(1, Number(body.reorderLevel || 15)),
-      unit: String(body.unit || 'units').trim(),
+      quantity: Math.max(0, Number(body.quantity ?? body.addStock ?? 50)),
+      reorderLevel: Math.max(0, Number(body.reorderLevel ?? 15)),
+      unit: String(body.unit || 'units').trim() || 'units',
       createdAt: new Date().toISOString()
     };
-    return { ...curr, schoolClinicInventory: [savedItem, ...(curr.schoolClinicInventory || list)] };
+    return { ...curr, schoolClinicInventory: [savedItem, ...baseInv] };
   });
 
+  await logClinicAuditNonPhi(tidStr, req, 'CLINIC_PHARMACY_UPDATED', `Updated pharmacy supply item ${savedItem.id} (qty=${savedItem.quantity})`);
   return savedItem;
 }
 
@@ -494,6 +542,14 @@ async function admitOrTreatPatient(req) {
 
   if (!patientName || !chiefComplaint) {
     throw new AppError('Patient Name and Symptoms / Chief Complaint are required to admit or treat in the School Clinic.', 400);
+  }
+  if (body.dosageQty !== undefined && body.dosageQty !== null && String(body.dosageQty).trim() !== '') {
+    const dq = Number(body.dosageQty);
+    if (!Number.isFinite(dq) || dq < 0) throw new AppError('Dosage quantity must be a valid non-negative number.', 400);
+  }
+  if (body.clinicFeeAmount !== undefined && body.clinicFeeAmount !== null && String(body.clinicFeeAmount).trim() !== '') {
+    const fa = Number(body.clinicFeeAmount);
+    if (!Number.isFinite(fa) || fa < 0) throw new AppError('Clinic fee amount must be a valid non-negative number.', 400);
   }
 
   // Ensure patient also has a baseline admission medical profile linked
@@ -513,9 +569,10 @@ async function admitOrTreatPatient(req) {
     sourceSystem: 'CLINIC_INTAKE'
   });
 
-  const clinician = `${req.user?.firstName || ''} ${req.user?.lastName || ''}`.trim() || req.user?.role || 'School Clinic Nurse';
+  const clinician = `${req.user?.firstName || ''} ${req.user?.lastName || ''}`.trim() || req.user?.role || 'School Clinic Officer';
   const medDispensed = String(body.medicationDispensed || '').trim();
-  const dosageQty = Math.max(0, parseInt(body.dosageQty || 1, 10) || 1);
+  const parsedDq = body.dosageQty !== undefined && body.dosageQty !== null && String(body.dosageQty).trim() !== '' ? parseInt(body.dosageQty, 10) : 1;
+  const dosageQty = Number.isFinite(parsedDq) ? Math.max(0, parsedDq) : 1;
   const disposition = String(body.disposition || 'TREATED_AND_RETURNED_TO_CLASS').trim().toUpperCase();
 
   const visitRecord = {
@@ -531,10 +588,10 @@ async function admitOrTreatPatient(req) {
     classOrDepartment: body.classOrDepartment || linkedProfile?.classOrDepartment || (patientRole === 'TEACHER' ? 'Academic Faculty' : 'Assigned Class'),
     emergencyPhone: body.emergencyPhone || linkedProfile?.emergencyContactPhone || '',
     vitals: {
-      temperatureC: String(body.temperatureC || '36.8'),
-      bloodPressure: String(body.bloodPressure || '115/75'),
-      pulseBpm: String(body.pulseBpm || '76'),
-      weightKg: String(body.weightKg || '')
+      temperatureC: String(body.temperatureC || '').trim(),
+      bloodPressure: String(body.bloodPressure || '').trim(),
+      pulseBpm: String(body.pulseBpm || '').trim(),
+      weightKg: String(body.weightKg || '').trim()
     },
     chiefComplaint,
     diagnosis,
@@ -557,8 +614,9 @@ async function admitOrTreatPatient(req) {
       const smsService = require('../sms/sms.service');
       await smsService.sendDirectUserSMS({
         tenantId: parseInt(tidStr, 10) || 1,
+        senderId: req.user?.id || null,
         senderName: `${clinician} (School Clinic)`,
-        senderRole: String(req.user?.role || 'STAFF').toUpperCase(),
+        senderRole: String(req.user?.role || 'CLINIC_DOCTOR').toUpperCase(),
         senderEmail: req.user?.email || null,
         recipientName: linkedProfile?.emergencyContactName || 'Parent / Emergency Contact',
         recipientRole: patientRole === 'STUDENT' ? 'PARENT' : 'ADMIN',
@@ -568,7 +626,9 @@ async function admitOrTreatPatient(req) {
         message: `School Clinic Alert: ${patientName} (${patientRole}) visited the clinic for "${chiefComplaint}". Status: ${disposition}. Diagnosis/Care: ${diagnosis}.`
       });
       visitRecord.parentNotified = true;
-    } catch { }
+    } catch (smsErr) {
+      if (logger?.warn) logger.warn(`Clinic visit SMS dispatch warning: ${smsErr.message}`);
+    }
   }
 
   writePersistentStore((curr) => {
@@ -593,18 +653,35 @@ async function admitOrTreatPatient(req) {
     };
   });
 
+  await logClinicAuditNonPhi(tidStr, req, 'CLINIC_VISIT_RECORDED', `Recorded clinical encounter ${visitRecord.id} (role=${visitRecord.patientRole}, disposition=${visitRecord.disposition})`);
   return visitRecord;
 }
+
+const VALID_CLINIC_DISPOSITIONS = new Set([
+  'TREATED_AND_RETURNED_TO_CLASS',
+  'ADMITTED_TO_SICKBAY',
+  'SENT_HOME_TO_PARENT',
+  'REFERRED_TO_HOSPITAL',
+  'TEACHER_SICK_LEAVE',
+  'DISCHARGED',
+  'RETURNED_TO_DUTY'
+]);
 
 async function updateClinicVisit(req, visitId) {
   const tidStr = resolveTidStr(req);
   const body = req.body || {};
+  if (body.disposition !== undefined && body.disposition !== null && String(body.disposition).trim() !== '') {
+    const chkDisp = String(body.disposition).trim().toUpperCase();
+    if (!VALID_CLINIC_DISPOSITIONS.has(chkDisp)) {
+      throw new AppError(`Invalid clinic visit disposition '${chkDisp}'.`, 400);
+    }
+  }
   let updated = null;
 
   writePersistentStore((curr) => {
     const next = (curr.schoolClinicVisits || []).map((v) => {
       if (String(v.id) === String(visitId) && String(v.tenantId || '1') === tidStr) {
-        const nextDisposition = body.disposition ? String(body.disposition).toUpperCase() : v.disposition;
+        const nextDisposition = body.disposition ? String(body.disposition).trim().toUpperCase() : v.disposition;
         const discharged =
           body.discharge === true ||
           ['DISCHARGED', 'TREATED_AND_RETURNED_TO_CLASS', 'RETURNED_TO_DUTY', 'SENT_HOME_TO_PARENT'].includes(nextDisposition);
@@ -624,6 +701,7 @@ async function updateClinicVisit(req, visitId) {
   });
 
   if (!updated) throw new AppError('Clinic consultation or sickbay record not found.', 404);
+  await logClinicAuditNonPhi(tidStr, req, 'CLINIC_VISIT_UPDATED', `Updated clinical encounter ${updated.id} (disposition=${updated.disposition})`);
   return updated;
 }
 
@@ -663,11 +741,15 @@ async function pullPatientMedicalDossier(req, rawQuery = '') {
       String(v.diagnosis || '').toLowerCase().includes(q)
   );
 
-  const clinicSmsAlerts = (store.dispatchedSmsMessages || []).filter(
+  const smsPool = [
+    ...(Array.isArray(store.directSmsMessages) ? store.directSmsMessages : []),
+    ...(Array.isArray(store.dispatchedSmsMessages) ? store.dispatchedSmsMessages : [])
+  ];
+  const clinicSmsAlerts = smsPool.filter(
     (m) =>
       String(m.tenantId || '1') === tidStr &&
-      String(m.subject || m.rawMessage || '').toLowerCase().includes('clinic') &&
-      (!q || String(m.rawMessage || m.subject || m.recipientName || '').toLowerCase().includes(q))
+      String(m.subject || m.rawMessage || m.message || '').toLowerCase().includes('clinic') &&
+      (!q || String(m.rawMessage || m.message || m.subject || m.recipientName || '').toLowerCase().includes(q))
   );
 
   return {
@@ -790,8 +872,14 @@ async function createHospitalReferral(req) {
     ? rawRole
     : 'STUDENT';
   const rawUrgency = String(body.urgencyLevel || 'URGENT').trim().toUpperCase();
+  if (body.urgencyLevel && !VALID_URGENCY_LEVELS.has(rawUrgency)) {
+    throw new AppError(`Invalid urgency level '${rawUrgency}'.`, 400);
+  }
   const urgencyLevel = VALID_URGENCY_LEVELS.has(rawUrgency) ? rawUrgency : 'URGENT';
   const rawStatus = String(body.status || 'TRANSFERRED_EN_ROUTE').trim().toUpperCase();
+  if (body.status && !VALID_REFERRAL_STATUSES.has(rawStatus)) {
+    throw new AppError(`Invalid hospital referral status '${rawStatus}'.`, 400);
+  }
   const status = VALID_REFERRAL_STATUSES.has(rawStatus) ? rawStatus : 'TRANSFERRED_EN_ROUTE';
 
   const clinicianName =
@@ -856,10 +944,10 @@ async function createHospitalReferral(req) {
   // Safe non-blocking emergency notification to guardian/next-of-kin when requested
   if (referralRecord.guardianNotified && (referralRecord.emergencyContactPhone || referralRecord.patientEmail)) {
     try {
-      const smsService = require('../communication/sms.service');
+      const smsService = require('../sms/sms.service');
       if (typeof smsService.sendDirectUserSMS === 'function') {
         await smsService.sendDirectUserSMS({
-          senderId: req.user?.id || 1,
+          senderId: req.user?.id || null,
           senderName: clinicianName,
           senderRole: referralRecord.referringClinicianRole,
           recipientPhone: referralRecord.emergencyContactPhone || 'INBOX_ONLY',
@@ -871,9 +959,12 @@ async function createHospitalReferral(req) {
           tenantId: parseInt(tidStr, 10) || 1
         });
       }
-    } catch { }
+    } catch (smsErr) {
+      if (logger?.warn) logger.warn(`Clinic referral SMS dispatch warning: ${smsErr.message}`);
+    }
   }
 
+  await logClinicAuditNonPhi(tidStr, req, 'CLINIC_REFERRAL_CREATED', `Logged hospital referral ${referralRecord.referralCode} for role ${referralRecord.patientRole}`);
   return referralRecord;
 }
 
@@ -883,6 +974,12 @@ async function createHospitalReferral(req) {
 async function updateHospitalReferral(req, referralId) {
   const tidStr = resolveTidStr(req);
   const body = req.body || {};
+  if (body.status !== undefined && body.status !== null && String(body.status).trim() !== '') {
+    const chk = String(body.status).trim().toUpperCase();
+    if (!VALID_REFERRAL_STATUSES.has(chk)) {
+      throw new AppError(`Invalid referral status '${chk}'.`, 400);
+    }
+  }
   const nowIso = new Date().toISOString();
   let updated = null;
 
@@ -916,6 +1013,7 @@ async function updateHospitalReferral(req, referralId) {
   if (!updated) {
     throw new AppError('Hospital transfer / referral record not found.', 404);
   }
+  await logClinicAuditNonPhi(tidStr, req, 'CLINIC_REFERRAL_UPDATED', `Updated hospital referral ${updated.referralCode} (status=${updated.status})`);
   return updated;
 }
 

@@ -8,9 +8,9 @@ const { restrictTo } = require('../../middleware/rbac.middleware');
 const { tenantStatusGuard, tenantIsolationGuard } = require('../../middleware/tenant.middleware');
 
 const SMS_LOG_ROLES = [
-  'ADMIN', 'SUPER_ADMIN', 'HEADMASTER', 'PRINCIPAL',
+  'ADMIN', 'SUPER_ADMIN', 'HEADMASTER', 'PRINCIPAL', 'CHANCELLOR',
   'SECRETARY', 'STAFF', 'HR', 'ACCOUNTANT', 'TEACHER',
-  'CLINIC_DOCTOR', 'CLINIC_NURSE', 'DEVELOPER'
+  'CLINIC_DOCTOR', 'CLINIC_NURSE', 'DOCTOR', 'NURSE', 'CLINIC', 'DEVELOPER'
 ];
 
 // Public status & onboarding/recovery OTP verification endpoints

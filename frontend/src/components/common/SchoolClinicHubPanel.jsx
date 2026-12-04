@@ -42,7 +42,9 @@ export default function SchoolClinicHubPanel({
   onFeedback = null,
   forcedSubTab = null,
   onSubTabChange = null,
-  hideInternalClockWidget = false
+  hideInternalClockWidget = false,
+  searchQuery = "",
+  onUnauthorized = null
 }) {
   const normalizedMode = String(mode || "STUDENT").toUpperCase();
   const isClinicOperator = ["CLINIC_DOCTOR", "CLINIC_NURSE", "DOCTOR", "NURSE", "CLINIC"].includes(normalizedMode);
@@ -81,14 +83,14 @@ export default function SchoolClinicHubPanel({
     classOrDepartment: "",
     admissionNumber: "",
     emergencyPhone: "",
-    temperatureC: "37.4",
-    bloodPressure: "118/76",
-    pulseBpm: "78",
+    temperatureC: "",
+    bloodPressure: "",
+    pulseBpm: "",
     chiefComplaint: "",
     diagnosis: "",
     treatmentGiven: "",
-    medicationDispensed: "Paracetamol 500mg Tablets",
-    dosageQty: 2,
+    medicationDispensed: "",
+    dosageQty: 1,
     disposition: "TREATED_AND_RETURNED_TO_CLASS",
     notifyEmergencyContact: true
   });
@@ -131,7 +133,7 @@ export default function SchoolClinicHubPanel({
     transportMode: "SCHOOL_AMBULANCE",
     escortOfficerName: callerFullName || "",
     escortOfficerPhone: currentUser?.phone || "",
-    vitalsSummary: "Temp 38.6°C | BP 120/80 | Pulse 92 bpm",
+    vitalsSummary: "",
     clinicalReason: "",
     preliminaryDiagnosis: "",
     treatmentGivenBeforeTransfer: "",
@@ -151,15 +153,32 @@ export default function SchoolClinicHubPanel({
     setLoading(true);
     try {
       const requests = [
-        apiClient.get("/clinic/profiles").catch(() => null),
-        apiClient.get("/clinic/visits").catch(() => null),
-        apiClient.get("/clinic/referrals").catch(() => null)
+        apiClient.get("/clinic/profiles"),
+        apiClient.get("/clinic/visits"),
+        apiClient.get("/clinic/referrals")
       ];
       if (isClinicOperator) {
-        requests.push(apiClient.get("/clinic/inventory").catch(() => null));
+        requests.push(apiClient.get("/clinic/inventory"));
       }
 
-      const [profRes, visRes, refRes, invRes] = await Promise.all(requests);
+      const settled = await Promise.allSettled(requests);
+      for (const item of settled) {
+        if (item.status === "rejected" && item.reason?.response?.status === 401) {
+          if (typeof onUnauthorized === "function") onUnauthorized();
+          return;
+        }
+      }
+
+      const firstFailed = settled.find((item) => item.status === "rejected");
+      if (firstFailed && !isDemo) {
+        const errMsg = firstFailed.reason?.response?.data?.message || firstFailed.reason?.message || "Failed to sync clinic data from server.";
+        setStatusMsg({ text: errMsg, isError: true });
+      }
+
+      const profRes = settled[0]?.status === "fulfilled" ? settled[0].value : null;
+      const visRes = settled[1]?.status === "fulfilled" ? settled[1].value : null;
+      const refRes = settled[2]?.status === "fulfilled" ? settled[2].value : null;
+      const invRes = isClinicOperator && settled[3]?.status === "fulfilled" ? settled[3].value : null;
 
       let nextProfiles = profRes?.data?.data?.profiles;
       let nextVisits = visRes?.data?.data?.visits;
@@ -174,13 +193,12 @@ export default function SchoolClinicHubPanel({
               return callerEmail && (e === callerEmail || g === callerEmail);
             });
       } else if (!isClinicOperator && nextProfiles.length > 1 && normalizedMode !== "PARENT") {
-        // Defense-in-depth: even in Demo Sandbox walkthrough, non-clinic portals ONLY show the active user's own health status
-        const own = nextProfiles.filter((p) => {
+        // Strict medical confidentiality: non-clinic portals ONLY show the active user's own profile (never fall back to another user's slice)
+        nextProfiles = nextProfiles.filter((p) => {
           const e = String(p.email || "").toLowerCase();
           const nm = String(p.fullName || "").toLowerCase();
           return (callerEmail && e === callerEmail) || (callerFullName && nm === callerFullName.toLowerCase());
         });
-        nextProfiles = own.length > 0 ? own : nextProfiles.slice(0, 1);
       }
 
       if (!Array.isArray(nextVisits)) {
@@ -212,7 +230,7 @@ export default function SchoolClinicHubPanel({
     } finally {
       setLoading(false);
     }
-  }, [isClinicOperator, isDemo, callerEmail, callerFullName, normalizedMode]);
+  }, [isClinicOperator, isDemo, callerEmail, callerFullName, normalizedMode, onUnauthorized]);
 
   useEffect(() => {
     loadClinicData();
@@ -242,7 +260,16 @@ export default function SchoolClinicHubPanel({
       const res = await apiClient.get(`/clinic/pull-record?query=${encodeURIComponent(effectiveQuery)}`);
       setPulledDossier(res?.data?.data || null);
       notify(`🔍 Pulled ${res?.data?.data?.totalProfilesMatched ?? 0} medical profile(s) & ${res?.data?.data?.totalVisitsMatched ?? 0} clinic visit(s) across all linked portals.`);
-    } catch {
+    } catch (err) {
+      if (err?.response?.status === 401 && typeof onUnauthorized === "function") {
+        onUnauthorized();
+        return;
+      }
+      if (!isDemo) {
+        setPulledDossier(null);
+        notify(err?.response?.data?.message || err.message || "Failed to pull clinical dossier from server.", true);
+        return;
+      }
       const q = effectiveQuery.toLowerCase();
       const matchedProfiles = profiles.filter((p) => !q || `${p.fullName} ${p.email} ${p.admissionNumber}`.toLowerCase().includes(q));
       const matchedVisits = visits.filter((v) => !q || `${v.patientName} ${v.patientEmail} ${v.diagnosis}`.toLowerCase().includes(q));
@@ -281,6 +308,7 @@ export default function SchoolClinicHubPanel({
       setVisitForm((prev) => ({ ...prev, chiefComplaint: "", diagnosis: "", treatmentGiven: "" }));
       notify(res?.data?.message || `🏥 Recorded ${created.patientRole} '${created.patientName}' in School Clinic (${created.disposition}).`);
     } catch (err) {
+      if (err?.response?.status === 401 && typeof onUnauthorized === "function") return onUnauthorized();
       if (isDemo && !err?.response) {
         trackDemoEntryCreated("clinic");
         const localRec = { id: `CLV-${Date.now()}`, ...visitForm, vitals: { temperatureC: visitForm.temperatureC, bloodPressure: visitForm.bloodPressure, pulseBpm: visitForm.pulseBpm }, createdAt: new Date().toISOString() };
@@ -293,6 +321,14 @@ export default function SchoolClinicHubPanel({
     }
   };
 
+  const handleMutationError = (err, fallbackMsg) => {
+    if (err?.response?.status === 401 && typeof onUnauthorized === "function") {
+      onUnauthorized();
+      return;
+    }
+    notify(err?.response?.data?.message || err?.message || fallbackMsg, true);
+  };
+
   const handleDischargeFromSickbay = async (visitId, nextDisposition = "TREATED_AND_RETURNED_TO_CLASS") => {
     if (!isClinicOperator) return;
     try {
@@ -300,7 +336,7 @@ export default function SchoolClinicHubPanel({
       await loadClinicData();
       notify(res?.data?.message || `✅ Patient cleared from Sickbay (${nextDisposition}).`);
     } catch (err) {
-      notify(err?.response?.data?.message || "Failed to update disposition.", true);
+      handleMutationError(err, "Failed to update disposition.");
     }
   };
 
@@ -325,7 +361,7 @@ export default function SchoolClinicHubPanel({
       setProfileForm((prev) => ({ ...prev, fullName: "", email: "", phone: "", admissionNumber: "", nhisNumber: "" }));
       notify(res?.data?.message || `📋 Medical dossier updated cleanly for ${saved.fullName}.`);
     } catch (err) {
-      notify(err?.response?.data?.message || "Failed to save Medical Dossier.", true);
+      handleMutationError(err, "Failed to save Medical Dossier.");
     }
   };
 
@@ -344,7 +380,7 @@ export default function SchoolClinicHubPanel({
       setMedForm({ itemName: "", category: "ANALGESIC", quantity: 50, reorderLevel: 15, unit: "tablets" });
       notify(res?.data?.message || `💊 Updated School Clinic pharmacy stock cleanly.`);
     } catch (err) {
-      notify(err?.response?.data?.message || "Failed to update clinic stock.", true);
+      handleMutationError(err, "Failed to update clinic stock.");
     }
   };
 
@@ -393,7 +429,7 @@ export default function SchoolClinicHubPanel({
       }));
       notify(res?.data?.message || `🚑 Hospital transfer recorded cleanly for ${created?.patientName || referralForm.patientName}.`);
     } catch (err) {
-      notify(err?.response?.data?.message || err.message || "Failed to record hospital transfer.", true);
+      handleMutationError(err, "Failed to record hospital transfer.");
     }
   };
 
@@ -404,7 +440,7 @@ export default function SchoolClinicHubPanel({
       await loadClinicData();
       notify(res?.data?.message || `✅ Hospital transfer updated to ${REFERRAL_STATUS_LABELS[nextStatus] || nextStatus}.`);
     } catch (err) {
-      notify(err?.response?.data?.message || "Failed to update hospital transfer status.", true);
+      handleMutationError(err, "Failed to update hospital transfer status.");
     }
   };
 
@@ -647,14 +683,25 @@ export default function SchoolClinicHubPanel({
   }
 
   // SCHOOL DOCTORS & NURSES CLINICAL OPERATIONS VIEW (DEDICATED SCHOOL CLINIC DASHBOARD ONLY)
+  const normSearch = String(searchQuery || "").trim().toLowerCase();
   const staffAndTeachersCount = profiles.filter((p) => String(p.personRole || "").toUpperCase() !== "STUDENT").length;
   const studentsCount = profiles.filter((p) => String(p.personRole || "").toUpperCase() === "STUDENT").length;
   const filteredDirectory = profiles.filter((p) => {
     const r = String(p.personRole || "").toUpperCase();
-    if (directoryFilter === "STUDENT") return r === "STUDENT";
-    if (directoryFilter === "STAFF_TEACHER") return r !== "STUDENT";
+    if (directoryFilter === "STUDENT" && r !== "STUDENT") return false;
+    if (directoryFilter === "STAFF_TEACHER" && r === "STUDENT") return false;
+    if (normSearch) {
+      const hay = `${p.fullName || ""} ${p.email || ""} ${p.admissionNumber || ""} ${p.classOrDepartment || ""} ${p.bloodGroup || ""} ${p.allergies || ""}`.toLowerCase();
+      if (!hay.includes(normSearch)) return false;
+    }
     return true;
   });
+  const filteredVisits = normSearch
+    ? visits.filter((v) => `${v.patientName || ""} ${v.patientRole || ""} ${v.classOrDepartment || ""} ${v.chiefComplaint || ""} ${v.diagnosis || ""} ${v.medicationDispensed || ""}`.toLowerCase().includes(normSearch))
+    : visits;
+  const filteredInventoryList = normSearch
+    ? inventory.filter((m) => `${m.itemName || ""} ${m.category || ""}`.toLowerCase().includes(normSearch))
+    : inventory;
 
   const selectedProfile = profiles.find((p) => String(p.id) === String(selectedPersonId)) || null;
   const selectedProfileVisits = selectedProfile
@@ -1001,9 +1048,9 @@ export default function SchoolClinicHubPanel({
                 </tr>
               </thead>
               <tbody>
-                {profiles.length === 0 ? (
+                {filteredDirectory.length === 0 ? (
                   <tr><td colSpan={6} style={{ padding: "14px", textAlign: "center", color: "#94a3b8" }}>No medical admission profiles synced yet.</td></tr>
-                ) : profiles.map((p) => (
+                ) : filteredDirectory.map((p) => (
                   <tr key={p.id} style={{ borderBottom: "1px solid rgba(255,255,255,0.08)" }}>
                     <td style={tdStyle}><strong>{p.fullName}</strong><br /><span style={{ fontSize: "0.75rem", color: "#f5d061" }}>{p.personRole}</span></td>
                     <td style={tdStyle}>{p.admissionNumber}</td>
@@ -1034,9 +1081,9 @@ export default function SchoolClinicHubPanel({
               </tr>
             </thead>
             <tbody>
-              {visits.length === 0 ? (
+              {filteredVisits.length === 0 ? (
                 <tr><td colSpan={6} style={{ padding: "14px", textAlign: "center", color: "#94a3b8" }}>No School Clinic consultations recorded yet.</td></tr>
-              ) : visits.map((v) => (
+              ) : filteredVisits.map((v) => (
                 <tr key={v.id} style={{ borderBottom: "1px solid rgba(255,255,255,0.08)" }}>
                   <td style={tdStyle}><strong>{v.patientName}</strong> ({v.patientRole})<br /><span style={{ fontSize: "0.74rem", color: "#94a3b8" }}>{v.classOrDepartment}</span></td>
                   <td style={tdStyle}>{v.vitals?.temperatureC}°C • {v.vitals?.bloodPressure}</td>
@@ -1071,7 +1118,7 @@ export default function SchoolClinicHubPanel({
             <button type="submit" style={primaryBtnStyle}>💊 Add / Restock Supply</button>
           </form>
           <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: "12px" }}>
-            {inventory.map((m) => (
+            {filteredInventoryList.map((m) => (
               <div key={m.id} style={{ padding: "14px", borderRadius: "10px", background: "rgba(6, 15, 30, 0.7)", border: `1px solid ${m.quantity <= m.reorderLevel ? "#f87171" : "rgba(212, 175, 55, 0.4)"}` }}>
                 <div style={{ fontSize: "0.72rem", color: "#f5d061", fontWeight: 800 }}>{m.category}</div>
                 <strong style={{ color: "#ffffff", display: "block", margin: "4px 0" }}>{m.itemName}</strong>
@@ -1290,10 +1337,14 @@ export default function SchoolClinicHubPanel({
               <tbody>
                 {(() => {
                   const filteredRefs = referrals.filter((r) => {
-                    if (referralFilter === "STUDENT") return r.patientRole === "STUDENT";
-                    if (referralFilter === "TEACHER_LECTURER") return ["TEACHER", "LECTURER"].includes(r.patientRole);
-                    if (referralFilter === "ACTIVE") return r.status !== "DISCHARGED_RETURNED_TO_CAMPUS";
-                    if (referralFilter === "RETURNED") return r.status === "DISCHARGED_RETURNED_TO_CAMPUS";
+                    if (referralFilter === "STUDENT" && r.patientRole !== "STUDENT") return false;
+                    if (referralFilter === "TEACHER_LECTURER" && !["TEACHER", "LECTURER"].includes(r.patientRole)) return false;
+                    if (referralFilter === "ACTIVE" && r.status === "DISCHARGED_RETURNED_TO_CAMPUS") return false;
+                    if (referralFilter === "RETURNED" && r.status !== "DISCHARGED_RETURNED_TO_CAMPUS") return false;
+                    if (normSearch) {
+                      const hay = `${r.referralCode || ""} ${r.patientName || ""} ${r.destinationHospital || ""} ${r.clinicalReason || ""} ${r.hospitalWardUnit || ""}`.toLowerCase();
+                      if (!hay.includes(normSearch)) return false;
+                    }
                     return true;
                   });
                   if (filteredRefs.length === 0) {

@@ -32,13 +32,13 @@ export default function ClinicDashboard() {
   const currentUser = useMemo(() => {
     try {
       const saved = JSON.parse(localStorage.getItem("gbs_user") || "null");
-      if (saved) return saved;
+      if (saved && typeof saved === "object") return saved;
     } catch { }
     return {
-      id: "usr_clinic_doctor_master",
-      firstName: "Dr. Kwame",
-      lastName: "Mensah",
-      email: "doctor@gbs.com",
+      id: null,
+      firstName: "Clinic",
+      lastName: "Officer",
+      email: "",
       role: "CLINIC_DOCTOR"
     };
   }, []);
@@ -51,7 +51,9 @@ export default function ClinicDashboard() {
   const { activeTab, setActiveTab } = useDashboardTabSync("directory", "gbs_clinic_active_tab");
   const [schoolName, setSchoolName] = useState(() => getActiveSchoolName({ isDeveloperContext: false }));
   const [schoolLogo, setSchoolLogo] = useState(() => getActiveSchoolLogo({ isDeveloperContext: false }));
+  const [clinicSearch, setClinicSearch] = useState("");
   const [feedback, setFeedback] = useState(null);
+  const [loadError, setLoadError] = useState(null);
   const [clinicKpis, setClinicKpis] = useState({
     totalRegisteredProfiles: 0,
     studentMedicalProfiles: 0,
@@ -83,30 +85,56 @@ export default function ClinicDashboard() {
     };
   }, [setActiveTab]);
 
-  const loadClinicOverview = useCallback(async () => {
+  const handleUnauthorizedClinic = useCallback(() => {
     try {
-      const [profRes, visRes, refRes] = await Promise.all([
-        apiClient.get("/clinic/profiles").catch(() => null),
-        apiClient.get("/clinic/visits").catch(() => null),
-        apiClient.get("/clinic/referrals").catch(() => null)
-      ]);
-      const sum = visRes?.data?.data?.summary;
-      const profs = profRes?.data?.data?.profiles || [];
-      const vis = visRes?.data?.data?.visits || [];
-      const refs = refRes?.data?.data?.referrals || [];
-      const refSum = refRes?.data?.data?.summary;
-      setClinicKpis({
-        totalRegisteredProfiles: sum?.totalRegisteredProfiles ?? profs.length,
-        studentMedicalProfiles: sum?.studentMedicalProfiles ?? profs.filter((p) => String(p.personRole || "").toUpperCase() === "STUDENT").length,
-        teacherAndStaffMedicalProfiles: sum?.teacherAndStaffMedicalProfiles ?? profs.filter((p) => String(p.personRole || "").toUpperCase() !== "STUDENT").length,
-        totalClinicVisits: sum?.totalClinicVisits ?? vis.length,
-        activeSickbayCount: sum?.activeSickbayCount ?? vis.filter((v) => v.disposition === "ADMITTED_TO_SICKBAY" && !v.dischargedAt).length,
-        lowStockItemsCount: sum?.lowStockItemsCount ?? 0,
-        totalReferrals: refSum?.totalReferrals ?? refs.length,
-        activeReferrals: refSum?.activeTransfers ?? refs.filter((r) => r.status !== "DISCHARGED_RETURNED_TO_CAMPUS").length
-      });
+      clearAuthStorage();
+      sessionStorage.clear();
     } catch { }
-  }, []);
+    navigate("/login/clinic");
+  }, [navigate]);
+
+  const loadClinicOverview = useCallback(async () => {
+    setLoadError(null);
+    const settled = await Promise.allSettled([
+      apiClient.get("/clinic/profiles"),
+      apiClient.get("/clinic/visits"),
+      apiClient.get("/clinic/referrals")
+    ]);
+
+    for (const item of settled) {
+      if (item.status === "rejected" && item.reason?.response?.status === 401) {
+        handleUnauthorizedClinic();
+        return;
+      }
+    }
+
+    const firstRejected = settled.find((item) => item.status === "rejected");
+    if (settled.every((item) => item.status === "rejected")) {
+      const msg = firstRejected?.reason?.response?.data?.message || firstRejected?.reason?.message || "Failed to load School Clinic records.";
+      setLoadError(msg);
+      return;
+    }
+
+    const profRes = settled[0].status === "fulfilled" ? settled[0].value : null;
+    const visRes = settled[1].status === "fulfilled" ? settled[1].value : null;
+    const refRes = settled[2].status === "fulfilled" ? settled[2].value : null;
+
+    const sum = visRes?.data?.data?.summary;
+    const profs = profRes?.data?.data?.profiles || [];
+    const vis = visRes?.data?.data?.visits || [];
+    const refs = refRes?.data?.data?.referrals || [];
+    const refSum = refRes?.data?.data?.summary;
+    setClinicKpis({
+      totalRegisteredProfiles: sum?.totalRegisteredProfiles ?? profs.length,
+      studentMedicalProfiles: sum?.studentMedicalProfiles ?? profs.filter((p) => String(p.personRole || "").toUpperCase() === "STUDENT").length,
+      teacherAndStaffMedicalProfiles: sum?.teacherAndStaffMedicalProfiles ?? profs.filter((p) => String(p.personRole || "").toUpperCase() !== "STUDENT").length,
+      totalClinicVisits: sum?.totalClinicVisits ?? vis.length,
+      activeSickbayCount: sum?.activeSickbayCount ?? vis.filter((v) => v.disposition === "ADMITTED_TO_SICKBAY" && !v.dischargedAt).length,
+      lowStockItemsCount: sum?.lowStockItemsCount ?? 0,
+      totalReferrals: refSum?.totalReferrals ?? refs.length,
+      activeReferrals: refSum?.activeTransfers ?? refs.filter((r) => r.status !== "DISCHARGED_RETURNED_TO_CAMPUS").length
+    });
+  }, [handleUnauthorizedClinic]);
 
   useEffect(() => {
     loadClinicOverview();
@@ -181,6 +209,8 @@ export default function ClinicDashboard() {
         activeTab={activeTab}
         onSelectTab={(id) => setActiveTab(id)}
         searchPlaceholder="Search patients, hospital transfers, visits, medicines..."
+        searchValue={clinicSearch}
+        onSearchChange={setClinicSearch}
         notificationCount={clinicKpis.activeReferrals + clinicKpis.activeSickbayCount}
         onNotificationsClick={() => setActiveTab("referrals")}
         onMessagesClick={() => setActiveTab("calls")}
@@ -215,6 +245,32 @@ export default function ClinicDashboard() {
               currentUser={currentUser}
               onFeedback={(msg, isErr) => setFeedback({ type: isErr ? "error" : "success", message: msg })}
             />
+            {loadError && (
+              <div
+                style={{
+                  padding: "12px 16px",
+                  borderRadius: "10px",
+                  fontSize: "0.88rem",
+                  fontWeight: 800,
+                  backgroundColor: "#FEF2F2",
+                  border: "1.5px solid #DC2626",
+                  color: "#991B1B",
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  gap: "12px"
+                }}
+              >
+                <span>⚠️ {loadError}</span>
+                <button
+                  type="button"
+                  onClick={loadClinicOverview}
+                  style={{ background: "#991B1B", color: "#fff", border: "none", borderRadius: "6px", padding: "6px 12px", fontWeight: 800, cursor: "pointer" }}
+                >
+                  Retry Sync
+                </button>
+              </div>
+            )}
             {feedback && (
               <div
                 style={{
@@ -251,6 +307,8 @@ export default function ClinicDashboard() {
             currentUser={currentUser}
             forcedSubTab={activeClinicSection}
             hideInternalClockWidget={true}
+            searchQuery={clinicSearch}
+            onUnauthorized={handleUnauthorizedClinic}
             onSubTabChange={(nextSub) => {
               const mapBack = {
                 DIRECTORY_PROFILES: "directory",
@@ -288,7 +346,7 @@ export default function ClinicDashboard() {
           <div className="role-workspace-card">
             <SchoolStationeryHubPanel
               currentUser={currentUser}
-              mode="CLINIC_DOCTOR"
+              mode={clinicianRole}
               isDark={false}
             />
           </div>
