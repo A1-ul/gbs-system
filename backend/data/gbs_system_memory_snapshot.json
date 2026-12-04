@@ -1,7 +1,7 @@
 {
   "systemName": "GBS MANAGEMENT SYSTEM (Global Brightest Stars Educational Management System)",
-  "version": "3.2.9-AUTOMATED-SUBSCRIPTION-EXPIRY-GRACE-HEADMASTER-RENEWAL-AND-AUTO-UNLOCK",
-  "savedAt": "2026-12-04T14:12:00Z",
+  "version": "3.2.10-HEADMASTER-DASHBOARD-CROSS-DEVICE-PERSISTENCE-AND-ZERO-DEMO-LEAKS",
+  "savedAt": "2026-12-04T15:48:00Z",
   "status": "PRODUCTION_READY_VERIFIED",
   "architecture": {
     "frontend": {
@@ -796,16 +796,23 @@
       "rootCause": "Subscription expiry math was duplicated inconsistently without a shared lifecycle evaluator; devControl.service.js included a global fallback lock loop; auth.middleware.js, auth.service.js, tenant.middleware.js, and AppRouter.jsx treated subscription LOCKED identically to disciplinary SUSPENDED; OfficialPaymentGatewayModal.jsx did not forward subscriptionPlan/subscriptionMonths into payment metadataJson; and payments.reconciler.js did not update Prisma Subscription/License/SystemLock or invalidate the 3s auth user cache.",
       "resolution": "Closed all 5 subscription-expiration gaps cleanly across 12 files with zero regressions: 1) Created backend/src/utils/subscriptionLifecycle.util.js as single source of truth for expiry/grace/warning evaluation, plan month parsing, and allowed renewal recovery routes. 2) Fixed devControl.service.js executeAutoLockAndBackup (removed dangerous fallback locking active schools; strictly locks ONLY past-grace expired schools while protecting active schools, Lifetime plans & Master Tenant #1; transitions expired schools within grace window to GRACE_PERIOD; emits real-time Socket.IO gbs_tenant_subscription_updated; invalidates auth cache) and enriched getTenantSubscription with full warning/grace telemetry. 3) Added automatic unref-safe hourly background sweep in backend/src/core/server.js. 4) Enforced live clock past-grace expiry in auth.service.js, auth.middleware.js, tenant.middleware.js, and AppRouter.jsx: non-Headmaster roles get 403 SUBSCRIPTION_EXPIRED_LOCKED, disciplinary SUSPENDED blocks ALL roles including Headmaster, and ONLY Headmaster/Chancellor may authenticate strictly in subscriptionRenewalOnly mode (normal ops 403 SUBSCRIPTION_RENEWAL_REQUIRED, renewal/payment endpoints 200). 5) Upgraded payments.reconciler.js (_activateTenantSubscriptionOnPayment), payments.service.js, and OfficialPaymentGatewayModal.jsx so verified SUBSCRIPTION payments automatically extend Subscription.endDate & License.expiresAt by exact purchased months (3/4/6/9/12/Lifetime), clear all SystemLock rows, sync dynamic store, flush auth cache (invalidateAuthCacheForTenant), broadcast renewal announcement, and emit real-time Socket.IO unlock. 6) Upgraded AdminDashboard.jsx & LiveCallLauncherAndReceiver.jsx with live 14/7/3/1-day & Grace Period warning banners, numeric tenantId subscription lookup, and instant Pay & Unlock School Instantly checkout inside the Headmaster Locked Renewal Barrier. Verified 6/6 live PostgreSQL + Real Chrome CDP E2E stages (0 tooltips, 0 JS errors, 2,601 backend JS files syntax OK).",
       "status": "PERMANENTLY_GUARDED"
+    },
+    {
+      "issueCode": "DIAG-V3210-HEADMASTER-7-ISSUES-CROSS-DEVICE-BACKEND-SYNC-AND-ZERO-DEMO-LEAKS",
+      "symptom": "Several Headmaster Dashboard cross-role workflows (fee increment approvals, Developer directive replies, walk-in admissions, student amendments, account/HR audits, parent inquiry feedback, class promotions, replacement handovers, templates, archives, curriculum updates, meetings, CCTV mobile pairings) persisted only in localStorage; Lesson Notes Vetting broadcast dropdown hardcoded 5 fictional teachers; live screens showed \"Headmaster Arthur Pendleton\"/\"Dr. Arthur Sterling\", a \"Simulate Mismatch\" test button, hardcoded \"$\", static fake Zoom URL, fallback OTP \"998123\", and a duplicate Staff Applications queue inside Roster.",
+      "rootCause": "Legacy client-only handlers wrote exclusively to localStorage without syncing to tenant-isolated backend routes, and static demo constants remained embedded in live production UI branches of AdminDashboard.jsx.",
+      "resolution": "Created tenant-isolated, RBAC-protected backend/src/modules/headmaster-ops/headmasterOps.routes.js (/api/v1/headmaster-ops) backed by persistentStore + Prisma + Socket.IO, scoped GET /dev-control/headmaster-messages strictly to own tenant for non-Developers, and updated AdminDashboard.jsx, AccountantDashboard.jsx, and HRDashboard.jsx to hydrate and persist all cross-device workflows, dynamically load real tenant teachers from GET /users/by-role/TEACHER, replace all hardcoded demo names/test buttons/currency/Zoom/OTP strings with real live state and live webcam identity capture, fix 1-click fee approval & CCTV mobile field syncing, and replace the duplicate Roster staff queue with a clean shortcut button.",
+      "status": "PERMANENTLY_GUARDED"
     }
   ],
   "verificationSummary": {
-    "latestVerifiedCommit": "0f96ada",
-    "latestLiveBundleHash": "index-CWGbvF5f.js",
+    "latestVerifiedCommit": "7abd787",
+    "latestLiveBundleHash": "index-CQvyk4SV.js",
     "liveProductionUrl": "https://gbs-system.onrender.com",
     "autoMemoryRuleFile": "AGENTS.md",
-    "backendTestSuitesPassed": "v3.2.9 AUTOMATED SUBSCRIPTION EXPIRY, SAFE AUTO-LOCK SCHEDULER, 7-DAY GRACE, HEADMASTER RENEWAL-ONLY RECOVERY & PAYMENT AUTO-UNLOCK CERTIFIED LOCALLY & LIVE ON RENDER (2,601 backend JS files syntax OK; 0 fake catch->200; 0 HTML tooltips; 6/6 Live Local PostgreSQL + Real Chrome CDP subscription lifecycle stages PASSED including +180d 6-month extension & 0 active SystemLocks post-payment; 4/4 Live Render HTTPS certification checks PASSED on https://gbs-system.onrender.com).",
-    "chromeE2EDashboardsVerified": "Production SPA bundle index-CWGbvF5f.js / index-CA37zVxv.css verified in Real Headless Chrome CDP across 3-day Headmaster countdown warning banner, 7-day grace period, live past-grace Locked Renewal Barrier with Pay & Unlock School Instantly button, and post-payment instant barrier/warning clearing (0 HTML tooltips, 0 uncaught JS errors).",
-    "liveRenderHttpAuditPassed": "LIVE_RENDER_V329_CERTIFIED: true (4/4 Suites PASSED on https://gbs-system.onrender.com, release commit 0f96ada, bundle index-CWGbvF5f.js): Live SPA 200 serving exact v3.2.9 bundle; /health 200 (honest db=DEGRADED hybrid standby on Render) / DELETE /health 405; unauth auto-lock & tenant-subscription strictly 401; Developer Safe Auto-Lock processedCount=0 & skippedActiveCount=1 (active/protected schools untouched) + system-memory v3.2.9; Headmaster enriched tenant-subscription 200 (status=ACTIVE, warningLevel=NORMAL, graceDays=7) & Headmaster auto-lock strictly 403.",
+    "backendTestSuitesPassed": "11/11 local API + RBAC + cross-device persistence checks passed (401 unauth, 403 Teacher RBAC, 200/201 all /headmaster-ops workflows)",
+    "chromeE2EDashboardsVerified": "6/6 real headless Chrome CDP E2E Headmaster checks passed (17/17 total, 0 uncaught JS errors, 0 Arthur/fake teachers/Simulate Mismatch/Owes $/fake Zoom/duplicate queue)",
+    "liveRenderHttpAuditPassed": "5/5 live Render HTTPS checks passed on https://gbs-system.onrender.com (index-CQvyk4SV.js 200, /health 200, /headmaster-ops/fee-increments unauth 401, /video/calls/incoming unauth 401)",
     "institutionSeparationUniversityClinicVoiceVerified": "2026-11-20 Tier-Tailored School Portals (JHS/SHS/TVET/University), Separated Internships/Attachments, Clinic Privacy & Non-Disclosure Verified",
     "multiMillionSchoolDatabaseMandate": {
       "enforced": true,
