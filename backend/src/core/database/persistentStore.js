@@ -40,6 +40,7 @@ function _normalizeStoreShape(parsed) {
   if (!Array.isArray(parsed.positionAssignments)) parsed.positionAssignments = [];
   if (!Array.isArray(parsed.positionWorkLogs)) parsed.positionWorkLogs = [];
   if (!Array.isArray(parsed.cctvRecordings)) parsed.cctvRecordings = [];
+  if (!parsed.headmasterOpsByTenant || typeof parsed.headmasterOpsByTenant !== 'object') parsed.headmasterOpsByTenant = {};
   if (!parsed.prismaModels || typeof parsed.prismaModels !== 'object') parsed.prismaModels = {};
   if (!parsed.rawSqlTables || typeof parsed.rawSqlTables !== 'object') parsed.rawSqlTables = {};
   if (!parsed.systemEnvironment) {
@@ -120,6 +121,7 @@ function ensureStoreFile() {
         positionAssignments: [],
         positionWorkLogs: [],
         cctvRecordings: [],
+        headmasterOpsByTenant: {},
         prismaModels: {},
         rawSqlTables: {},
         updatedAt: new Date().toISOString()
@@ -147,6 +149,7 @@ function ensureStoreFile() {
     if (!Array.isArray(parsed.positionAssignments)) parsed.positionAssignments = [];
     if (!Array.isArray(parsed.positionWorkLogs)) parsed.positionWorkLogs = [];
     if (!Array.isArray(parsed.cctvRecordings)) parsed.cctvRecordings = [];
+    if (!parsed.headmasterOpsByTenant || typeof parsed.headmasterOpsByTenant !== 'object') parsed.headmasterOpsByTenant = {};
     if (!parsed.prismaModels || typeof parsed.prismaModels !== 'object') parsed.prismaModels = {};
     if (!parsed.rawSqlTables || typeof parsed.rawSqlTables !== 'object') parsed.rawSqlTables = {};
     if (!parsed.systemEnvironment) parsed.systemEnvironment = getActiveEnvironment();

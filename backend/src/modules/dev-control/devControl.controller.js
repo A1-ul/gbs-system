@@ -957,7 +957,16 @@ const deleteSubscriptionControl = async (req, res, next) => {
 
 const getHeadmasterMessages = async (req, res, next) => {
   try {
-    const messages = await devControlService.getHeadmasterMessages(req.query?.tenantCode || null);
+    const callerRole = String(req.user?.role || '').toUpperCase();
+    const isDev = callerRole === 'DEVELOPER';
+    let scopedTenantCode = isDev ? (req.query?.tenantCode || null) : (req.user?.tenantCode || req.query?.tenantCode || null);
+    if (!isDev && !scopedTenantCode && req.tenantId) {
+      try {
+        const t = await prisma.tenant.findUnique({ where: { id: Number(req.tenantId) }, select: { code: true } });
+        if (t?.code) scopedTenantCode = t.code;
+      } catch { }
+    }
+    const messages = await devControlService.getHeadmasterMessages(scopedTenantCode);
     res.status(200).json({
       status: 'success',
       results: messages.length,

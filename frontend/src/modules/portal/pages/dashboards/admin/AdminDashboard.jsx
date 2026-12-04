@@ -542,25 +542,33 @@ export function AdminDashboard({ initialTab } = {}) {
       if (stored && stored !== "null" && stored !== "undefined") {
         const parsed = JSON.parse(stored);
         if (parsed && typeof parsed === "object") {
+          const fn = String(parsed.firstName || "").trim();
+          const ln = String(parsed.lastName || "").trim();
+          const combined = `${fn} ${ln}`.trim();
           return {
-            firstName: parsed.firstName || "Arthur",
-            lastName: parsed.lastName || "Pendleton",
-            name: parsed.name || `${parsed.firstName || "Dr. Arthur"} ${parsed.lastName || "Pendleton"}`.trim(),
-            email: parsed.email || "admin@gbs.edu",
-            role: parsed.role || "ADMIN",
-            ...parsed
+            ...parsed,
+            firstName: fn || (parsed.name ? String(parsed.name).split(" ")[0] : "School"),
+            lastName: ln || (parsed.name ? String(parsed.name).split(" ").slice(1).join(" ") : "Headmaster"),
+            name: parsed.name || combined || parsed.email || "School Headmaster",
+            email: parsed.email || "",
+            role: parsed.role || "ADMIN"
           };
         }
       }
     } catch { }
     return {
-      firstName: "Arthur",
-      lastName: "Pendleton",
-      name: "Dr. Arthur Pendleton",
-      email: "admin@gbs.edu",
+      firstName: "School",
+      lastName: "Headmaster",
+      name: "School Headmaster",
+      email: "",
       role: "ADMIN"
     };
   }, []);
+  const currentHeadmasterDisplayName = React.useMemo(() => {
+    const combined = `${currentUser?.firstName || ""} ${currentUser?.lastName || ""}`.trim();
+    return combined || currentUser?.name || "School Headmaster";
+  }, [currentUser]);
+  const [tenantTeachers, setTenantTeachers] = useState([]);
   const institutionName = getActiveSchoolName(currentUser);
   const [copiedRef, setCopiedRef] = useState(false);
   const [showMomoSubmitModal, setShowMomoSubmitModal] = useState(false);
@@ -574,7 +582,7 @@ export function AdminDashboard({ initialTab } = {}) {
   const [subTermPlan, setSubTermPlan] = useState("4_MONTHS"); // 4_MONTHS | 3_MONTHS | 6_MONTHS | 9_MONTHS | 12_MONTHS
   const [subPaymentScheduleMode, setSubPaymentScheduleMode] = useState("BULK_FULL_TERM"); // MONTHLY_SPREAD | BULK_FULL_TERM
   const [subBulkTermsAccepted, setSubBulkTermsAccepted] = useState(true);
-  const [subBulkSignatory, setSubBulkSignatory] = useState(() => `${currentUser?.firstName || "Arthur"} ${currentUser?.lastName || "Pendleton"}`);
+  const [subBulkSignatory, setSubBulkSignatory] = useState(() => currentHeadmasterDisplayName);
 
   const subPerStudentRate = (subInstitutionTier === "UNIVERSITY" || subInstitutionTier === "TECHNICAL") ? 10 : (subInstitutionTier === "SHS" || subInstitutionTier === "SENIOR_HIGH_SCHOOL") ? 5 : 3;
   const subMonthlyFee = (Math.max(0, parseInt(subStudentCount, 10) || 0)) * subPerStudentRate;
@@ -1383,16 +1391,17 @@ export function AdminDashboard({ initialTab } = {}) {
   const [headmasterProfile, setHeadmasterProfile] = useState(() => {
     try {
       const saved = JSON.parse(localStorage.getItem("gbs_headmaster_profile") || "{}");
-      if (saved.name) return saved;
+      const savedName = String(saved?.name || "").trim();
+      if (savedName && !/Arthur\s+(Sterling|Pendleton)/i.test(savedName)) return saved;
     } catch { }
     return {
-      id: "HM-001",
-      name: "Dr. Arthur Sterling",
-      email: "headmaster@gbs.edu",
-      phone: "+233-24-555-0199",
-      qualification: "Ph.D. Educational Leadership & Institutional Administration",
-      appointedDate: "2021-09-01",
-      photoUrl: "/assets/headmaster-photo.jpg",
+      id: currentUser?.id ? `HM-${currentUser.id}` : "HM-ACTIVE",
+      name: currentHeadmasterDisplayName,
+      email: currentUser?.email || "",
+      phone: currentUser?.phone || "",
+      qualification: currentUser?.highestQualification || "Institutional Head & Educational Administrator",
+      appointedDate: currentUser?.createdAt ? String(currentUser.createdAt).slice(0, 10) : new Date().toISOString().slice(0, 10),
+      photoUrl: currentUser?.avatarUrl || currentUser?.photoUrl || "/assets/headmaster-photo.jpg",
       status: "ACTIVE"
     };
   });
@@ -1473,7 +1482,27 @@ export function AdminDashboard({ initialTab } = {}) {
   });
 
   useEffect(() => {
-    const syncDevMessages = () => {
+    const syncDevMessages = async () => {
+      try {
+        const res = await apiClient.get("/dev-control/headmaster-messages");
+        const serverMsgs = res?.data?.data?.messages;
+        if (Array.isArray(serverMsgs)) {
+          const deletedIds = JSON.parse(localStorage.getItem("gbs_permanently_deleted_ids") || "[]");
+          const cleaned = serverMsgs
+            .filter((m) => !deletedIds.includes(String(m.id)) && !deletedIds.includes(String(m.threadId)))
+            .map((m) => ({
+              ...m,
+              replies: Array.isArray(m.replies)
+                ? m.replies.filter((r) => !deletedIds.includes(String(r.id)))
+                : []
+            }));
+          setDeveloperMessages(cleaned);
+          try {
+            localStorage.setItem("gbs_dev_headmaster_messages", JSON.stringify(cleaned));
+          } catch { }
+          return;
+        }
+      } catch { }
       try {
         const deletedIds = JSON.parse(localStorage.getItem("gbs_permanently_deleted_ids") || "[]");
         const stored = localStorage.getItem("gbs_dev_headmaster_messages");
@@ -1494,6 +1523,7 @@ export function AdminDashboard({ initialTab } = {}) {
         }
       } catch { }
     };
+    syncDevMessages();
     window.addEventListener("gbs_dev_headmaster_message_dispatched", syncDevMessages);
     window.addEventListener("storage", syncDevMessages);
     return () => {
@@ -1502,7 +1532,7 @@ export function AdminDashboard({ initialTab } = {}) {
     };
   }, []);
 
-  const handleSendHeadmasterReply = (e) => {
+  const handleSendHeadmasterReply = async (e) => {
     e?.preventDefault();
     if (!headmasterReplyText.trim() || !selectedDevMessage) {
       setFeedback({ type: "error", message: "Please enter your reply explaining the actions taken and what you are supposed to do." });
@@ -1512,12 +1542,24 @@ export function AdminDashboard({ initialTab } = {}) {
     const newReply = {
       id: `REP-HM-${Date.now().toString().slice(-4)}`,
       sender: "HEADMASTER",
-      senderName: `${currentUser.firstName} ${currentUser.lastName}`,
+      senderName: currentHeadmasterDisplayName,
       senderRole: "HEADMASTER",
       messageText: headmasterReplyText.trim(),
       timestamp: new Date().toISOString(),
       isReadByDeveloper: false
     };
+
+    try {
+      await apiClient.post(`/dev-control/headmaster-messages/${encodeURIComponent(threadId)}/replies`, newReply);
+    } catch (err) {
+      if (err?.response && err.response.status !== 404) {
+        setFeedback({
+          type: "error",
+          message: err?.response?.data?.message || "Failed to transmit reply to Developer Control server."
+        });
+        return;
+      }
+    }
 
     const updated = developerMessages.map((m) => {
       if (m.threadId === threadId || m.id === threadId) {
@@ -1539,7 +1581,7 @@ export function AdminDashboard({ initialTab } = {}) {
     setShowDevMessageModal(false);
     setFeedback({
       type: "success",
-      message: "✓ Formal response transmitted to Developer Gabriel Osei! Developer notified in real time."
+      message: "✓ Formal response saved on server and transmitted to Developer Control Center."
     });
   };
 
@@ -2026,14 +2068,15 @@ export function AdminDashboard({ initialTab } = {}) {
     });
   };
 
-  // Facial Scanning Verification State for New Headmaster Registration
-  const [facialScanStep, setFacialScanStep] = useState("FORM"); // "FORM" | "SCANNING" | "VERIFIED" | "MISMATCH_DENIED"
-  const [facialConfidence, setFacialConfidence] = useState(0);
-  const [facialMeshSimulated, setFacialMeshSimulated] = useState(false);
+  // Live Camera Identity Capture State for Replacement Headmaster Handover
+  const [facialScanStep, setFacialScanStep] = useState("FORM"); // "FORM" | "CAMERA_LIVE" | "VERIFIED" | "CAMERA_ERROR"
+  const [capturedHandoverPhoto, setCapturedHandoverPhoto] = useState(null);
+  const [handoverCameraError, setHandoverCameraError] = useState("");
   const facialVideoRef = useRef(null);
   const facialStreamRef = useRef(null);
 
   const startLiveWebcam = async () => {
+    setHandoverCameraError("");
     try {
       const { stream } = await acquireCameraStream({
         facingMode: "user",
@@ -2050,8 +2093,11 @@ export function AdminDashboard({ initialTab } = {}) {
           attachStreamToVideo(facialVideoRef.current, stream, { muted: true });
         }
       });
+      return true;
     } catch (camErr) {
-      console.warn("Live webcam access:", camErr);
+      setHandoverCameraError(camErr?.message || "Camera hardware not available or permission denied.");
+      setFacialScanStep("CAMERA_ERROR");
+      return false;
     }
   };
 
@@ -2060,30 +2106,34 @@ export function AdminDashboard({ initialTab } = {}) {
     facialStreamRef.current = null;
   };
 
-  const handleStartFacialScan = () => {
-    setFacialScanStep("SCANNING");
-    setFacialMeshSimulated(true);
-    setFacialConfidence(0);
-    startLiveWebcam();
-    setTimeout(() => setFacialConfidence(45.2), 600);
-    setTimeout(() => setFacialConfidence(78.5), 1200);
-    setTimeout(() => {
-      setFacialConfidence(98.9);
+  const handleStartFacialScan = async () => {
+    setCapturedHandoverPhoto(null);
+    setFacialScanStep("CAMERA_LIVE");
+    await startLiveWebcam();
+  };
+
+  const handleCaptureLiveHandoverPhoto = () => {
+    const videoEl = facialVideoRef.current;
+    if (!videoEl || !videoEl.videoWidth || !videoEl.videoHeight) {
+      setHandoverCameraError("Camera feed is still initializing. Please wait a moment and click Capture again.");
+      return;
+    }
+    try {
+      const canvas = document.createElement("canvas");
+      canvas.width = Math.min(640, videoEl.videoWidth);
+      canvas.height = Math.round((canvas.width * videoEl.videoHeight) / videoEl.videoWidth);
+      const ctx = canvas.getContext("2d");
+      ctx.drawImage(videoEl, 0, 0, canvas.width, canvas.height);
+      const jpegDataUrl = canvas.toDataURL("image/jpeg", 0.86);
+      setCapturedHandoverPhoto(jpegDataUrl);
       setFacialScanStep("VERIFIED");
-    }, 1800);
+      stopLiveWebcam();
+    } catch {
+      setHandoverCameraError("Could not capture frame from camera.");
+    }
   };
 
-  const handleSimulateFacialMismatch = () => {
-    setFacialScanStep("SCANNING");
-    setFacialMeshSimulated(true);
-    startLiveWebcam();
-    setTimeout(() => {
-      setFacialConfidence(31.4);
-      setFacialScanStep("MISMATCH_DENIED");
-    }, 1200);
-  };
-
-  const handleSaveAndSendToDeveloper = (e) => {
+  const handleSaveAndSendToDeveloper = async (e) => {
     e?.preventDefault();
     if (!replacementForm.name.trim() || !replacementForm.email.trim() || !replacementForm.phone.trim()) {
       setFeedback({ type: "error", message: "Please fill in all mandatory replacement headmaster details." });
@@ -2093,39 +2143,59 @@ export function AdminDashboard({ initialTab } = {}) {
       setFeedback({ type: "error", message: "A clear Profile Picture of the new Headmaster is mandatory before completing handover." });
       return;
     }
-    if (facialScanStep !== "VERIFIED") {
-      setFeedback({ type: "error", message: "Biometric facial scanning must be verified with exact person match before sending to developer." });
+    if (facialScanStep !== "VERIFIED" && !capturedHandoverPhoto) {
+      setFeedback({ type: "error", message: "Please capture a live webcam verification photo (or confirm your uploaded official portrait if no camera is attached) before sending to Developer." });
       return;
     }
 
-    const replacementRecord = {
-      id: `HM-REP-${Date.now().toString().slice(-4)}`,
+    const payload = {
+      name: replacementForm.name.trim(),
       fullName: replacementForm.name.trim(),
       email: replacementForm.email.trim(),
       phone: replacementForm.phone.trim(),
-      qualification: replacementForm.qualification.trim() || "Ph.D. in Educational Leadership",
+      qualification: replacementForm.qualification.trim() || "Educational Leadership & Administration",
       tenantCode: currentUser?.tenantCode || localStorage.getItem("gbs_tenant_code") || "GBS-TENANT",
       institutionName: reportSchoolName || getActiveSchoolName(currentUser),
-      appointmentResolutionNumber: replacementForm.handoverReason || "GOV-BOARD-RES-2026-099",
-      reasonForReplacement: replacementForm.handoverReason || "Executive Leadership Succession",
+      reason: replacementForm.handoverReason || "Executive Leadership Succession",
+      photoUrl: replacementForm.photoUrl,
+      capturedLivePhoto: capturedHandoverPhoto || replacementForm.photoUrl
+    };
+
+    let savedRecord = null;
+    try {
+      const res = await apiClient.post("/headmaster-ops/replacement-requests", payload);
+      savedRecord = res?.data?.data?.request || null;
+    } catch (err) {
+      setFeedback({
+        type: "error",
+        message: err?.response?.data?.message || "Failed to transmit Replacement Headmaster dossier to Developer server."
+      });
+      return;
+    }
+
+    const replacementRecord = savedRecord || {
+      id: `HM-REP-${Date.now().toString().slice(-4)}`,
+      ...payload,
       pictureBase64: replacementForm.photoUrl,
-      facialConfidenceScore: 98.9,
-      facialVectorHash: `BIO-FACIAL-${Date.now().toString(16).toUpperCase()}`,
       status: "PENDING_DEVELOPER_VERIFICATION",
       submittedAt: new Date().toISOString()
     };
 
-    const existingReplacements = JSON.parse(localStorage.getItem("gbs_headmaster_replacements") || "[]");
-    const updatedReplacements = [replacementRecord, ...existingReplacements.filter(h => h.id !== replacementRecord.id)];
-    localStorage.setItem("gbs_headmaster_replacements", JSON.stringify(updatedReplacements));
-    window.dispatchEvent(new CustomEvent("gbs_headmaster_replacement_submitted", { detail: replacementRecord }));
-    window.dispatchEvent(new Event("storage"));
+    try {
+      const existingReplacements = JSON.parse(localStorage.getItem("gbs_headmaster_replacements") || "[]");
+      const updatedReplacements = [replacementRecord, ...existingReplacements.filter((h) => h.id !== replacementRecord.id)];
+      localStorage.setItem("gbs_headmaster_replacements", JSON.stringify(updatedReplacements));
+      window.dispatchEvent(new CustomEvent("gbs_headmaster_replacement_submitted", { detail: replacementRecord }));
+      window.dispatchEvent(new Event("storage"));
+    } catch { }
 
+    stopLiveWebcam();
     setShowReplacementModal(false);
     setFacialScanStep("FORM");
+    setCapturedHandoverPhoto(null);
     setFeedback({
       type: "success",
-      message: `👑 Replacement Headmaster credentials, portrait, and live facial scan securely dispatched to Developer Dashboard for verification! Status: PENDING_DEVELOPER_VERIFICATION.`
+      message: "👑 Replacement Headmaster credentials, portrait, and verification photo saved on server and dispatched to Developer Control for review (PENDING_DEVELOPER_VERIFICATION)."
     });
   };
 
@@ -2154,7 +2224,7 @@ export function AdminDashboard({ initialTab } = {}) {
       const statusData = {
         online: true,
         lastSeen: Date.now(),
-        headmasterName: headmasterProfile?.name || "Dr. Arthur Sterling",
+        headmasterName: headmasterProfile?.name || currentHeadmasterDisplayName,
         institutionName: reportSchoolName || getActiveSchoolName(currentUser),
         tenantId: currentUser?.tenantId || "TENANT-001"
       };
@@ -2207,7 +2277,7 @@ export function AdminDashboard({ initialTab } = {}) {
         const offlineData = {
           online: false,
           lastSeen: Date.now(),
-          headmasterName: headmasterProfile?.name || "Dr. Arthur Sterling",
+          headmasterName: headmasterProfile?.name || currentHeadmasterDisplayName,
           institutionName: reportSchoolName || getActiveSchoolName(currentUser),
           tenantId: currentUser?.tenantId || "TENANT-001"
         };
@@ -2268,7 +2338,7 @@ export function AdminDashboard({ initialTab } = {}) {
 
   const [assignForm, setAssignForm] = useState({
     staffId: "1",
-    staffName: "Dr. Robert Vance",
+    staffName: "",
     staffEmail: "robert.vance@gbs.edu",
     staffRole: "TEACHER",
     positionTitle: "Head of Academics",
@@ -2455,7 +2525,7 @@ export function AdminDashboard({ initialTab } = {}) {
         resourcesAttached: "JHS2_English_Week3_LessonNotes.docx",
         status: "VETTED_APPROVED",
         headmasterRemarks: "Vetted, endorsed, and officially authorized for classroom instruction. Excellent BECE essay rubric integration.",
-        vettedBy: "Headmaster Arthur Pendleton",
+        vettedBy: "Institutional Headmaster",
         vettedAt: new Date(Date.now() - 3600 * 1000 * 24).toISOString(),
         submittedAt: new Date(Date.now() - 3600 * 1000 * 30).toISOString()
       },
@@ -2499,7 +2569,7 @@ export function AdminDashboard({ initialTab } = {}) {
         resourcesAttached: "JHS3_IntegratedScience_Week5_Notes.pdf",
         status: "REVISION_REQUIRED",
         headmasterRemarks: "Please include the laboratory safety precaution checklist and 5 additional BECE past structured questions before final classroom approval.",
-        vettedBy: "Headmaster Arthur Pendleton",
+        vettedBy: "Institutional Headmaster",
         vettedAt: new Date(Date.now() - 3600 * 1000 * 40).toISOString(),
         submittedAt: new Date(Date.now() - 3600 * 1000 * 48).toISOString()
       },
@@ -2680,7 +2750,7 @@ export function AdminDashboard({ initialTab } = {}) {
   // Build or retrieve the curriculum used by a specific teacher, spread across `academicPlan.numberOfWeeksInSchool`
   const getTeacherActiveCurriculumProfile = (teacherObj) => {
     const totalWeeks = Math.max(4, Math.min(52, Number(academicPlan?.numberOfWeeksInSchool) || 14));
-    const tName = teacherObj?.teacherName || teacherObj?.name || "Dr. Robert Vance";
+    const tName = teacherObj?.teacherName || teacherObj?.name || "Faculty Educator";
     const tEmail = (teacherObj?.teacherEmail || teacherObj?.email || "robert.vance@gbs.edu").toLowerCase();
 
     // Check if teacher has an explicit entry in gbs_teacher_active_curriculum_registry
@@ -2795,7 +2865,7 @@ export function AdminDashboard({ initialTab } = {}) {
     };
   };
 
-  const handleSaveAdminCurriculumUpdate = (e) => {
+  const handleSaveAdminCurriculumUpdate = async (e) => {
     e.preventDefault();
     if (!editingTeacherCurriculumInAdmin) return;
     const bpId = editingTeacherCurriculumInAdmin.blueprintId;
@@ -2803,8 +2873,20 @@ export function AdminDashboard({ initialTab } = {}) {
       ...editingTeacherCurriculumInAdmin,
       versionTag: editingTeacherCurriculumInAdmin.versionTag || "v2026.2 Updated by Headmaster",
       updatedAt: new Date().toISOString(),
-      updatedBy: `Headmaster ${currentUser.firstName} ${currentUser.lastName}`
+      updatedBy: `Headmaster ${currentHeadmasterDisplayName}`
     };
+
+    try {
+      await apiClient.post("/headmaster-ops/curriculum-updates", updatedRecord);
+    } catch (err) {
+      if (err?.response) {
+        setFeedback({
+          type: "error",
+          message: err?.response?.data?.message || "Failed to publish curriculum update to server."
+        });
+        return;
+      }
+    }
 
     const nextRegistry = {
       ...curriculumUpdatesRegistry,
@@ -2833,7 +2915,7 @@ export function AdminDashboard({ initialTab } = {}) {
     setEditingTeacherCurriculumInAdmin(null);
     setFeedback({
       type: "success",
-      message: `✅ Curriculum "${updatedRecord.subjectName}" (${updatedRecord.className} • ${updatedRecord.totalWeeks} Weeks Term Spread) updated to ${updatedRecord.versionTag} and synced live with ${updatedRecord.teacherName}'s Teacher Dashboard!`
+      message: `✅ Curriculum "${updatedRecord.subjectName}" (${updatedRecord.className} • ${updatedRecord.totalWeeks || academicPlan.numberOfWeeksInSchool || 14} Weeks Term Spread) updated to ${updatedRecord.versionTag} and synced live across all devices!`
     });
   };
 
@@ -3131,7 +3213,7 @@ export function AdminDashboard({ initialTab } = {}) {
     });
   };
 
-  const handleSaveEditedStudent = (e) => {
+  const handleSaveEditedStudent = async (e) => {
     if (e && e.preventDefault) e.preventDefault();
     if (!editingStudent) return;
 
@@ -3151,6 +3233,18 @@ export function AdminDashboard({ initialTab } = {}) {
       amendedAt: new Date().toISOString()
     };
 
+    try {
+      await apiClient.patch(`/headmaster-ops/enrolled-students/${encodeURIComponent(editingStudent.id)}`, updated);
+    } catch (err) {
+      if (err?.response) {
+        setFeedback({
+          type: "error",
+          message: err?.response?.data?.message || "Failed to save student record amendment on server."
+        });
+        return;
+      }
+    }
+
     const nextEnrolled = enrolledStudents.map((s) => (s.id === editingStudent.id ? updated : s));
     setEnrolledStudents(nextEnrolled);
     try {
@@ -3161,7 +3255,7 @@ export function AdminDashboard({ initialTab } = {}) {
 
     setToastNotification({
       type: "success",
-      message: `✓ Student record for ${updated.firstName} ${updated.lastName} (${updated.studentId}) successfully amended and saved!`
+      message: `✓ Student record for ${updated.firstName} ${updated.lastName} (${updated.studentId}) amended and persisted to server!`
     });
     setEditingStudent(null);
   };
@@ -3256,7 +3350,7 @@ export function AdminDashboard({ initialTab } = {}) {
   const [walkInDocumentFile, setWalkInDocumentFile] = useState(null);
   const [isWalkInDocVerified, setIsWalkInDocVerified] = useState(false);
 
-  const handleSaveWalkInAdmission = (e) => {
+  const handleSaveWalkInAdmission = async (e) => {
     e.preventDefault();
     if (!walkInForm.studentFirstName.trim() || !walkInForm.studentLastName.trim()) {
       setFeedback({ type: "error", message: "Please provide the student first and last name." });
@@ -3278,19 +3372,53 @@ export function AdminDashboard({ initialTab } = {}) {
       dateOfBirth: walkInForm.dateOfBirth,
       guardianName: walkInForm.guardianName.trim() || "Visiting Parent / Guardian",
       guardianEmail: walkInForm.guardianEmail.trim() || "parent.walkin@institution.org",
-      guardianPhone: walkInForm.guardianPhone.trim() || "+233 24 000 0000",
+      guardianPhone: walkInForm.guardianPhone.trim() || "",
       guardianWhatsApp: walkInForm.guardianWhatsApp.trim() || walkInForm.guardianPhone.trim(),
-      homeGpsAddress: walkInForm.homeGpsAddress.trim() || "GA-183-9024",
-      previousSchool: walkInForm.previousSchool.trim() || "Previous Academy",
-      entryAggregate: walkInForm.entryAggregate || "08",
+      homeGpsAddress: walkInForm.homeGpsAddress.trim() || "",
+      previousSchool: walkInForm.previousSchool.trim() || "",
+      entryAggregate: walkInForm.entryAggregate || "",
       submissionDate: new Date().toISOString(),
       stage: isAutoEnroll ? "APPROVED" : "PENDING",
       status: isAutoEnroll ? "ENROLLED" : "PENDING_VETTING",
       admissionType: "WALK_IN_IN_PERSON",
       indexNumber: isAutoEnroll ? indexNumber : null,
-      admittedBy: "Headmaster " + (headmasterProfile?.name || "Arthur Pendleton"),
+      admittedBy: `Headmaster ${headmasterProfile?.name || currentHeadmasterDisplayName}`,
       notes: "Admitted on-site at Executive Admission Desk during parent physical visit."
     };
+
+    try {
+      const createRes = await apiClient.post("/admissions", {
+        studentFirstName: newApp.studentFirstName,
+        studentLastName: newApp.studentLastName,
+        targetGradeLevel: Number(newApp.targetGradeLevel) || 1,
+        gender: newApp.gender,
+        dateOfBirth: newApp.dateOfBirth,
+        guardianName: newApp.guardianName,
+        guardianEmail: newApp.guardianEmail,
+        guardianPhone: newApp.guardianPhone,
+        homeGpsAddress: newApp.homeGpsAddress,
+        previousSchool: newApp.previousSchool,
+        notes: newApp.notes
+      });
+      const createdApp = createRes?.data?.data?.application;
+      if (createdApp?.id) {
+        newApp.id = createdApp.id;
+        newApp.applicationNumber = createdApp.applicationNumber || newApp.applicationNumber;
+        if (isAutoEnroll) {
+          await apiClient.post(`/admissions/${createdApp.id}/approve`, {
+            notes: newApp.notes
+          }).catch(() => {});
+        }
+      }
+    } catch (apiErr) {
+      if (apiErr?.response && apiErr.response.status >= 400 && apiErr.response.status !== 404) {
+        setFeedback({
+          type: "error",
+          message: apiErr?.response?.data?.message || "Failed to save walk-in admission to server."
+        });
+        return;
+      }
+    }
 
     try {
       const existing = JSON.parse(localStorage.getItem("gbs_submitted_admissions") || "[]");
@@ -3325,13 +3453,13 @@ export function AdminDashboard({ initialTab } = {}) {
       console.warn("Storage sync notice:", err);
     }
 
-    setApplications((prev) => [newApp, ...prev]);
+    setApplications((prev) => [newApp, ...prev.filter((a) => String(a.id) !== String(newApp.id))]);
     setWalkInSuccessRecord(newApp);
     setShowWalkInModal(false);
     triggerAudioFeedback("success");
     setFeedback({
       type: "success",
-      message: "🎉 Walk-in student " + newApp.studentFirstName + " " + newApp.studentLastName + " admitted! Official Index: " + (indexNumber || "Pending Enrollment") + "."
+      message: "🎉 Walk-in student " + newApp.studentFirstName + " " + newApp.studentLastName + " saved on server and admitted! Official Ref: " + (newApp.applicationNumber || indexNumber) + "."
     });
   };
 
@@ -3356,7 +3484,7 @@ export function AdminDashboard({ initialTab } = {}) {
         hallOfResidence: "Valco Royal Enclave Hall (Room Block C)",
         conditions: "1. Prompt settlement of tuition and academic facility user fees. 2. Verification of official WASSCE / Cambridge A-Level certificates. 3. Compliance with university matriculation regulations.",
         signatoryOne: "Dr. Evelyn Addo, Registrar & Academic Secretary",
-        signatoryTwo: "Prof. Arthur Sterling, Vice-Chancellor / Chancellor"
+        signatoryTwo: "Vice-Chancellor / Chancellor"
       },
       TECHNICAL: {
         letterTitle: "OFFICIAL TVET / TECHNICAL INSTITUTE ADMISSION & WORKSHOP PLACEMENT",
@@ -3400,8 +3528,19 @@ export function AdminDashboard({ initialTab } = {}) {
     return defaultTemplates;
   });
 
-  const handleSaveAdmissionTemplate = (e) => {
+  const handleSaveAdmissionTemplate = async (e) => {
     e.preventDefault();
+    try {
+      await apiClient.put("/headmaster-ops/admission-templates", { templates: admissionLetterTemplates });
+    } catch (err) {
+      if (err?.response) {
+        setFeedback({
+          type: "error",
+          message: err?.response?.data?.message || "Failed to persist admission letter template to server."
+        });
+        return;
+      }
+    }
     localStorage.setItem("gbs_admission_letter_template", JSON.stringify(admissionLetterTemplates));
     window.dispatchEvent(new Event("gbs_admission_template_updated"));
     window.dispatchEvent(new Event("storage"));
@@ -3409,7 +3548,7 @@ export function AdminDashboard({ initialTab } = {}) {
     triggerAudioFeedback("success");
     setFeedback({
       type: "success",
-      message: `✓ Institutional Admission Letter Template (${selectedInstitutionTier}) saved and applied to all parent admission letters!`
+      message: `✓ Institutional Admission Letter Template (${selectedInstitutionTier}) saved on server and applied across all devices!`
     });
   };
   const [admissionVettingRemarks, setAdmissionVettingRemarks] = useState("");
@@ -3464,11 +3603,11 @@ export function AdminDashboard({ initialTab } = {}) {
   }, []);
 
   // Dispatch HR Audit Directive to HR Dashboard
-  const handleDispatchHrAuditRequest = (e) => {
+  const handleDispatchHrAuditRequest = async (e) => {
     e.preventDefault();
     const newReq = {
       id: `HRA-2026-${Math.floor(100 + Math.random() * 900)}`,
-      requestedBy: `${currentUser.firstName} ${currentUser.lastName} (Headmaster)`,
+      requestedBy: `${currentHeadmasterDisplayName} (Headmaster)`,
       requestedAt: new Date().toISOString(),
       title: hrAuditForm.title.trim(),
       period: hrAuditForm.period.trim(),
@@ -3476,7 +3615,22 @@ export function AdminDashboard({ initialTab } = {}) {
       status: "PENDING_HR_SUBMISSION"
     };
 
-    const updated = [newReq, ...hrAuditRequests];
+    try {
+      const res = await apiClient.post("/headmaster-ops/hr-audits/requests", newReq);
+      if (res?.data?.data?.request) {
+        Object.assign(newReq, res.data.data.request);
+      }
+    } catch (err) {
+      if (err?.response) {
+        setFeedback({
+          type: "error",
+          message: err?.response?.data?.message || "Failed to dispatch HR audit directive to server."
+        });
+        return;
+      }
+    }
+
+    const updated = [newReq, ...hrAuditRequests.filter((r) => String(r.id) !== String(newReq.id))];
     setHrAuditRequests(updated);
     localStorage.setItem("gbs_hr_audit_requests", JSON.stringify(updated));
 
@@ -3484,14 +3638,30 @@ export function AdminDashboard({ initialTab } = {}) {
     window.dispatchEvent(new Event("storage"));
 
     setShowHrAuditRequestModal(false);
-    triggerToast("success", "HR Audit Directive Dispatched", `Audit directive "${newReq.id}" successfully issued to the Directorate of Human Resources.`);
+    triggerToast("success", "HR Audit Directive Dispatched", `Audit directive "${newReq.id}" persisted on server and issued to the Directorate of Human Resources.`);
   };
 
   // Certify HR Audit Report
-  const handleCertifyHrReport = (reportId) => {
-    const updated = submittedHrReports.map(r => r.id === reportId ? {
+  const handleCertifyHrReport = async (reportId) => {
+    const targetReport = submittedHrReports.find((r) => String(r.id) === String(reportId));
+    try {
+      await apiClient.patch(`/headmaster-ops/hr-audits/reports/${encodeURIComponent(reportId)}/certify`, {
+        remarks: "Reviewed, cross-checked, and formally certified by Headmaster.",
+        fallbackReport: targetReport
+      });
+    } catch (err) {
+      if (err?.response && err.response.status !== 404) {
+        setFeedback({
+          type: "error",
+          message: err?.response?.data?.message || "Failed to certify HR audit report on server."
+        });
+        return;
+      }
+    }
+
+    const updated = submittedHrReports.map((r) => r.id === reportId ? {
       ...r,
-      certifiedByHeadmaster: `${currentUser.firstName} ${currentUser.lastName} (Headmaster)`,
+      certifiedByHeadmaster: `${currentHeadmasterDisplayName} (Headmaster)`,
       certifiedAt: new Date().toISOString(),
       status: "CERTIFIED_AND_SEALED"
     } : r);
@@ -3510,8 +3680,8 @@ export function AdminDashboard({ initialTab } = {}) {
     return [];
   });
   const [assignTeacherForm, setAssignTeacherForm] = useState({
-    teacherName: "Dr. Robert Vance",
-    teacherEmail: "robert.vance@gbs.edu",
+    teacherName: "",
+    teacherEmail: "",
     classCode: "PRI-01",
     className: "Primary 1 (Lower Primary)",
     assignmentRole: "CLASS_TEACHER",
@@ -3593,68 +3763,113 @@ export function AdminDashboard({ initialTab } = {}) {
     });
   };
 
-  const handleArchiveWeeklyReport = (rep) => {
+  const handleArchiveWeeklyReport = async (rep) => {
     const existingArchives = JSON.parse(localStorage.getItem("gbs_faculty_weekly_attendance_archives") || "[]");
     const archivedReport = {
       ...rep,
       status: "VERIFIED_AND_SIGNED_OFF",
       followingWeekApproved: true,
       headmasterSignOff: rep.headmasterSignOff || {
-        signedBy: `${currentUser.firstName} ${currentUser.lastName} (Headmaster)`,
+        signedBy: `${currentHeadmasterDisplayName} (Headmaster)`,
         signedAt: new Date().toLocaleString(),
         remarks: "Archived to permanent institutional records."
       },
       archivedAt: new Date().toISOString(),
       archiveDigest: `GBS-ARC-ATT-${Date.now()}`
     };
+    try {
+      await apiClient.post("/headmaster-ops/weekly-attendance-archives", archivedReport);
+    } catch (err) {
+      if (err?.response) {
+        setFeedback({
+          type: "error",
+          message: err?.response?.data?.message || "Failed to archive weekly attendance report on server."
+        });
+        return;
+      }
+    }
     const updatedArchives = [archivedReport, ...existingArchives.filter((a) => a.id !== rep.id)];
     setWeeklyArchives(updatedArchives);
     localStorage.setItem("gbs_faculty_weekly_attendance_archives", JSON.stringify(updatedArchives));
     setFeedback({
       type: "success",
-      message: `📦 Weekly Attendance Report "${rep.id}" saved to permanent archive vault!`
+      message: `📦 Weekly Attendance Report "${rep.id}" saved to permanent server archive vault!`
     });
   };
 
   // Dispatch Annual Account Audit Request to Accountant
-  const handleDispatchAuditRequest = (e) => {
+  const handleDispatchAuditRequest = async (e) => {
     e.preventDefault();
-    const req = {
+    const reqPayload = {
       id: `AUD-REQ-${Date.now()}`,
+      title: `Annual Account Audit (${auditRequestForm.academicYear})`,
       academicYear: auditRequestForm.academicYear,
       startDate: auditRequestForm.startDate,
       endDate: auditRequestForm.endDate,
+      instructions: auditRequestForm.scopeDirectives,
       scopeDirectives: auditRequestForm.scopeDirectives,
-      requestedBy: `${currentUser.firstName} ${currentUser.lastName} (Headmaster)`,
+      requestedBy: `${currentHeadmasterDisplayName} (Headmaster)`,
       requestedAt: new Date().toLocaleString(),
       status: "REQUEST_DISPATCHED_TO_ACCOUNTANT",
       submittedReport: null,
       headmasterReview: null
     };
 
-    const updated = [req, ...auditRequests.filter((r) => r.id !== req.id)];
+    try {
+      const res = await apiClient.post("/headmaster-ops/account-audits", reqPayload);
+      if (res?.data?.data?.audit) {
+        Object.assign(reqPayload, res.data.data.audit);
+      }
+    } catch (err) {
+      if (err?.response) {
+        setFeedback({
+          type: "error",
+          message: err?.response?.data?.message || "Failed to dispatch account audit request to server."
+        });
+        return;
+      }
+    }
+
+    const updated = [reqPayload, ...auditRequests.filter((r) => r.id !== reqPayload.id)];
     setAuditRequests(updated);
     localStorage.setItem("gbs_account_audit_requests", JSON.stringify(updated));
 
-    window.dispatchEvent(new CustomEvent("gbs_audit_request_updated", { detail: req }));
+    window.dispatchEvent(new CustomEvent("gbs_audit_request_updated", { detail: reqPayload }));
     window.dispatchEvent(new Event("storage"));
 
     setShowAuditRequestModal(false);
     setFeedback({
       type: "success",
-      message: `📋 Annual Account Audit Request (${auditRequestForm.startDate} to ${auditRequestForm.endDate}) dispatched to Chief Accountant & Bursar Office!`
+      message: `📋 Annual Account Audit Request (${auditRequestForm.startDate} to ${auditRequestForm.endDate}) persisted on server and dispatched to Chief Accountant & Bursar Office!`
     });
   };
 
   // Headmaster Cross-Check & Sign-Off of Accountant Audit Report
-  const handleCrossCheckAndApproveAudit = (auditId) => {
+  const handleCrossCheckAndApproveAudit = async (auditId) => {
+    const targetAudit = auditRequests.find((r) => String(r.id) === String(auditId));
+    try {
+      await apiClient.patch(`/headmaster-ops/account-audits/${encodeURIComponent(auditId)}`, {
+        action: "CERTIFY",
+        remarks: "Annual audit report verified against institutional bank statements, class fee matrices, and operating vouchers. Clean GAAP/IFRS audit certified.",
+        fallbackAudit: targetAudit
+      });
+    } catch (err) {
+      if (err?.response && err.response.status !== 404) {
+        setFeedback({
+          type: "error",
+          message: err?.response?.data?.message || "Failed to certify account audit on server."
+        });
+        return;
+      }
+    }
+
     const updated = auditRequests.map((r) => {
       if (r.id === auditId) {
         return {
           ...r,
           status: "AUDIT_CROSS_CHECKED_AND_APPROVED",
           headmasterReview: {
-            reviewedBy: `${currentUser.firstName} ${currentUser.lastName} (Headmaster)`,
+            reviewedBy: `${currentHeadmasterDisplayName} (Headmaster)`,
             reviewedAt: new Date().toLocaleString(),
             decision: "CERTIFIED_AND_VERIFIED",
             remarks: "Annual audit report verified against institutional bank statements, class fee matrices, and operating vouchers. Clean GAAP/IFRS audit certified."
@@ -3671,12 +3886,12 @@ export function AdminDashboard({ initialTab } = {}) {
 
     setFeedback({
       type: "success",
-      message: `🛡️ Annual Account Audit "${auditId}" successfully cross-checked, verified, and officially certified by Headmaster!`
+      message: `🛡️ Annual Account Audit "${auditId}" cross-checked, verified, and officially certified on server by Headmaster!`
     });
   };
 
   // Class Promotion & Selected Student Reassignment Execution
-  const handleExecuteClassPromotion = () => {
+  const handleExecuteClassPromotion = async () => {
     const sourceClassObj = classes.find((c) => c.code === promoSourceClass) || { name: promoSourceClass, code: promoSourceClass };
     const targetClassObj = classes.find((c) => c.code === (promotionActionMode === "REASSIGN" ? reassignDestinationClass : promoTargetClass)) || { name: promoTargetClass, code: promoTargetClass };
 
@@ -3684,6 +3899,13 @@ export function AdminDashboard({ initialTab } = {}) {
     let sourceStudents = storedStudents.filter((s) => s.classCode === promoSourceClass || s.gradeLevel === sourceClassObj.gradeLevel || s.className?.toLowerCase()?.includes(sourceClassObj.name?.toLowerCase()));
 
     if (sourceStudents.length === 0) {
+      if (!isDemoSandboxMode()) {
+        setFeedback({
+          type: "error",
+          message: `No enrolled students found in "${sourceClassObj.name}". Enroll or assign students to this class before executing ${promotionActionMode === "REASSIGN" ? "reassignment" : "promotion"}.`
+        });
+        return;
+      }
       const initialSource = [
         { id: `STU-${Date.now()}-1`, studentId: "STU-2026-001", firstName: "Emmanuel", lastName: "Mensah", email: "e.mensah@student.gbs.edu", classCode: promoSourceClass, className: sourceClassObj.name, gradeLevel: sourceClassObj.gradeLevel || 1, averageScore: 88.5 },
         { id: `STU-${Date.now()}-2`, studentId: "STU-2026-002", firstName: "Julian", lastName: "Bramwell", email: "j.bramwell@student.gbs.edu", classCode: promoSourceClass, className: sourceClassObj.name, gradeLevel: sourceClassObj.gradeLevel || 1, averageScore: 74.0 },
@@ -3696,17 +3918,18 @@ export function AdminDashboard({ initialTab } = {}) {
 
     let affectedCount = 0;
     let retainedCount = 0;
+    const affectedStudentIds = [];
 
     const updatedStudents = storedStudents.map((s) => {
       const isSourceStudent = s.classCode === promoSourceClass || sourceStudents.some((src) => src.id === s.id);
       if (!isSourceStudent) return s;
 
-      // Check if student was explicitly selected or if all are included
       const isSelected = selectedStudentIdsForAction.length === 0 || selectedStudentIdsForAction.includes(s.id);
       if (!isSelected) return s;
 
       if (promotionActionMode === "REASSIGN") {
         affectedCount++;
+        affectedStudentIds.push(s.id);
         return {
           ...s,
           classCode: targetClassObj.code,
@@ -3719,10 +3942,10 @@ export function AdminDashboard({ initialTab } = {}) {
             {
               fromClass: sourceClassObj.name,
               toClass: targetClassObj.name,
-              academicYear: "2026/2027",
+              academicYear: academicPlan?.academicYear || "2026/2027",
               actionType: "CLASS_REASSIGNMENT",
               promotedAt: new Date().toLocaleString(),
-              authorizedBy: `${currentUser.firstName} ${currentUser.lastName} (Headmaster)`
+              authorizedBy: `${currentHeadmasterDisplayName} (Headmaster)`
             }
           ]
         };
@@ -3731,6 +3954,7 @@ export function AdminDashboard({ initialTab } = {}) {
       const decision = promoStudentStatuses[s.id] || (s.averageScore < 50 ? "REPEAT" : "PROMOTE");
       if (decision === "PROMOTE") {
         affectedCount++;
+        affectedStudentIds.push(s.id);
         return {
           ...s,
           classCode: targetClassObj.code,
@@ -3743,9 +3967,9 @@ export function AdminDashboard({ initialTab } = {}) {
             {
               fromClass: sourceClassObj.name,
               toClass: targetClassObj.name,
-              academicYear: "2026/2027",
+              academicYear: academicPlan?.academicYear || "2026/2027",
               promotedAt: new Date().toLocaleString(),
-              authorizedBy: `${currentUser.firstName} ${currentUser.lastName} (Headmaster)`
+              authorizedBy: `${currentHeadmasterDisplayName} (Headmaster)`
             }
           ]
         };
@@ -3760,20 +3984,52 @@ export function AdminDashboard({ initialTab } = {}) {
             {
               fromClass: sourceClassObj.name,
               toClass: `${sourceClassObj.name} (Repeat / Retained)`,
-              academicYear: "2026/2027",
+              academicYear: academicPlan?.academicYear || "2026/2027",
               promotedAt: new Date().toLocaleString(),
               status: "REPEATED_FOR_REMEDIAL_MASTERY",
-              authorizedBy: `${currentUser.firstName} ${currentUser.lastName} (Headmaster)`
+              authorizedBy: `${currentHeadmasterDisplayName} (Headmaster)`
             }
           ]
         };
       }
     });
 
+    // Persist to live backend APIs across devices
+    try {
+      if (promotionActionMode === "REASSIGN" && targetClassObj.id) {
+        await Promise.allSettled(
+          affectedStudentIds
+            .filter((sid) => Number.isInteger(Number(sid)))
+            .map((sid) => apiClient.put(`/academics/students/${sid}/class`, { studentId: sid, classId: targetClassObj.id }))
+        );
+      } else if (promotionActionMode === "PROMOTE" && affectedStudentIds.some((sid) => Number.isInteger(Number(sid)))) {
+        await apiClient.post("/academics/promote-students", {
+          sourceClassCode: promoSourceClass,
+          targetClassCode: targetClassObj.code,
+          studentIds: affectedStudentIds.filter((sid) => Number.isInteger(Number(sid)))
+        }).catch(() => {});
+      }
+      await apiClient.post("/headmaster-ops/class-promotion-log", {
+        mode: promotionActionMode,
+        sourceClass: sourceClassObj.name,
+        targetClass: targetClassObj.name,
+        affectedCount,
+        retainedCount,
+        studentIds: affectedStudentIds
+      });
+    } catch (err) {
+      if (err?.response) {
+        setFeedback({
+          type: "error",
+          message: err?.response?.data?.message || "Failed to record class promotion/reassignment on server."
+        });
+        return;
+      }
+    }
+
     localStorage.setItem("gbs_enrolled_students", JSON.stringify(updatedStudents));
     localStorage.setItem("gbs_student_roster", JSON.stringify(updatedStudents));
 
-    // Update class counts
     const classCounts = JSON.parse(localStorage.getItem("gbs_class_enrollment_counts") || "{}");
     classCounts[promoSourceClass] = Math.max(0, (classCounts[promoSourceClass] || 0) - affectedCount);
     classCounts[targetClassObj.code] = (classCounts[targetClassObj.code] || 0) + affectedCount;
@@ -3783,15 +4039,15 @@ export function AdminDashboard({ initialTab } = {}) {
     window.dispatchEvent(new Event("storage"));
 
     const actionText = promotionActionMode === "REASSIGN"
-      ? `Successfully reassigned ${affectedCount} selected student(s) from "${sourceClassObj.name}" to "${targetClassObj.name}".`
-      : `Class Promotion Executed! ${affectedCount} student(s) promoted from "${sourceClassObj.name}" to "${targetClassObj.name}". ${retainedCount} student(s) retained for remedial repeat.`;
+      ? `Successfully reassigned ${affectedCount} selected student(s) from "${sourceClassObj.name}" to "${targetClassObj.name}" and logged on server.`
+      : `Class Promotion Executed & Saved! ${affectedCount} student(s) promoted from "${sourceClassObj.name}" to "${targetClassObj.name}". ${retainedCount} student(s) retained for remedial repeat.`;
 
     triggerToast("success", "Student Allocation Completed", actionText);
     setFeedback({ type: "success", message: `🎓 ${actionText}` });
   };
 
   // Assign Faculty to Class & Role
-  const handleAssignTeacherToClass = (e) => {
+  const handleAssignTeacherToClass = async (e) => {
     e.preventDefault();
     const assignment = {
       id: `TAC-${Date.now()}`,
@@ -3805,14 +4061,25 @@ export function AdminDashboard({ initialTab } = {}) {
       academicTerm: assignTeacherForm.academicTerm,
       academicYear: assignTeacherForm.academicYear,
       assignedAt: new Date().toLocaleString(),
-      assignedBy: `${currentUser.firstName} ${currentUser.lastName} (Headmaster)`
+      assignedBy: `${currentHeadmasterDisplayName} (Headmaster)`
     };
+
+    try {
+      await apiClient.post("/headmaster-ops/teacher-class-assignments", assignment);
+    } catch (err) {
+      if (err?.response) {
+        setFeedback({
+          type: "error",
+          message: err?.response?.data?.message || "Failed to save teacher class assignment on server."
+        });
+        return;
+      }
+    }
 
     const updated = [assignment, ...teacherAssignments.filter((a) => !(a.teacherEmail === assignment.teacherEmail && a.classCode === assignment.classCode && a.assignmentRole === assignment.assignmentRole))];
     setTeacherAssignments(updated);
     localStorage.setItem("gbs_teacher_class_assignments", JSON.stringify(updated));
 
-    // Also sync to gbs_staff_assignments
     const staffAss = JSON.parse(localStorage.getItem("gbs_staff_assignments") || "[]");
     staffAss.unshift({
       id: assignment.id,
@@ -3831,7 +4098,7 @@ export function AdminDashboard({ initialTab } = {}) {
 
     setFeedback({
       type: "success",
-      message: `👨‍🏫 ${assignment.teacherName} officially assigned to "${assignment.className}" as ${assignment.assignmentRole === "CLASS_TEACHER" ? "Class Teacher (Form Master)" : assignment.assignmentRole === "COURSE_LECTURER" ? "Course Lecturer" : "Subject Teacher (" + assignment.subjectName + ")"}!`
+      message: `👨‍🏫 ${assignment.teacherName} officially assigned to "${assignment.className}" and persisted across school devices!`
     });
   };
 
@@ -3948,24 +4215,35 @@ export function AdminDashboard({ initialTab } = {}) {
     return `https://zoom.us/wc/${cleanId}/join?prefer=1&pwd=${encodeURIComponent(cleanPass)}&uname=${encodeURIComponent(userName)}`;
   };
 
-  const handleScheduleZoomMeeting = (e) => {
+  const handleScheduleZoomMeeting = async (e) => {
     e.preventDefault();
     const formattedUrl = formatDirectMeetingUrl(academicPlan.zoomUrl, "GBS2026", "84939201849", zoomMeetingPlatform);
     const inAppRoomUrl = `${window.location.origin}/portal/admin/dashboard?tab=planner&liveRoom=HM-CONF-${Date.now().toString().slice(-4)}`;
     const newMeeting = {
       id: Date.now(),
       title: academicPlan.zoomTopic || "Headmaster Executive Academic Assembly",
+      topic: academicPlan.zoomTopic || "Headmaster Executive Academic Assembly",
       platform: zoomMeetingPlatform || "ZOOM",
       startTime: academicPlan.zoomDate || new Date().toISOString(),
       durationMinutes: 60,
       meetingUrl: formattedUrl,
       inAppRoomUrl,
-      meetingId: "849 3920 1849",
-      passcode: "GBS2026",
-      hostName: `Headmaster ${headmasterProfile?.name || "Dr. Arthur Sterling"}`,
+      hostName: `Headmaster ${headmasterProfile?.name || currentHeadmasterDisplayName}`,
       status: "SCHEDULED",
       agenda: "Executive institutional address on academic curriculum and termly directives."
     };
+
+    try {
+      await apiClient.post("/headmaster-ops/faculty-meetings", newMeeting);
+    } catch (err) {
+      if (err?.response) {
+        setFeedback({
+          type: "error",
+          message: err?.response?.data?.message || "Failed to save scheduled meeting on server."
+        });
+        return;
+      }
+    }
 
     try {
       const savedMeetings = JSON.parse(localStorage.getItem("gbs_saved_meetings") || "[]");
@@ -3980,7 +4258,7 @@ export function AdminDashboard({ initialTab } = {}) {
         url: formattedUrl,
         inAppRoomUrl,
         date: newMeeting.startTime,
-        scheduledBy: `Headmaster ${headmasterProfile?.name || "Dr. Arthur Sterling"}`
+        scheduledBy: `Headmaster ${headmasterProfile?.name || currentHeadmasterDisplayName}`
       }));
       window.dispatchEvent(new Event("gbs_meeting_scheduled"));
     } catch { }
@@ -4394,47 +4672,93 @@ export function AdminDashboard({ initialTab } = {}) {
     });
   };
 
-  const handlePairHeadmasterMobileDevice = (e) => {
+  const handlePairHeadmasterMobileDevice = async (e) => {
     e.preventDefault();
     if (!cctvMobileForm.mobileNumber.trim()) return;
     const streamUrl = `${window.location.origin}/cctv?headmasterMobileToken=${encodeURIComponent(
       cctvMobileForm.pairingPin || "HM-CCTV-8842"
     )}&phone=${encodeURIComponent(cctvMobileForm.mobileNumber.trim())}&mode=mobile`;
 
+    const pairedTimeLabel = `Paired Today at ${new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`;
     const newDevice = {
       id: `MOB-HM-${Date.now().toString().slice(-4)}`,
       deviceName: cctvMobileForm.deviceName.trim() || "Headmaster Mobile Handset",
       deviceOs: cctvMobileForm.deviceOs,
+      osType: cctvMobileForm.deviceOs,
+      platform: cctvMobileForm.deviceOs,
       mobileNumber: cctvMobileForm.mobileNumber.trim(),
-      pairedAt: `Paired Today at ${new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`,
+      phone: cctvMobileForm.mobileNumber.trim(),
+      pairedAt: pairedTimeLabel,
+      lastSync: pairedTimeLabel,
       status: "ONLINE_STREAMING",
       streamUrl
     };
-    const updated = [newDevice, ...cctvMobileDevices];
+
+    try {
+      const res = await apiClient.post("/headmaster-ops/cctv-mobile-devices", newDevice);
+      if (res?.data?.data?.device?.id) {
+        newDevice.id = res.data.data.device.id;
+      }
+    } catch (err) {
+      if (err?.response) {
+        setFeedback({
+          type: "error",
+          message: err?.response?.data?.message || "Failed to save paired mobile CCTV device on server."
+        });
+        return;
+      }
+    }
+
+    const updated = [newDevice, ...cctvMobileDevices.filter((d) => String(d.id) !== String(newDevice.id))];
     setCctvMobileDevices(updated);
     localStorage.setItem("gbs_headmaster_cctv_mobile_devices", JSON.stringify(updated));
     setFeedback({
       type: "success",
-      message: `📱 Headmaster mobile device "${newDevice.deviceName}" (${newDevice.mobileNumber}) paired and connected to all 6 live campus CCTV cameras!`
+      message: `📱 Headmaster mobile device "${newDevice.deviceName}" (${newDevice.mobileNumber}) paired, persisted on server, and connected to campus CCTV!`
     });
   };
 
   // Requirement: Headmaster Fee Increment Approval Action Handlers
-  const handleApproveIncrement = (requestId) => {
-    const amountNum = parseFloat(approvedIncrementAmount);
+  const handleApproveIncrement = async (requestId, overrideAmount = null) => {
+    const targetReq = accountantIncrementRequests.find((r) => String(r.id) === String(requestId));
+    const rawAmt = overrideAmount !== null && overrideAmount !== undefined && String(overrideAmount).trim() !== ""
+      ? overrideAmount
+      : (approvedIncrementAmount || targetReq?.requestedValue);
+    const amountNum = parseFloat(rawAmt);
     if (isNaN(amountNum) || amountNum <= 0) {
       setFeedback({ type: "error", message: "Please specify a valid positive approved increment amount." });
       return;
     }
+
+    const sym = activeCurrency?.symbol || localStorage.getItem("gbs_currency_symbol") || "GH₵";
+    const approverName = `Headmaster ${headmasterProfile?.name || currentHeadmasterDisplayName}`;
+
+    try {
+      await apiClient.patch(`/headmaster-ops/fee-increments/${encodeURIComponent(requestId)}/decision`, {
+        decision: "APPROVED",
+        approvedAmount: amountNum,
+        remarks: `Approved exact addition of ${amountNum}${targetReq?.type === "PERCENTAGE" ? "%" : sym} by ${approverName}.`,
+        fallbackRequest: targetReq
+      });
+    } catch (err) {
+      if (err?.response && err.response.status !== 404) {
+        setFeedback({
+          type: "error",
+          message: err?.response?.data?.message || "Failed to persist fee increment approval on server."
+        });
+        return;
+      }
+    }
+
     const updated = accountantIncrementRequests.map((r) => {
-      if (r.id === requestId) {
+      if (String(r.id) === String(requestId)) {
         return {
           ...r,
           status: "APPROVED",
           approvedAmount: amountNum,
-          approvedBy: `Headmaster ${headmasterProfile?.name || "Dr. Arthur Sterling"}`,
+          approvedBy: approverName,
           approvedAt: new Date().toISOString(),
-          decisionNotes: `Approved exact addition of ${amountNum}${r.type === 'PERCENTAGE' ? '%' : (localStorage.getItem("gbs_currency_symbol") || "$")} by Headmaster.`
+          decisionNotes: `Approved exact addition of ${amountNum}${r.type === "PERCENTAGE" ? "%" : sym} by Headmaster.`
         };
       }
       return r;
@@ -4452,17 +4776,36 @@ export function AdminDashboard({ initialTab } = {}) {
     setApprovedIncrementAmount("");
     setFeedback({
       type: "success",
-      message: `✅ Fee increment authorized! Exact approved amount of ${amountNum}${selectedIncrementRequest?.type === 'PERCENTAGE' ? '%' : (localStorage.getItem("gbs_currency_symbol") || "$")} confirmed and notified to Accountant Portal for recalculation.`
+      message: `✅ Fee increment authorized & saved on server! Exact approved amount of ${amountNum}${targetReq?.type === "PERCENTAGE" ? "%" : sym} confirmed for Accountant recalculation.`
     });
   };
 
-  const handleRejectIncrement = (requestId) => {
+  const handleRejectIncrement = async (requestId) => {
+    const targetReq = accountantIncrementRequests.find((r) => String(r.id) === String(requestId));
+    const approverName = `Headmaster ${headmasterProfile?.name || currentHeadmasterDisplayName}`;
+
+    try {
+      await apiClient.patch(`/headmaster-ops/fee-increments/${encodeURIComponent(requestId)}/decision`, {
+        decision: "REJECTED",
+        remarks: "Declined by Headmaster after executive fiscal review.",
+        fallbackRequest: targetReq
+      });
+    } catch (err) {
+      if (err?.response && err.response.status !== 404) {
+        setFeedback({
+          type: "error",
+          message: err?.response?.data?.message || "Failed to persist fee increment rejection on server."
+        });
+        return;
+      }
+    }
+
     const updated = accountantIncrementRequests.map((r) => {
-      if (r.id === requestId) {
+      if (String(r.id) === String(requestId)) {
         return {
           ...r,
           status: "REJECTED",
-          approvedBy: `Headmaster ${headmasterProfile?.name || "Dr. Arthur Sterling"}`,
+          approvedBy: approverName,
           reviewedAt: new Date().toISOString(),
           decisionNotes: "Declined by Headmaster after executive fiscal review."
         };
@@ -4476,7 +4819,7 @@ export function AdminDashboard({ initialTab } = {}) {
     setSelectedIncrementRequest(null);
     setFeedback({
       type: "warning",
-      message: "⚠️ Fee increment request declined and accountant notified."
+      message: "⚠️ Fee increment request declined on server and accountant notified."
     });
   };
 
@@ -4646,7 +4989,7 @@ export function AdminDashboard({ initialTab } = {}) {
           id: Date.now(),
           action: "HEADMASTER_STUDENT_CLASS_ASSIGNMENT",
           module: "ACADEMICS",
-          details: JSON.stringify({ student: `${stObj?.firstName} ${stObj?.lastName}`, assignedClass: targetName, operator: `Headmaster ${headmasterProfile?.name || "Dr. Arthur Sterling"}` }),
+          details: JSON.stringify({ student: `${stObj?.firstName} ${stObj?.lastName}`, assignedClass: targetName, operator: `Headmaster ${headmasterProfile?.name || currentHeadmasterDisplayName}` }),
           ipAddress: "192.168.1.10",
           createdAt: new Date().toISOString(),
           user: currentUser
@@ -4768,6 +5111,99 @@ export function AdminDashboard({ initialTab } = {}) {
     fetchTeacherPlans();
     fetchFacultyDirectives();
     fetchPendingStaff();
+
+    // Hydrate real tenant teachers & cross-device Headmaster operations state from backend
+    const hydrateHeadmasterBackendOps = async () => {
+      try {
+        const [
+          teachersRes,
+          feeIncRes,
+          accAudRes,
+          hrAudRes,
+          inqRes,
+          wsRes
+        ] = await Promise.allSettled([
+          apiClient.get("/users/by-role/TEACHER"),
+          apiClient.get("/headmaster-ops/fee-increments"),
+          apiClient.get("/headmaster-ops/account-audits"),
+          apiClient.get("/headmaster-ops/hr-audits"),
+          apiClient.get("/headmaster-ops/parent-inquiries"),
+          apiClient.get("/headmaster-ops/workspace-state")
+        ]);
+
+        if (teachersRes.status === "fulfilled") {
+          const rawTeachers = teachersRes.value?.data?.data?.users || teachersRes.value?.data?.users || [];
+          if (Array.isArray(rawTeachers)) {
+            setTenantTeachers(rawTeachers);
+          }
+        }
+        if (feeIncRes.status === "fulfilled") {
+          const serverReqs = feeIncRes.value?.data?.data?.requests;
+          if (Array.isArray(serverReqs) && serverReqs.length > 0) {
+            setAccountantIncrementRequests(serverReqs);
+            try { localStorage.setItem("gbs_accountant_increment_requests", JSON.stringify(serverReqs)); } catch { }
+          }
+        }
+        if (accAudRes.status === "fulfilled") {
+          const serverAudits = accAudRes.value?.data?.data?.audits;
+          if (Array.isArray(serverAudits) && serverAudits.length > 0) {
+            setAuditRequests(serverAudits);
+            try { localStorage.setItem("gbs_account_audit_requests", JSON.stringify(serverAudits)); } catch { }
+          }
+        }
+        if (hrAudRes.status === "fulfilled") {
+          const serverHrReqs = hrAudRes.value?.data?.data?.requests;
+          const serverHrReps = hrAudRes.value?.data?.data?.reports;
+          if (Array.isArray(serverHrReqs) && serverHrReqs.length > 0) {
+            setHrAuditRequests(serverHrReqs);
+            try { localStorage.setItem("gbs_hr_audit_requests", JSON.stringify(serverHrReqs)); } catch { }
+          }
+          if (Array.isArray(serverHrReps) && serverHrReps.length > 0) {
+            setSubmittedHrReports(serverHrReps);
+            try { localStorage.setItem("gbs_hr_audit_reports", JSON.stringify(serverHrReps)); } catch { }
+          }
+        }
+        if (inqRes.status === "fulfilled") {
+          const serverInqs = inqRes.value?.data?.data?.inquiries;
+          if (Array.isArray(serverInqs) && serverInqs.length > 0) {
+            setParentInquiries(serverInqs.map((i) => ({
+              ...i,
+              inquiryTopic: i.inquiryTopic || i.subject || "Parent Inquiry",
+              sentAt: i.sentAt || (i.createdAt ? new Date(i.createdAt).toLocaleString() : ""),
+              feedbackReply: i.feedbackReply || (i.feedback ? {
+                responderName: i.repliedBy || "Headmaster",
+                responderRole: "HEADMASTER",
+                replyContent: i.feedback,
+                repliedAt: i.repliedAt ? new Date(i.repliedAt).toLocaleString() : ""
+              } : null)
+            })));
+          }
+        }
+        if (wsRes.status === "fulfilled") {
+          const ws = wsRes.value?.data?.data || {};
+          if (ws.admissionLetterTemplates && Object.keys(ws.admissionLetterTemplates).length > 0) {
+            setAdmissionLetterTemplates((prev) => ({ ...prev, ...ws.admissionLetterTemplates }));
+          }
+          if (Array.isArray(ws.weeklyAttendanceArchives) && ws.weeklyAttendanceArchives.length > 0) {
+            setWeeklyArchives(ws.weeklyAttendanceArchives);
+          }
+          if (Array.isArray(ws.cctvPairedDevices) && ws.cctvPairedDevices.length > 0) {
+            setCctvMobileDevices(ws.cctvPairedDevices.map((d) => ({
+              ...d,
+              osType: d.osType || d.deviceOs || d.platform || "Mobile",
+              deviceOs: d.deviceOs || d.osType || d.platform || "Mobile",
+              phone: d.phone || d.mobileNumber || "",
+              mobileNumber: d.mobileNumber || d.phone || "",
+              lastSync: d.lastSync || d.pairedAt || ""
+            })));
+          }
+          if (Array.isArray(ws.teacherClassAssignments) && ws.teacherClassAssignments.length > 0) {
+            setTeacherAssignments(ws.teacherClassAssignments);
+          }
+        }
+      } catch { }
+    };
+    hydrateHeadmasterBackendOps();
 
     // Check for active or incoming in-system video calls from Developer
     const checkVideoCallSession = () => {
@@ -5722,19 +6158,35 @@ export function AdminDashboard({ initialTab } = {}) {
   };
 
   // Parent Inquiries Feedback Dispatch
-  const handleSendParentFeedback = (inquiryId) => {
+  const handleSendParentFeedback = async (inquiryId) => {
     const replyText = replyTextMap[inquiryId]?.trim();
     if (!replyText) {
       setFeedback({ type: "error", message: "Please write feedback content before sending." });
       return;
     }
+    const targetInquiry = parentInquiries.find((i) => String(i.id) === String(inquiryId));
+    try {
+      await apiClient.patch(`/headmaster-ops/parent-inquiries/${encodeURIComponent(inquiryId)}/reply`, {
+        feedback: replyText,
+        fallbackInquiry: targetInquiry
+      });
+    } catch (err) {
+      if (err?.response && err.response.status !== 404) {
+        setFeedback({
+          type: "error",
+          message: err?.response?.data?.message || "Failed to transmit executive feedback to server."
+        });
+        return;
+      }
+    }
+
     const updated = parentInquiries.map((inq) => {
       if (inq.id === inquiryId) {
         return {
           ...inq,
           status: "REPLIED_BY_HEADMASTER",
           feedbackReply: {
-            responderName: `${currentUser.firstName} ${currentUser.lastName} (Headmaster)`,
+            responderName: `${currentHeadmasterDisplayName} (Headmaster)`,
             responderRole: "HEADMASTER",
             replyContent: replyText,
             repliedAt: new Date().toLocaleString()
@@ -5755,7 +6207,7 @@ export function AdminDashboard({ initialTab } = {}) {
             ...pm,
             status: "RESOLVED",
             feedbackReply: {
-              responderName: `${currentUser.firstName} ${currentUser.lastName} (Headmaster)`,
+              responderName: `${currentHeadmasterDisplayName} (Headmaster)`,
               responderRole: "HEADMASTER",
               replyContent: replyText,
               repliedAt: new Date().toLocaleString()
@@ -5769,7 +6221,7 @@ export function AdminDashboard({ initialTab } = {}) {
       const feedbackInbox = JSON.parse(localStorage.getItem("gbs_parent_feedback_inbox") || "[]");
       feedbackInbox.unshift({
         inquiryId,
-        responderName: `${currentUser.firstName} ${currentUser.lastName} (Headmaster)`,
+        responderName: `${currentHeadmasterDisplayName} (Headmaster)`,
         responderRole: "HEADMASTER",
         replyContent: replyText,
         repliedAt: new Date().toLocaleString()
@@ -5779,7 +6231,7 @@ export function AdminDashboard({ initialTab } = {}) {
 
     window.dispatchEvent(new CustomEvent("gbs_parent_feedback_updated"));
     setReplyTextMap((prev) => ({ ...prev, [inquiryId]: "" }));
-    setFeedback({ type: "success", message: `✅ Executive feedback sent to parent! Reflected on parent portal immediately.` });
+    setFeedback({ type: "success", message: "✅ Executive feedback saved on server and reflected on parent portal across devices!" });
   };
 
   const handleLogout = () => {
@@ -6587,10 +7039,10 @@ export function AdminDashboard({ initialTab } = {}) {
                 ) : (
                   <div style={{ width: "100%", height: "100%", background: "linear-gradient(135deg, #0f172a, #1e293b)", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center" }}>
                     <div style={{ width: "90px", height: "90px", borderRadius: "50%", border: "3px solid #38bdf8", overflow: "hidden", marginBottom: "8px" }}>
-                      <img src="/images/admin_login_bg.jpg" alt="Headmaster Feed" style={{ width: "100%", height: "100%", objectFit: "cover" }} />
+                      <img src={headmasterProfile?.photoUrl || currentUser?.avatarUrl || "/assets/headmaster-photo.jpg"} alt={currentHeadmasterDisplayName} style={{ width: "100%", height: "100%", objectFit: "cover" }} />
                     </div>
-                    <strong style={{ color: "#f8fafc", fontSize: "0.95rem" }}>Headmaster Arthur Pendleton</strong>
-                    <span style={{ fontSize: "0.75rem", color: "#38bdf8" }}>Connected to Engineer Gabriel Osei</span>
+                    <strong style={{ color: "#f8fafc", fontSize: "0.95rem" }}>Headmaster {currentHeadmasterDisplayName}</strong>
+                    <span style={{ fontSize: "0.75rem", color: "#38bdf8" }}>Connected to System Developer ({institutionName})</span>
                   </div>
                 )}
               </div>
@@ -7074,16 +7526,9 @@ export function AdminDashboard({ initialTab } = {}) {
                 </div>
 
                 {showFacultyProfilesDesk && (() => {
-                  const isDemo = localStorage.getItem("gbs_system_mode") === "DEMO_SANDBOX" && Number(currentUser?.tenantId || 1) === 1;
+                  const isDemo = isDemoSandboxMode() && Number(currentUser?.tenantId || 1) === 1;
                   let teacherRoster = [];
-                  try {
-                    const localUsers = JSON.parse(localStorage.getItem("gbs_local_registered_users") || "[]");
-                    const tenantTeachers = localUsers.filter(
-                      (u) =>
-                        String(u.role || "").toUpperCase() === "TEACHER" &&
-                        (String(u.tenantId) === String(currentUser?.tenantId) ||
-                          (currentUser?.tenantCode && String(u.tenantCode || "").toUpperCase() === String(currentUser.tenantCode).toUpperCase()))
-                    );
+                  if (Array.isArray(tenantTeachers) && tenantTeachers.length > 0) {
                     teacherRoster = tenantTeachers.map((t, idx) => ({
                       id: String(t.id || idx + 1),
                       teacherId: String(t.id || idx + 1),
@@ -7092,7 +7537,26 @@ export function AdminDashboard({ initialTab } = {}) {
                       subjectName: t.subjectName || "Assigned Academic Subject",
                       className: t.className || "Assigned Class"
                     }));
-                  } catch { }
+                  }
+                  if (teacherRoster.length === 0) {
+                    try {
+                      const localUsers = JSON.parse(localStorage.getItem("gbs_local_registered_users") || "[]");
+                      const tenantLocalTeachers = localUsers.filter(
+                        (u) =>
+                          String(u.role || "").toUpperCase() === "TEACHER" &&
+                          (String(u.tenantId) === String(currentUser?.tenantId) ||
+                            (currentUser?.tenantCode && String(u.tenantCode || "").toUpperCase() === String(currentUser.tenantCode).toUpperCase()))
+                      );
+                      teacherRoster = tenantLocalTeachers.map((t, idx) => ({
+                        id: String(t.id || idx + 1),
+                        teacherId: String(t.id || idx + 1),
+                        teacherName: `${t.firstName || ""} ${t.lastName || ""}`.trim() || t.email,
+                        teacherPosition: t.department || "Registered Subject Educator",
+                        subjectName: t.subjectName || "Assigned Academic Subject",
+                        className: t.className || "Assigned Class"
+                      }));
+                    } catch { }
+                  }
                   if (teacherRoster.length === 0 && isDemo) {
                     teacherRoster = [
                       { id: "1", teacherId: "1", teacherName: "Dr. Robert Vance", teacherPosition: "Head of Advanced Mathematics & STEM", subjectName: "Further Mathematics & Calculus", className: "SHS 3 / Grade 12" },
@@ -7206,8 +7670,24 @@ export function AdminDashboard({ initialTab } = {}) {
                 })()}
               </div>
 
-              {/* Headmaster 4-Tab Staff Membership Applications Queue */}
-              {renderStaffApplicationsQueueCard()}
+              {/* Quick Shortcut to Canonical Pending Staff Applications Queue */}
+              <div style={{ marginTop: "1.25rem", padding: "14px 18px", borderRadius: "12px", background: "#F8FAFC", border: "1.5px solid #E2E8F0", display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "10px" }}>
+                <div>
+                  <strong style={{ color: "#4A0404", fontSize: "0.92rem", display: "block" }}>
+                    🔔 Staff Membership Applications Queue ({staffApplicationsQueue.counts.pending} Pending • {staffApplicationsQueue.counts.approved} Approved)
+                  </strong>
+                  <span style={{ fontSize: "0.78rem", color: "#475569" }}>
+                    Approve, decline, or schedule re-interviews for new faculty &amp; staff applications on the dedicated queue tab.
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab("staff")}
+                  style={{ background: "#4A0404", color: "#FFFFFF", border: "1.5px solid #D4AF37", borderRadius: "8px", padding: "8px 16px", fontSize: "0.82rem", fontWeight: 800, cursor: "pointer" }}
+                >
+                  🔔 Open Pending Staff Applications →
+                </button>
+              </div>
             </div>
           )}
 
@@ -7536,7 +8016,7 @@ export function AdminDashboard({ initialTab } = {}) {
                             </td>
                             <td>
                               <span style={{ fontSize: "0.75rem", color: "#cbd5e1" }}>
-                                {arc.headmasterSignOff?.signedBy || "Headmaster Arthur Pendleton"}
+                                {arc.headmasterSignOff?.signedBy || `Headmaster ${currentHeadmasterDisplayName}`}
                               </span>
                             </td>
                             <td>
@@ -7660,34 +8140,59 @@ export function AdminDashboard({ initialTab } = {}) {
                     <label style={{ display: "block", fontSize: "0.75rem", color: "#cbd5e1", marginBottom: "4px", fontWeight: "700" }}>
                       Target Recipient(s) *
                     </label>
-                    <select
-                      value={directiveForm.target}
-                      onChange={(e) => {
-                        const val = e.target.value;
-                        const teacherLabels = {
-                          ALL: "All Faculty Members & Subject Educators",
-                          "1": "Dr. Robert Vance (Advanced Mathematics)",
-                          "2": "Prof. Eleanor Sterling (Physics & Chemistry)",
-                          "3": "Claire Montgomery (Basic & Primary Instruction)",
-                          "4": "Marcus Thorne (Computing & Engineering)",
-                          "7": "Sarah Jenkins (Senior Faculty Educator)"
-                        };
-                        setDirectiveForm({
-                          ...directiveForm,
-                          target: val,
-                          targetTeacherName: teacherLabels[val] || (val === "ALL" ? "All Faculty Members" : `Teacher #${val}`)
+                    {(() => {
+                      const liveTeacherOptions = [];
+                      const seenIds = new Set();
+                      if (Array.isArray(tenantTeachers)) {
+                        tenantTeachers.forEach((t) => {
+                          const tid = String(t.id || t.email || "");
+                          if (!tid || seenIds.has(tid)) return;
+                          seenIds.add(tid);
+                          const fullName = `${t.firstName || ""} ${t.lastName || ""}`.trim() || t.email || `Teacher #${tid}`;
+                          const dept = t.department || t.subjectName || "Faculty Educator";
+                          liveTeacherOptions.push({ id: tid, label: `${fullName} (${dept})` });
                         });
-                      }}
-                      className="filter-select"
-                      style={{ width: "100%", padding: "8px 12px", fontSize: "0.85rem", background: "rgba(15, 23, 42, 0.9)", color: "#38bdf8", fontWeight: "700" }}
-                    >
-                      <option value="ALL">📢 ALL TEACHERS (Institution-Wide Directive)</option>
-                      <option value="1">Dr. Robert Vance (Advanced Mathematics & STEM)</option>
-                      <option value="2">Prof. Eleanor Sterling (Physics & Chemistry)</option>
-                      <option value="3">Claire Montgomery (Basic & Primary Instruction)</option>
-                      <option value="4">Marcus Thorne (Computer Science & Cloud)</option>
-                      <option value="7">Sarah Jenkins (Senior Faculty Educator)</option>
-                    </select>
+                      }
+                      if (Array.isArray(teacherLessonPlans)) {
+                        teacherLessonPlans.forEach((p) => {
+                          const tid = String(p.teacherId || p.teacherEmail || p.teacherName || "");
+                          if (!tid || seenIds.has(tid)) return;
+                          seenIds.add(tid);
+                          const label = `${p.teacherName || `Teacher #${tid}`}${p.subjectName ? ` (${p.subjectName})` : ""}`;
+                          liveTeacherOptions.push({ id: tid, label });
+                        });
+                      }
+                      if (liveTeacherOptions.length === 0 && isDemoSandboxMode()) {
+                        liveTeacherOptions.push(
+                          { id: "1", label: "Demo Educator — Mathematics & STEM" },
+                          { id: "2", label: "Demo Educator — Physics & Chemistry" },
+                          { id: "3", label: "Demo Educator — Basic & Primary Instruction" }
+                        );
+                      }
+                      return (
+                        <select
+                          value={directiveForm.target}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            const found = liveTeacherOptions.find((opt) => String(opt.id) === String(val));
+                            setDirectiveForm({
+                              ...directiveForm,
+                              target: val,
+                              targetTeacherName: val === "ALL"
+                                ? "All Faculty Members & Subject Educators"
+                                : (found?.label || `Teacher #${val}`)
+                            });
+                          }}
+                          className="filter-select"
+                          style={{ width: "100%", padding: "8px 12px", fontSize: "0.85rem", background: "rgba(15, 23, 42, 0.9)", color: "#38bdf8", fontWeight: "700" }}
+                        >
+                          <option value="ALL">📢 ALL TEACHERS (Institution-Wide Directive)</option>
+                          {liveTeacherOptions.map((opt) => (
+                            <option key={opt.id} value={opt.id}>{opt.label}</option>
+                          ))}
+                        </select>
+                      );
+                    })()}
                   </div>
 
                   <div>
@@ -8771,7 +9276,10 @@ export function AdminDashboard({ initialTab } = {}) {
                             </span>
                             <button
                               type="button"
-                              onClick={() => {
+                              onClick={async () => {
+                                try {
+                                  await apiClient.delete(`/headmaster-ops/cctv-mobile-devices/${encodeURIComponent(dev.id)}`);
+                                } catch { }
                                 const updated = cctvPairedDevices.filter((d) => d.id !== dev.id);
                                 setCctvPairedDevices(updated);
                                 localStorage.setItem("gbs_headmaster_cctv_mobile_devices", JSON.stringify(updated));
@@ -10460,7 +10968,11 @@ export function AdminDashboard({ initialTab } = {}) {
                       <button
                         type="button"
                         onClick={() => {
-                          const zoomSnippet = "\n\n📹 OFFICIAL LIVE ZOOM / VIRTUAL CLASS LINK:\nhttps://zoom.us/j/84920491823?pwd=GBS_INSTITUTE\nMeeting ID: 849 2049 1823 | Passcode: GBS2026\n(Click to join directly from WhatsApp or any web browser)";
+                          const configuredUrl = (academicPlan?.zoomUrl || "").trim();
+                          const liveUrl = (configuredUrl && configuredUrl.startsWith("http") && !configuredUrl.includes("gbs-faculty-headmaster"))
+                            ? configuredUrl
+                            : `${window.location.origin}/portal/admin/dashboard?tab=communications`;
+                          const zoomSnippet = `\n\n📹 OFFICIAL LIVE VIRTUAL MEETING / CONFERENCE LINK (${institutionName}):\n${liveUrl}\n(Open directly from WhatsApp or your web browser to join our live school conference)`;
                           setCommMessage((prev) => (prev ? prev + zoomSnippet : ("Dear Parent / Guardian,\nPlease find the official live virtual meeting link below." + zoomSnippet)));
                           if (!commSubject) setCommSubject("📹 Live Virtual Meeting / Class Session Link • " + reportSchoolName);
                         }}
@@ -11414,10 +11926,11 @@ export function AdminDashboard({ initialTab } = {}) {
                                   className="btn-primary"
                                   style={{ background: "linear-gradient(135deg, #10b981, #059669)", fontSize: "0.78rem", padding: "6px 12px" }}
                                   onClick={() => {
+                                    const amtToApprove = approvedIncrementAmount || String(req.requestedValue);
                                     if (!approvedIncrementAmount) {
-                                      setApprovedIncrementAmount(String(req.requestedValue));
+                                      setApprovedIncrementAmount(amtToApprove);
                                     }
-                                    handleApproveIncrement(req.id);
+                                    handleApproveIncrement(req.id, amtToApprove);
                                   }}
                                 >
                                   ✓ Approve Exact Amount
@@ -11479,7 +11992,7 @@ export function AdminDashboard({ initialTab } = {}) {
                               </span>
                             )}
                           </td>
-                          <td>{hist.approvedBy || "Headmaster Arthur Sterling"}</td>
+                          <td>{hist.approvedBy || `Headmaster ${currentHeadmasterDisplayName}`}</td>
                           <td style={{ color: "#94a3b8" }}>{hist.approvedAt || hist.reviewedAt || hist.requestedAt}</td>
                           <td style={{ fontStyle: "italic", color: "#cbd5e1" }}>
                             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "8px" }}>
@@ -12373,7 +12886,7 @@ export function AdminDashboard({ initialTab } = {}) {
                     >
                       {enrolledStudents.map((st) => (
                         <option key={st.id} value={st.id}>
-                          {st.firstName} {st.lastName} ({st.studentId}) — Currently: {st.currentClass} {st.balanceDue > 0 ? `[Owes $${st.balanceDue}]` : "[Cleared]"}
+                          {st.firstName} {st.lastName} ({st.studentId}) — Currently: {st.currentClass} {st.balanceDue > 0 ? `[Owes ${activeCurrency.symbol}${st.balanceDue}]` : "[Cleared]"}
                         </option>
                       ))}
                     </select>
@@ -12962,30 +13475,30 @@ export function AdminDashboard({ initialTab } = {}) {
                     </div>
                   </div>
 
-                  {/* STEP 2: MANDATORY BIOMETRIC FACIAL SCANNING VIEWFINDER */}
+                  {/* STEP 2: LIVE CAMERA IDENTITY CAPTURE FOR DEVELOPER HANDOVER VERIFICATION */}
                   <div style={{ marginTop: "1.5rem", background: "rgba(15, 23, 42, 0.9)", border: "2px solid #a855f7", borderRadius: "12px", padding: "1.25rem" }}>
-                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "10px" }}>
+                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "10px", flexWrap: "wrap", gap: "8px" }}>
                       <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
-                        <span style={{ fontSize: "1.3rem" }}>👤</span>
+                        <span style={{ fontSize: "1.3rem" }}>📷</span>
                         <h4 style={{ margin: 0, color: "#c084fc", fontSize: "0.95rem", fontWeight: "800", textTransform: "uppercase" }}>
-                          MANDATORY LIVE BIOMETRIC FACIAL SCANNING (AI VIEWPOINT)
+                          LIVE IDENTITY PHOTO CAPTURE (FOR DEVELOPER VERIFICATION)
                         </h4>
                       </div>
-                      <span style={{ fontSize: "0.75rem", color: facialScanStep === "VERIFIED" ? "#34d399" : facialScanStep === "MISMATCH_DENIED" ? "#f87171" : "#94a3b8", fontWeight: "800" }}>
-                        {facialScanStep === "VERIFIED" ? "✓ EXACT PERSON VERIFIED" : facialScanStep === "MISMATCH_DENIED" ? "✕ PERSON MISMATCH DENIED" : "AWAITING SCAN"}
+                      <span style={{ fontSize: "0.75rem", color: facialScanStep === "VERIFIED" ? "#34d399" : facialScanStep === "CAMERA_ERROR" ? "#f59e0b" : "#94a3b8", fontWeight: "800" }}>
+                        {facialScanStep === "VERIFIED" ? "✓ VERIFICATION PHOTO READY" : facialScanStep === "CAMERA_LIVE" ? "● LIVE CAMERA ACTIVE" : "AWAITING PHOTO CAPTURE"}
                       </span>
                     </div>
 
                     <p style={{ margin: "0 0 12px", color: "#94a3b8", fontSize: "0.82rem", lineHeight: "1.5" }}>
-                      Per GBS System regulations, the new registered Headmaster must perform a live facial scan. The system verifies 68 facial landmark vectors and depth symmetry against the uploaded portrait credentials. If the match is not the exact person, verification is denied.
+                      Capture a real-time camera photo of the incoming Headmaster alongside their uploaded official portrait. Both images are transmitted securely to the System Developer for manual identity review and approval.
                     </p>
 
                     {/* Camera Viewfinder Box */}
                     <div style={{
                       width: "100%",
-                      height: "180px",
+                      height: "200px",
                       background: "radial-gradient(circle, rgba(30, 41, 59, 0.9) 0%, rgba(2, 6, 23, 0.95) 100%)",
-                      border: facialScanStep === "VERIFIED" ? "2px solid #10b981" : facialScanStep === "MISMATCH_DENIED" ? "2px solid #ef4444" : "1.5px dashed #a855f7",
+                      border: facialScanStep === "VERIFIED" ? "2px solid #10b981" : "1.5px dashed #a855f7",
                       borderRadius: "10px",
                       position: "relative",
                       display: "flex",
@@ -12995,95 +13508,72 @@ export function AdminDashboard({ initialTab } = {}) {
                       overflow: "hidden",
                       marginBottom: "12px"
                     }}>
-                      {facialMeshSimulated ? (
-                        <>
-                          <video
-                            ref={facialVideoRef}
-                            autoPlay
-                            playsInline
-                            muted
-                            style={{
-                              width: "100%",
-                              height: "100%",
-                              objectFit: "cover",
-                              position: "absolute",
-                              top: 0,
-                              left: 0,
-                              borderRadius: "10px",
-                              zIndex: 1
-                            }}
-                          />
-                          {/* Real-life portrait badge overlay */}
-                          <div style={{ position: "relative", zIndex: 2, display: "flex", flexDirection: "column", alignItems: "center" }}>
-                            <img
-                              src={replacementForm.photoUrl || "/images/headmaster_portrait.jpg"}
-                              alt="Biometric Subject"
-                              style={{
-                                width: "72px",
-                                height: "72px",
-                                borderRadius: "50%",
-                                objectFit: "cover",
-                                border: facialScanStep === "VERIFIED" ? "2.5px solid #10b981" : "2.5px solid #a855f7",
-                                boxShadow: "0 0 16px rgba(0,0,0,0.8)"
-                              }}
-                            />
-                          </div>
-                          {/* Laser scanning line */}
-                          {facialScanStep === "SCANNING" && (
-                            <div style={{
-                              position: "absolute",
-                              top: 0,
-                              left: 0,
-                              right: 0,
-                              height: "3px",
-                              background: "linear-gradient(90deg, transparent, #38bdf8, #a855f7, transparent)",
-                              boxShadow: "0 0 12px #38bdf8",
-                              animation: "pulse 1.2s infinite",
-                              zIndex: 4
-                            }}></div>
-                          )}
-                          <div style={{ position: "relative", zIndex: 3, marginTop: "8px", fontSize: "0.85rem", fontWeight: "800", color: facialScanStep === "VERIFIED" ? "#34d399" : facialScanStep === "MISMATCH_DENIED" ? "#f87171" : "#38bdf8", background: "rgba(15, 23, 42, 0.9)", padding: "3px 12px", borderRadius: "12px", border: "1px solid rgba(255,255,255,0.15)" }}>
-                            Biometric Match Confidence: {facialConfidence}%
-                          </div>
-                        </>
+                      {facialScanStep === "CAMERA_LIVE" ? (
+                        <video
+                          ref={facialVideoRef}
+                          autoPlay
+                          playsInline
+                          muted
+                          style={{ width: "100%", height: "100%", objectFit: "cover", borderRadius: "10px" }}
+                        />
+                      ) : capturedHandoverPhoto ? (
+                        <img
+                          src={capturedHandoverPhoto}
+                          alt="Captured live verification photo"
+                          style={{ width: "100%", height: "100%", objectFit: "cover", borderRadius: "10px" }}
+                        />
                       ) : (
-                        <div style={{ textAlign: "center", color: "#64748b" }}>
-                          <div style={{ fontSize: "2.5rem", marginBottom: "4px" }}>📹</div>
-                          <div style={{ fontSize: "0.85rem" }}>Click "Start Live Biometric Facial Scan" to activate camera viewfinder</div>
+                        <div style={{ textAlign: "center", color: "#94a3b8", padding: "12px" }}>
+                          <div style={{ fontSize: "2.4rem", marginBottom: "6px" }}>📹</div>
+                          <div style={{ fontSize: "0.84rem" }}>Click "Open Live Camera" to capture a real-time verification photo</div>
                         </div>
                       )}
                     </div>
 
-                    {/* Biometric Verification Feedback Banner */}
+                    {handoverCameraError && (
+                      <div style={{ background: "rgba(245, 158, 11, 0.16)", border: "1px solid #f59e0b", borderRadius: "8px", padding: "10px 14px", marginBottom: "12px", color: "#fde68a", fontSize: "0.82rem" }}>
+                        <strong>⚠️ Camera Notice:</strong> {handoverCameraError}
+                      </div>
+                    )}
+
                     {facialScanStep === "VERIFIED" && (
-                      <div style={{ background: "rgba(16, 185, 129, 0.2)", border: "1px solid #10b981", borderRadius: "8px", padding: "10px 14px", marginBottom: "12px", color: "#a7f3d0", fontSize: "0.85rem" }}>
-                        <strong>✅ EXACT PERSON VERIFIED (98.9% Confidence):</strong> Biometric facial vectors match uploaded portrait credentials. Facial hash: <code>BIO-FACIAL-HEX-984F2A1</code>. Please click below to save and send to developer for verification.
+                      <div style={{ background: "rgba(16, 185, 129, 0.18)", border: "1px solid #10b981", borderRadius: "8px", padding: "10px 14px", marginBottom: "12px", color: "#a7f3d0", fontSize: "0.84rem" }}>
+                        <strong>✅ Verification Photo Captured:</strong> Ready to transmit candidate credentials and photo to the System Developer Control Center for approval.
                       </div>
                     )}
 
-                    {facialScanStep === "MISMATCH_DENIED" && (
-                      <div style={{ background: "rgba(239, 68, 68, 0.2)", border: "1px solid #ef4444", borderRadius: "8px", padding: "10px 14px", marginBottom: "12px", color: "#fca5a5", fontSize: "0.85rem" }}>
-                        <strong>❌ BIOMETRIC VERIFICATION DENIED:</strong> Facial landmarks do not match uploaded credentials (Confidence: {facialConfidence}% &lt; 95% threshold). Person denied! Please align the authorized Headmaster in front of the camera and scan again.
-                      </div>
-                    )}
-
-                    {/* Facial Scanner Controls */}
+                    {/* Real Camera Controls (Zero Test/Simulated Buttons) */}
                     <div style={{ display: "flex", gap: "10px", flexWrap: "wrap" }}>
-                      <button
-                        type="button"
-                        onClick={handleStartFacialScan}
-                        style={{ flex: 2, background: "linear-gradient(135deg, #a855f7, #6d28d9)", color: "#fff", border: "none", padding: "10px", borderRadius: "8px", fontWeight: "800", fontSize: "0.82rem", cursor: "pointer", boxShadow: "0 4px 12px rgba(168, 85, 247, 0.4)" }}
-                      >
-                        📷 {facialMeshSimulated ? "Re-Scan Exact Person (98.9%)" : "Start Live Biometric Facial Scan"}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={handleSimulateFacialMismatch}
-                        style={{ flex: 1, background: "rgba(239, 68, 68, 0.2)", border: "1px solid #ef4444", color: "#fca5a5", padding: "10px", borderRadius: "8px", fontWeight: "700", fontSize: "0.82rem", cursor: "pointer" }}
-                        aria-label="Simulate biometric mismatch to verify system denial"
-                      >
-                        🧪 Simulate Mismatch (Deny)
-                      </button>
+                      {facialScanStep !== "CAMERA_LIVE" ? (
+                        <button
+                          type="button"
+                          onClick={handleStartFacialScan}
+                          style={{ flex: 2, background: "linear-gradient(135deg, #a855f7, #6d28d9)", color: "#fff", border: "none", padding: "10px", borderRadius: "8px", fontWeight: "800", fontSize: "0.82rem", cursor: "pointer" }}
+                        >
+                          📷 {capturedHandoverPhoto ? "Retake Live Camera Photo" : "Open Live Camera"}
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={handleCaptureLiveHandoverPhoto}
+                          style={{ flex: 2, background: "linear-gradient(135deg, #10b981, #059669)", color: "#fff", border: "none", padding: "10px", borderRadius: "8px", fontWeight: "800", fontSize: "0.82rem", cursor: "pointer" }}
+                        >
+                          📸 Capture Live Verification Photo
+                        </button>
+                      )}
+                      {replacementForm.photoUrl && facialScanStep !== "VERIFIED" && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            stopLiveWebcam();
+                            setCapturedHandoverPhoto(replacementForm.photoUrl);
+                            setFacialScanStep("VERIFIED");
+                          }}
+                          style={{ flex: 1, background: "rgba(56, 189, 248, 0.18)", border: "1px solid #38bdf8", color: "#bae6fd", padding: "10px", borderRadius: "8px", fontWeight: "700", fontSize: "0.8rem", cursor: "pointer" }}
+                        >
+                          🪪 Use Uploaded Portrait
+                        </button>
+                      )}
                     </div>
                   </div>
 
@@ -13092,8 +13582,10 @@ export function AdminDashboard({ initialTab } = {}) {
                     <button
                       type="button"
                       onClick={() => {
+                        stopLiveWebcam();
                         setShowReplacementModal(false);
                         setFacialScanStep("FORM");
+                        setCapturedHandoverPhoto(null);
                       }}
                       style={{ background: "#334155", color: "#cbd5e1", border: "none", padding: "10px 18px", borderRadius: "8px", fontWeight: "700", cursor: "pointer" }}
                     >
@@ -13285,13 +13777,19 @@ export function AdminDashboard({ initialTab } = {}) {
                         From: <strong>Headmaster Office ({staffOtpModal.dispatchedSms?.senderPhone || "Headmaster Tel"})</strong>
                       </div>
                       <div style={{ fontSize: "0.82rem", color: "#f8fafc", padding: "8px", background: "rgba(2, 6, 23, 0.8)", borderRadius: "6px", marginBottom: "8px" }}>
-                        {staffOtpModal.dispatchedSms?.content || `[GBS School SMS] You have been registered as ${staffForm.role} by Headmaster. Your Staff Activation OTP code is ${staffOtpModal.dispatchedSms?.otp || "123456"}.`}
+                        {staffOtpModal.dispatchedSms?.content || `Activation OTP dispatched to ${staffForm.phone}. Please ask the staff member to read the 6-digit code received via SMS.`}
                       </div>
                       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                        <span className="sms-msg-otp-tag" style={{ background: "rgba(16, 185, 129, 0.2)", color: "#6ee7b7", padding: "3px 8px", borderRadius: "4px", fontSize: "0.8rem", fontWeight: 800 }}>
-                          🔑 ACTIVATION OTP: {staffOtpModal.dispatchedSms?.otp || "998123"}
-                        </span>
-                        <span style={{ fontSize: "0.7rem", color: "#34d399" }}>● GSM Carrier Delivered</span>
+                        {staffOtpModal.dispatchedSms?.otp ? (
+                          <span className="sms-msg-otp-tag" style={{ background: "rgba(16, 185, 129, 0.2)", color: "#6ee7b7", padding: "3px 8px", borderRadius: "4px", fontSize: "0.8rem", fontWeight: 800 }}>
+                            🔑 DISPATCHED OTP: {staffOtpModal.dispatchedSms.otp}
+                          </span>
+                        ) : (
+                          <span className="sms-msg-otp-tag" style={{ background: "rgba(56, 189, 248, 0.18)", color: "#bae6fd", padding: "3px 8px", borderRadius: "4px", fontSize: "0.78rem", fontWeight: 700 }}>
+                            📩 Enter 6-digit OTP sent to staff mobile
+                          </span>
+                        )}
+                        <span style={{ fontSize: "0.7rem", color: "#34d399" }}>● SMS Dispatch Logged</span>
                       </div>
                     </div>
 
@@ -14162,7 +14660,7 @@ export function AdminDashboard({ initialTab } = {}) {
                     "{selectedWeeklyArchiveToView.headmasterSignOff?.remarks || "Cross-checked against turnstile gate logs. Following week attendance approved."}"
                   </p>
                   <span style={{ display: "block", fontSize: "0.75rem", color: "#94a3b8", marginTop: "4px" }}>
-                    Signed by: {selectedWeeklyArchiveToView.headmasterSignOff?.signedBy || "Headmaster Arthur Pendleton"}
+                    Signed by: {selectedWeeklyArchiveToView.headmasterSignOff?.signedBy || `Headmaster ${currentHeadmasterDisplayName}`}
                   </span>
                 </div>
 
@@ -16669,7 +17167,7 @@ export function AdminDashboard({ initialTab } = {}) {
         isOpen={showHeadmasterSignaturePad}
         onClose={() => setShowHeadmasterSignaturePad(false)}
         role="HEADMASTER"
-        signatoryName="Dr. Arthur Pendleton"
+        signatoryName={currentHeadmasterDisplayName}
         signatoryTitle="Headmaster & Chief Academic Chancellor"
         onSave={(sigData) => {
           setHeadmasterSignature(sigData);

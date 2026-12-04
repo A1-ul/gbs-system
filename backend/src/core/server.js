@@ -55,6 +55,7 @@ const { loanRoutes } = require('../modules/loans');
 const roleRoutes = require('../modules/role/role.routes');
 const permissionRoutes = require('../modules/permission/permission.routes');
 const positionsRoutes = require('../modules/positions/positions.routes');
+const headmasterOpsRoutes = require('../modules/headmaster-ops/headmasterOps.routes');
 const { protect } = require('../middleware/auth.middleware');
 const { initializeSocket } = require('./socket/socketServer');
 
@@ -455,6 +456,7 @@ app.use('/api/v1/roles', protect, roleRoutes);
 app.use('/api/v1/permissions', protect, permissionRoutes);
 app.use('/api/v1/positions', positionsRoutes);
 app.use('/api/v1/institutional-positions', positionsRoutes);
+app.use('/api/v1/headmaster-ops', headmasterOpsRoutes);
 
 // Procedure 3: Enterprise Advanced Modules
 app.use('/api/v1/facility', facilityRoutes);

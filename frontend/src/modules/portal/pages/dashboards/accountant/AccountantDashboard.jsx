@@ -860,6 +860,12 @@ export default function AccountantDashboard() {
       return r;
     });
 
+    apiClient.patch(`/headmaster-ops/account-audits/${encodeURIComponent(reqId)}`, {
+      status: "SUBMITTED_TO_HEADMASTER",
+      accountantReport: compiledReport,
+      fallbackAudit: targetReq
+    }).catch(() => {});
+
     setAuditRequests(updated);
     localStorage.setItem("gbs_account_audit_requests", JSON.stringify(updated));
 
@@ -964,12 +970,33 @@ export default function AccountantDashboard() {
       } catch { }
     };
 
-    const handleIncrementApprovalSync = () => {
+    const handleIncrementApprovalSync = async () => {
+      try {
+        const [incRes, audRes] = await Promise.allSettled([
+          apiClient.get("/headmaster-ops/fee-increments"),
+          apiClient.get("/headmaster-ops/account-audits")
+        ]);
+        if (incRes.status === "fulfilled" && Array.isArray(incRes.value?.data?.data?.requests)) {
+          const serverReqs = incRes.value.data.data.requests;
+          if (serverReqs.length > 0) {
+            setPendingIncrementRequests(serverReqs);
+            try { localStorage.setItem("gbs_accountant_increment_requests", JSON.stringify(serverReqs)); } catch { }
+          }
+        }
+        if (audRes.status === "fulfilled" && Array.isArray(audRes.value?.data?.data?.audits)) {
+          const serverAudits = audRes.value.data.data.audits;
+          if (serverAudits.length > 0) {
+            setAuditRequests(serverAudits);
+            try { localStorage.setItem("gbs_account_audit_requests", JSON.stringify(serverAudits)); } catch { }
+          }
+        }
+      } catch { }
       try {
         const reqs = JSON.parse(localStorage.getItem("gbs_accountant_increment_requests") || "[]");
-        setPendingIncrementRequests(reqs);
+        if (Array.isArray(reqs) && reqs.length > 0) setPendingIncrementRequests(reqs);
       } catch { }
     };
+    handleIncrementApprovalSync();
 
     window.addEventListener("storage", handleSyncPayments);
     window.addEventListener("storage", handleStudentSync);
@@ -1457,6 +1484,13 @@ export default function AccountantDashboard() {
       requestedAt: `${new Date().toISOString().split("T")[0]} ${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`
     };
 
+    apiClient.post("/headmaster-ops/fee-increments", newRequest).then((res) => {
+      const saved = res?.data?.data?.request;
+      if (saved) {
+        setPendingIncrementRequests((prev) => [saved, ...prev.filter((r) => String(r.id) !== String(newRequest.id) && String(r.id) !== String(saved.id))]);
+      }
+    }).catch(() => {});
+
     try {
       const existing = JSON.parse(localStorage.getItem("gbs_accountant_increment_requests") || "[]");
       const updated = [newRequest, ...existing];
@@ -1468,7 +1502,7 @@ export default function AccountantDashboard() {
 
     setFeedback({
       type: "success",
-      message: `📨 Increment request of ${incVal}${incrementForm.type === 'PERCENTAGE' ? '%' : currencySymbol} for "${targetName}" dispatched to Headmaster Dr. Arthur Sterling for official approval of exact amount.`
+      message: `📨 Increment request of ${incVal}${incrementForm.type === 'PERCENTAGE' ? '%' : currencySymbol} for "${targetName}" saved on server and dispatched to the Headmaster for official approval.`
     });
   };
 

@@ -125,10 +125,16 @@ export default function HRDashboard() {
   useEffect(() => {
     const fetchHRBackend = async () => {
       try {
-        const [staffRes, leaveRes] = await Promise.all([
+        const [staffRes, leaveRes, hrAudRes] = await Promise.all([
           apiClient.get("/hr/staff").catch(() => null),
-          apiClient.get("/hr/leaves").catch(() => null)
+          apiClient.get("/hr/leaves").catch(() => null),
+          apiClient.get("/headmaster-ops/hr-audits").catch(() => null)
         ]);
+        const serverHrReqs = hrAudRes?.data?.data?.requests;
+        if (Array.isArray(serverHrReqs) && serverHrReqs.length > 0) {
+          setHrAuditRequests(serverHrReqs);
+          try { localStorage.setItem("gbs_hr_audit_requests", JSON.stringify(serverHrReqs)); } catch { }
+        }
         const backendStaff = staffRes?.data?.data?.staff || staffRes?.data?.data?.records || staffRes?.data?.data || [];
         if (Array.isArray(backendStaff) && backendStaff.length > 0) {
           const normalized = backendStaff.map((s) => ({
@@ -309,6 +315,11 @@ export default function HRDashboard() {
       cryptographicSeal: `SHA256:${Date.now().toString(36).toUpperCase()}•HR•AUDIT•VERIFIED`,
       status: "SUBMITTED_TO_HEADMASTER"
     };
+
+    apiClient.post("/headmaster-ops/hr-audits/reports", {
+      ...auditReport,
+      requestId
+    }).catch(() => {});
 
     const existingReports = JSON.parse(localStorage.getItem("gbs_hr_audit_reports") || "[]");
     localStorage.setItem("gbs_hr_audit_reports", JSON.stringify([auditReport, ...existingReports]));
