@@ -1,6 +1,7 @@
 import React, { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { login } from "../api/auth.api";
+import { getRoleBackgroundImage } from "../../../utils/userAvatars";
 import "./RoleLoginPage.css";
 
 export default function TeacherLogin() {
@@ -33,7 +34,7 @@ export default function TeacherLogin() {
     <div className="role-login-container">
       <div
         className="role-login-bg"
-        style={{ backgroundImage: `url('/assets/school_campus_bg.jpg')` }}
+        style={{ backgroundImage: `url('${getRoleBackgroundImage("TEACHER")}')` }}
       ></div>
       <div className="role-login-overlay"></div>
       <div className="role-login-card">
@@ -116,18 +117,23 @@ export default function TeacherLogin() {
           </button>
         </form>
         <div style={{ textAlign: "center", margin: "12px 0" }}>
-          <Link to="/signup/teacher" style={{ color: "#34d399", fontSize: "0.85rem", textDecoration: "none", fontWeight: "600" }}>
+          <Link to="/signup/teacher" style={{ color: "#86efac", fontSize: "0.9rem", textDecoration: "none", fontWeight: "700" }}>
             ✨ New faculty member? Register as a Teacher →
           </Link>
         </div>
         <div className="role-switch-grid">
-          <Link to="/login/admin" className="portal-switch-link">Admin</Link>
+          <Link to="/login/admin" className="portal-switch-link">Headmaster</Link>
           <Link to="/login/student" className="portal-switch-link">Student</Link>
           <Link to="/login/parent" className="portal-switch-link">Parent</Link>
           <Link to="/login/accountant" className="portal-switch-link">Accountant</Link>
+          <Link to="/login/secretary" className="portal-switch-link">Secretary</Link>
+          <Link to="/login/hr" className="portal-switch-link">HR</Link>
+          <Link to="/login/clinic" className="portal-switch-link">Clinic</Link>
           <Link to="/login/staff" className="portal-switch-link">Staff</Link>
+          <Link to="/login/alumni" className="portal-switch-link">Alumni</Link>
         </div>
         <Link to="/login" className="main-portal-link">← Return to Main Portal</Link>
+        <div className="role-login-site-footer">www.gbs-system.onrender.com • INTELLIGENCE TALKS TO WISDOM</div>
       </div>
     </div>
   );

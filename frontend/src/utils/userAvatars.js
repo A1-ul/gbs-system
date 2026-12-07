@@ -118,10 +118,11 @@ export const LOCAL_FALLBACK_AVATARS = {
 };
 
 export const ROLE_BACKGROUND_IMAGES = {
-  ADMIN: "/assets/images/campus.jpg",
-  SUPER_ADMIN: "/assets/images/campus.jpg",
-  HEADMASTER: "/assets/images/campus.jpg",
-  PRINCIPAL: "/assets/images/campus.jpg",
+  ADMIN: "/assets/real/headmaster_desk.jpg",
+  SUPER_ADMIN: "/assets/real/headmaster_desk.jpg",
+  HEADMASTER: "/assets/real/headmaster_desk.jpg",
+  PRINCIPAL: "/assets/real/headmaster_desk.jpg",
+  CHANCELLOR: "/assets/real/headmaster_desk.jpg",
   TEACHER: "/assets/real/teacher_scanner.jpg",
   LECTURER: "/assets/real/teacher_scanner.jpg",
   STUDENT: "/assets/real/student_elearning.jpg",
@@ -140,10 +141,11 @@ export const ROLE_BACKGROUND_IMAGES = {
 };
 
 export const ROLE_HERO_BANNERS = {
-  ADMIN: "/assets/images/campus.jpg",
-  SUPER_ADMIN: "/assets/images/campus.jpg",
-  HEADMASTER: "/assets/images/campus.jpg",
-  PRINCIPAL: "/assets/images/campus.jpg",
+  ADMIN: "/assets/real/headmaster_desk.jpg",
+  SUPER_ADMIN: "/assets/real/headmaster_desk.jpg",
+  HEADMASTER: "/assets/real/headmaster_desk.jpg",
+  PRINCIPAL: "/assets/real/headmaster_desk.jpg",
+  CHANCELLOR: "/assets/real/headmaster_desk.jpg",
   TEACHER: "/assets/real/teacher_scanner.jpg",
   LECTURER: "/assets/real/teacher_scanner.jpg",
   STUDENT: "/assets/real/student_elearning.jpg",

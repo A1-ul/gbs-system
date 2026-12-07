@@ -1,15 +1,15 @@
 {
   "short_name": "GBS System",
-  "name": "GBS International School Management System",
-  "description": "GBS Enterprise School Management Platform — Intelligence Talks to Wisdom",
+  "name": "GBS School Management System",
+  "description": "GBS School Management System — INTELLIGENCE TALKS TO WISDOM",
   "start_url": "/login?source=pwa",
   "id": "/login?source=pwa",
   "scope": "/",
   "display": "standalone",
   "display_override": ["window-controls-overlay", "standalone"],
   "orientation": "any",
-  "background_color": "#081428",
-  "theme_color": "#081428",
+  "background_color": "#4A0404",
+  "theme_color": "#4A0404",
   "prefer_related_applications": false,
   "icons": [
     {

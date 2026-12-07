@@ -301,12 +301,27 @@ function GBSDashboardBlueprintShellCore({
     };
   }, [switchMenuOpen]);
 
-  const handleToggleBpTheme = () => {
-    const next = bpTheme === "dark" ? "light" : "dark";
-    setBpTheme(next);
+  const applyBpTheme = (next) => {
+    const resolved = next === "dark" ? "dark" : "light";
+    setBpTheme(resolved);
     try {
-      localStorage.setItem(BP_THEME_STORAGE_KEY, next);
-      setDashboardTheme(next === "dark" ? "navy" : "light");
+      localStorage.setItem(BP_THEME_STORAGE_KEY, resolved);
+      setDashboardTheme(resolved === "dark" ? "navy" : "light");
+    } catch { }
+  };
+
+  const handleToggleBpTheme = () => {
+    applyBpTheme(bpTheme === "dark" ? "light" : "dark");
+  };
+
+  const handleToggleFullscreen = () => {
+    if (typeof document === "undefined") return;
+    try {
+      if (!document.fullscreenElement && document.documentElement?.requestFullscreen) {
+        document.documentElement.requestFullscreen().catch(() => { });
+      } else if (document.fullscreenElement && document.exitFullscreen) {
+        document.exitFullscreen().catch(() => { });
+      }
     } catch { }
   };
 
@@ -746,16 +761,19 @@ function GBSDashboardBlueprintShellCore({
 
           <footer className="gbs-bp-footer">
             <div>
-              <strong>{liveSchoolName}</strong>
-              {" | "}v3.0.0
+              <strong>© 2026 {isDeveloper ? "GBS School Management System" : liveSchoolName}</strong>
+              {" • All Rights Reserved"}
             </div>
-            <div className="gbs-bp-footer-motto">INTELLIGENCE TALKS TO WISDOM</div>
+            <div className="gbs-bp-footer-motto">&ldquo;INTELLIGENCE TALKS TO WISDOM&rdquo;</div>
             <div className="gbs-bp-footer-links">
+              <span>www.gbs-system.onrender.com</span>
+              <span>•</span>
               <span>Privacy</span>
               <span>•</span>
               <span>Terms</span>
               <span>•</span>
               <span>Support</span>
+              <span className="gbs-bp-footer-online">● Online</span>
               <GlobalLocaleSelector compact />
             </div>
           </footer>
@@ -834,22 +852,56 @@ function GBSDashboardBlueprintShellCore({
                     {item.badge !== undefined && item.badge !== null && item.badge !== "" && Number(item.badge) !== 0 && (
                       <span className="gbs-bp-nav-badge">{item.badge}</span>
                     )}
+                    <span className="gbs-bp-nav-chevron" aria-hidden="true">›</span>
                   </button>
                 );
               })}
             </React.Fragment>
           ))}
           {filteredMenuItems.length === 0 && (
-            <div style={{ padding: "14px 10px", fontSize: "0.8rem", color: "rgba(255,255,255,0.75)", textAlign: "center" }}>
+            <div style={{ padding: "14px 10px", fontSize: "0.9rem", color: "#fde68a", textAlign: "center" }}>
               No matching section found.
             </div>
           )}
         </nav>
 
+        <div className="gbs-bp-sidebar-controls" role="group" aria-label="System Display Controls">
+          <div className="gbs-bp-sidebar-controls-title">System Controls</div>
+          <button
+            type="button"
+            className={`gbs-bp-theme-switch-row ${bpTheme === "light" ? "is-on" : ""}`}
+            onClick={() => applyBpTheme("light")}
+            aria-pressed={bpTheme === "light"}
+          >
+            <span className="gbs-bp-theme-switch-label">
+              <span aria-hidden="true">☀️</span>
+              <span>Light Mode</span>
+            </span>
+            <span className={`gbs-bp-toggle-track ${bpTheme === "light" ? "on" : ""}`} aria-hidden="true">
+              <span className="gbs-bp-toggle-thumb" />
+            </span>
+          </button>
+          <button
+            type="button"
+            className={`gbs-bp-theme-switch-row ${bpTheme === "dark" ? "is-on" : ""}`}
+            onClick={() => applyBpTheme("dark")}
+            aria-pressed={bpTheme === "dark"}
+          >
+            <span className="gbs-bp-theme-switch-label">
+              <span aria-hidden="true">🌙</span>
+              <span>Dark Mode</span>
+            </span>
+            <span className={`gbs-bp-toggle-track ${bpTheme === "dark" ? "on" : ""}`} aria-hidden="true">
+              <span className="gbs-bp-toggle-thumb" />
+            </span>
+          </button>
+        </div>
+
         <div className="gbs-bp-sidebar-footer">
           <div className="gbs-bp-powered-box">
             <div className="gbs-bp-powered-top">Powered by</div>
-            <div className="gbs-bp-powered-brand">GBS Company of Management System</div>
+            <div className="gbs-bp-powered-brand">GBS School Management System</div>
+            <div className="gbs-bp-powered-url">www.gbs-system.onrender.com</div>
           </div>
         </div>
       </aside>
@@ -946,6 +998,16 @@ function GBSDashboardBlueprintShellCore({
           </div>
 
           <div className="gbs-bp-topbar-right">
+            <div className="gbs-bp-topbar-datetime" aria-label="Current Date and Time">
+              <span>📅 {formattedDate}</span>
+              {formattedTime && (
+                <>
+                  <span className="gbs-bp-datetime-sep">|</span>
+                  <span>🕒 {formattedTime}</span>
+                </>
+              )}
+            </div>
+
             <GlobalLocaleSelector compact variant="topbar" />
 
             <button
@@ -956,7 +1018,16 @@ function GBSDashboardBlueprintShellCore({
               aria-label={bpTheme === "dark" ? "Switch to White Light Theme" : "Switch to Dark Theme"}
             >
               <span aria-hidden="true">{bpTheme === "dark" ? "☀️" : "🌙"}</span>
-              <span>{bpTheme === "dark" ? "White Theme" : "Dark Theme"}</span>
+              <span>{bpTheme === "dark" ? "Light Mode" : "Dark Mode"}</span>
+            </button>
+
+            <button
+              type="button"
+              className="gbs-bp-util-btn gbs-bp-fullscreen-btn"
+              onClick={handleToggleFullscreen}
+              aria-label="Toggle Fullscreen View"
+            >
+              <span aria-hidden="true">⛶</span>
             </button>
 
             {extraTopActions}
@@ -1168,16 +1239,19 @@ function GBSDashboardBlueprintShellCore({
         {/* MAROON & ROYAL GOLD FOOTER BAR */}
         <footer className="gbs-bp-footer">
           <div>
-            <strong>{isDeveloper ? "GBS School Management System" : liveSchoolName}</strong>
-            {" | "}v3.0.0
+            <strong>© 2026 {isDeveloper ? "GBS School Management System" : liveSchoolName}</strong>
+            {" • All Rights Reserved"}
           </div>
-          <div className="gbs-bp-footer-motto">INTELLIGENCE TALKS TO WISDOM</div>
+          <div className="gbs-bp-footer-motto">&ldquo;INTELLIGENCE TALKS TO WISDOM&rdquo;</div>
           <div className="gbs-bp-footer-links">
+            <span>www.gbs-system.onrender.com</span>
+            <span>•</span>
             <span>Privacy</span>
             <span>•</span>
             <span>Terms</span>
             <span>•</span>
             <span>Support</span>
+            <span className="gbs-bp-footer-online">● Online</span>
             <GlobalLocaleSelector compact />
           </div>
         </footer>

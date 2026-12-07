@@ -58,15 +58,15 @@
     </g>
   </g>
 
-  <!-- Company Title -->
+  <!-- System Title -->
   <text x="250" y="180"
         fill="#f8fafc"
-        font-family="system-ui, -apple-system, sans-serif"
-        font-size="18"
+        font-family="'Times New Roman', Times, Georgia, serif"
+        font-size="16"
         font-weight="800"
-        letter-spacing="2.5"
+        letter-spacing="1.6"
         text-anchor="middle">
-    GBS COMPANY
+    GBS SCHOOL MANAGEMENT SYSTEM
   </text>
 
   <!-- Golden Motto Ribbon Background -->
@@ -78,10 +78,10 @@
     <!-- The Sentence: INTELLIGENCE TALKS TO WISDOM -->
     <text x="0" y="4"
           fill="url(#goldLinear)"
-          font-family="system-ui, -apple-system, sans-serif"
+          font-family="'Palatino Linotype', 'Book Antiqua', Palatino, Georgia, serif"
           font-size="11.5"
           font-weight="900"
-          letter-spacing="3"
+          letter-spacing="2.4"
           text-anchor="middle">
       INTELLIGENCE TALKS TO WISDOM
     </text>

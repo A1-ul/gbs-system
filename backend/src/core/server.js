@@ -220,7 +220,7 @@ app.get('/api/v1/app-version', (req, res) => {
     status: 'success',
     data: {
       bundleHash,
-      swVersion: 'gbs-cache-v2026.31',
+      swVersion: 'gbs-cache-v2026.32',
       autoUpdateEnabled: true,
       checkedAt: new Date().toISOString()
     }
@@ -461,6 +461,7 @@ app.use('/api/v1/institutional-positions', positionsRoutes);
 app.use('/api/v1/headmaster-ops', headmasterOpsRoutes);
 app.use('/api/v1/teacher-ops', teacherOpsRoutes);
 app.use('/api/v1/student-ops', studentOpsRoutes);
+app.use('/api/v1/alumni', require('../modules/alumni/alumni.routes'));
 
 // Procedure 3: Enterprise Advanced Modules
 app.use('/api/v1/facility', facilityRoutes);

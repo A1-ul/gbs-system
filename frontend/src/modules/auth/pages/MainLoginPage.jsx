@@ -719,9 +719,9 @@ export default function MainLoginPage() {
 
         {/* MAIN TWO-COLUMN STAGE */}
         <main className="gbs-ml-stage">
-          {/* LEFT EXECUTIVE BRANDING & VALUE COLUMN */}
-          <section className="gbs-ml-hero-col" aria-label="GBS Company Overview">
-            {/* Exact Actual GBS System Crest Logo + Typography Lockup */}
+          {/* LEFT EXECUTIVE SCHOOL BRANDING & VALUE COLUMN */}
+          <section className="gbs-ml-hero-col" aria-label="GBS School Management System Overview">
+            {/* Exact Actual GBS System Crest Logo + Official School System Lockup */}
             <div className="gbs-ml-brand-lockup">
               <div className="gbs-ml-crest-ring">
                 <img
@@ -733,13 +733,13 @@ export default function MainLoginPage() {
               <div className="gbs-ml-brand-text">
                 <div className="gbs-ml-brand-title-row">
                   <span className="gbs-ml-brand-gbs">GBS</span>
-                  <span className="gbs-ml-brand-company">COMPANY</span>
+                  <span className="gbs-ml-brand-company">SCHOOL MANAGEMENT SYSTEM</span>
                 </div>
                 <span className="gbs-ml-brand-motto">
-                  ...Innovative Solutions for a Smarter Tomorrow
+                  INTELLIGENCE TALKS TO WISDOM
                 </span>
                 <span className="gbs-ml-brand-sub-pill">
-                  GBS SCHOOL MANAGEMENT SYSTEM • INTELLIGENCE TALKS TO WISDOM
+                  PRIMARY • JHS • SHS • TVET • UNIVERSITY CAMPUS PLATFORM
                 </span>
               </div>
             </div>
@@ -747,7 +747,7 @@ export default function MainLoginPage() {
             {/* Welcome Hero Statement */}
             <div className="gbs-ml-welcome-block">
               <p className="gbs-ml-welcome-kicker">Welcome to</p>
-              <h1 className="gbs-ml-welcome-heading">GBS COMPANY</h1>
+              <h1 className="gbs-ml-welcome-heading">GBS SCHOOL MANAGEMENT SYSTEM</h1>
 
               {/* 3-Check Value Strip */}
               <div className="gbs-ml-pillars-pill">
@@ -757,7 +757,7 @@ export default function MainLoginPage() {
                       <polyline points="20 6 9 17 4 12" />
                     </svg>
                   </span>
-                  Secure
+                  Academics
                 </span>
                 <span className="gbs-ml-pillar-item">
                   <span className="gbs-ml-check-badge" aria-hidden="true">
@@ -765,7 +765,7 @@ export default function MainLoginPage() {
                       <polyline points="20 6 9 17 4 12" />
                     </svg>
                   </span>
-                  Reliable
+                  Discipline
                 </span>
                 <span className="gbs-ml-pillar-item">
                   <span className="gbs-ml-check-badge" aria-hidden="true">
@@ -773,17 +773,17 @@ export default function MainLoginPage() {
                       <polyline points="20 6 9 17 4 12" />
                     </svg>
                   </span>
-                  Innovative
+                  Excellence
                 </span>
               </div>
 
               <p className="gbs-ml-welcome-desc">
-                Your trusted partner in delivering world-class educational and institutional management solutions.
+                One unified school platform for admissions, attendance, lesson delivery, examinations, school fees, clinic care, and real-time parent engagement.
               </p>
             </div>
 
-            {/* 4-Column Frosted Gold-Bronze Feature Strip */}
-            <div className="gbs-ml-feature-strip" aria-label="Platform Guarantees">
+            {/* 4-Column Frosted Gold-Bronze School Operations Strip */}
+            <div className="gbs-ml-feature-strip" aria-label="School System Operations">
               <div className="gbs-ml-feature-cell">
                 <span className="gbs-ml-feature-icon" aria-hidden="true">
                   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
@@ -792,19 +792,17 @@ export default function MainLoginPage() {
                     <path d="M10.5 11V9.5a1.5 1.5 0 0 1 3 0V11" />
                   </svg>
                 </span>
-                <span className="gbs-ml-feature-label">Secure<br />Access</span>
+                <span className="gbs-ml-feature-label">Campus<br />Security</span>
               </div>
 
               <div className="gbs-ml-feature-cell">
                 <span className="gbs-ml-feature-icon" aria-hidden="true">
                   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
-                    <path d="M11 17l-1.5 1.5a2.12 2.12 0 0 1-3 0L3 15l4-4 3 1 4-4 4 4-3 3" />
-                    <path d="M14 7l3-3 4 4-3 3" />
-                    <path d="M11 13l4 4" />
-                    <path d="M9 15l3 3" />
+                    <path d="M22 10v6M2 10l10-5 10 5-10 5z" />
+                    <path d="M6 12v5c3 3 9 3 12 0v-5" />
                   </svg>
                 </span>
-                <span className="gbs-ml-feature-label">Trusted<br />Partner</span>
+                <span className="gbs-ml-feature-label">Academic<br />Excellence</span>
               </div>
 
               <div className="gbs-ml-feature-cell">
@@ -818,7 +816,7 @@ export default function MainLoginPage() {
                     <polyline points="16 3 20 3 20 7" />
                   </svg>
                 </span>
-                <span className="gbs-ml-feature-label">High<br />Performance</span>
+                <span className="gbs-ml-feature-label">Live School<br />Records</span>
               </div>
 
               <div className="gbs-ml-feature-cell">
@@ -829,7 +827,7 @@ export default function MainLoginPage() {
                     <path d="M3 19a2 2 0 0 0 2 2h1a2 2 0 0 0 2-2v-3a2 2 0 0 0-2-2H3z" />
                   </svg>
                 </span>
-                <span className="gbs-ml-feature-label">24/7<br />Support</span>
+                <span className="gbs-ml-feature-label">24/7 School<br />Help Desk</span>
               </div>
             </div>
           </section>
@@ -1111,15 +1109,15 @@ export default function MainLoginPage() {
               <line x1="2" y1="12" x2="22" y2="12" />
               <path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z" />
             </svg>
-            <span>www.gbscompany.com</span>
+            <span>www.gbs-system.onrender.com</span>
           </Link>
 
-          <a href="mailto:support@gbscompany.com" className="gbs-ml-footer-item">
+          <a href="mailto:support@gbs-school-system.edu" className="gbs-ml-footer-item">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
               <rect x="2" y="4" width="20" height="16" rx="2" />
               <polyline points="22 6 12 13 2 6" />
             </svg>
-            <span>support@gbscompany.com</span>
+            <span>support@gbs-school-system.edu</span>
           </a>
 
           <button
@@ -1140,7 +1138,7 @@ export default function MainLoginPage() {
               <path d="M21 19a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3z" />
               <path d="M3 19a2 2 0 0 0 2 2h1a2 2 0 0 0 2-2v-3a2 2 0 0 0-2-2H3z" />
             </svg>
-            <span>24/7 Support</span>
+            <span>24/7 School Support</span>
           </button>
 
           <span className="gbs-ml-health-chip">
@@ -1156,7 +1154,7 @@ export default function MainLoginPage() {
         </div>
 
         <div className="gbs-ml-footer-gold-wedge">
-          Build a Smarter Future Together
+          INTELLIGENCE TALKS TO WISDOM
         </div>
       </footer>
 

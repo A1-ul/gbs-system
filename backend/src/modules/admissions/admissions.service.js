@@ -729,7 +729,15 @@ async function updateApplication(tenantId, applicationId, payload, adminUser) {
   if (payload.reviewerNotes !== undefined || payload.notes !== undefined) {
     updates.reviewerNotes = String(payload.reviewerNotes ?? payload.notes ?? '').trim();
   }
-  if (payload.stage !== undefined) updates.stage = String(payload.stage).toUpperCase().trim();
+  if (payload.stage !== undefined) {
+    const nextStage = String(payload.stage).toUpperCase().trim();
+    const actorRole = String(adminUser?.role || '').toUpperCase();
+    const DECISION_ROLES = ['ADMIN', 'SUPER_ADMIN', 'HEADMASTER', 'PRINCIPAL', 'CHANCELLOR', 'DEVELOPER'];
+    if (['APPROVED', 'REJECTED', 'ENROLLED'].includes(nextStage) && !DECISION_ROLES.includes(actorRole)) {
+      throw new AppError('Only the Headmaster, Chancellor, or Administrator may approve, reject, or enroll applications.', 403);
+    }
+    updates.stage = nextStage;
+  }
 
   const updated = await prisma.admissionApplication.update({
     where: { id: aid },

@@ -8,12 +8,12 @@ const { restrictTo } = require('../../middleware/rbac.middleware');
 const { tenantStatusGuard, tenantIsolationGuard } = require('../../middleware/tenant.middleware');
 
 const INVENTORY_STAFF_ROLES = [
-  'ADMIN', 'SUPER_ADMIN', 'HEADMASTER', 'PRINCIPAL',
+  'ADMIN', 'SUPER_ADMIN', 'HEADMASTER', 'PRINCIPAL', 'CHANCELLOR',
   'STAFF', 'ACCOUNTANT', 'TEACHER', 'SECRETARY', 'HR',
   'CLINIC_DOCTOR', 'CLINIC_NURSE', 'DEVELOPER'
 ];
 const INVENTORY_MANAGER_ROLES = [
-  'ADMIN', 'SUPER_ADMIN', 'HEADMASTER', 'PRINCIPAL',
+  'ADMIN', 'SUPER_ADMIN', 'HEADMASTER', 'PRINCIPAL', 'CHANCELLOR',
   'STAFF', 'ACCOUNTANT', 'DEVELOPER'
 ];
 

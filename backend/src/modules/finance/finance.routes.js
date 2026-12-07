@@ -66,9 +66,9 @@ router.post('/fiscal-years/wrap', restrictTo(...BURSAR_OPS_ROLES), financeContro
 router.post('/fiscal-years/start-next', restrictTo(...BURSAR_OPS_ROLES), financeController.startNextFiscalYear);
 
 // 9. Cross-Dashboard Alumni Endowment Gifts & Pledges (Alumni <-> Accountant Live Sync)
-router.get('/alumni-gifts', restrictTo('ALUMNI', 'ACCOUNTANT', 'ADMIN', 'SUPER_ADMIN', 'HEADMASTER', 'PRINCIPAL', 'DEVELOPER'), financeController.getAlumniGifts);
-router.post('/alumni-gifts', restrictTo('ALUMNI', 'ACCOUNTANT', 'ADMIN', 'SUPER_ADMIN', 'HEADMASTER', 'PRINCIPAL', 'DEVELOPER'), financeController.createAlumniGift);
-router.patch('/alumni-gifts/:id', restrictTo('ACCOUNTANT', 'ADMIN', 'SUPER_ADMIN', 'HEADMASTER', 'PRINCIPAL', 'DEVELOPER'), financeController.updateAlumniGift);
-router.delete('/alumni-gifts/:id', restrictTo('ACCOUNTANT', 'ADMIN', 'SUPER_ADMIN', 'HEADMASTER', 'PRINCIPAL', 'DEVELOPER'), financeController.deleteAlumniGift);
+router.get('/alumni-gifts', restrictTo('ALUMNI', 'ACCOUNTANT', 'ADMIN', 'SUPER_ADMIN', 'HEADMASTER', 'PRINCIPAL', 'CHANCELLOR', 'DEVELOPER'), financeController.getAlumniGifts);
+router.post('/alumni-gifts', restrictTo('ALUMNI', 'ACCOUNTANT', 'ADMIN', 'SUPER_ADMIN', 'HEADMASTER', 'PRINCIPAL', 'CHANCELLOR', 'DEVELOPER'), financeController.createAlumniGift);
+router.patch('/alumni-gifts/:id', restrictTo('ACCOUNTANT', 'ADMIN', 'SUPER_ADMIN', 'HEADMASTER', 'PRINCIPAL', 'CHANCELLOR', 'DEVELOPER'), financeController.updateAlumniGift);
+router.delete('/alumni-gifts/:id', restrictTo('ACCOUNTANT', 'ADMIN', 'SUPER_ADMIN', 'HEADMASTER', 'PRINCIPAL', 'CHANCELLOR', 'DEVELOPER'), financeController.deleteAlumniGift);
 
 module.exports = router;

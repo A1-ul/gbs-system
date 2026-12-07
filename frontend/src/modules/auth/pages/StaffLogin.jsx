@@ -209,20 +209,25 @@ export default function StaffLogin({ defaultRole = "STAFF" }) {
         <div style={{ textAlign: "center", margin: "12px 0" }}>
           <Link 
             to={isAlumni ? "/signup/alumni" : isHR ? "/signup/hr" : isSecretary ? "/signup/secretary" : isClinic ? "/signup/clinic" : "/signup/staff"} 
-            style={{ color: "#94a3b8", fontSize: "0.85rem", textDecoration: "none", fontWeight: "600" }}
+            style={{ color: "#fde68a", fontSize: "0.9rem", textDecoration: "none", fontWeight: "700" }}
           >
             {isAlumni ? "✨ Graduated Scholar? Register Alumni Profile →" : isHR ? "✨ HR Executive? Register HR Directorate →" : isSecretary ? "✨ School Secretary? Register Front-Office Account →" : isClinic ? "✨ School Doctor or Nurse? Register Clinic Account →" : "✨ New operational employee? Register Staff Account →"}
           </Link>
         </div>
         <div className="role-switch-grid">
-          <Link to="/login/admin" className="portal-switch-link">Admin</Link>
+          <Link to="/login/admin" className="portal-switch-link">Headmaster</Link>
           <Link to="/login/teacher" className="portal-switch-link">Teacher</Link>
           <Link to="/login/student" className="portal-switch-link">Student</Link>
           <Link to="/login/parent" className="portal-switch-link">Parent</Link>
           <Link to="/login/accountant" className="portal-switch-link">Accountant</Link>
+          <Link to="/login/secretary" className="portal-switch-link">Secretary</Link>
+          <Link to="/login/hr" className="portal-switch-link">HR</Link>
+          <Link to="/login/clinic" className="portal-switch-link">Clinic</Link>
+          <Link to="/login/staff" className="portal-switch-link">Staff</Link>
           <Link to="/login/alumni" className="portal-switch-link">Alumni</Link>
         </div>
         <Link to="/login" className="main-portal-link">← Return to Main Portal</Link>
+        <div className="role-login-site-footer">www.gbs-system.onrender.com • INTELLIGENCE TALKS TO WISDOM</div>
       </div>
     </div>
   );

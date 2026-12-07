@@ -1,8 +1,6 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useMemo, useCallback } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import apiClient from "../../../../../api/client/apiClient";
-import WindowControlsBar from "../../../../../components/common/WindowControlsBar";
-import TopCenterSystemBanner from "../../../../../components/common/TopCenterSystemBanner";
 import UniversalRoleGuideModal from "../../../../../components/common/UniversalRoleGuideModal";
 import { navigateToDetail } from "../../../../../utils/universalNavigation";
 import { getActiveSchoolName, getActiveSchoolLogo } from "../../../../../utils/schoolBranding";
@@ -18,23 +16,99 @@ import UniversalDigitalIDCardModal from "../../../../../components/common/Univer
 import { getActiveCurrency, syncTenantCurrencyFromServer } from "../../../../../utils/currencyEngine";
 import "./StaffDashboard.css";
 
+function readStoredUser() {
+  try {
+    const parsed = JSON.parse(localStorage.getItem("gbs_user") || "null");
+    if (parsed && typeof parsed === "object") return parsed;
+  } catch { }
+  return { firstName: "Staff", lastName: "Member", role: "STAFF" };
+}
+
 export default function StaffDashboard() {
   const navigate = useNavigate();
+  const currentUser = useMemo(() => readStoredUser(), []);
+  const isDemoTenant = useMemo(() => isDemoSandboxMode(currentUser), [currentUser]);
+
   const [showStaffGuideModal, setShowStaffGuideModal] = useState(false);
   const [showMyIdCardModal, setShowMyIdCardModal] = useState(false);
   const [activeCurrency, setActiveCurrency] = useState(() => getActiveCurrency());
 
+  const { activeTab, setActiveTab } = useDashboardTabSync("duties", "gbs_staff_active_tab");
+  const [searchQuery, setSearchQuery] = useState("");
+  const [loading, setLoading] = useState(false);
+  const [hydrating, setHydrating] = useState(false);
+  const [loadError, setLoadError] = useState(null);
+  const [feedback, setFeedback] = useState(null);
+  const [verifyingAppId, setVerifyingAppId] = useState(null);
+
+  // Operational Duties & Maintenance Tickets State
+  const [tasks, setTasks] = useState([]);
+  // Admissions Applications State
+  const [applications, setApplications] = useState([]);
+  // Inventory & Requisitions State
+  const [inventoryItems, setInventoryItems] = useState(() => {
+    if (!isDemoTenant) return [];
+    return [
+      { id: 1, item_code: "INV-SCI-101", name: "Grade 11 Chemistry Reagents Set", category: "LAB_SUPPLIES", quantity_on_hand: 28, reorder_level: 10, unit: "KITS", location: "Science Block B - Room 2", status: "IN_STOCK", unit_price: 65.0 },
+      { id: 2, item_code: "INV-EXM-204", name: "Official WASSCE Continuous Assessment Answer Booklets", category: "STATIONERY", quantity_on_hand: 450, reorder_level: 100, unit: "PACKS", location: "Central Academic Archives Depot", status: "IN_STOCK", unit_price: 18.5 },
+      { id: 3, item_code: "INV-ICT-302", name: "Cat6 Shielded High-Speed Ethernet Cables (50m)", category: "IT_EQUIPMENT", quantity_on_hand: 14, reorder_level: 8, unit: "REELS", location: "Server Room Rack Bay 1", status: "IN_STOCK", unit_price: 85.0 },
+      { id: 4, item_code: "INV-MED-401", name: "Campus Infirmary First Aid Emergency Refill Packs", category: "MEDICAL_FIRST_AID", quantity_on_hand: 6, reorder_level: 10, unit: "BOXES", location: "Campus Clinic Dispensary", status: "LOW_STOCK", unit_price: 120.0 },
+      { id: 5, item_code: "INV-FAC-505", name: "Heavy-Duty LED Classroom Tube Bulbs (40W)", category: "ELECTRICAL", quantity_on_hand: 32, reorder_level: 15, unit: "UNITS", location: "Facility Workshop Locker", status: "IN_STOCK", unit_price: 14.0 }
+    ];
+  });
+  const [requisitions, setRequisitions] = useState([]);
+  const [incidentHistory, setIncidentHistory] = useState([]);
+
+  // Forms
+  const [newTicket, setNewTicket] = useState({
+    title: "",
+    location: "Main Academic Building",
+    category: "PLUMBING",
+    priority: "HIGH",
+    estimatedCost: "",
+    description: ""
+  });
+  const [newRequisitionItem, setNewRequisitionItem] = useState({
+    itemName: "",
+    quantity: 1,
+    department: "FACILITY_OPS",
+    urgency: "MEDIUM",
+    notes: ""
+  });
+  const [showReqForm, setShowReqForm] = useState(false);
+
+  const [showNewTaskForm, setShowNewTaskForm] = useState(false);
+  const [newTaskInput, setNewTaskInput] = useState({
+    title: "",
+    category: "DAILY_INSPECTION",
+    priority: "HIGH",
+    assignedUnit: "Morning Patrol Team",
+    location: "Main Gate & Assembly Grounds"
+  });
+
+  const [incident, setIncident] = useState({
+    title: "",
+    severity: "HIGH",
+    location: "",
+    details: ""
+  });
+
+  const [schoolName, setSchoolName] = useState(() => getActiveSchoolName(currentUser));
+  const [customSchoolLogo, setCustomSchoolLogo] = useState(() => getActiveSchoolLogo());
+
   useEffect(() => {
     let mounted = true;
-    syncTenantCurrencyFromServer().then((c) => {
-      if (mounted && c) {
-        setActiveCurrency({
-          ...c,
-          code: c.currencyCode || c.code || "GHS",
-          symbol: c.currencySymbol || c.symbol || "GH₵"
-        });
-      }
-    }).catch(() => { });
+    syncTenantCurrencyFromServer()
+      .then((c) => {
+        if (mounted && c) {
+          setActiveCurrency({
+            ...c,
+            code: c.currencyCode || c.code || "GHS",
+            symbol: c.currencySymbol || c.symbol || "GH₵"
+          });
+        }
+      })
+      .catch(() => { });
     const onCur = () => setActiveCurrency(getActiveCurrency());
     window.addEventListener("gbs_currency_changed", onCur);
     return () => {
@@ -42,12 +116,11 @@ export default function StaffDashboard() {
       window.removeEventListener("gbs_currency_changed", onCur);
     };
   }, []);
-  const { activeTab, setActiveTab } = useDashboardTabSync("duties", "gbs_staff_active_tab");
-  const [loading, setLoading] = useState(false);
-  const [feedback, setFeedback] = useState(null);
 
   useEffect(() => {
-    const onVoiceTab = (e) => { if (e?.detail?.tab) setActiveTab(e.detail.tab); };
+    const onVoiceTab = (e) => {
+      if (e?.detail?.tab) setActiveTab(e.detail.tab);
+    };
     window.addEventListener("gbs_open_dashboard_tab", onVoiceTab);
     return () => window.removeEventListener("gbs_open_dashboard_tab", onVoiceTab);
   }, [setActiveTab]);
@@ -61,53 +134,6 @@ export default function StaffDashboard() {
       }
     }
   }, [feedback]);
-
-  // Operational Duties State
-  const [tasks, setTasks] = useState([]);
-
-  // Admissions Applications State
-  const [applications, setApplications] = useState([]);
-
-  // Maintenance Ticket Form
-  const [newTicket, setNewTicket] = useState({
-    title: "",
-    location: "Main Academic Building",
-    category: "PLUMBING",
-    priority: "HIGH",
-    description: ""
-  });
-
-  const currentUser = JSON.parse(localStorage.getItem("gbs_user") || '{"firstName":"Staff","lastName":"Member","role":"STAFF"}');
-  const isDemoTenant = isDemoSandboxMode(currentUser);
-
-  // Inventory Depot State
-  const [inventoryItems, setInventoryItems] = useState(() => {
-    if (!isDemoTenant) return [];
-    return [
-      { id: 1, item_code: "INV-SCI-101", name: "Grade 11 Chemistry Reagents Set", category: "LAB_SUPPLIES", quantity_on_hand: 28, reorder_level: 10, unit: "KITS", location: "Science Block B - Room 2", status: "IN_STOCK", unit_price: 65.0 },
-      { id: 2, item_code: "INV-EXM-204", name: "Official WASSCE Continuous Assessment Answer Booklets", category: "STATIONERY", quantity_on_hand: 450, reorder_level: 100, unit: "PACKS", location: "Central Academic Archives Depot", status: "IN_STOCK", unit_price: 18.5 },
-      { id: 3, item_code: "INV-ICT-302", name: "Cat6 Shielded High-Speed Ethernet Cables (50m)", category: "IT_EQUIPMENT", quantity_on_hand: 14, reorder_level: 8, unit: "REELS", location: "Server Room Rack Bay 1", status: "IN_STOCK", unit_price: 85.0 },
-      { id: 4, item_code: "INV-MED-401", name: "Campus Infirmary First Aid Emergency Refill Packs", category: "MEDICAL_FIRST_AID", quantity_on_hand: 6, reorder_level: 10, unit: "BOXES", location: "Campus Clinic Dispensary", status: "LOW_STOCK", unit_price: 120.0 },
-      { id: 5, item_code: "INV-FAC-505", name: "Heavy-Duty LED Classroom Tube Bulbs (40W)", category: "ELECTRICAL", quantity_on_hand: 32, reorder_level: 15, unit: "UNITS", location: "Facility Workshop Locker", status: "IN_STOCK", unit_price: 14.0 }
-    ];
-  });
-  const [newRequisitionItem, setNewRequisitionItem] = useState({ itemName: "", quantity: 1, department: "FACILITY_OPS", urgency: "MEDIUM", notes: "" });
-  const [showReqForm, setShowReqForm] = useState(false);
-
-  // New Operational Task Form State
-  const [showNewTaskForm, setShowNewTaskForm] = useState(false);
-  const [newTaskInput, setNewTaskInput] = useState({ title: "", category: "DAILY_INSPECTION", priority: "HIGH", assignedUnit: "Morning Patrol Team", location: "Main Gate & Assembly Grounds" });
-
-  // Incident Reporting Form
-  const [incident, setIncident] = useState({
-    title: "",
-    severity: "HIGH",
-    location: "",
-    details: ""
-  });
-
-  const [schoolName, setSchoolName] = useState(() => getActiveSchoolName(currentUser));
-  const [customSchoolLogo, setCustomSchoolLogo] = useState(() => getActiveSchoolLogo());
 
   useEffect(() => {
     const handleUpdate = () => {
@@ -125,44 +151,98 @@ export default function StaffDashboard() {
       window.removeEventListener("gbs_custom_logo_updated", handleUpdate);
       window.removeEventListener("storage", handleUpdate);
     };
-  }, []);
+  }, [currentUser]);
 
-  useEffect(() => {
-    fetchTickets();
-    fetchApplications();
-    fetchInventory();
-  }, []);
+  const handleAuthEvictionIf401 = useCallback((err) => {
+    if (err?.response?.status === 401) {
+      clearAuthStorage();
+      navigate("/login/staff", { replace: true });
+      return true;
+    }
+    return false;
+  }, [navigate]);
 
-  const fetchInventory = async () => {
-    try {
-      const res = await apiClient.get("/inventory/items");
-      const items = res.data?.data?.items || res.data?.data || [];
-      if (Array.isArray(items) && items.length > 0) {
+  const hydrateStaffWorkspace = useCallback(async () => {
+    setHydrating(true);
+    setLoadError(null);
+    const results = await Promise.allSettled([
+      apiClient.get("/facility/tickets"),
+      apiClient.get("/inventory/items"),
+      apiClient.get("/inventory/requests"),
+      apiClient.get("/admissions"),
+      apiClient.get("/communication/messages")
+    ]);
+
+    const [ticketsRes, itemsRes, reqsRes, admRes, msgRes] = results;
+
+    for (const r of results) {
+      if (r.status === "rejected" && handleAuthEvictionIf401(r.reason)) {
+        setHydrating(false);
+        return;
+      }
+    }
+
+    let failedCount = 0;
+
+    if (ticketsRes.status === "fulfilled") {
+      const list = ticketsRes.value?.data?.data?.tickets || ticketsRes.value?.data?.data || [];
+      if (Array.isArray(list)) setTasks(list);
+    } else {
+      failedCount += 1;
+    }
+
+    if (itemsRes.status === "fulfilled") {
+      const payload = itemsRes.value?.data?.data;
+      const items = Array.isArray(payload?.records)
+        ? payload.records
+        : Array.isArray(payload?.items)
+          ? payload.items
+          : Array.isArray(payload)
+            ? payload
+            : [];
+      if (items.length > 0 || !isDemoTenant) {
         setInventoryItems(items);
       }
-    } catch (err) {
-      console.warn("Could not fetch inventory items:", err?.message || err);
+    } else {
+      failedCount += 1;
     }
-  };
 
-  const fetchTickets = async () => {
-    try {
-      const res = await apiClient.get("/facility/tickets");
-      const list = res.data?.data?.tickets || res.data?.data || [];
-      setTasks(list);
-    } catch (err) {
-      console.warn("Could not fetch facility tickets from PostgreSQL:", err);
+    if (reqsRes.status === "fulfilled") {
+      const payload = reqsRes.value?.data?.data;
+      const list = Array.isArray(payload?.records)
+        ? payload.records
+        : Array.isArray(payload?.requests)
+          ? payload.requests
+          : Array.isArray(payload)
+            ? payload
+            : [];
+      setRequisitions(list);
     }
-  };
 
-  const fetchApplications = async () => {
-    try {
-      const res = await apiClient.get("/admissions");
-      setApplications(res.data?.data?.applications || []);
-    } catch (err) {
-      console.warn("Could not fetch admissions:", err);
+    if (admRes.status === "fulfilled") {
+      const apps = admRes.value?.data?.data?.applications || admRes.value?.data?.data || [];
+      if (Array.isArray(apps)) setApplications(apps);
     }
-  };
+
+    if (msgRes.status === "fulfilled") {
+      const rawMsgs = msgRes.value?.data?.data?.messages || msgRes.value?.data?.data || [];
+      if (Array.isArray(rawMsgs)) {
+        const incidents = rawMsgs.filter((m) =>
+          String(m?.content || m?.body || "").includes("CAMPUS INCIDENT REPORT")
+        );
+        setIncidentHistory(incidents);
+      }
+    }
+
+    if (failedCount >= 2 && !isDemoTenant) {
+      setLoadError("Unable to synchronize live facility and inventory records from the server. Please retry.");
+    }
+    setHydrating(false);
+  }, [handleAuthEvictionIf401, isDemoTenant]);
+
+  useEffect(() => {
+    hydrateStaffWorkspace();
+  }, [hydrateStaffWorkspace]);
 
   // Dynamic Task / Work Order Status Progression: PENDING -> IN_PROGRESS -> COMPLETED
   const handleToggleTask = async (taskId, currentStatus) => {
@@ -181,11 +261,12 @@ export default function StaffDashboard() {
     try {
       await apiClient.patch(`/facility/tickets/${taskId}/status`, {
         status: nextStatus,
-        resolutionNotes: `Status updated to ${nextStatus} by ${currentUser?.firstName || "Staff"} ${currentUser?.lastName || ""}`
+        resolutionNotes: `Status updated to ${nextStatus} by ${currentUser?.firstName || "Staff"} ${currentUser?.lastName || ""}`.trim()
       });
-      setFeedback({ type: "success", message: `✓ Work order #${taskId} status updated to ${nextStatus}!` });
-      fetchTickets();
+      setFeedback({ type: "success", message: `Work order #${taskId} status updated to ${nextStatus}.` });
+      hydrateStaffWorkspace();
     } catch (err) {
+      if (handleAuthEvictionIf401(err)) return;
       setTasks(previousTasks);
       setFeedback({
         type: "error",
@@ -194,28 +275,41 @@ export default function StaffDashboard() {
     }
   };
 
-  // Submit Maintenance Ticket to PostgreSQL
+  // Submit Maintenance Ticket
   const handleSubmitTicket = async (e) => {
     e.preventDefault();
-    if (!newTicket.title) return;
+    if (!newTicket.title.trim()) return;
     setLoading(true);
     setFeedback(null);
+    const parsedCost = newTicket.estimatedCost !== "" ? Number(newTicket.estimatedCost) : 0;
+    if (!Number.isFinite(parsedCost) || parsedCost < 0) {
+      setFeedback({ type: "error", message: "Estimated repair cost must be a valid non-negative amount." });
+      setLoading(false);
+      return;
+    }
     try {
       const res = await apiClient.post("/facility/tickets", {
-        tenantId: currentUser?.tenantId || 1,
-        title: newTicket.title,
+        title: newTicket.title.trim(),
         category: newTicket.category,
         location: newTicket.location,
         priority: newTicket.priority,
-        estimatedCost: 150.00,
-        reportedBy: `${currentUser.firstName} ${currentUser.lastName}`
+        estimatedCost: parsedCost,
+        resolutionNotes: newTicket.description.trim()
       });
-      const ticketNumber = res.data?.data?.ticket_number || "TKT-2026-NEW";
-      setFeedback({ type: "success", message: `Work Order ${ticketNumber} logged and committed directly to facility ledger.` });
-      setNewTicket({ title: "", location: "Main Academic Building", category: "PLUMBING", priority: "HIGH", description: "" });
-      fetchTickets();
+      const ticketNumber = res.data?.data?.ticket_number || "TKT-NEW";
+      setFeedback({ type: "success", message: `Work Order ${ticketNumber} logged and saved to the facility ledger.` });
+      setNewTicket({
+        title: "",
+        location: "Main Academic Building",
+        category: "PLUMBING",
+        priority: "HIGH",
+        estimatedCost: "",
+        description: ""
+      });
+      hydrateStaffWorkspace();
     } catch (err) {
-      setFeedback({ type: "error", message: err.response?.data?.message || "Failed to log work order to facility ledger." });
+      if (handleAuthEvictionIf401(err)) return;
+      setFeedback({ type: "error", message: err?.response?.data?.message || "Failed to log work order to facility ledger." });
     } finally {
       setLoading(false);
     }
@@ -224,17 +318,20 @@ export default function StaffDashboard() {
   // Submit Incident Report
   const handleSubmitIncident = async (e) => {
     e.preventDefault();
+    if (!incident.title.trim() || !incident.location.trim() || !incident.details.trim()) return;
     setLoading(true);
     try {
       await apiClient.post("/communication/messages", {
         recipientType: "ADMIN",
-        content: `🚨 [CAMPUS INCIDENT REPORT] Location: ${incident.location} | Severity: ${incident.severity} | Title: ${incident.title} | Details: ${incident.details}`,
+        content: `[CAMPUS INCIDENT REPORT] Location: ${incident.location.trim()} | Severity: ${incident.severity} | Title: ${incident.title.trim()} | Details: ${incident.details.trim()}`,
         priority: "HIGH"
       });
       setFeedback({ type: "success", message: "Emergency incident report escalated directly to Headmaster & School Safety Officers." });
       setIncident({ title: "", severity: "HIGH", location: "", details: "" });
+      hydrateStaffWorkspace();
     } catch (err) {
-      setFeedback({ type: "error", message: err.response?.data?.message || "Failed to dispatch incident report." });
+      if (handleAuthEvictionIf401(err)) return;
+      setFeedback({ type: "error", message: err?.response?.data?.message || "Failed to dispatch incident report." });
     } finally {
       setLoading(false);
     }
@@ -242,51 +339,40 @@ export default function StaffDashboard() {
 
   const handleCreateNewTask = async (e) => {
     e.preventDefault();
-    if (!newTaskInput.title) return;
+    if (!newTaskInput.title.trim()) return;
     const demoCheck = checkDemoEntryLimit("facility", "Facility Tasks & Work Orders", tasks.length);
     if (!demoCheck.allowed) {
       setFeedback({ type: "error", message: demoCheck.message });
       return;
     }
-    const optimisticObj = {
-      id: Date.now(),
-      title: newTaskInput.title,
-      ticket_number: `DUTY-${Date.now().toString().slice(-5)}`,
-      category: newTaskInput.category,
-      priority: newTaskInput.priority,
-      status: "PENDING",
-      location: newTaskInput.location,
-      assigned_staff: newTaskInput.assignedUnit
-    };
     try {
       const res = await apiClient.post("/facility/tickets", {
-        tenantId: currentUser?.tenantId || 1,
-        title: newTaskInput.title,
+        title: newTaskInput.title.trim(),
         category: newTaskInput.category,
         priority: newTaskInput.priority,
-        location: newTaskInput.location,
-        assignedStaff: newTaskInput.assignedUnit,
-        reportedBy: `${currentUser?.firstName || "Staff"} ${currentUser?.lastName || ""}`.trim()
+        location: newTaskInput.location.trim(),
+        assignedStaff: newTaskInput.assignedUnit.trim()
       });
-      const saved = res.data?.data || optimisticObj;
-      setTasks((prev) => [saved, ...prev]);
+      const saved = res.data?.data;
+      if (saved) setTasks((prev) => [saved, ...prev]);
       trackDemoEntryCreated("facility");
-      setFeedback({ type: "success", message: `✓ Operational Task "${saved.title}" saved to Campus Operations Ledger!` });
+      setFeedback({ type: "success", message: `Operational Task "${saved?.title || newTaskInput.title}" saved to Campus Operations Ledger.` });
+      setNewTaskInput({
+        title: "",
+        category: "DAILY_INSPECTION",
+        priority: "HIGH",
+        assignedUnit: "Morning Patrol Team",
+        location: "Main Gate & Assembly Grounds"
+      });
+      setShowNewTaskForm(false);
     } catch (err) {
-      const errCode = err.response?.data?.code;
-      if (!isDemoTenant || err.response?.status === 403 || errCode === "DEMO_TRIAL_LIMIT_REACHED") {
-        setFeedback({ type: "error", message: err.response?.data?.message || "Failed to save operational task to server." });
-        return;
-      }
-      setTasks((prev) => [optimisticObj, ...prev]);
-      trackDemoEntryCreated("facility");
-      setFeedback({ type: "success", message: `✓ Operational Task "${optimisticObj.title}" added in Demo Sandbox!` });
+      if (handleAuthEvictionIf401(err)) return;
+      setFeedback({ type: "error", message: err?.response?.data?.message || "Failed to save operational task to server." });
     }
-    setNewTaskInput({ title: "", category: "DAILY_INSPECTION", priority: "HIGH", assignedUnit: "Morning Patrol Team", location: "Main Gate & Assembly Grounds" });
-    setShowNewTaskForm(false);
   };
 
   const handleQuickRestock = async (itemId, addQty) => {
+    const previousItems = inventoryItems;
     setInventoryItems((prev) =>
       prev.map((it) => {
         if (it.id === itemId) {
@@ -301,48 +387,80 @@ export default function StaffDashboard() {
       })
     );
     try {
-      await apiClient.post(`/inventory/items/${itemId}/adjust`, {
+      const res = await apiClient.post(`/inventory/items/${itemId}/adjust`, {
+        adjustmentAmount: addQty,
         adjustment: addQty,
         type: "RESTOCK",
         reason: `Quick restock +${addQty} by Staff Operations`
       });
-      setFeedback({ type: "success", message: `✓ Stock replenishment (+${addQty}) recorded to institution inventory ledger.` });
+      const updated = res.data?.data;
+      if (updated && updated.id) {
+        setInventoryItems((prev) => prev.map((it) => (it.id === updated.id ? updated : it)));
+      }
+      setFeedback({ type: "success", message: `Stock replenishment (+${addQty}) saved to institution inventory ledger.` });
     } catch (err) {
+      if (handleAuthEvictionIf401(err)) return;
       if (!isDemoTenant) {
-        setFeedback({ type: "error", message: err.response?.data?.message || "Failed to commit stock replenishment." });
+        setInventoryItems(previousItems);
+        setFeedback({ type: "error", message: err?.response?.data?.message || "Failed to commit stock replenishment." });
         return;
       }
-      setFeedback({ type: "success", message: `✓ Stock replenishment recorded in Demo Sandbox.` });
+      setFeedback({ type: "success", message: `Stock replenishment (+${addQty}) recorded in Demo Sandbox.` });
     }
   };
 
   const handleRequisitionSubmit = async (e) => {
     e.preventDefault();
-    if (!newRequisitionItem.itemName) return;
+    if (!newRequisitionItem.itemName.trim()) return;
+    const qty = parseInt(newRequisitionItem.quantity, 10);
+    if (Number.isNaN(qty) || qty <= 0) {
+      setFeedback({ type: "error", message: "Please enter a valid positive quantity." });
+      return;
+    }
     try {
       await apiClient.post("/inventory/requests", {
-        itemName: newRequisitionItem.itemName,
-        quantity: Number(newRequisitionItem.quantity) || 1,
+        itemName: newRequisitionItem.itemName.trim(),
+        quantityRequested: qty,
+        quantity: qty,
         department: newRequisitionItem.department,
         urgency: newRequisitionItem.urgency,
-        notes: newRequisitionItem.notes
+        notes: newRequisitionItem.notes.trim()
       });
       setFeedback({
         type: "success",
-        message: `✓ Requisition for "${newRequisitionItem.itemName}" (${newRequisitionItem.quantity} units) committed and routed to Bursar & Procurement Desk!`
+        message: `Requisition for "${newRequisitionItem.itemName.trim()}" (${qty} units) saved and routed to Bursar & Procurement Desk.`
       });
+      setNewRequisitionItem({ itemName: "", quantity: 1, department: "FACILITY_OPS", urgency: "MEDIUM", notes: "" });
+      setShowReqForm(false);
+      hydrateStaffWorkspace();
     } catch (err) {
-      if (!isDemoTenant) {
-        setFeedback({ type: "error", message: err.response?.data?.message || "Failed to submit requisition request." });
-        return;
-      }
+      if (handleAuthEvictionIf401(err)) return;
+      setFeedback({ type: "error", message: err?.response?.data?.message || "Failed to submit requisition request." });
+    }
+  };
+
+  const handleVerifyApplicationDocuments = async (app) => {
+    if (!app?.id) return;
+    setVerifyingAppId(app.id);
+    try {
+      await apiClient.patch(`/admissions/${app.id}`, {
+        stage: "VERIFIED",
+        reviewerNotes: `Physical applicant documents verified by ${currentUser?.firstName || "Staff"} ${currentUser?.lastName || ""} on ${new Date().toLocaleDateString()}.`.trim()
+      });
       setFeedback({
         type: "success",
-        message: `✓ Requisition for "${newRequisitionItem.itemName}" (${newRequisitionItem.quantity} units) logged in Demo Sandbox!`
+        message: `Application ${app.applicationNumber || app.id} documents marked VERIFIED and forwarded for Headmaster decision.`
       });
+      hydrateStaffWorkspace();
+    } catch (err) {
+      if (handleAuthEvictionIf401(err)) return;
+      setFeedback({
+        type: "error",
+        message: err?.response?.data?.message || "Failed to verify applicant documents on server."
+      });
+    } finally {
+      setVerifyingAppId(null);
     }
-    setNewRequisitionItem({ itemName: "", quantity: 1, department: "FACILITY_OPS", urgency: "MEDIUM", notes: "" });
-    setShowReqForm(false);
   };
 
   const handleLogout = () => {
@@ -350,50 +468,89 @@ export default function StaffDashboard() {
     navigate("/login/staff");
   };
 
+  // Search-filtered views
+  const q = searchQuery.trim().toLowerCase();
+  const filteredTasks = useMemo(() => {
+    if (!q) return tasks;
+    return tasks.filter((t) =>
+      [t.title, t.ticket_number, t.category, t.location, t.assigned_staff, t.status]
+        .filter(Boolean)
+        .some((v) => String(v).toLowerCase().includes(q))
+    );
+  }, [tasks, q]);
+
+  const filteredInventory = useMemo(() => {
+    if (!q) return inventoryItems;
+    return inventoryItems.filter((it) =>
+      [it.item_code, it.name, it.category, it.location, it.status]
+        .filter(Boolean)
+        .some((v) => String(v).toLowerCase().includes(q))
+    );
+  }, [inventoryItems, q]);
+
+  const filteredRequisitions = useMemo(() => {
+    if (!q) return requisitions;
+    return requisitions.filter((r) =>
+      [r.request_number, r.item_name, r.department, r.urgency, r.status, r.requester_name]
+        .filter(Boolean)
+        .some((v) => String(v).toLowerCase().includes(q))
+    );
+  }, [requisitions, q]);
+
+  const filteredApplications = useMemo(() => {
+    if (!q) return applications;
+    return applications.filter((a) =>
+      [a.applicationNumber, a.studentFirstName, a.studentLastName, a.guardianPhone, a.stage]
+        .filter(Boolean)
+        .some((v) => String(v).toLowerCase().includes(q))
+    );
+  }, [applications, q]);
+
   const openTasksCount = tasks.filter((t) => t.status !== "COMPLETED" && t.status !== "RESOLVED").length;
-  const lowStockCount = inventoryItems.filter((it) => it.status === "LOW_STOCK").length;
+  const lowStockCount = inventoryItems.filter((it) => it.status === "LOW_STOCK" || it.status === "OUT_OF_STOCK").length;
+  const pendingRequisitionsCount = requisitions.filter((r) => String(r.status || "").toUpperCase() === "PENDING").length;
 
   const staffMenuItems = [
     { id: "duties", label: "Operational Duties & Tasks", icon: "📌", group: "Shift Operations & Security", badge: openTasksCount || null, description: "Workplace clock-in proof, shift checklist & work orders" },
     { id: "maintenance", label: "Facility & Maintenance", icon: "🛠️", group: "Shift Operations & Security", description: "Log campus plumbing, electrical, HVAC & repair requests" },
-    { id: "incidents", label: "Incident & Safety Escalation", icon: "🚨", group: "Shift Operations & Security", description: "Immediate campus security & safety escalation to Headmaster" },
+    { id: "incidents", label: "Incident & Safety Escalation", icon: "🚨", group: "Shift Operations & Security", badge: incidentHistory.length || null, description: "Immediate campus security & safety escalation to Headmaster" },
 
     { id: "inventory", label: "Inventory Depot & Supplies", icon: "📦", group: "Supplies, Stores & Admissions", badge: lowStockCount || null, description: `Campus stores, stock restock & requisitions (${activeCurrency.code} ${activeCurrency.symbol})` },
     { id: "stationery", label: "Stationery Store & Expenses", icon: "🎒", group: "Supplies, Stores & Admissions", description: "Approved school stationery stock & supply tracking" },
     { id: "admissions", label: "Admissions Verification", icon: "📂", group: "Supplies, Stores & Admissions", badge: applications.length || null, description: "Verify applicant certificates & intake documentation" },
 
     { id: "calls", label: "Live Video & Voice Calls", icon: "🎥", group: "Communication & Welfare", description: "Two-way campus calls with Headmaster, HR & colleagues" },
-    { id: "clinic", label: "School Clinic & Health Desk", icon: "🏥", group: "Communication & Welfare", description: "Personal health record & hospital transfer alerts" }
+    { id: "clinic", label: "Personal Clinic Record", icon: "🏥", group: "Communication & Welfare", description: "Your confidential personal health record & medical notices" }
   ];
 
   const staffKpis = [
     {
       label: "Open Shift Tasks",
-      value: `${openTasksCount} Pending`,
-      meta: `${tasks.length} total facility work orders`,
+      value: `${openTasksCount}`,
+      trend: `${tasks.length} Total`,
       icon: "📌",
       onClick: () => setActiveTab("duties")
     },
     {
-      label: "Inventory Depot",
-      value: `${inventoryItems.length} SKUs`,
-      meta: lowStockCount > 0 ? `${lowStockCount} low-stock alert(s)` : "Stock levels healthy",
+      label: "Inventory Depot SKUs",
+      value: `${inventoryItems.length}`,
+      trend: lowStockCount > 0 ? `${lowStockCount} Low Stock` : "Healthy",
       icon: "📦",
       onClick: () => setActiveTab("inventory")
     },
     {
-      label: "Admissions Intake",
-      value: `${applications.length} Files`,
-      meta: "Document verification queue",
+      label: "Admissions Verification",
+      value: `${applications.length}`,
+      trend: "Intake Files",
       icon: "📂",
       onClick: () => setActiveTab("admissions")
     },
     {
-      label: "Transport & Campus Ops",
-      value: "All Active",
-      meta: "Fleet, CCTV & facilities online",
-      icon: "🚌",
-      onClick: () => navigate("/transport")
+      label: "Supply Requisitions",
+      value: `${requisitions.length}`,
+      trend: `${pendingRequisitionsCount} Pending`,
+      icon: "📋",
+      onClick: () => setActiveTab("inventory")
     }
   ];
 
@@ -410,7 +567,9 @@ export default function StaffDashboard() {
         menuItems={staffMenuItems}
         activeTab={activeTab}
         onSelectTab={(id) => setActiveTab(id)}
-        searchPlaceholder="Search duties, inventory SKUs, admissions files, maintenance, safety..."
+        searchValue={searchQuery}
+        onSearchChange={setSearchQuery}
+        searchPlaceholder="Search duties, inventory SKUs, requisitions, admissions files, maintenance..."
         notificationCount={openTasksCount + lowStockCount}
         onNotificationsClick={() => setActiveTab("duties")}
         onMessagesClick={() => setActiveTab("calls")}
@@ -446,30 +605,74 @@ export default function StaffDashboard() {
         }
       >
         <main className="role-main" style={{ padding: 0, maxWidth: "100%" }}>
-
-          {/* Feedback Alert */}
-          {feedback && (
+          {loadError && (
             <div
+              role="alert"
               style={{
-                padding: "12px 18px",
+                padding: "12px 16px",
                 borderRadius: "10px",
-                marginBottom: "1.5rem",
-                fontSize: "0.9rem",
-                fontWeight: "600",
+                marginBottom: "14px",
+                background: "#fef2f2",
+                border: "1.5px solid #dc2626",
+                color: "#991b1b",
                 display: "flex",
                 alignItems: "center",
-                gap: "10px",
-                backgroundColor: feedback.type === "success" ? "rgba(16, 185, 129, 0.15)" : "rgba(239, 68, 68, 0.15)",
-                border: `1px solid ${feedback.type === "success" ? "rgba(16, 185, 129, 0.4)" : "rgba(239, 68, 68, 0.4)"}`,
-                color: feedback.type === "success" ? "#34d399" : "#fca5a5"
+                justifyContent: "space-between",
+                gap: "12px",
+                flexWrap: "wrap",
+                fontWeight: 700
               }}
             >
-              <span>{feedback.type === "success" ? "✅" : "⚠️"}</span>
-              <span>{feedback.message}</span>
+              <span>⚠️ {loadError}</span>
+              <button
+                type="button"
+                className="gbs-bp-btn-primary"
+                onClick={hydrateStaffWorkspace}
+                disabled={hydrating}
+              >
+                {hydrating ? "Retrying..." : "Retry Sync"}
+              </button>
             </div>
           )}
 
-          {/* Global Staff Welcome Prompt & Duty Clock-In / Clock-Out Desk (Greets Staff Immediately Upon Login) */}
+          {feedback && (
+            <div
+              role="status"
+              style={{
+                padding: "12px 18px",
+                borderRadius: "10px",
+                marginBottom: "1.25rem",
+                fontSize: "0.96rem",
+                fontWeight: 700,
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "space-between",
+                gap: "10px",
+                background: feedback.type === "success" ? "#dcfce7" : "#fee2e2",
+                border: `1.5px solid ${feedback.type === "success" ? "#15803d" : "#b91c1c"}`,
+                color: feedback.type === "success" ? "#14532d" : "#7f1d1d"
+              }}
+            >
+              <span>{feedback.type === "success" ? "✅" : "⚠️"} {feedback.message}</span>
+              <button
+                type="button"
+                onClick={() => setFeedback(null)}
+                style={{
+                  background: "transparent",
+                  border: "none",
+                  color: "inherit",
+                  fontWeight: 900,
+                  cursor: "pointer",
+                  fontSize: "1rem"
+                }}
+                aria-label="Dismiss notification"
+              >
+                ✕
+              </button>
+            </div>
+          )}
+
+          {/* Global Staff Welcome Prompt & Duty Clock-In / Clock-Out Desk */}
           <div className="gbs-overview-only">
             <StaffAttendanceClockWidget
               roleOverride="STAFF"
@@ -478,153 +681,134 @@ export default function StaffDashboard() {
             />
           </div>
 
-          {/* Workspace Tabs managed cleanly via Left-Side Blueprint Sidebar */}
-
           {/* TAB 1: OPERATIONAL DUTIES */}
           {activeTab === "duties" && (
             <div className="role-workspace-card">
               <div className="workspace-title-row">
                 <div>
-                  <h2><span>📌</span> CAMPUS OPERATIONAL ROSTER & TASKS</h2>
-                  <p>Daily facility duties, inspection routines, and logistical tasks</p>
+                  <h2><span>📌</span> CAMPUS OPERATIONAL ROSTER &amp; TASKS</h2>
+                  <p>Daily facility duties, inspection routines, and logistical work orders</p>
                 </div>
                 <button
                   type="button"
-                  className="btn-primary"
+                  className="gbs-bp-btn-primary"
                   onClick={() => setShowNewTaskForm(!showNewTaskForm)}
-                  style={{ background: "linear-gradient(135deg, #0284c7, #0369a1)", display: "inline-flex", alignItems: "center", gap: "6px" }}
                 >
                   {showNewTaskForm ? "✕ Cancel" : "➕ Log Shift Duty / Task"}
                 </button>
               </div>
 
               {showNewTaskForm && (
-                <form onSubmit={handleCreateNewTask} style={{ background: "rgba(15, 23, 42, 0.7)", border: "1px solid rgba(56, 189, 248, 0.3)", borderRadius: "10px", padding: "16px", marginBottom: "16px" }}>
-                  <h4 style={{ margin: "0 0 10px", color: "#38bdf8" }}>Add Operational Shift Task to Campus Roster</h4>
-                  <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))", gap: "10px", marginBottom: "10px" }}>
+                <form
+                  onSubmit={handleCreateNewTask}
+                  style={{
+                    background: "#faf6f0",
+                    border: "1.5px solid #d5c7a9",
+                    borderRadius: "12px",
+                    padding: "16px",
+                    marginBottom: "16px"
+                  }}
+                >
+                  <h4 style={{ margin: "0 0 10px", color: "#4a0404" }}>Add Operational Shift Task to Campus Roster</h4>
+                  <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(210px, 1fr))", gap: "10px", marginBottom: "12px" }}>
                     <input
                       type="text"
                       required
                       placeholder="Task Title (e.g. Morning Perimeter & Lock Inspection)"
-                      className="filter-input"
                       value={newTaskInput.title}
                       onChange={(e) => setNewTaskInput({ ...newTaskInput, title: e.target.value })}
                     />
                     <select
-                      className="filter-select"
                       value={newTaskInput.category}
                       onChange={(e) => setNewTaskInput({ ...newTaskInput, category: e.target.value })}
                     >
                       <option value="DAILY_INSPECTION">Daily Facility Inspection</option>
                       <option value="GATE_DUTY">Campus Gate Security Duty</option>
-                      <option value="CLEANING_SANITATION">Hygiene & Sanitation Check</option>
-                      <option value="LOGISTICS_TRANSPORT">Fleet & Transport Logistics</option>
+                      <option value="CLEANING_SANITATION">Hygiene &amp; Sanitation Check</option>
+                      <option value="LOGISTICS_TRANSPORT">Fleet &amp; Transport Logistics</option>
                     </select>
                     <select
-                      className="filter-select"
                       value={newTaskInput.priority}
                       onChange={(e) => setNewTaskInput({ ...newTaskInput, priority: e.target.value })}
                     >
                       <option value="HIGH">High Priority</option>
-                      <option value="NORMAL">Normal Priority</option>
+                      <option value="MEDIUM">Normal Priority</option>
                       <option value="URGENT">Urgent Escalation</option>
                     </select>
                     <input
                       type="text"
                       placeholder="Location / Zone"
-                      className="filter-input"
                       value={newTaskInput.location}
                       onChange={(e) => setNewTaskInput({ ...newTaskInput, location: e.target.value })}
                     />
                   </div>
-                  <button type="submit" className="btn-primary" style={{ background: "#10b981", padding: "6px 14px", fontWeight: 700 }}>
+                  <button type="submit" className="gbs-bp-btn-primary">
                     💾 Save to Campus Roster
                   </button>
                 </form>
               )}
 
-              <div className="role-table-responsive">
-                <table className="role-table">
+              <div className="gbs-bp-table-wrap">
+                <table>
                   <thead>
                     <tr>
                       <th>Status</th>
                       <th>Task Title</th>
                       <th>Category</th>
                       <th>Priority</th>
-                      <th>Assigned Unit</th>
+                      <th>Location / Assigned Unit</th>
                       <th>Action</th>
                     </tr>
                   </thead>
                   <tbody>
-                    {tasks.length === 0 ? (
+                    {filteredTasks.length === 0 ? (
                       <tr>
-                        <td colSpan="6" style={{ textAlign: "center", padding: "1.5rem", color: "#94a3b8" }}>
-                          No duties or work orders have been recorded yet.
+                        <td colSpan="6" style={{ textAlign: "center", padding: "1.5rem" }}>
+                          {q ? `No operational duties match "${searchQuery}".` : "No duties or work orders have been recorded yet."}
                         </td>
                       </tr>
                     ) : (
-                      tasks.map((t) => (
+                      filteredTasks.map((t) => (
                         <tr key={t.id}>
                           <td>
-                            <span className={`badge-status ${t.status === "RESOLVED" || t.status === "COMPLETED" ? "badge-present" : "badge-late"}`}>
+                            <span className={`gbs-bp-badge ${t.status === "RESOLVED" || t.status === "COMPLETED" ? "approved" : "pending"}`}>
                               {t.status}
                             </span>
                           </td>
                           <td>
                             <strong>{t.title}</strong>
                             {t.ticket_number && (
-                              <div style={{ fontSize: "0.75rem", color: "#64748b" }}>{t.ticket_number}</div>
+                              <div className="bp-mono" style={{ fontSize: "0.86rem", color: "#4b5563" }}>{t.ticket_number}</div>
                             )}
                           </td>
-                          <td><span style={{ fontSize: "0.8rem", color: "#94a3b8" }}>{t.category}</span></td>
+                          <td>{t.category}</td>
                           <td>
-                            <span className={`staff-priority-pill ${t.priority === "HIGH" ? "priority-high" : "priority-normal"}`}>
+                            <span className={`gbs-bp-badge ${t.priority === "HIGH" || t.priority === "URGENT" ? "rejected" : "maroon"}`}>
                               {t.priority}
                             </span>
                           </td>
-                          <td>{t.location || t.assigned_staff || t.assignedTo || "Campus Maintenance"}</td>
+                          <td>{t.location || t.assigned_staff || "Campus Operations"}</td>
                           <td>
-                            <div style={{ display: "flex", gap: "6px", alignItems: "center" }}>
+                            <div style={{ display: "flex", gap: "8px", alignItems: "center", flexWrap: "wrap" }}>
                               <button
                                 type="button"
-                                className="btn-secondary"
-                                style={{ padding: "4px 10px", fontSize: "0.75rem", borderColor: "#38bdf8", color: "#38bdf8", cursor: "pointer" }}
+                                className="gbs-bp-btn-outline"
+                                style={{ padding: "6px 12px", minHeight: "34px" }}
                                 onClick={() => navigateToDetail(navigate, "activity", t.ticket_number || t.id, t, { returnTab: activeTab })}
-                                aria-label="View full task details on dedicated page"
                               >
                                 🔍 View
                               </button>
                               <button
                                 type="button"
-                                className="btn-secondary"
-                                style={{
-                                  padding: "4px 10px",
-                                  fontSize: "0.75rem",
-                                  background: t.status === "COMPLETED" || t.status === "RESOLVED"
-                                    ? "rgba(16, 185, 129, 0.2)"
-                                    : t.status === "IN_PROGRESS"
-                                      ? "rgba(56, 189, 248, 0.2)"
-                                      : "rgba(245, 158, 11, 0.2)",
-                                  color: t.status === "COMPLETED" || t.status === "RESOLVED"
-                                    ? "#34d399"
-                                    : t.status === "IN_PROGRESS"
-                                      ? "#38bdf8"
-                                      : "#fbbf24",
-                                  borderColor: t.status === "COMPLETED" || t.status === "RESOLVED"
-                                    ? "#10b981"
-                                    : t.status === "IN_PROGRESS"
-                                      ? "#38bdf8"
-                                      : "#f59e0b",
-                                  fontWeight: 800,
-                                  cursor: "pointer"
-                                }}
+                                className={t.status === "COMPLETED" || t.status === "RESOLVED" ? "gbs-bp-btn-gold" : "gbs-bp-btn-primary"}
+                                style={{ padding: "6px 12px", minHeight: "34px" }}
                                 onClick={() => handleToggleTask(t.id, t.status)}
                               >
                                 {t.status === "COMPLETED" || t.status === "RESOLVED"
                                   ? "✓ Completed"
                                   : t.status === "IN_PROGRESS"
-                                    ? "⚡ In Progress"
-                                    : "⏳ Pending"}
+                                    ? "⚡ Mark Completed"
+                                    : "▶ Start Task"}
                               </button>
                             </div>
                           </td>
@@ -642,16 +826,16 @@ export default function StaffDashboard() {
             <div className="role-workspace-card">
               <div className="workspace-title-row">
                 <div>
-                  <h2><span>📂</span> ADMISSIONS DOCUMENT INTAKE & VERIFICATION</h2>
-                  <p>Review submitted applicant certificates, birth records, and previous transcripts</p>
+                  <h2><span>📂</span> ADMISSIONS DOCUMENT INTAKE &amp; VERIFICATION</h2>
+                  <p>Verify submitted applicant certificates and route verified dossiers to the Headmaster for final decision</p>
                 </div>
-                <Link to="/admissions" className="btn-secondary">
+                <Link to="/admissions" className="gbs-bp-btn-outline" style={{ textDecoration: "none" }}>
                   Open Full Admissions Pipeline →
                 </Link>
               </div>
 
-              <div className="role-table-responsive">
-                <table className="role-table">
+              <div className="gbs-bp-table-wrap">
+                <table>
                   <thead>
                     <tr>
                       <th>App #</th>
@@ -663,43 +847,54 @@ export default function StaffDashboard() {
                     </tr>
                   </thead>
                   <tbody>
-                    {applications.length === 0 ? (
+                    {filteredApplications.length === 0 ? (
                       <tr>
-                        <td colSpan="6" style={{ textAlign: "center", padding: "1.5rem", color: "#94a3b8" }}>
-                          No pending applicant documents to verify.
+                        <td colSpan="6" style={{ textAlign: "center", padding: "1.5rem" }}>
+                          {q ? `No admission applications match "${searchQuery}".` : "No pending applicant documents to verify."}
                         </td>
                       </tr>
                     ) : (
-                      applications.map((app) => (
-                        <tr key={app.id}>
-                          <td><strong style={{ fontFamily: "monospace" }}>{app.applicationNumber}</strong></td>
-                          <td><strong>{app.studentFirstName} {app.studentLastName}</strong></td>
-                          <td>Grade {app.targetGradeLevel}</td>
-                          <td>{app.guardianPhone}</td>
-                          <td><span className="badge-status badge-late">{app.stage}</span></td>
-                          <td>
-                            <div style={{ display: "flex", gap: "6px", alignItems: "center" }}>
-                              <button
-                                type="button"
-                                className="btn-secondary"
-                                style={{ padding: "4px 10px", fontSize: "0.75rem", borderColor: "#38bdf8", color: "#38bdf8", cursor: "pointer" }}
-                                onClick={() => navigateToDetail(navigate, "admission", app.applicationNumber || app.id, app, { returnTab: activeTab })}
-                                aria-label="View admission application dossier on dedicated page"
-                              >
-                                🔍 View Dossier
-                              </button>
-                              <button
-                                type="button"
-                                className="btn-primary"
-                                style={{ padding: "4px 10px", fontSize: "0.75rem" }}
-                                onClick={() => setFeedback({ type: "success", message: `Application ${app.applicationNumber} verified and forwarded to Headmaster.` })}
-                              >
-                                ✅ Verify Documents
-                              </button>
-                            </div>
-                          </td>
-                        </tr>
-                      ))
+                      filteredApplications.map((app) => {
+                        const isVerified = ["VERIFIED", "APPROVED", "ENROLLED"].includes(String(app.stage || "").toUpperCase());
+                        return (
+                          <tr key={app.id}>
+                            <td><strong className="bp-mono">{app.applicationNumber}</strong></td>
+                            <td><strong>{app.studentFirstName} {app.studentLastName}</strong></td>
+                            <td>Grade {app.targetGradeLevel}</td>
+                            <td>{app.guardianPhone}</td>
+                            <td>
+                              <span className={`gbs-bp-badge ${isVerified ? "approved" : "pending"}`}>
+                                {app.stage || "INQUIRY"}
+                              </span>
+                            </td>
+                            <td>
+                              <div style={{ display: "flex", gap: "8px", alignItems: "center", flexWrap: "wrap" }}>
+                                <button
+                                  type="button"
+                                  className="gbs-bp-btn-outline"
+                                  style={{ padding: "6px 12px", minHeight: "34px" }}
+                                  onClick={() => navigateToDetail(navigate, "admission", app.applicationNumber || app.id, app, { returnTab: activeTab })}
+                                >
+                                  🔍 View Dossier
+                                </button>
+                                <button
+                                  type="button"
+                                  className={isVerified ? "gbs-bp-btn-gold" : "gbs-bp-btn-primary"}
+                                  style={{ padding: "6px 12px", minHeight: "34px" }}
+                                  disabled={verifyingAppId === app.id || isVerified}
+                                  onClick={() => handleVerifyApplicationDocuments(app)}
+                                >
+                                  {verifyingAppId === app.id
+                                    ? "Verifying..."
+                                    : isVerified
+                                      ? "✓ Verified"
+                                      : "✅ Verify Documents"}
+                                </button>
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      })
                     )}
                   </tbody>
                 </table>
@@ -712,54 +907,128 @@ export default function StaffDashboard() {
             <div className="role-workspace-card">
               <div className="workspace-title-row">
                 <div>
-                  <h2><span>🛠️</span> LOG FACILITY & MAINTENANCE REQUEST</h2>
-                  <p>Submit campus infrastructure repair and equipment calibration requests</p>
+                  <h2><span>🛠️</span> LOG FACILITY &amp; MAINTENANCE REQUEST</h2>
+                  <p>Submit campus infrastructure repairs and track logged maintenance work orders</p>
                 </div>
               </div>
 
-              <form onSubmit={handleSubmitTicket} style={{ background: "rgba(2, 6, 23, 0.5)", padding: "1.25rem", borderRadius: "12px", marginBottom: "1.5rem" }}>
-                <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))", gap: "12px", marginBottom: "12px" }}>
+              <form
+                onSubmit={handleSubmitTicket}
+                style={{
+                  background: "#faf6f0",
+                  border: "1.5px solid #d5c7a9",
+                  padding: "1.25rem",
+                  borderRadius: "12px",
+                  marginBottom: "1.5rem"
+                }}
+              >
+                <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(210px, 1fr))", gap: "12px", marginBottom: "12px" }}>
                   <input
                     type="text"
                     required
                     placeholder="Issue Title (e.g. Science Lab 2 Water Pressure)"
-                    className="filter-input"
                     value={newTicket.title}
                     onChange={(e) => setNewTicket({ ...newTicket, title: e.target.value })}
                   />
                   <select
-                    className="filter-select"
                     value={newTicket.location}
                     onChange={(e) => setNewTicket({ ...newTicket, location: e.target.value })}
                   >
+                    <option value="Main Academic Building">Main Academic Building</option>
                     <option value="Science Wing Lab 2">Science Wing Lab 2</option>
                     <option value="Auditorium Complex">Auditorium Complex</option>
                     <option value="Sports Pavilion">Sports Pavilion</option>
-                    <option value="Dining Hall & Kitchen">Dining Hall & Kitchen</option>
+                    <option value="Dining Hall & Kitchen">Dining Hall &amp; Kitchen</option>
                   </select>
                   <select
-                    className="filter-select"
                     value={newTicket.category}
                     onChange={(e) => setNewTicket({ ...newTicket, category: e.target.value })}
                   >
-                    <option value="PLUMBING">Plumbing & Water</option>
-                    <option value="ELECTRICAL">Electrical & Lighting</option>
-                    <option value="HVAC">Air Conditioning & HVAC</option>
-                    <option value="FURNITURE">Desk & Seating Repair</option>
+                    <option value="PLUMBING">Plumbing &amp; Water</option>
+                    <option value="ELECTRICAL">Electrical &amp; Lighting</option>
+                    <option value="HVAC">Air Conditioning &amp; HVAC</option>
+                    <option value="FURNITURE">Desk &amp; Seating Repair</option>
+                    <option value="STRUCTURAL">Building &amp; Grounds</option>
                   </select>
                   <select
-                    className="filter-select"
                     value={newTicket.priority}
                     onChange={(e) => setNewTicket({ ...newTicket, priority: e.target.value })}
                   >
                     <option value="HIGH">High Priority</option>
-                    <option value="NORMAL">Standard Priority</option>
+                    <option value="MEDIUM">Standard Priority</option>
+                    <option value="URGENT">Urgent Emergency</option>
                   </select>
+                  <input
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    placeholder={`Estimated Repair Cost (${activeCurrency.symbol}, optional)`}
+                    value={newTicket.estimatedCost}
+                    onChange={(e) => setNewTicket({ ...newTicket, estimatedCost: e.target.value })}
+                  />
                 </div>
-                <button type="submit" className="btn-primary">
-                  🚀 Dispatch Maintenance Request
+                <textarea
+                  rows={2}
+                  placeholder="Repair details, affected room/equipment, or vendor notes..."
+                  style={{ width: "100%", marginBottom: "12px" }}
+                  value={newTicket.description}
+                  onChange={(e) => setNewTicket({ ...newTicket, description: e.target.value })}
+                />
+                <button type="submit" className="gbs-bp-btn-primary" disabled={loading}>
+                  {loading ? "Saving Work Order..." : "🚀 Dispatch Maintenance Request"}
                 </button>
               </form>
+
+              <h3 style={{ margin: "0 0 10px" }}>Logged Maintenance Work Orders ({filteredTasks.length})</h3>
+              <div className="gbs-bp-table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Ticket #</th>
+                      <th>Issue Title</th>
+                      <th>Category</th>
+                      <th>Location</th>
+                      <th>Est. Cost ({activeCurrency.code})</th>
+                      <th>Status</th>
+                      <th>Update</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {filteredTasks.length === 0 ? (
+                      <tr>
+                        <td colSpan="7" style={{ textAlign: "center", padding: "1.25rem" }}>
+                          No maintenance tickets logged yet.
+                        </td>
+                      </tr>
+                    ) : (
+                      filteredTasks.map((t) => (
+                        <tr key={`mnt-${t.id}`}>
+                          <td><strong className="bp-mono">{t.ticket_number || `#${t.id}`}</strong></td>
+                          <td><strong>{t.title}</strong></td>
+                          <td>{t.category}</td>
+                          <td>{t.location}</td>
+                          <td>{activeCurrency.symbol} {Number(t.estimated_cost || 0).toFixed(2)}</td>
+                          <td>
+                            <span className={`gbs-bp-badge ${t.status === "COMPLETED" || t.status === "RESOLVED" ? "approved" : "pending"}`}>
+                              {t.status}
+                            </span>
+                          </td>
+                          <td>
+                            <button
+                              type="button"
+                              className="gbs-bp-btn-outline"
+                              style={{ padding: "5px 11px", minHeight: "34px" }}
+                              onClick={() => handleToggleTask(t.id, t.status)}
+                            >
+                              Advance Status
+                            </button>
+                          </td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              </div>
             </div>
           )}
 
@@ -768,18 +1037,26 @@ export default function StaffDashboard() {
             <div className="role-workspace-card">
               <div className="workspace-title-row">
                 <div>
-                  <h2><span>🚨</span> INCIDENT & CAMPUS SAFETY ESCALATION</h2>
-                  <p>Direct immediate emergency reporting to campus safety officers and administration</p>
+                  <h2><span>🚨</span> INCIDENT &amp; CAMPUS SAFETY ESCALATION</h2>
+                  <p>Direct immediate emergency reporting to campus safety officers and the Headmaster</p>
                 </div>
               </div>
 
-              <form onSubmit={handleSubmitIncident} style={{ background: "rgba(2, 6, 23, 0.5)", padding: "1.25rem", borderRadius: "12px" }}>
-                <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))", gap: "12px", marginBottom: "12px" }}>
+              <form
+                onSubmit={handleSubmitIncident}
+                style={{
+                  background: "#fef2f2",
+                  border: "1.5px solid #fca5a5",
+                  padding: "1.25rem",
+                  borderRadius: "12px",
+                  marginBottom: "1.5rem"
+                }}
+              >
+                <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(210px, 1fr))", gap: "12px", marginBottom: "12px" }}>
                   <input
                     type="text"
                     required
                     placeholder="Incident Headline"
-                    className="filter-input"
                     value={incident.title}
                     onChange={(e) => setIncident({ ...incident, title: e.target.value })}
                   />
@@ -787,12 +1064,10 @@ export default function StaffDashboard() {
                     type="text"
                     required
                     placeholder="Specific Location (e.g. West Gate Parking)"
-                    className="filter-input"
                     value={incident.location}
                     onChange={(e) => setIncident({ ...incident, location: e.target.value })}
                   />
                   <select
-                    className="filter-select"
                     value={incident.severity}
                     onChange={(e) => setIncident({ ...incident, severity: e.target.value })}
                   >
@@ -805,111 +1080,150 @@ export default function StaffDashboard() {
                   rows={3}
                   required
                   placeholder="Describe incident, parties involved, and immediate actions taken..."
-                  className="filter-input"
                   style={{ width: "100%", marginBottom: "12px" }}
                   value={incident.details}
                   onChange={(e) => setIncident({ ...incident, details: e.target.value })}
                 />
-                <button type="submit" className="btn-primary" style={{ background: "linear-gradient(135deg, #ef4444, #b91c1c)" }} disabled={loading}>
-                  🚨 Escalate Emergency Alert
+                <button
+                  type="submit"
+                  className="gbs-bp-btn-primary"
+                  style={{ background: "#b91c1c", borderColor: "#991b1b" }}
+                  disabled={loading}
+                >
+                  {loading ? "Escalating..." : "🚨 Escalate Emergency Alert"}
                 </button>
               </form>
+
+              <h3 style={{ margin: "0 0 10px" }}>Recent Escalated Safety Reports ({incidentHistory.length})</h3>
+              <div className="gbs-bp-table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Logged At</th>
+                      <th>Escalation Summary</th>
+                      <th>Priority</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {incidentHistory.length === 0 ? (
+                      <tr>
+                        <td colSpan="3" style={{ textAlign: "center", padding: "1.25rem" }}>
+                          No safety escalations recorded for this campus session.
+                        </td>
+                      </tr>
+                    ) : (
+                      incidentHistory.map((m, idx) => (
+                        <tr key={m.id || idx}>
+                          <td>{m.createdAt ? new Date(m.createdAt).toLocaleString() : "Recent"}</td>
+                          <td>{m.content || m.body}</td>
+                          <td><span className="gbs-bp-badge rejected">{m.priority || "HIGH"}</span></td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              </div>
             </div>
           )}
 
-          {/* TAB 5: INVENTORY DEPOT & SUPPLIES (FIXED: NEVER EMPTY BLANK SCREEN) */}
+          {/* TAB 5: INVENTORY DEPOT & SUPPLIES */}
           {activeTab === "inventory" && (
             <div className="role-workspace-card">
               <div className="workspace-title-row">
                 <div>
-                  <h2><span>📦</span> CAMPUS INVENTORY DEPOT & SUPPLY CHAIN</h2>
-                  <p>Real-time campus supplies, laboratory reagents, stationary depot, and stock replenishment</p>
+                  <h2><span>📦</span> CAMPUS INVENTORY DEPOT &amp; SUPPLY CHAIN</h2>
+                  <p>Live campus supplies, stock replenishment, and procurement requisitions</p>
                 </div>
                 <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
                   <button
                     type="button"
-                    className="btn-primary"
+                    className="gbs-bp-btn-primary"
                     onClick={() => setShowReqForm(!showReqForm)}
-                    style={{ background: "linear-gradient(135deg, #10b981, #059669)", display: "inline-flex", alignItems: "center", gap: "6px" }}
                   >
                     {showReqForm ? "✕ Cancel" : "➕ Request Supplies / Requisition"}
                   </button>
-                  <Link
-                    to="/inventory"
-                    className="btn-secondary"
-                    style={{ borderColor: "#38bdf8", color: "#38bdf8", display: "inline-flex", alignItems: "center", gap: "6px" }}
-                  >
+                  <Link to="/inventory" className="gbs-bp-btn-outline" style={{ textDecoration: "none" }}>
                     🔍 Open Full Supply Hub
                   </Link>
                 </div>
               </div>
 
               {/* KPI Mini-HUD */}
-              <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))", gap: "12px", marginBottom: "16px" }}>
-                <div style={{ background: "rgba(15, 23, 42, 0.7)", border: "1px solid rgba(56, 189, 248, 0.3)", borderRadius: "10px", padding: "12px" }}>
-                  <span style={{ fontSize: "0.72rem", color: "#94a3b8", display: "block" }}>TOTAL TRACKED SKUs</span>
-                  <strong style={{ fontSize: "1.3rem", color: "#38bdf8" }}>{inventoryItems.length} Products</strong>
+              <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(190px, 1fr))", gap: "12px", marginBottom: "16px" }}>
+                <div className="gbs-bp-card" style={{ padding: "14px" }}>
+                  <div style={{ fontSize: "0.86rem", fontWeight: 700, color: "#4a0404" }}>TOTAL TRACKED SKUs</div>
+                  <strong style={{ fontSize: "1.35rem" }}>{inventoryItems.length} Products</strong>
                 </div>
-                <div style={{ background: "rgba(15, 23, 42, 0.7)", border: "1px solid rgba(16, 185, 129, 0.3)", borderRadius: "10px", padding: "12px" }}>
-                  <span style={{ fontSize: "0.72rem", color: "#94a3b8", display: "block" }}>TOTAL STOCK UNITS</span>
-                  <strong style={{ fontSize: "1.3rem", color: "#34d399" }}>
-                    {inventoryItems.reduce((acc, it) => acc + (it.quantity_on_hand || 0), 0)} Units
+                <div className="gbs-bp-card" style={{ padding: "14px" }}>
+                  <div style={{ fontSize: "0.86rem", fontWeight: 700, color: "#047857" }}>TOTAL STOCK UNITS</div>
+                  <strong style={{ fontSize: "1.35rem" }}>
+                    {inventoryItems.reduce((acc, it) => acc + Number(it.quantity_on_hand || 0), 0)} Units
                   </strong>
                 </div>
-                <div style={{ background: "rgba(15, 23, 42, 0.7)", border: "1px solid rgba(245, 158, 11, 0.3)", borderRadius: "10px", padding: "12px" }}>
-                  <span style={{ fontSize: "0.72rem", color: "#94a3b8", display: "block" }}>LOW STOCK ALERTS</span>
-                  <strong style={{ fontSize: "1.3rem", color: "#fbbf24" }}>
-                    {inventoryItems.filter((it) => it.status === "LOW_STOCK").length} Items
-                  </strong>
+                <div className="gbs-bp-card" style={{ padding: "14px" }}>
+                  <div style={{ fontSize: "0.86rem", fontWeight: 700, color: "#92400e" }}>LOW STOCK ALERTS</div>
+                  <strong style={{ fontSize: "1.35rem" }}>{lowStockCount} Items</strong>
                 </div>
-                <div style={{ background: "rgba(15, 23, 42, 0.7)", border: "1px solid rgba(139, 92, 246, 0.3)", borderRadius: "10px", padding: "12px" }}>
-                  <span style={{ fontSize: "0.72rem", color: "#94a3b8", display: "block" }}>VALUATION ({activeCurrency.code})</span>
-                  <strong style={{ fontSize: "1.3rem", color: "#c084fc" }}>
-                    {activeCurrency.symbol} {inventoryItems.reduce((acc, it) => acc + ((it.quantity_on_hand || 0) * (it.unit_price || 0)), 0).toFixed(2)}
+                <div className="gbs-bp-card" style={{ padding: "14px" }}>
+                  <div style={{ fontSize: "0.86rem", fontWeight: 700, color: "#4a0404" }}>VALUATION ({activeCurrency.code})</div>
+                  <strong style={{ fontSize: "1.35rem" }}>
+                    {activeCurrency.symbol} {inventoryItems.reduce((acc, it) => acc + (Number(it.quantity_on_hand || 0) * Number(it.unit_price || 0)), 0).toFixed(2)}
                   </strong>
                 </div>
               </div>
 
-              {/* Requisition Form */}
               {showReqForm && (
-                <form onSubmit={handleRequisitionSubmit} style={{ background: "rgba(15, 23, 42, 0.8)", border: "1px solid rgba(16, 185, 129, 0.4)", borderRadius: "10px", padding: "16px", marginBottom: "16px" }}>
-                  <h4 style={{ margin: "0 0 10px", color: "#34d399" }}>Submit Supply Requisition to Procurement</h4>
+                <form
+                  onSubmit={handleRequisitionSubmit}
+                  style={{
+                    background: "#faf6f0",
+                    border: "1.5px solid #d5c7a9",
+                    borderRadius: "12px",
+                    padding: "16px",
+                    marginBottom: "16px"
+                  }}
+                >
+                  <h4 style={{ margin: "0 0 10px", color: "#4a0404" }}>Submit Supply Requisition to Procurement</h4>
                   <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))", gap: "10px", marginBottom: "10px" }}>
                     <input
                       type="text"
                       required
                       placeholder="Item Name / Requisition Detail"
-                      className="filter-input"
                       value={newRequisitionItem.itemName}
                       onChange={(e) => setNewRequisitionItem({ ...newRequisitionItem, itemName: e.target.value })}
                     />
                     <input
                       type="number"
                       min="1"
+                      required
                       placeholder="Quantity"
-                      className="filter-input"
                       value={newRequisitionItem.quantity}
                       onChange={(e) => setNewRequisitionItem({ ...newRequisitionItem, quantity: parseInt(e.target.value, 10) || 1 })}
                     />
                     <select
-                      className="filter-select"
                       value={newRequisitionItem.urgency}
                       onChange={(e) => setNewRequisitionItem({ ...newRequisitionItem, urgency: e.target.value })}
                     >
                       <option value="LOW">Low Urgency (Routine Stock)</option>
                       <option value="MEDIUM">Medium Urgency</option>
-                      <option value="HIGH">High Urgency (Mid-Term Exams / Lab)</option>
+                      <option value="HIGH">High Urgency (Exams / Lab)</option>
                     </select>
+                    <input
+                      type="text"
+                      placeholder="Notes (optional)"
+                      value={newRequisitionItem.notes}
+                      onChange={(e) => setNewRequisitionItem({ ...newRequisitionItem, notes: e.target.value })}
+                    />
                   </div>
-                  <button type="submit" className="btn-primary" style={{ background: "#10b981", padding: "6px 14px", fontWeight: 700 }}>
+                  <button type="submit" className="gbs-bp-btn-primary">
                     📤 Submit Requisition to Bursar
                   </button>
                 </form>
               )}
 
               {/* Live Inventory Table */}
-              <div className="role-table-responsive">
-                <table className="role-table">
+              <div className="gbs-bp-table-wrap" style={{ marginBottom: "20px" }}>
+                <table>
                   <thead>
                     <tr>
                       <th>SKU Code</th>
@@ -924,46 +1238,83 @@ export default function StaffDashboard() {
                     </tr>
                   </thead>
                   <tbody>
-                    {inventoryItems.map((it) => (
-                      <tr key={it.id}>
-                        <td><strong style={{ color: "#38bdf8", fontFamily: "monospace" }}>{it.item_code}</strong></td>
-                        <td><strong>{it.name}</strong></td>
-                        <td><span style={{ fontSize: "0.8rem", color: "#94a3b8" }}>{it.category}</span></td>
-                        <td>
-                          <span style={{ fontSize: "1rem", fontWeight: 800, color: it.quantity_on_hand <= it.reorder_level ? "#f87171" : "#34d399" }}>
-                            {it.quantity_on_hand}
-                          </span>{" "}
-                          <span style={{ fontSize: "0.75rem", color: "#64748b" }}>{it.unit}</span>
-                        </td>
-                        <td>{it.reorder_level}</td>
-                        <td style={{ fontWeight: 700 }}>{activeCurrency.symbol} {Number(it.unit_price || 0).toFixed(2)}</td>
-                        <td>📍 {it.location}</td>
-                        <td>
-                          <span style={{
-                            fontSize: "0.75rem",
-                            fontWeight: 800,
-                            padding: "2px 8px",
-                            borderRadius: "6px",
-                            background: it.status === "IN_STOCK" ? "rgba(16, 185, 129, 0.2)" : "rgba(239, 68, 68, 0.2)",
-                            color: it.status === "IN_STOCK" ? "#34d399" : "#f87171",
-                            border: `1px solid ${it.status === "IN_STOCK" ? "rgba(16, 185, 129, 0.4)" : "rgba(239, 68, 68, 0.4)"}`
-                          }}>
-                            {it.status === "IN_STOCK" ? "✓ IN STOCK" : "⚠️ LOW STOCK"}
-                          </span>
-                        </td>
-                        <td>
-                          <button
-                            type="button"
-                            className="btn-secondary"
-                            onClick={() => handleQuickRestock(it.id, 10)}
-                            style={{ padding: "3px 8px", fontSize: "0.74rem", borderColor: "#10b981", color: "#34d399", cursor: "pointer" }}
-                            aria-label="Restock +10 units immediately"
-                          >
-                            +10 Restock
-                          </button>
+                    {filteredInventory.length === 0 ? (
+                      <tr>
+                        <td colSpan="9" style={{ textAlign: "center", padding: "1.5rem" }}>
+                          {q ? `No inventory SKUs match "${searchQuery}".` : "No inventory items registered in this campus store yet."}
                         </td>
                       </tr>
-                    ))}
+                    ) : (
+                      filteredInventory.map((it) => (
+                        <tr key={it.id}>
+                          <td><strong className="bp-mono">{it.item_code}</strong></td>
+                          <td><strong>{it.name}</strong></td>
+                          <td>{it.category}</td>
+                          <td>
+                            <strong>{it.quantity_on_hand}</strong> {it.unit}
+                          </td>
+                          <td>{it.reorder_level}</td>
+                          <td><strong>{activeCurrency.symbol} {Number(it.unit_price || 0).toFixed(2)}</strong></td>
+                          <td>📍 {it.location}</td>
+                          <td>
+                            <span className={`gbs-bp-badge ${it.status === "IN_STOCK" ? "approved" : "rejected"}`}>
+                              {it.status === "IN_STOCK" ? "✓ IN STOCK" : "⚠️ LOW STOCK"}
+                            </span>
+                          </td>
+                          <td>
+                            <button
+                              type="button"
+                              className="gbs-bp-btn-gold"
+                              style={{ padding: "5px 11px", minHeight: "34px" }}
+                              onClick={() => handleQuickRestock(it.id, 10)}
+                            >
+                              +10 Restock
+                            </button>
+                          </td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              </div>
+
+              {/* Submitted Supply Requisitions Ledger */}
+              <h3 style={{ margin: "0 0 10px" }}>Supply Requisitions Ledger ({filteredRequisitions.length})</h3>
+              <div className="gbs-bp-table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Requisition #</th>
+                      <th>Requested Supply</th>
+                      <th>Qty</th>
+                      <th>Department</th>
+                      <th>Urgency</th>
+                      <th>Status</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {filteredRequisitions.length === 0 ? (
+                      <tr>
+                        <td colSpan="6" style={{ textAlign: "center", padding: "1.25rem" }}>
+                          No supply requisitions submitted yet.
+                        </td>
+                      </tr>
+                    ) : (
+                      filteredRequisitions.map((r) => (
+                        <tr key={r.id || r.request_number}>
+                          <td><strong className="bp-mono">{r.request_number}</strong></td>
+                          <td><strong>{r.item_name}</strong></td>
+                          <td>{r.quantity_requested}</td>
+                          <td>{r.department}</td>
+                          <td>{r.urgency}</td>
+                          <td>
+                            <span className={`gbs-bp-badge ${r.status === "FULFILLED" || r.status === "APPROVED" ? "approved" : r.status === "REJECTED" ? "rejected" : "pending"}`}>
+                              {r.status}
+                            </span>
+                          </td>
+                        </tr>
+                      ))
+                    )}
                   </tbody>
                 </table>
               </div>
@@ -972,10 +1323,7 @@ export default function StaffDashboard() {
 
           {activeTab === "stationery" && (
             <div className="role-workspace-card">
-              <SchoolStationeryHubPanel
-                mode="STAFF"
-                currentUser={(() => { try { return JSON.parse(localStorage.getItem("gbs_user") || "null") || { role: "STAFF" }; } catch { return { role: "STAFF" }; } })()}
-              />
+              <SchoolStationeryHubPanel mode="STAFF" currentUser={currentUser} />
             </div>
           )}
 
@@ -992,7 +1340,7 @@ export default function StaffDashboard() {
 
           {activeTab === "clinic" && (
             <SchoolClinicHubPanel
-              mode="STAFF"
+              mode="SELF"
               currentUser={currentUser}
               onFeedback={(msg) => setFeedback({ type: "success", message: msg })}
             />
@@ -1000,14 +1348,12 @@ export default function StaffDashboard() {
         </main>
       </GBSDashboardBlueprintShell>
 
-      {/* Universal Role Operating Guide Modal */}
       <UniversalRoleGuideModal
         role="STAFF"
         isOpen={showStaffGuideModal}
         onClose={() => setShowStaffGuideModal(false)}
       />
 
-      {/* Official Digital Staff ID Card Modal */}
       <UniversalDigitalIDCardModal
         isOpen={showMyIdCardModal}
         onClose={() => setShowMyIdCardModal(false)}

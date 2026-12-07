@@ -57,17 +57,26 @@ class FacilityService {
     return [...pgTickets, ...storeTickets.filter((t) => !seen.has(String(t.id)))];
   }
 
-  async createTicket(tenantId = 1, data = {}) {
+  async createTicket(tenantId = 1, data = {}, actor = null) {
     const tid = parseInt(tenantId, 10) || 1;
+    const rawTitle = String(data.title || '').trim();
+    if (!rawTitle) {
+      throw new AppError('Facility ticket title is required.', 400);
+    }
+    const rawCost = data.estimatedCost !== undefined && data.estimatedCost !== '' ? Number(data.estimatedCost) : 0;
+    if (!Number.isFinite(rawCost) || rawCost < 0) {
+      throw new AppError('Estimated cost must be a valid non-negative number.', 400);
+    }
     const ticketNumber = `TKT-${new Date().getFullYear()}-${Date.now().toString().slice(-5)}${Math.floor(10 + Math.random() * 90)}`;
-    const title = data.title || 'General Maintenance Inspection';
-    const category = (data.category || 'STRUCTURAL').toUpperCase();
-    const location = data.location || 'General Campus Grounds';
-    const priority = (data.priority || 'MEDIUM').toUpperCase();
-    const estimatedCost = parseFloat(data.estimatedCost) || 0.00;
-    const assignedStaff = data.assignedStaff || 'Unassigned Staff Lead';
-    const reportedBy = data.reportedBy || 'Operations Lead';
-    const resolutionNotes = data.resolutionNotes || '';
+    const title = rawTitle;
+    const category = String(data.category || 'STRUCTURAL').trim().toUpperCase();
+    const location = String(data.location || 'General Campus Grounds').trim();
+    const priority = String(data.priority || 'MEDIUM').trim().toUpperCase();
+    const estimatedCost = Number(rawCost.toFixed(2));
+    const assignedStaff = String(data.assignedStaff || 'Unassigned Staff Lead').trim();
+    const actorFullName = actor ? `${actor.firstName || ''} ${actor.lastName || ''}`.trim() : '';
+    const reportedBy = actorFullName || actor?.email || String(data.reportedBy || 'Operations Lead').trim();
+    const resolutionNotes = String(data.resolutionNotes || data.description || '').trim();
 
     let created = null;
     try {
@@ -113,7 +122,7 @@ class FacilityService {
           tenantId: tid,
           action: 'FACILITY_TICKET_CREATED',
           module: 'FACILITY',
-          details: `Ticket ${ticketNumber} created for ${location}: ${title} ($${estimatedCost})`
+          details: `Ticket ${ticketNumber} created for ${location}: ${title} (Estimated Cost: ${estimatedCost})`
         }
       });
     } catch (_) {}
@@ -121,12 +130,19 @@ class FacilityService {
     return created;
   }
 
-  async updateTicketStatus(id, tenantId = 1, data = {}) {
+  async updateTicketStatus(id, tenantId = 1, data = {}, actor = null) {
     const tid = parseInt(tenantId, 10) || 1;
-    const status = (data.status || 'IN_PROGRESS').toUpperCase();
-    const actualCost = parseFloat(data.actualCost) || 0.00;
-    const notes = data.resolutionNotes || '';
-    const assignedStaff = data.assignedStaff;
+    const status = String(data.status || '').trim().toUpperCase();
+    if (!status || !['PENDING', 'OPEN', 'APPROVED', 'IN_PROGRESS', 'COMPLETED', 'RESOLVED', 'REJECTED'].includes(status)) {
+      throw new AppError('Valid ticket status is required (PENDING, OPEN, APPROVED, IN_PROGRESS, COMPLETED, RESOLVED, REJECTED).', 400);
+    }
+    const rawActual = data.actualCost !== undefined && data.actualCost !== '' ? Number(data.actualCost) : 0;
+    if (!Number.isFinite(rawActual) || rawActual < 0) {
+      throw new AppError('Actual cost must be a valid non-negative number.', 400);
+    }
+    const actualCost = Number(rawActual.toFixed(2));
+    const notes = String(data.resolutionNotes || '').trim();
+    const assignedStaff = data.assignedStaff ? String(data.assignedStaff).trim() : undefined;
 
     let updatedRecord = null;
     const parsedId = parseInt(id, 10);
@@ -188,7 +204,7 @@ class FacilityService {
           tenantId: tid,
           action: 'FACILITY_TICKET_STATUS_UPDATED',
           module: 'FACILITY',
-          details: `Ticket ${updatedRecord.ticket_number} status set to ${status}. Actual cost: $${actualCost}`
+          details: `Ticket ${updatedRecord.ticket_number} status set to ${status}. Actual cost: ${actualCost}`
         }
       });
     } catch (_) {}

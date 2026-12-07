@@ -6,12 +6,12 @@ const { restrictTo } = require('../../middleware/rbac.middleware');
 const { tenantStatusGuard, tenantIsolationGuard } = require('../../middleware/tenant.middleware');
 
 const FACILITY_STAFF_ROLES = [
-  'ADMIN', 'SUPER_ADMIN', 'HEADMASTER', 'PRINCIPAL',
+  'ADMIN', 'SUPER_ADMIN', 'HEADMASTER', 'PRINCIPAL', 'CHANCELLOR',
   'STAFF', 'TEACHER', 'SECRETARY', 'ACCOUNTANT', 'HR',
   'CLINIC_DOCTOR', 'CLINIC_NURSE', 'DEVELOPER'
 ];
 const FACILITY_MANAGER_ROLES = [
-  'ADMIN', 'SUPER_ADMIN', 'HEADMASTER', 'PRINCIPAL',
+  'ADMIN', 'SUPER_ADMIN', 'HEADMASTER', 'PRINCIPAL', 'CHANCELLOR',
   'STAFF', 'HR', 'DEVELOPER'
 ];
 
