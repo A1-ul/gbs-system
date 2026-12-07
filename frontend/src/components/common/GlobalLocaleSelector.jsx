@@ -124,6 +124,8 @@ export default function GlobalLocaleSelector({
     >
       {renderCountryDropdown && (
         <select
+          id="gbs-country-norms-select"
+          name="gbsCountryNorms"
           aria-label="Select Country and Educational Norms"
           data-testid="country-norms-select"
           value={countryCode}
@@ -139,6 +141,8 @@ export default function GlobalLocaleSelector({
       )}
 
       <select
+        id={isTopbar ? "gbs-dashboard-language-select" : "gbs-system-language-select"}
+        name="gbsPreferredLanguage"
         aria-label="Select Preferred System Language"
         data-testid={isTopbar ? "dashboard-language-select" : "footer-language-select"}
         value={languageCode}

@@ -1,363 +1,1594 @@
-@import url('https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700;800;900&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap');
+/* ============================================================================
+   GBS COMPANY / GBS SCHOOL MANAGEMENT SYSTEM — MAIN LOGIN PAGE (v4.0)
+   Executive Architectural Blueprint Design:
+     - Full-bleed golden-hour campus architectural backdrop
+     - Sweeping Royal Maroon (#6A080E), Metallic Gold (#D4AF37 / #F3CC58) &
+       Brushed Pearl-Silver (#D8DCE3) curved ribbon backdrop
+     - Exact Official GBS System Crest Badge (/assets/gbs_crest_badge.jpg)
+     - Elevated Ivory-White Sign-In Card with orderly grouped role selector
+     - Executive Maroon & Angled Metallic Gold Footer Bar
+     - Zero tooltips, zero hover layout-shake, full responsive mobile support
+   ============================================================================ */
 
-.login-container {
+.gbs-main-login-page {
+  --ml-maroon-950: #3d0306;
+  --ml-maroon-900: #54050a;
+  --ml-maroon-800: #6e080e;
+  --ml-maroon-700: #871017;
+  --ml-maroon-600: #a01820;
+  --ml-gold-600: #b27d12;
+  --ml-gold-500: #d4a024;
+  --ml-gold-400: #ecc24b;
+  --ml-gold-300: #f9df86;
+  --ml-ivory: #fffdf9;
+  --ml-ink-900: #1b1f27;
+  --ml-ink-700: #374151;
+  --ml-ink-500: #64748b;
+  --ml-border: #d5d9e2;
+
   position: relative;
-  min-height: 100vh;
+  min-height: 100dvh;
+  width: 100%;
   display: flex;
   flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  font-family: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
-  color: #f8fafc;
-  overflow-x: hidden;
-  overflow-y: auto;
-  -webkit-overflow-scrolling: touch;
-  padding: 1.5rem;
+  justify-content: space-between;
+  overflow-x: clip;
+  background-color: #c5c9d2;
+  color: var(--ml-ink-900);
+  isolation: isolate;
 }
 
-.login-campus-bg {
-  position: absolute;
-  inset: 0;
-  background-size: cover;
-  background-position: center;
-  filter: brightness(0.72) contrast(1.08) saturate(1.15);
-  transform: scale(1.02);
-  transition: transform 10s ease;
+.gbs-main-login-page,
+.gbs-main-login-page *,
+.gbs-main-login-page *::before,
+.gbs-main-login-page *::after {
+  font-family: "Plus Jakarta Sans", "Inter", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif !important;
+  box-sizing: border-box;
 }
 
-.login-overlay {
-  position: absolute;
-  inset: 0;
-  background:
-    radial-gradient(circle at 18% 18%, rgba(212, 175, 55, 0.16) 0%, transparent 48%),
-    radial-gradient(circle at 82% 22%, rgba(56, 189, 248, 0.16) 0%, transparent 45%),
-    linear-gradient(135deg, rgba(5, 13, 26, 0.88) 0%, rgba(8, 20, 40, 0.88) 50%, rgba(15, 35, 71, 0.92) 100%);
-  backdrop-filter: blur(4px);
+.gbs-main-login-page code,
+.gbs-main-login-page .gbs-ml-mono {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace !important;
 }
 
-.system-live-bar {
+/* ============================================================================
+   1. FULL-BLEED ARCHITECTURAL BACKDROP & SWEEPING MAROON/GOLD/SILVER RIBBONS
+   ============================================================================ */
+
+/* Keep floating corner pills out of the way on Main Login Page (both Translator & Voice AI are accessible cleanly from the top utility bar) */
+html:has(body.gbs-main-login-active) {
+  scrollbar-gutter: auto;
+}
+
+body.gbs-main-login-active [data-gbs-translator-pill="true"],
+body.gbs-main-login-active .gbs-voice-assistant-launcher {
+  display: none !important;
+}
+
+.gbs-ml-canvas {
   position: relative;
-  z-index: 10;
+  flex: 1 1 auto;
+  width: 100%;
   display: flex;
-  flex-wrap: wrap;
-  gap: 1.25rem;
-  justify-content: center;
-  background: linear-gradient(90deg, rgba(56, 14, 20, 0.96) 0%, rgba(75, 44, 27, 0.95) 50%, rgba(39, 39, 42, 0.96) 100%);
-  backdrop-filter: blur(14px);
-  border: 1.5px solid rgba(212, 175, 55, 0.55);
-  border-radius: 30px;
-  padding: 0.5rem 1.25rem;
-  margin-bottom: 1.5rem;
-  font-size: 0.75rem;
-  color: #fef3c7;
-  box-shadow: 0 10px 25px -5px rgba(24, 10, 8, 0.65), 0 0 18px rgba(92, 24, 34, 0.45);
+  flex-direction: column;
+  justify-content: space-between;
+  overflow: hidden;
+  padding: 12px clamp(16px, 3.2vw, 48px) 16px;
 }
 
-.live-status-item {
+.gbs-ml-bg-photo {
+  position: absolute;
+  inset: 0;
+  background-image: url("/assets/gbs-login-hero-campus.jpg");
+  background-size: cover;
+  background-position: 34% center;
+  background-repeat: no-repeat;
+  z-index: 0;
+  pointer-events: none;
+  filter: contrast(1.04) saturate(1.12);
+}
+
+/* Soft daylight legibility veil on upper-left sky & warm depth at bottom-left courtyard */
+.gbs-ml-bg-scrim {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+  background:
+    radial-gradient(ellipse 48% 50% at 18% 28%, rgba(255, 253, 248, 0.88) 0%, rgba(255, 250, 240, 0.56) 54%, rgba(255, 250, 240, 0) 100%),
+    linear-gradient(180deg, rgba(255, 252, 246, 0.16) 0%, rgba(255, 252, 246, 0.04) 45%, rgba(28, 16, 8, 0.62) 100%),
+    linear-gradient(90deg, rgba(255, 252, 246, 0.28) 0%, rgba(255, 252, 246, 0.05) 48%, rgba(20, 12, 16, 0.12) 100%);
+}
+
+/* Sweeping vector ribbon backdrop (Gold + Royal Maroon + Pearl Silver) */
+.gbs-ml-ribbon-layer {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 2;
+  pointer-events: none;
+  overflow: hidden;
+}
+
+.gbs-ml-ribbon-svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+/* ============================================================================
+   2. TOP COMPACT UTILITY STRIP (Locale, Admissions, Video Guides, Voice, PWA)
+   ============================================================================ */
+
+.gbs-ml-top-utility {
+  position: relative;
+  z-index: 12;
+  width: 100%;
+  max-width: 1380px;
+  margin: 0 auto 10px;
   display: flex;
   align-items: center;
-  gap: 0.4rem;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
 }
 
-.live-status-item strong {
-  color: #fbbf24;
+.gbs-ml-utility-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
 }
 
-.status-dot {
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: #64748b;
+.gbs-ml-util-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border-radius: 999px;
+  background: rgba(255, 253, 249, 0.88);
+  backdrop-filter: blur(10px);
+  border: 1px solid rgba(135, 16, 23, 0.24);
+  color: var(--ml-maroon-900);
+  font-size: 0.76rem;
+  font-weight: 700;
+  cursor: pointer;
+  text-decoration: none;
+  box-shadow: 0 2px 10px rgba(45, 8, 12, 0.08);
+  transition: background-color 0.16s ease, border-color 0.16s ease, color 0.16s ease, box-shadow 0.16s ease;
+  white-space: nowrap;
 }
 
-.status-dot.online {
-  background: #10b981;
-  box-shadow: 0 0 8px #10b981;
+.gbs-ml-util-pill:hover {
+  background: #ffffff;
+  border-color: var(--ml-gold-500);
+  color: var(--ml-maroon-800);
+  box-shadow: 0 4px 14px rgba(106, 8, 14, 0.16);
 }
 
-.status-dot.offline {
-  background: #ef4444;
-  box-shadow: 0 0 8px #ef4444;
+.gbs-ml-util-pill.gold-accent {
+  background: linear-gradient(135deg, rgba(106, 8, 14, 0.94) 0%, rgba(74, 4, 7, 0.96) 100%);
+  border-color: var(--ml-gold-400);
+  color: #fef3c7;
 }
 
-.login-glass-card {
+.gbs-ml-util-pill.gold-accent:hover {
+  background: linear-gradient(135deg, #871017 0%, #54050a 100%);
+  color: #ffffff;
+}
+
+.gbs-ml-util-pill svg {
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+}
+
+/* Override GlobalLocaleSelector inside Login top bar to blend cleanly */
+.gbs-ml-locale-slot [data-testid="global-locale-selector"] select {
+  background: rgba(255, 253, 249, 0.92) !important;
+  color: var(--ml-maroon-900) !important;
+  border: 1px solid rgba(135, 16, 23, 0.28) !important;
+  border-radius: 999px !important;
+  padding: 5px 11px !important;
+  font-size: 0.75rem !important;
+  font-weight: 700 !important;
+  box-shadow: 0 2px 8px rgba(45, 8, 12, 0.08) !important;
+}
+
+/* ============================================================================
+   3. MAIN TWO-COLUMN STAGE (Left Executive Hero | Right Elevated Ivory Card)
+   ============================================================================ */
+
+.gbs-ml-stage {
   position: relative;
   z-index: 10;
   width: 100%;
-  max-width: 520px;
-  background: linear-gradient(145deg, rgba(74, 18, 25, 0.92) 0%, rgba(75, 44, 27, 0.90) 55%, rgba(39, 39, 42, 0.95) 100%);
-  backdrop-filter: blur(22px);
-  border: 1.5px solid rgba(212, 175, 55, 0.55);
-  border-radius: 24px;
-  padding: 2.25rem;
-  box-shadow: 0 25px 60px -15px rgba(18, 8, 6, 0.78), 0 0 28px rgba(212, 175, 55, 0.25);
+  max-width: 1380px;
+  margin: auto;
+  display: grid;
+  grid-template-columns: minmax(0, 1.18fr) minmax(360px, 448px);
+  align-items: center;
+  gap: clamp(24px, 4vw, 64px);
+  padding: 6px 0 8px;
 }
 
-.brand-header {
-  text-align: center;
-  margin-bottom: 1.5rem;
+/* --- LEFT HERO COLUMN --- */
+.gbs-ml-hero-col {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: clamp(18px, 2.6vh, 30px);
+  min-width: 0;
+  padding-right: 12px;
 }
 
-.brand-crest-logo {
-  width: 82px;
-  height: 82px;
+/* Exact System Crest + Brand Lockup (Actual GBS Crest Logo) */
+.gbs-ml-brand-lockup {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+
+.gbs-ml-crest-ring {
+  position: relative;
+  width: 92px;
+  height: 92px;
+  border-radius: 50%;
+  padding: 3.5px;
+  background: linear-gradient(135deg, #fbe48f 0%, #d4a024 48%, #8f5f08 100%);
+  box-shadow: 0 10px 26px rgba(61, 3, 6, 0.28), 0 0 0 3px rgba(255, 253, 249, 0.85);
+  flex-shrink: 0;
+}
+
+.gbs-ml-crest-img {
+  width: 100%;
+  height: 100%;
   border-radius: 50%;
   object-fit: cover;
-  border: 2.5px solid rgba(251, 191, 36, 0.7);
-  box-shadow: 0 0 25px rgba(245, 158, 11, 0.5), 0 8px 16px rgba(0, 0, 0, 0.4);
-  margin-bottom: 0.85rem;
-  transition: transform 0.3s ease, box-shadow 0.3s ease;
+  display: block;
+  background: #081428;
 }
 
-.brand-crest-logo:hover {
-  transform: scale(1.08);
-  box-shadow: 0 0 35px rgba(245, 158, 11, 0.75), 0 10px 20px rgba(0, 0, 0, 0.5);
+.gbs-ml-brand-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
 }
 
-.brand-header h2 {
-  font-family: 'Outfit', sans-serif;
-  font-size: 1.95rem;
+.gbs-ml-brand-title-row {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.gbs-ml-brand-gbs {
+  font-size: clamp(2.55rem, 4.4vw, 3.85rem);
   font-weight: 900;
-  margin: 0;
-  letter-spacing: 2px;
-  color: #fff;
-  background: linear-gradient(135deg, #ffffff 0%, #fde68a 100%);
-  -webkit-background-clip: text;
-  background-clip: text;
-  -webkit-text-fill-color: transparent;
-  text-shadow: 0 4px 15px rgba(245, 158, 11, 0.35);
+  line-height: 0.94;
+  letter-spacing: 1px;
+  color: var(--ml-maroon-800);
+  text-shadow: 0 2px 14px rgba(255, 255, 255, 0.92), 0 1px 0 rgba(255, 255, 255, 0.95);
 }
 
-.brand-sub {
-  font-size: 0.7rem;
-  font-weight: 700;
-  color: #38bdf8;
-  letter-spacing: 1px;
-  margin-top: 0.35rem;
+.gbs-ml-brand-company {
+  font-size: clamp(1.1rem, 1.8vw, 1.55rem);
+  font-weight: 800;
+  letter-spacing: 4.5px;
+  color: #272d38;
+  text-transform: uppercase;
+  text-shadow: 0 1px 10px rgba(255, 255, 255, 0.95);
 }
 
-.section-label {
-  font-size: 0.7rem;
+.gbs-ml-brand-motto {
+  font-size: clamp(0.84rem, 1.05vw, 0.96rem);
   font-weight: 700;
-  color: #94a3b8;
-  letter-spacing: 1px;
-  margin-bottom: 0.75rem;
+  font-style: italic;
+  color: #1f2937;
+  letter-spacing: 0.2px;
+  margin-top: 2px;
+  text-shadow: 0 1px 10px rgba(255, 255, 255, 0.96);
+}
+
+.gbs-ml-brand-sub-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  width: fit-content;
+  margin-top: 4px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: rgba(106, 8, 14, 0.92);
+  border: 1px solid rgba(243, 204, 88, 0.72);
+  color: #fde68a;
+  font-size: 0.69rem;
+  font-weight: 800;
+  letter-spacing: 1.1px;
   text-transform: uppercase;
 }
 
-.role-grid {
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 0.6rem;
-  margin-bottom: 1.5rem;
+/* Welcome Headline & 3-Value Pill Strip */
+.gbs-ml-welcome-block {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-width: 600px;
 }
 
-.role-chip {
+.gbs-ml-welcome-kicker {
+  margin: 0;
+  font-size: clamp(1.45rem, 2.3vw, 2.05rem);
+  font-weight: 800;
+  color: #1f2430;
+  line-height: 1.1;
+  text-shadow: 0 2px 14px rgba(255, 255, 255, 0.92);
+}
+
+.gbs-ml-welcome-heading {
+  margin: -4px 0 2px;
+  font-size: clamp(2.15rem, 3.6vw, 3.25rem);
+  font-weight: 900;
+  line-height: 1.03;
+  letter-spacing: -0.4px;
+  color: var(--ml-maroon-800);
+  text-shadow: 0 2px 16px rgba(255, 255, 255, 0.95), 0 0 26px rgba(255, 253, 249, 0.85);
+}
+
+.gbs-ml-pillars-pill {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 16px;
+  width: fit-content;
+  max-width: 100%;
+  padding: 9px 18px;
+  border-radius: 999px;
+  background: linear-gradient(90deg, rgba(48, 28, 12, 0.86) 0%, rgba(74, 43, 18, 0.84) 55%, rgba(44, 24, 10, 0.88) 100%);
+  backdrop-filter: blur(10px);
+  border: 1.5px solid rgba(243, 204, 88, 0.72);
+  box-shadow: 0 8px 22px rgba(24, 12, 4, 0.34);
+}
+
+.gbs-ml-pillar-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  color: #ffffff;
+  font-size: 0.92rem;
+  font-weight: 700;
+  letter-spacing: 0.2px;
+}
+
+.gbs-ml-check-badge {
+  width: 21px;
+  height: 21px;
+  border-radius: 50%;
+  background: linear-gradient(135deg, #fbe48f 0%, #e1ad2b 100%);
+  color: #421706;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.3);
+}
+
+.gbs-ml-check-badge svg {
+  width: 13px;
+  height: 13px;
+}
+
+.gbs-ml-welcome-desc {
+  margin: 4px 0 0;
+  max-width: 470px;
+  padding: 8px 14px;
+  border-radius: 12px;
+  background: linear-gradient(90deg, rgba(28, 16, 8, 0.56) 0%, rgba(28, 16, 8, 0.34) 72%, rgba(28, 16, 8, 0) 100%);
+  font-size: clamp(0.95rem, 1.18vw, 1.08rem);
+  font-weight: 600;
+  line-height: 1.44;
+  color: #ffffff;
+  text-shadow: 0 1px 6px rgba(10, 5, 2, 0.85);
+}
+
+/* Bottom-Left 4-Column Frosted Gold-Bronze Feature Strip */
+.gbs-ml-feature-strip {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  width: 100%;
+  max-width: 630px;
+  padding: 15px 10px;
+  border-radius: 18px;
+  background: linear-gradient(135deg, rgba(64, 42, 18, 0.80) 0%, rgba(92, 60, 22, 0.74) 52%, rgba(56, 35, 14, 0.84) 100%);
+  backdrop-filter: blur(14px);
+  border: 1.5px solid rgba(246, 212, 108, 0.68);
+  box-shadow: 0 14px 34px rgba(20, 10, 4, 0.42), inset 0 1px 0 rgba(255, 240, 190, 0.32);
+}
+
+.gbs-ml-feature-cell {
   display: flex;
   flex-direction: column;
   align-items: center;
-  padding: 0.65rem 0.4rem;
-  background: rgba(30, 41, 59, 0.6);
-  border: 1px solid rgba(255, 255, 255, 0.08);
-  border-radius: 12px;
-  color: #cbd5e1;
-  cursor: pointer;
-  transition: all 0.2s ease;
+  justify-content: center;
+  text-align: center;
+  gap: 8px;
+  padding: 4px 10px;
+  position: relative;
 }
 
-.role-chip:hover {
-  background: rgba(51, 65, 85, 0.8);
-  border-color: rgba(255, 255, 255, 0.2);
-  transform: translateY(-1px);
+.gbs-ml-feature-cell + .gbs-ml-feature-cell::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 14%;
+  bottom: 14%;
+  width: 1px;
+  background: linear-gradient(180deg, rgba(246, 212, 108, 0.08), rgba(246, 212, 108, 0.65), rgba(246, 212, 108, 0.08));
 }
 
-.role-chip.active {
-  background: linear-gradient(135deg, rgba(37, 99, 235, 0.25), rgba(124, 58, 237, 0.25));
-  border-color: #60a5fa;
-  color: #fff;
-  box-shadow: 0 0 16px rgba(59, 130, 246, 0.35);
-}
-
-.role-icon {
-  font-size: 1.3rem;
-  margin-bottom: 0.2rem;
-}
-
-.role-title {
-  font-size: 0.72rem;
-  font-weight: 700;
-}
-
-.role-desc {
-  font-size: 0.58rem;
-  color: #94a3b8;
-  margin-top: 0.15rem;
-}
-
-.form-group {
-  margin-bottom: 1.15rem;
-}
-
-.form-group label {
-  display: block;
-  font-size: 0.78rem;
-  font-weight: 600;
-  color: #cbd5e1;
-  margin-bottom: 0.4rem;
-}
-
-.form-group input {
-  width: 100%;
-  padding: 0.75rem 1rem;
-  background: rgba(15, 23, 42, 0.85);
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  border-radius: 10px;
-  color: #fff;
-  font-size: 0.9rem;
-  outline: none;
-  transition: all 0.2s ease;
-}
-
-.form-group input:focus {
-  border-color: #38bdf8;
-  box-shadow: 0 0 0 3px rgba(56, 189, 248, 0.2);
-}
-
-.form-actions {
-  display: flex;
-  justify-content: space-between;
+.gbs-ml-feature-icon {
+  width: 34px;
+  height: 34px;
+  color: #f9df86;
+  display: inline-flex;
   align-items: center;
-  font-size: 0.78rem;
-  margin-bottom: 1.25rem;
-  color: #94a3b8;
+  justify-content: center;
+  filter: drop-shadow(0 2px 6px rgba(0, 0, 0, 0.35));
 }
 
-.dev-link {
-  color: #fbbf24;
-  text-decoration: none;
+.gbs-ml-feature-icon svg {
+  width: 30px;
+  height: 30px;
+}
+
+.gbs-ml-feature-label {
+  font-size: 0.82rem;
+  font-weight: 700;
+  color: #fffbeb;
+  line-height: 1.25;
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.55);
+}
+
+/* ============================================================================
+   4. RIGHT ELEVATED WHITE-IVORY SIGN-IN CARD (Blueprint Arrangement)
+   ============================================================================ */
+
+.gbs-ml-card-wrap {
+  position: relative;
+  width: 100%;
+  max-width: 446px;
+  margin-left: auto;
+  margin-right: 36px;
+  padding-top: 34px; /* Breathing space for protruding top crest medallion */
+}
+
+.gbs-ml-card {
+  position: relative;
+  width: 100%;
+  background: linear-gradient(180deg, #fffefb 0%, #ffffff 55%, #fcfaf5 100%);
+  border: 2px solid var(--ml-gold-400);
+  border-radius: 26px;
+  padding: 46px 26px 18px;
+  box-shadow:
+    0 24px 54px rgba(41, 4, 8, 0.30),
+    0 8px 20px rgba(41, 4, 8, 0.14),
+    0 0 0 1px rgba(255, 255, 255, 0.7) inset;
+  color: var(--ml-ink-900);
+}
+
+/* Subtle gold hairline flanking top medallion inside card */
+.gbs-ml-card-top-accent {
+  position: absolute;
+  top: 22px;
+  left: 24px;
+  right: 24px;
+  height: 1.5px;
+  background: linear-gradient(
+    90deg,
+    rgba(212, 160, 36, 0.05) 0%,
+    rgba(212, 160, 36, 0.72) 26%,
+    transparent 39%,
+    transparent 61%,
+    rgba(212, 160, 36, 0.72) 74%,
+    rgba(212, 160, 36, 0.05) 100%
+  );
+  pointer-events: none;
+}
+
+/* Protruding Top Circular Medallion with Actual GBS Crest */
+.gbs-ml-card-medallion {
+  position: absolute;
+  top: -40px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 82px;
+  height: 82px;
+  border-radius: 50%;
+  padding: 4px;
+  background: linear-gradient(135deg, #fff4c2 0%, #e5b73d 45%, #a87410 100%);
+  box-shadow: 0 10px 26px rgba(84, 5, 10, 0.28), 0 0 0 4px #ffffff;
+  z-index: 4;
+}
+
+.gbs-ml-card-medallion img {
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+  object-fit: cover;
+  display: block;
+  background: #081428;
+}
+
+/* Card Header */
+.gbs-ml-card-header {
+  text-align: center;
+  margin-bottom: 14px;
+}
+
+.gbs-ml-card-title {
+  margin: 0;
+  font-size: 1.52rem;
+  font-weight: 800;
+  color: var(--ml-maroon-800);
+  letter-spacing: -0.25px;
+  line-height: 1.2;
+}
+
+.gbs-ml-card-subtitle {
+  margin: 5px 0 0;
+  font-size: 0.83rem;
+  font-weight: 500;
+  color: #4b5563;
+  line-height: 1.35;
+}
+
+/* Compact Live Production vs Demo Sandbox Segmented Switch */
+.gbs-ml-mode-switch {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 5px;
+  padding: 4px;
+  margin-bottom: 13px;
+  border-radius: 12px;
+  background: #f4efe6;
+  border: 1px solid rgba(212, 160, 36, 0.35);
+}
+
+.gbs-ml-mode-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 6px 10px;
+  border-radius: 9px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: #5b4b3a;
+  font-size: 0.74rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background-color 0.16s ease, color 0.16s ease, border-color 0.16s ease, box-shadow 0.16s ease;
+}
+
+.gbs-ml-mode-btn.active.live {
+  background: #ffffff;
+  color: var(--ml-maroon-800);
+  border-color: rgba(135, 16, 23, 0.25);
+  box-shadow: 0 2px 8px rgba(84, 5, 10, 0.12);
+}
+
+.gbs-ml-mode-btn.active.demo {
+  background: linear-gradient(135deg, #fef3c7 0%, #fde68a 100%);
+  color: #78350f;
+  border-color: #d97706;
+  box-shadow: 0 2px 8px rgba(180, 83, 9, 0.16);
+}
+
+.gbs-ml-mode-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.gbs-ml-mode-dot.live {
+  background: #16a34a;
+}
+
+.gbs-ml-mode-dot.demo {
+  background: #d97706;
+}
+
+/* Demo Sandbox Notice Strip */
+.gbs-ml-demo-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 11px;
+  margin-bottom: 12px;
+  border-radius: 10px;
+  background: #fffbeb;
+  border: 1px solid #f59e0b;
+  color: #92400e;
+  font-size: 0.73rem;
   font-weight: 600;
 }
 
-.dev-link:hover {
-  text-decoration: underline;
+.gbs-ml-demo-fill-btn {
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid #b45309;
+  background: #ffffff;
+  color: #92400e;
+  font-size: 0.71rem;
+  font-weight: 800;
+  cursor: pointer;
+  white-space: nowrap;
 }
 
-.submit-btn {
+.gbs-ml-demo-fill-btn:hover {
+  background: #fef3c7;
+}
+
+/* Orderly Grouped Role Selector Row (Left Circle Icon + Right Select) */
+.gbs-ml-role-row {
+  display: flex;
+  align-items: flex-end;
+  gap: 11px;
+  margin-bottom: 8px;
+}
+
+.gbs-ml-role-avatar-badge {
+  width: 48px;
+  height: 48px;
+  border-radius: 50%;
+  background: linear-gradient(145deg, #ffffff 0%, #f8f2f2 100%);
+  border: 1.5px solid rgba(135, 16, 23, 0.24);
+  box-shadow: 0 3px 10px rgba(84, 5, 10, 0.08);
+  color: var(--ml-maroon-800);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.gbs-ml-role-avatar-badge svg {
+  width: 24px;
+  height: 24px;
+}
+
+.gbs-ml-role-field {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.gbs-ml-role-label {
+  display: block;
+  margin-bottom: 5px;
+  font-size: 0.82rem;
+  font-weight: 700;
+  color: var(--ml-maroon-800);
+}
+
+.gbs-ml-role-label span {
+  color: #dc2626;
+}
+
+.gbs-ml-select-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.gbs-ml-select {
   width: 100%;
-  padding: 0.85rem;
-  background: linear-gradient(135deg, #2563eb, #7c3aed);
-  border: none;
-  border-radius: 12px;
-  color: #fff;
+  height: 44px;
+  padding: 0 36px 0 13px;
+  border-radius: 11px;
+  border: 1.5px solid var(--ml-border);
+  background: #ffffff;
+  color: var(--ml-ink-900);
   font-size: 0.9rem;
   font-weight: 700;
-  letter-spacing: 0.6px;
+  appearance: none;
+  -webkit-appearance: none;
   cursor: pointer;
-  box-shadow: 0 10px 20px -5px rgba(37, 99, 235, 0.5);
-  transition: all 0.2s ease;
+  outline: none;
+  transition: border-color 0.16s ease, box-shadow 0.16s ease;
 }
 
-.submit-btn:hover {
-  transform: translateY(-2px);
-  box-shadow: 0 14px 24px -5px rgba(37, 99, 235, 0.6);
+.gbs-ml-select-chevron {
+  position: absolute;
+  right: 12px;
+  pointer-events: none;
+  color: var(--ml-maroon-800);
+  display: inline-flex;
+  align-items: center;
 }
 
-.submit-btn:disabled {
-  opacity: 0.65;
-  cursor: not-allowed;
-  transform: none;
+.gbs-ml-select-chevron svg {
+  width: 16px;
+  height: 16px;
 }
 
-.error-alert {
-  margin-bottom: 1rem;
-  padding: 0.75rem 1rem;
+/* Selected Role Plain-English Scope Confirmation Strip */
+.gbs-ml-role-scope-hint {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 11px;
+  margin-bottom: 12px;
+  border-radius: 9px;
+  background: #faf6f0;
+  border: 1px solid rgba(212, 160, 36, 0.34);
+  font-size: 0.73rem;
+  color: #4b3828;
+  line-height: 1.3;
+}
+
+.gbs-ml-role-scope-hint strong {
+  color: var(--ml-maroon-800);
+  font-weight: 800;
+}
+
+/* Input Groups (Username/Email & Password) */
+.gbs-ml-input-group {
+  position: relative;
+  display: flex;
+  align-items: center;
+  margin-bottom: 11px;
+}
+
+.gbs-ml-input-icon {
+  position: absolute;
+  left: 14px;
+  color: #374151;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+}
+
+.gbs-ml-input-icon svg {
+  width: 18px;
+  height: 18px;
+}
+
+.gbs-ml-input {
+  width: 100%;
+  height: 46px;
+  padding: 0 42px 0 44px;
+  border-radius: 12px;
+  border: 1.5px solid var(--ml-border);
+  background: #fafafa;
+  color: var(--ml-ink-900);
+  font-size: 0.92rem;
+  font-weight: 500;
+  outline: none;
+  transition: border-color 0.16s ease, background-color 0.16s ease, box-shadow 0.16s ease;
+}
+
+.gbs-ml-input::placeholder {
+  color: #8b93a1;
+  font-weight: 400;
+}
+
+/* Override globals.css !important focus styles specifically inside this card */
+.gbs-main-login-page .gbs-ml-input:focus,
+.gbs-main-login-page .gbs-ml-select:focus {
+  background: #ffffff !important;
+  border-color: var(--ml-maroon-700) !important;
+  box-shadow: 0 0 0 3px rgba(135, 16, 23, 0.14) !important;
+}
+
+.gbs-ml-eye-btn {
+  position: absolute;
+  right: 10px;
+  width: 32px;
+  height: 32px;
+  border: none;
+  background: transparent;
+  color: #4b5563;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 8px;
+}
+
+.gbs-ml-eye-btn:hover {
+  background: rgba(106, 8, 14, 0.08);
+  color: var(--ml-maroon-800);
+}
+
+.gbs-ml-eye-btn svg {
+  width: 18px;
+  height: 18px;
+}
+
+/* Error Alert */
+.gbs-ml-error-alert {
+  margin-bottom: 11px;
+  padding: 9px 12px;
   border-radius: 10px;
-  background: rgba(239, 68, 68, 0.15);
-  border: 1px solid rgba(239, 68, 68, 0.35);
-  color: #fecaca;
+  background: #fef2f2;
+  border: 1.5px solid #ef4444;
+  color: #991b1b;
+  font-size: 0.8rem;
+  font-weight: 600;
+  line-height: 1.38;
+}
+
+/* Remember Me & Forgot Password Row */
+.gbs-ml-form-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin: 4px 0 14px;
   font-size: 0.82rem;
 }
 
-.blueprint-badge {
-  display: flex;
+.gbs-ml-remember-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--ml-maroon-800);
+  font-weight: 600;
+  cursor: pointer;
+  user-select: none;
+}
+
+.gbs-ml-checkbox {
+  width: 17px;
+  height: 17px;
+  accent-color: var(--ml-maroon-800);
+  cursor: pointer;
+  border-radius: 4px;
+}
+
+.gbs-ml-forgot-link {
+  color: var(--ml-maroon-800);
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.gbs-ml-forgot-link:hover {
+  text-decoration: underline;
+  color: var(--ml-maroon-600);
+}
+
+/* Primary Royal Maroon Login Button */
+.gbs-ml-submit-btn {
+  width: 100%;
+  height: 48px;
+  border: 1.5px solid #4a0307;
+  border-radius: 12px;
+  background: linear-gradient(180deg, #911018 0%, #6d070d 55%, #4c0307 100%);
+  color: #ffffff;
+  font-size: 1rem;
+  font-weight: 800;
+  letter-spacing: 0.3px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
   justify-content: center;
-  gap: 0.5rem;
-  margin-top: 1.5rem;
-  font-size: 0.65rem;
+  gap: 10px;
+  box-shadow: 0 10px 22px rgba(84, 5, 10, 0.34), inset 0 1px 0 rgba(255, 224, 150, 0.25);
+  transition: filter 0.16s ease, box-shadow 0.16s ease;
+}
+
+.gbs-ml-submit-btn:hover:not(:disabled) {
+  filter: brightness(1.08);
+  box-shadow: 0 12px 26px rgba(84, 5, 10, 0.42), inset 0 1px 0 rgba(255, 224, 150, 0.38);
+}
+
+.gbs-ml-submit-btn:disabled {
+  opacity: 0.72;
+  cursor: not-allowed;
+}
+
+.gbs-ml-submit-btn svg {
+  width: 20px;
+  height: 20px;
+}
+
+/* OR Divider */
+.gbs-ml-or-divider {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 12px 0;
+  color: #374151;
+  font-size: 0.78rem;
+  font-weight: 800;
+  letter-spacing: 0.8px;
+}
+
+.gbs-ml-or-divider::before,
+.gbs-ml-or-divider::after {
+  content: "";
+  flex: 1 1 auto;
+  height: 1px;
+  background: #d8dce4;
+}
+
+/* Secondary Create Account Outline Button */
+.gbs-ml-create-btn {
+  width: 100%;
+  height: 44px;
+  border-radius: 12px;
+  border: 1.5px solid var(--ml-maroon-700);
+  background: #ffffff;
+  color: var(--ml-maroon-800);
+  font-size: 0.92rem;
   font-weight: 700;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  transition: background-color 0.16s ease, box-shadow 0.16s ease;
+}
+
+.gbs-ml-create-btn:hover {
+  background: #fdf4f4;
+  box-shadow: 0 4px 12px rgba(106, 8, 14, 0.12);
+}
+
+.gbs-ml-create-btn svg {
+  width: 19px;
+  height: 19px;
+}
+
+/* Developer Access Section with Warm Glow Pill & Static Badge */
+.gbs-ml-dev-section {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  margin: 14px 0 11px;
+}
+
+.gbs-ml-dev-line {
+  flex: 1 1 auto;
+  height: 1px;
+  background: #d8dce4;
+}
+
+.gbs-ml-dev-btn-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.gbs-ml-dev-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 8px 18px;
+  border-radius: 11px;
+  border: 1.5px solid #df8626;
+  background: linear-gradient(180deg, #fffaf2 0%, #fef0dc 100%);
+  color: #3f180c;
+  font-size: 0.84rem;
+  font-weight: 700;
+  text-decoration: none;
+  white-space: nowrap;
+  box-shadow: 0 0 18px rgba(235, 139, 44, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.9);
+  transition: background-color 0.16s ease, box-shadow 0.16s ease;
+}
+
+.gbs-ml-dev-btn:hover {
+  background: linear-gradient(180deg, #fff4e4 0%, #fde4c2 100%);
+  box-shadow: 0 0 24px rgba(235, 139, 44, 0.58);
+}
+
+.gbs-ml-dev-code-icon {
+  color: #4b2a17;
+  font-weight: 900;
+  font-size: 0.86rem;
+  letter-spacing: -0.5px;
+}
+
+.gbs-ml-dev-lock-icon {
+  width: 15px;
+  height: 15px;
+  color: var(--ml-maroon-800);
+}
+
+/* Static Visible Blueprint Callout Tag ("For authorised developers only") - NOT a hover tooltip */
+.gbs-ml-dev-callout {
+  position: absolute;
+  left: calc(100% + 12px);
+  top: 50%;
+  transform: translateY(-50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  pointer-events: none;
+  z-index: 6;
+}
+
+.gbs-ml-dev-arrow {
+  width: 22px;
+  height: 18px;
+  color: #eab308;
+  flex-shrink: 0;
+  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.35));
+}
+
+.gbs-ml-dev-callout-pill {
+  padding: 5px 10px;
+  border-radius: 8px;
+  background: rgba(20, 18, 17, 0.94);
+  border: 1.25px solid rgba(234, 179, 8, 0.72);
+  color: #fffbeb;
+  font-size: 0.68rem;
+  font-weight: 700;
+  line-height: 1.2;
+  white-space: nowrap;
+  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.32);
+}
+
+/* Secure & Trusted Card Footer */
+.gbs-ml-trust-seal {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  color: #1f2937;
+  font-size: 0.8rem;
+  font-weight: 700;
+  padding-top: 2px;
+}
+
+.gbs-ml-trust-seal svg {
+  width: 16px;
+  height: 16px;
+  color: #1f2937;
+}
+
+/* ============================================================================
+   5. BOTTOM EXECUTIVE MAROON & ANGLED GOLD FOOTER BAR
+   ============================================================================ */
+
+.gbs-ml-footer {
+  position: relative;
+  z-index: 12;
+  width: 100%;
+  min-height: 48px;
+  background: linear-gradient(90deg, #5c060b 0%, #4b0408 62%, #3c0306 100%);
+  border-top: 2px solid var(--ml-gold-400);
+  display: flex;
+  align-items: stretch;
+  justify-content: space-between;
+  overflow: hidden;
+}
+
+.gbs-ml-footer-left {
+  flex: 1 1 auto;
+  display: flex;
+  align-items: center;
+  flex-wrap: nowrap;
+  gap: 0;
+  padding: 8px clamp(16px, 3vw, 42px);
+  overflow-x: auto;
+}
+
+.gbs-ml-footer-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: #ffffff;
+  font-size: 0.84rem;
+  font-weight: 600;
+  text-decoration: none;
+  background: none;
+  border: none;
+  cursor: pointer;
+  padding: 2px 18px 2px 0;
+  margin-right: 18px;
+  position: relative;
+}
+
+.gbs-ml-footer-item:not(:last-child)::after {
+  content: "";
+  position: absolute;
+  right: 0;
+  top: 15%;
+  bottom: 15%;
+  width: 1px;
+  background: rgba(255, 255, 255, 0.34);
+}
+
+.gbs-ml-footer-item:hover {
+  color: var(--ml-gold-300);
+}
+
+.gbs-ml-footer-item svg {
+  width: 17px;
+  height: 17px;
+  color: #ffffff;
+  flex-shrink: 0;
+}
+
+.gbs-ml-health-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.1);
+  border: 1px solid rgba(249, 223, 134, 0.36);
+  color: #fef3c7;
+  font-size: 0.74rem;
+  font-weight: 700;
+}
+
+.gbs-ml-health-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #22c55e;
+  box-shadow: 0 0 8px #22c55e;
+}
+
+.gbs-ml-health-dot.offline {
+  background: #f59e0b;
+  box-shadow: 0 0 8px #f59e0b;
+}
+
+.gbs-ml-footer-gold-wedge {
+  flex: 0 0 auto;
+  min-width: 310px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 10px 32px 10px 56px;
+  background: linear-gradient(135deg, #dfaa37 0%, #f5d471 48%, #c78b1b 100%);
+  clip-path: polygon(34px 0, 100% 0, 100% 100%, 0 100%);
+  color: #240c05;
+  font-size: 0.96rem;
+  font-weight: 800;
+  font-style: italic;
+  letter-spacing: 0.2px;
+  white-space: nowrap;
+}
+
+/* ============================================================================
+   6. CLEAN ROYAL MAROON / IVORY MODALS (Create Account, Direct Portals, Admissions)
+   ============================================================================ */
+
+.gbs-ml-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(26, 4, 8, 0.74);
+  backdrop-filter: blur(8px);
+  z-index: 1100;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  overflow-y: auto;
+}
+
+.gbs-ml-modal-card {
+  width: 100%;
+  max-width: 580px;
+  max-height: 90dvh;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: #fffdf9;
+  border: 2px solid var(--ml-gold-400);
+  border-radius: 22px;
+  box-shadow: 0 28px 64px rgba(24, 2, 6, 0.48);
+  color: var(--ml-ink-900);
+}
+
+.gbs-ml-modal-card.wide {
+  max-width: 820px;
+}
+
+.gbs-ml-modal-head {
+  flex-shrink: 0;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 18px 22px;
+  background: linear-gradient(90deg, #5c060b 0%, #7a0d14 60%, #4a0408 100%);
+  border-bottom: 2px solid var(--ml-gold-400);
+  color: #ffffff;
+}
+
+.gbs-ml-modal-head h3 {
+  margin: 0;
+  font-size: 1.15rem;
+  font-weight: 800;
+  color: #ffffff;
+}
+
+.gbs-ml-modal-head p {
+  margin: 3px 0 0;
+  font-size: 0.8rem;
+  color: #fde68a;
+}
+
+.gbs-ml-modal-close {
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.3);
+  background: rgba(255, 255, 255, 0.14);
+  color: #ffffff;
+  font-size: 1.05rem;
+  font-weight: 700;
+  cursor: pointer;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.gbs-ml-modal-close:hover {
+  background: rgba(255, 255, 255, 0.28);
+}
+
+.gbs-ml-modal-body {
+  flex: 1 1 auto;
+  overflow-y: auto;
+  padding: 20px 22px 22px;
+}
+
+.gbs-ml-choice-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.gbs-ml-choice-card {
+  width: 100%;
+  text-align: left;
+  text-decoration: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 14px 16px;
+  border-radius: 14px;
+  border: 1.5px solid #e2d9cb;
+  background: #ffffff;
+  color: var(--ml-ink-900);
+  cursor: pointer;
+  transition: border-color 0.16s ease, background-color 0.16s ease, box-shadow 0.16s ease;
+}
+
+.gbs-ml-choice-card:hover {
+  border-color: var(--ml-maroon-700);
+  background: #fffaf2;
+  box-shadow: 0 6px 18px rgba(84, 5, 10, 0.1);
+}
+
+.gbs-ml-choice-icon {
+  width: 44px;
+  height: 44px;
+  border-radius: 12px;
+  background: #fdf2f2;
+  border: 1px solid rgba(135, 16, 23, 0.22);
+  color: var(--ml-maroon-800);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 1.3rem;
+  flex-shrink: 0;
+}
+
+.gbs-ml-choice-meta {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.gbs-ml-choice-meta strong {
+  display: block;
+  font-size: 0.94rem;
+  font-weight: 800;
+  color: var(--ml-maroon-900);
+}
+
+.gbs-ml-choice-meta span {
+  display: block;
+  margin-top: 2px;
+  font-size: 0.78rem;
+  color: #4b5563;
+  line-height: 1.35;
+}
+
+.gbs-ml-choice-arrow {
+  color: var(--ml-maroon-800);
+  font-weight: 800;
+  font-size: 1.1rem;
+  flex-shrink: 0;
+}
+
+.gbs-ml-direct-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 9px;
+  margin-top: 10px;
+}
+
+.gbs-ml-direct-link {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 10px 12px;
+  border-radius: 11px;
+  border: 1px solid #e2d9cb;
+  background: #ffffff;
+  color: var(--ml-ink-900);
+  text-decoration: none;
+  transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.gbs-ml-direct-link:hover {
+  border-color: var(--ml-maroon-700);
+  background: #fdf6ec;
+}
+
+.gbs-ml-direct-link strong {
+  font-size: 0.84rem;
+  color: var(--ml-maroon-900);
+}
+
+.gbs-ml-direct-link span {
+  font-size: 0.72rem;
   color: #64748b;
-  letter-spacing: 1px;
 }
 
-.blueprint-badge span {
-  color: #38bdf8;
+/* Admissions Form Inputs in Light Ivory Theme */
+.gbs-ml-adm-section {
+  margin-bottom: 18px;
 }
 
-/* ===================================================
-   MOBILE BROWSER OPTIMIZATIONS (Smartphones & Tablets)
-   =================================================== */
-@media (max-width: 640px) {
-  .login-container {
-    padding: 1rem 0.75rem 2rem;
-    justify-content: flex-start;
-    overflow-y: auto !important;
+.gbs-ml-adm-section h4 {
+  margin: 0 0 10px;
+  font-size: 0.86rem;
+  font-weight: 800;
+  color: var(--ml-maroon-800);
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid #eadcc6;
+}
+
+.gbs-ml-adm-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 12px;
+}
+
+.gbs-ml-adm-field label {
+  display: block;
+  margin-bottom: 4px;
+  font-size: 0.77rem;
+  font-weight: 700;
+  color: #374151;
+}
+
+.gbs-ml-adm-field input,
+.gbs-ml-adm-field select,
+.gbs-ml-adm-field textarea {
+  width: 100%;
+  padding: 9px 12px;
+  border-radius: 10px;
+  border: 1.5px solid #d5d9e2;
+  background: #ffffff;
+  color: var(--ml-ink-900);
+  font-size: 0.86rem;
+}
+
+/* ============================================================================
+   7. RESPONSIVE BREAKPOINTS (1280px, 1024px, 768px, 480px)
+   ============================================================================ */
+
+/* Prevent Developer Callout Badge from clipping off right edge on narrower tablets/small laptops */
+@media (max-width: 1160px) {
+  .gbs-ml-card-wrap {
+    margin-right: 0;
   }
 
-  .system-live-bar {
-    gap: 0.6rem;
-    padding: 0.4rem 0.8rem;
-    font-size: 0.68rem;
-    margin-bottom: 1rem;
+  .gbs-ml-dev-callout {
+    position: static;
+    transform: none;
+    margin-top: 6px;
+  }
+
+  .gbs-ml-dev-section {
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  .gbs-ml-dev-line {
+    display: none;
+  }
+
+  .gbs-ml-dev-arrow {
+    display: none;
+  }
+}
+
+@media (max-width: 1024px) {
+  .gbs-ml-stage {
+    grid-template-columns: 1fr;
+    gap: 20px;
+    padding: 8px 0 18px;
+  }
+
+  /* On tablet/mobile, use CSS display:contents so the Sign-In Card lifts directly below Brand/Welcome and above the 4-pillar strip */
+  .gbs-ml-hero-col {
+    display: contents;
+  }
+
+  .gbs-ml-brand-lockup {
+    order: 1;
+    justify-content: center;
+    text-align: center;
+  }
+
+  .gbs-ml-brand-text {
+    align-items: center;
+  }
+
+  .gbs-ml-brand-sub-pill {
+    margin-left: auto;
+    margin-right: auto;
+  }
+
+  .gbs-ml-welcome-block {
+    order: 2;
+    align-items: center;
+    text-align: center;
+    margin: 0 auto;
+  }
+
+  .gbs-ml-welcome-desc {
+    background: rgba(255, 253, 249, 0.88);
+    color: #1f2937;
+    text-shadow: none;
+    border: 1px solid rgba(212, 160, 36, 0.35);
+    max-width: 500px;
+  }
+
+  .gbs-ml-pillars-pill {
+    justify-content: center;
+  }
+
+  .gbs-ml-card-wrap {
+    order: 3;
+    margin: 0 auto;
+    max-width: 470px;
+  }
+
+  .gbs-ml-feature-strip {
+    order: 4;
+    margin: 4px auto 0;
+  }
+
+  /* Hide stretched wide-aspect ribbon SVG on narrow/portrait viewports */
+  .gbs-ml-ribbon-layer {
+    display: none;
+  }
+
+  .gbs-ml-bg-scrim {
+    background:
+      linear-gradient(180deg, rgba(255, 252, 246, 0.86) 0%, rgba(255, 250, 242, 0.72) 48%, rgba(42, 16, 10, 0.56) 100%);
+  }
+
+  .gbs-ml-footer {
+    flex-direction: column;
+  }
+
+  .gbs-ml-footer-left {
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 8px 16px;
+    padding: 10px 16px;
+  }
+
+  .gbs-ml-footer-item {
+    padding-right: 0;
+    margin-right: 0;
+  }
+
+  .gbs-ml-footer-item:not(:last-child)::after {
+    display: none;
+  }
+
+  .gbs-ml-footer-gold-wedge {
+    min-width: 0;
     width: 100%;
+    clip-path: none;
+    padding: 9px 16px;
+  }
+}
+
+@media (max-width: 640px) {
+  .gbs-ml-canvas {
+    padding: 10px 12px 18px;
+  }
+
+  /* Single compact scrollable pill strip on mobile so login card stays high */
+  .gbs-ml-top-utility {
+    flex-wrap: nowrap;
     justify-content: flex-start;
     overflow-x: auto;
-    white-space: nowrap;
     -webkit-overflow-scrolling: touch;
+    padding-bottom: 4px;
+    gap: 6px;
+    margin-bottom: 8px;
+    scrollbar-width: none;
   }
 
-  .login-glass-card {
-    padding: 1.5rem 1rem;
-    border-radius: 18px;
-    max-width: 100%;
+  .gbs-ml-top-utility::-webkit-scrollbar {
+    display: none;
   }
 
-  .brand-crest-logo {
-    width: 64px;
-    height: 64px;
+  .gbs-ml-utility-group {
+    flex-wrap: nowrap;
+    flex-shrink: 0;
   }
 
-  .brand-header h2 {
-    font-size: 1.35rem;
-    letter-spacing: 1px;
+  .gbs-ml-locale-slot [data-testid="global-locale-selector"] {
+    flex-wrap: nowrap !important;
   }
 
-  .role-grid {
-    grid-template-columns: repeat(2, 1fr);
-    gap: 0.5rem;
+  .gbs-ml-crest-ring {
+    width: 66px;
+    height: 66px;
   }
 
-  .role-chip {
-    padding: 0.55rem 0.35rem;
-    min-height: 52px;
+  .gbs-ml-welcome-block {
+    gap: 7px;
   }
 
-  .role-icon {
-    font-size: 1.15rem;
+  .gbs-ml-welcome-desc {
+    font-size: 0.86rem;
+    padding: 7px 11px;
   }
 
-  .role-title {
-    font-size: 0.68rem;
+  .gbs-ml-feature-strip {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    row-gap: 14px;
   }
 
-  .form-group input {
-    font-size: 16px !important; /* Prevents auto-zoom on mobile iOS Safari */
-    padding: 0.75rem 0.85rem;
-    min-height: 44px;
+  .gbs-ml-feature-cell + .gbs-ml-feature-cell::before {
+    display: none;
   }
 
-  .submit-btn {
-    padding: 0.85rem;
-    font-size: 0.88rem;
-    min-height: 48px;
+  .gbs-ml-card {
+    padding: 46px 18px 18px;
+    border-radius: 22px;
+  }
+
+  .gbs-ml-input,
+  .gbs-ml-select {
+    font-size: 16px !important; /* Prevents iOS Safari zoom */
+  }
+
+  .gbs-ml-direct-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .gbs-ml-footer-item {
+    font-size: 0.78rem;
   }
 }

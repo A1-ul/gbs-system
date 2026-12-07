@@ -1,8 +1,7 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useMemo } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { login } from "../api/auth.api";
 import { getServerBaseUrl } from "../../../api/client/apiConfig";
-import { getRoleBackgroundImage } from "../../../utils/userAvatars";
 import { syncSystemModeFlags, clearWorkspaceMutableKeys } from "../../../utils/tokenStorage";
 import { copyTextSafely } from "../../../utils/safeWindow";
 import GlobalLocaleSelector from "../../../components/common/GlobalLocaleSelector";
@@ -10,54 +9,207 @@ import CartoonRoleVideoHubModal from "../../../components/common/CartoonRoleVide
 import MobileAppPushHubModal from "../../../components/common/MobileAppPushHubModal";
 import "./MainLoginPage.css";
 
-const ROLES = [
-  { id: "ADMIN", title: "Headmaster Portal", icon: "🎓", desc: "Executive School Control", color: "#3b82f6" },
-  { id: "TEACHER", title: "Teacher Portal", icon: "👨‍🏫", desc: "Academics & Grading", color: "#10b981" },
-  { id: "SECRETARY", title: "Secretary Desk", icon: "🗂️", desc: "Front Office & Records", color: "#0ea5e9" },
-  { id: "STUDENT", title: "Student Portal", icon: "🎓", desc: "Results & Courses", color: "#8b5cf6" },
-  { id: "PARENT", title: "Parent Portal", icon: "👨‍👩‍👧", desc: "Attendance & Fees", color: "#f59e0b" },
-  { id: "ACCOUNTANT", title: "Finance Portal", icon: "📊", desc: "Payroll & Invoices", color: "#ec4899" },
-  { id: "STAFF", title: "Staff Portal", icon: "💼", desc: "Operations & Logistics", color: "#64748b" },
-  { id: "HR", title: "HR Portal", icon: "👔", desc: "Staff & Institutional HR", color: "#a855f7" },
-  { id: "CLINIC_DOCTOR", title: "School Clinic (Doctor)", icon: "🩺", desc: "Medical Doctors Only", color: "#10b981" },
-  { id: "CLINIC_NURSE", title: "School Clinic (Nurse)", icon: "🏥", desc: "Clinic Nurses & Sickbay", color: "#14b8a6" },
-  { id: "ALUMNI", title: "Alumni Portal", icon: "🏛️", desc: "Transcripts & Batches", color: "#06b6d4" },
-  { id: "POSITION", title: "Appointed Position", icon: "🎖️", desc: "Asst. HM, VC, HOD, Dean", color: "#d4af37" }
+const ROLE_GROUPS = [
+  {
+    groupLabel: "Leadership & Administration",
+    roles: [
+      {
+        id: "ADMIN",
+        label: "Administrator / Headmaster",
+        shortName: "Headmaster",
+        portalName: "Headmaster Executive Dashboard",
+        desc: "School Approvals, Oversight & Governance",
+        directPath: "/login/admin",
+        signupPath: "/signup/institution"
+      },
+      {
+        id: "SECRETARY",
+        label: "Secretary / Front Office Desk",
+        shortName: "Secretary",
+        portalName: "Secretary Front-Office Workspace",
+        desc: "Reception, Official Letters, Circulars & Appointments",
+        directPath: "/login/secretary",
+        signupPath: "/signup/secretary"
+      },
+      {
+        id: "POSITION",
+        label: "Appointed Position Office",
+        shortName: "Position Office",
+        portalName: "Institutional Position Office",
+        desc: "Asst. Headmaster, Vice Chancellor, HOD & Dean",
+        directPath: "/login?role=POSITION",
+        signupPath: "/signup/staff"
+      }
+    ]
+  },
+  {
+    groupLabel: "Teaching & Learning",
+    roles: [
+      {
+        id: "TEACHER",
+        label: "Teacher / Lecturer",
+        shortName: "Teacher",
+        portalName: "Teacher Academic Suite",
+        desc: "Classes, Attendance, Lesson Plans & Exam Grading",
+        directPath: "/login/teacher",
+        signupPath: "/signup/teacher"
+      },
+      {
+        id: "STUDENT",
+        label: "Student",
+        shortName: "Student",
+        portalName: "Student Learning Portal",
+        desc: "Courses, Assignments, Online Exams & Report Cards",
+        directPath: "/login/student",
+        signupPath: "/signup/student"
+      },
+      {
+        id: "PARENT",
+        label: "Parent / Guardian",
+        shortName: "Parent",
+        portalName: "Parent & Guardian Portal",
+        desc: "Ward Attendance, Grades, School Fees & Safety Alerts",
+        directPath: "/login/parent",
+        signupPath: "/signup/parent"
+      }
+    ]
+  },
+  {
+    groupLabel: "Finance, HR & Operations",
+    roles: [
+      {
+        id: "ACCOUNTANT",
+        label: "Accountant / Bursar",
+        shortName: "Accountant",
+        portalName: "Finance & Treasury Workspace",
+        desc: "School Fees, Invoices, Payroll & Audit Ledger",
+        directPath: "/login/accountant",
+        signupPath: "/signup/accountant"
+      },
+      {
+        id: "HR",
+        label: "Human Resources (HR)",
+        shortName: "HR Director",
+        portalName: "Human Resources Workspace",
+        desc: "Staff Registry, Leave Approvals & Contracts",
+        directPath: "/login/hr",
+        signupPath: "/signup/hr"
+      },
+      {
+        id: "STAFF",
+        label: "Operations & Campus Staff",
+        shortName: "Staff",
+        portalName: "Campus Operations Portal",
+        desc: "Gate Security, Transport, Inventory & Maintenance",
+        directPath: "/login/staff",
+        signupPath: "/signup/staff"
+      }
+    ]
+  },
+  {
+    groupLabel: "Health & Alumni Community",
+    roles: [
+      {
+        id: "CLINIC_DOCTOR",
+        label: "School Clinic — Doctor",
+        shortName: "Clinic Doctor",
+        portalName: "School Clinic Medical Portal",
+        desc: "Medical Consultations, Diagnoses & Referrals",
+        directPath: "/login/clinic_doctor",
+        signupPath: "/signup/clinic_doctor"
+      },
+      {
+        id: "CLINIC_NURSE",
+        label: "School Clinic — Nurse",
+        shortName: "Clinic Nurse",
+        portalName: "School Clinic Sickbay Portal",
+        desc: "Patient Triage, Vitals, Sickbay & First Aid",
+        directPath: "/login/clinic_nurse",
+        signupPath: "/signup/clinic_nurse"
+      },
+      {
+        id: "ALUMNI",
+        label: "Alumni Network",
+        shortName: "Alumni",
+        portalName: "Alumni & Convocation Portal",
+        desc: "Official Transcripts, Chapters & Mentorship",
+        directPath: "/login/alumni",
+        signupPath: "/signup/alumni"
+      }
+    ]
+  }
 ];
+
+const ROLES = ROLE_GROUPS.flatMap((group) => group.roles);
+
+const ROLE_CREDENTIALS = {
+  ADMIN: { email: "admin@gbs.com", password: "Admin123!" },
+  TEACHER: { email: "teacher@gbs.com", password: "Teacher123!" },
+  SECRETARY: { email: "secretary@gbs.com", password: "Secretary123!" },
+  STUDENT: { email: "student@gbs.com", password: "Student123!" },
+  PARENT: { email: "parent@gbs.com", password: "Parent123!" },
+  ACCOUNTANT: { email: "accountant@gbs.com", password: "Accountant123!" },
+  STAFF: { email: "staff@gbs.com", password: "Staff123!" },
+  HR: { email: "hr@gbs.com", password: "Hr123!" },
+  CLINIC_DOCTOR: { email: "doctor@gbs.com", password: "Doctor123!" },
+  CLINIC_NURSE: { email: "nurse@gbs.com", password: "Nurse123!" },
+  ALUMNI: { email: "alumni@gbs.com", password: "Alumni123!" },
+  POSITION: { email: "admin@gbs.com", password: "Admin123!" }
+};
+
+const REMEMBER_PREF_KEY = "gbs_remembered_login_pref";
+
+function readRememberedPreference() {
+  try {
+    const raw = localStorage.getItem(REMEMBER_PREF_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed === "object") return parsed;
+  } catch { }
+  return null;
+}
 
 export default function MainLoginPage() {
   const navigate = useNavigate();
   const location = useLocation();
+  const initialPref = useMemo(() => readRememberedPreference(), []);
+
   const [loginMode, setLoginMode] = useState(() => {
-    return localStorage.getItem("gbs_system_mode") || "LIVE_PRODUCTION";
+    try {
+      return localStorage.getItem("gbs_system_mode") || "LIVE_PRODUCTION";
+    } catch {
+      return "LIVE_PRODUCTION";
+    }
   });
-  const [selectedRole, setSelectedRole] = useState("ADMIN");
-  const [showMobileInstallModal, setShowMobileInstallModal] = useState(false);
-  const [email, setEmail] = useState("");
+
+  const [selectedRole, setSelectedRole] = useState(() => {
+    const savedRole = String(initialPref?.role || "").toUpperCase();
+    return ROLES.some((r) => r.id === savedRole) ? savedRole : "ADMIN";
+  });
+  const [email, setEmail] = useState(() => (initialPref?.rememberMe && initialPref?.email ? String(initialPref.email) : ""));
   const [password, setPassword] = useState("");
+  const [rememberMe, setRememberMe] = useState(() => (initialPref ? Boolean(initialPref.rememberMe) : true));
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
 
-  // Realtime System Checks state
+  // Utility & Action Modals
+  const [showCreateAccountModal, setShowCreateAccountModal] = useState(false);
+  const [showDirectPortalsModal, setShowDirectPortalsModal] = useState(false);
+  const [showMobileInstallModal, setShowMobileInstallModal] = useState(false);
+  const [showVideoHubModal, setShowVideoHubModal] = useState(false);
+  const [videoHubRole, setVideoHubRole] = useState("MASTER");
+
+  // Realtime System Health & Network Info
   const [systemChecks, setSystemChecks] = useState({
     apiGateway: true,
     postgresDb: true,
-    postgresRole: "CHECKING",
-    voiceSecurity: true,
-    omrScanner: true,
-    cdnStatus: true
+    postgresRole: "CHECKING"
   });
-
-  // Public approved institutions list for Online Admissions routing
   const [publicInstitutions, setPublicInstitutions] = useState([]);
   const [selectedTenantId, setSelectedTenantId] = useState("");
   const [mobileLanUrl, setMobileLanUrl] = useState("");
   const [copiedLanUrl, setCopiedLanUrl] = useState(false);
-
-  // Real-Life Action Video Tour Modal State
-  const [showVideoHubModal, setShowVideoHubModal] = useState(false);
-  const [videoHubRole, setVideoHubRole] = useState("MASTER");
 
   // Online Admission Application Modal State
   const [showAdmissionModal, setShowAdmissionModal] = useState(false);
@@ -85,96 +237,38 @@ export default function MainLoginPage() {
     notes: ""
   });
 
-  const handleAdmissionSubmit = async (e) => {
-    e.preventDefault();
-    if (!admissionForm.studentFirstName.trim() || !admissionForm.studentLastName.trim() || !admissionForm.guardianPhone.trim() || !admissionForm.guardianName.trim()) {
-      setAdmissionError("Please fill in student names, guardian name, and parent phone contact.");
-      return;
+  const activeRoleMeta = useMemo(() => {
+    return ROLES.find((r) => r.id === selectedRole) || ROLES[0];
+  }, [selectedRole]);
+
+  // Scope body class while Main Login Page is active so floating bottom-corner widgets never obstruct the footer
+  useEffect(() => {
+    if (typeof document !== "undefined" && document.body) {
+      document.body.classList.add("gbs-main-login-active");
     }
-    setAdmissionSubmitting(true);
-    setAdmissionError(null);
-
-    const matchedInst = publicInstitutions.find((inst) => String(inst.id) === String(selectedTenantId)) || publicInstitutions[0] || null;
-    const effectiveTenantId = loginMode === "DEMO_SANDBOX" ? 1 : (Number(selectedTenantId || matchedInst?.id) || 1);
-    const trackingNumber = `ADM-2026-${Math.floor(1000 + Math.random() * 9000)}`;
-    const newApplication = {
-      id: Date.now(),
-      tenantId: effectiveTenantId,
-      tenantCode: matchedInst?.code || (effectiveTenantId === 1 ? "GBS-MAIN" : undefined),
-      institutionName: matchedInst?.name || "GBS International School (Sovereign Campus)",
-      applicationNumber: trackingNumber,
-      studentFirstName: admissionForm.studentFirstName.trim(),
-      studentLastName: admissionForm.studentLastName.trim(),
-      dateOfBirth: admissionForm.dateOfBirth,
-      gender: admissionForm.gender,
-      targetGradeLevel: parseInt(admissionForm.targetGradeLevel, 10) || 1,
-      targetClassTier: admissionForm.targetClassTier,
-      previousSchool: admissionForm.previousSchool || "N/A",
-      previousGpa: admissionForm.previousGpa || "3.80",
-      guardianName: admissionForm.guardianName.trim(),
-      guardianPhone: admissionForm.guardianPhone.trim(),
-      guardianEmail: admissionForm.guardianEmail.trim() || `${admissionForm.studentFirstName.toLowerCase()}@parent.gbs.edu`,
-      guardianRelationship: admissionForm.guardianRelationship,
-      residentialAddress: admissionForm.residentialAddress.trim() || "Campus Perimeter",
-      residencyType: admissionForm.residencyType,
-      academicTrack: admissionForm.academicTrack,
-      notes: admissionForm.notes || "Online intake admission application submitted.",
-      status: "PENDING",
-      stage: "SUBMITTED",
-      createdAt: new Date().toISOString()
-    };
-
-    try {
-      const response = await fetch(`${getServerBaseUrl()}/api/v1/admissions`, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "x-tenant-id": String(effectiveTenantId)
-        },
-        body: JSON.stringify(newApplication)
-      });
-      const payload = await response.json().catch(() => ({}));
-      if (!response.ok || payload?.success === false) {
-        if (loginMode === "LIVE_PRODUCTION") {
-          throw new Error(payload?.message || `Server rejected admission (${response.status}).`);
-        }
+    return () => {
+      if (typeof document !== "undefined" && document.body) {
+        document.body.classList.remove("gbs-main-login-active");
       }
-
-      const savedRecord = {
-        ...newApplication,
-        ...(payload?.data && typeof payload.data === "object" ? payload.data : {})
-      };
-      const existing = JSON.parse(localStorage.getItem("gbs_submitted_admissions") || "[]");
-      localStorage.setItem("gbs_submitted_admissions", JSON.stringify([savedRecord, ...existing]));
-
-      setSubmittedAppDetails(savedRecord);
-      setAdmissionSubmitted(true);
-    } catch (err) {
-      setAdmissionError(err.message || "Failed to submit admission application.");
-    } finally {
-      setAdmissionSubmitting(false);
-    }
-  };
+    };
+  }, []);
 
   useEffect(() => {
-    // Quick ping to check real backend & database health
     fetch(`${getServerBaseUrl()}/health`)
       .then((res) => res.json())
       .then((data) => {
         if (data.status === "success") {
-          setSystemChecks((prev) => ({
-            ...prev,
+          setSystemChecks({
             apiGateway: true,
             postgresDb: Boolean(data?.databaseActive),
             postgresRole: data?.databaseRole || (data?.databaseActive ? "ACTIVE PRIMARY" : "STANDBY_LOCAL")
-          }));
+          });
         }
       })
       .catch(() => {
-        setSystemChecks((prev) => ({ ...prev, apiGateway: false, postgresDb: false, postgresRole: "OFFLINE" }));
+        setSystemChecks({ apiGateway: false, postgresDb: false, postgresRole: "OFFLINE" });
       });
 
-    // Hydrate approved schools list so public applicants select their real institution
     fetch(`${getServerBaseUrl()}/api/v1/auth/public-institutions`)
       .then((res) => res.json())
       .then((json) => {
@@ -248,32 +342,34 @@ export default function MainLoginPage() {
         }
       } catch { }
     }
-  }, []);
+  }, [location?.state?.explicitLogin, navigate]);
 
-  const ROLE_CREDENTIALS = {
-    ADMIN: { email: "admin@gbs.com", password: "Admin123!" },
-    TEACHER: { email: "teacher@gbs.com", password: "Teacher123!" },
-    SECRETARY: { email: "secretary@gbs.com", password: "Secretary123!" },
-    STUDENT: { email: "student@gbs.com", password: "Student123!" },
-    PARENT: { email: "parent@gbs.com", password: "Parent123!" },
-    ACCOUNTANT: { email: "accountant@gbs.com", password: "Accountant123!" },
-    STAFF: { email: "staff@gbs.com", password: "Staff123!" },
-    HR: { email: "hr@gbs.com", password: "Hr123!" },
-    CLINIC_DOCTOR: { email: "doctor@gbs.com", password: "Doctor123!" },
-    CLINIC_NURSE: { email: "nurse@gbs.com", password: "Nurse123!" },
-    ALUMNI: { email: "alumni@gbs.com", password: "Alumni123!" }
-  };
-
-  const handleFillCredentials = (role) => {
-    const cred = ROLE_CREDENTIALS[role] || ROLE_CREDENTIALS.ADMIN;
+  const handleFillCredentials = (roleId) => {
+    const cred = ROLE_CREDENTIALS[roleId] || ROLE_CREDENTIALS.ADMIN;
     setEmail(cred.email);
     setPassword(cred.password);
     setError(null);
   };
 
-  const handleRoleSelect = (roleId) => {
-    setSelectedRole(roleId);
+  const handleRoleChange = (nextRole) => {
+    setSelectedRole(nextRole);
     setError(null);
+    if (loginMode === "DEMO_SANDBOX") {
+      handleFillCredentials(nextRole);
+    }
+  };
+
+  const handleModeSwitch = (mode) => {
+    setLoginMode(mode);
+    syncSystemModeFlags(mode);
+    clearWorkspaceMutableKeys({ clearBranding: true });
+    setError(null);
+    if (mode === "DEMO_SANDBOX") {
+      handleFillCredentials(selectedRole);
+    } else {
+      setEmail("");
+      setPassword("");
+    }
   };
 
   const handleLogin = async (e) => {
@@ -283,6 +379,19 @@ export default function MainLoginPage() {
 
     try {
       syncSystemModeFlags(loginMode);
+
+      if (rememberMe && loginMode === "LIVE_PRODUCTION") {
+        try {
+          localStorage.setItem(
+            REMEMBER_PREF_KEY,
+            JSON.stringify({ rememberMe: true, role: selectedRole, email: email.trim() })
+          );
+        } catch { }
+      } else if (!rememberMe) {
+        try {
+          localStorage.removeItem(REMEMBER_PREF_KEY);
+        } catch { }
+      }
 
       const result = await login({
         email: email.trim(),
@@ -295,7 +404,10 @@ export default function MainLoginPage() {
       }
 
       const rawRole = String(result?.data?.user?.role || selectedRole).toUpperCase();
-      const hasAssignedPositions = Array.isArray(result?.data?.user?.assignedPositions) && result.data.user.assignedPositions.length > 0;
+      const hasAssignedPositions =
+        Array.isArray(result?.data?.user?.assignedPositions) &&
+        result.data.user.assignedPositions.length > 0;
+
       if (rawRole === "DEVELOPER") {
         navigate("/developer-control-center/dashboard");
       } else if (selectedRole === "POSITION" && (hasAssignedPositions || rawRole === "ADMIN" || rawRole === "SUPER_ADMIN")) {
@@ -312,224 +424,707 @@ export default function MainLoginPage() {
         err?.response?.data?.message ||
         err?.message ||
         "Invalid credentials. Please verify your email and password.";
-
       setError(message);
     } finally {
       setLoading(false);
     }
   };
 
+  const handleInstallAppClick = async () => {
+    const promptObj = typeof window !== "undefined" ? window.__gbsDeferredInstallPrompt : null;
+    if (promptObj) {
+      try {
+        const p = promptObj.prompt();
+        window.__gbsDeferredInstallPrompt = null;
+        await p;
+        const choice = await promptObj.userChoice;
+        if (choice?.outcome === "accepted") {
+          window.__gbsAppInstalled = true;
+          if (window.showGBSOpenNotice) {
+            window.showGBSOpenNotice(
+              "GBS App installed onto your device Home Screen / App Launcher.",
+              "success",
+              "MOBILE APP INSTALLED"
+            );
+          }
+          return;
+        }
+      } catch {
+        window.__gbsDeferredInstallPrompt = null;
+      }
+    }
+    setShowMobileInstallModal(true);
+  };
+
+  const handleOpenVoiceAssistant = () => {
+    if (window.gbsVoiceAssistant) {
+      window.gbsVoiceAssistant.open();
+    } else {
+      window.dispatchEvent(new CustomEvent("gbs_open_voice_assistant"));
+    }
+  };
+
+  const handleOpenTranslator = () => {
+    if (typeof window.openGBSTranslator === "function") {
+      window.openGBSTranslator({});
+    } else {
+      window.dispatchEvent(new CustomEvent("gbs_open_translator", { detail: {} }));
+    }
+  };
+
+  const handleAdmissionSubmit = async (e) => {
+    e.preventDefault();
+    if (
+      !admissionForm.studentFirstName.trim() ||
+      !admissionForm.studentLastName.trim() ||
+      !admissionForm.guardianPhone.trim() ||
+      !admissionForm.guardianName.trim()
+    ) {
+      setAdmissionError("Please fill in student names, guardian name, and parent phone contact.");
+      return;
+    }
+    setAdmissionSubmitting(true);
+    setAdmissionError(null);
+
+    const matchedInst =
+      publicInstitutions.find((inst) => String(inst.id) === String(selectedTenantId)) ||
+      publicInstitutions[0] ||
+      null;
+    const effectiveTenantId =
+      loginMode === "DEMO_SANDBOX" ? 1 : Number(selectedTenantId || matchedInst?.id) || 1;
+    const trackingNumber = `ADM-2026-${Math.floor(1000 + Math.random() * 9000)}`;
+    const newApplication = {
+      id: Date.now(),
+      tenantId: effectiveTenantId,
+      tenantCode: matchedInst?.code || (effectiveTenantId === 1 ? "GBS-MAIN" : undefined),
+      institutionName: matchedInst?.name || "GBS International School (Sovereign Campus)",
+      applicationNumber: trackingNumber,
+      studentFirstName: admissionForm.studentFirstName.trim(),
+      studentLastName: admissionForm.studentLastName.trim(),
+      dateOfBirth: admissionForm.dateOfBirth,
+      gender: admissionForm.gender,
+      targetGradeLevel: parseInt(admissionForm.targetGradeLevel, 10) || 1,
+      targetClassTier: admissionForm.targetClassTier,
+      previousSchool: admissionForm.previousSchool || "N/A",
+      previousGpa: admissionForm.previousGpa || "3.80",
+      guardianName: admissionForm.guardianName.trim(),
+      guardianPhone: admissionForm.guardianPhone.trim(),
+      guardianEmail:
+        admissionForm.guardianEmail.trim() ||
+        `${admissionForm.studentFirstName.toLowerCase()}@parent.gbs.edu`,
+      guardianRelationship: admissionForm.guardianRelationship,
+      residentialAddress: admissionForm.residentialAddress.trim() || "Campus Perimeter",
+      residencyType: admissionForm.residencyType,
+      academicTrack: admissionForm.academicTrack,
+      notes: admissionForm.notes || "Online intake admission application submitted.",
+      status: "PENDING",
+      stage: "SUBMITTED",
+      createdAt: new Date().toISOString()
+    };
+
+    try {
+      const response = await fetch(`${getServerBaseUrl()}/api/v1/admissions`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "x-tenant-id": String(effectiveTenantId)
+        },
+        body: JSON.stringify(newApplication)
+      });
+      const payload = await response.json().catch(() => ({}));
+      if (!response.ok || payload?.success === false) {
+        if (loginMode === "LIVE_PRODUCTION") {
+          throw new Error(payload?.message || `Server rejected admission (${response.status}).`);
+        }
+      }
+
+      const savedRecord = {
+        ...newApplication,
+        ...(payload?.data && typeof payload.data === "object" ? payload.data : {})
+      };
+      const existing = JSON.parse(localStorage.getItem("gbs_submitted_admissions") || "[]");
+      localStorage.setItem("gbs_submitted_admissions", JSON.stringify([savedRecord, ...existing]));
+
+      setSubmittedAppDetails(savedRecord);
+      setAdmissionSubmitted(true);
+    } catch (err) {
+      setAdmissionError(err.message || "Failed to submit admission application.");
+    } finally {
+      setAdmissionSubmitting(false);
+    }
+  };
+
   return (
-    <div className="login-container">
-      {/* Real School Campus Background Image - Dynamically switches by selected user role */}
-      <div
-        className="login-campus-bg"
-        style={{
-          backgroundImage: `url('${getRoleBackgroundImage(selectedRole)}')`,
-          transition: "background-image 0.6s ease-in-out"
-        }}
-      ></div>
-      <div className="login-overlay"></div>
+    <div className="gbs-main-login-page">
+      {/* UPPER EXECUTIVE ARCHITECTURAL SHOWCASE CANVAS */}
+      <div className="gbs-ml-canvas">
+        <div className="gbs-ml-bg-photo" aria-hidden="true" />
+        <div className="gbs-ml-bg-scrim" aria-hidden="true" />
 
-      {/* Blueprint Architecture Header Live Status Ticker */}
-      <div className="system-live-bar">
-        <div className="live-status-item">
-          <span className={`status-dot ${systemChecks.apiGateway ? "online" : "offline"}`}></span>
-          API Gateway: <strong>{systemChecks.apiGateway ? "ONLINE (API v1)" : "RECONNECTING"}</strong>
-        </div>
-        <div className="live-status-item">
-          <span className={`status-dot ${systemChecks.postgresDb ? "online" : "offline"}`}></span>
-          School Database: <strong>{systemChecks.postgresDb ? "ONLINE & READY" : `BACKUP MODE (${systemChecks.postgresRole})`}</strong>
-        </div>
-        <div className="live-status-item">
-          <span className="status-dot online"></span>
-          Voice Security Engine: <strong>ENFORCED</strong>
-        </div>
-        <div className="live-status-item">
-          <span className="status-dot online"></span>
-          AI Exam Scanner: <strong>ACTIVE</strong>
-        </div>
-      </div>
+        {/* Sweeping Maroon, Metallic Gold & Pearl-Silver Curved Ribbons (Blueprint Backdrop) */}
+        <div className="gbs-ml-ribbon-layer" aria-hidden="true">
+          <svg
+            className="gbs-ml-ribbon-svg"
+            viewBox="0 0 1440 820"
+            preserveAspectRatio="none"
+            xmlns="http://www.w3.org/2000/svg"
+          >
+            <defs>
+              <linearGradient id="gbsGoldRibbon" x1="0%" y1="0%" x2="100%" y2="100%">
+                <stop offset="0%" stopColor="#b88416" />
+                <stop offset="32%" stopColor="#f7da7c" />
+                <stop offset="68%" stopColor="#d49e26" />
+                <stop offset="100%" stopColor="#f4cf5d" />
+              </linearGradient>
+              <linearGradient id="gbsMaroonRibbon" x1="0%" y1="0%" x2="100%" y2="100%">
+                <stop offset="0%" stopColor="#7c0c13" />
+                <stop offset="48%" stopColor="#4f0408" />
+                <stop offset="100%" stopColor="#6a080f" />
+              </linearGradient>
+              <linearGradient id="gbsSilverField" x1="0%" y1="0%" x2="100%" y2="100%">
+                <stop offset="0%" stopColor="#e5e7eb" />
+                <stop offset="45%" stopColor="#c9cdd6" />
+                <stop offset="78%" stopColor="#9fa6b2" />
+                <stop offset="100%" stopColor="#d5d9e1" />
+              </linearGradient>
+            </defs>
 
-      <div className="login-glass-card">
-        {/* Crest Logo & Brand Title */}
-        <div className="brand-header">
-          <div style={{ display: "flex", justifyContent: "center", alignItems: "center", marginBottom: "12px" }}>
-            <img
-              src="/assets/gbs_crest_badge.jpg"
-              alt="GBS Crest Badge"
-              className="brand-crest-logo"
+            {/* Right-side brushed pearl-silver architectural surface behind Login Card */}
+            <path
+              d="M 1010,0 L 1440,0 L 1440,820 L 0,820 L 0,765 C 290,822 570,795 755,665 C 905,558 930,400 885,245 C 858,150 915,52 1010,0 Z"
+              fill="url(#gbsSilverField)"
             />
-          </div>
-          <h2>GBS SCHOOL MANAGEMENT SYSTEM</h2>
-          <p className="brand-sub" style={{ fontSize: "0.95rem", fontWeight: "800", color: "#d4af37", letterSpacing: "2.5px", textTransform: "uppercase", margin: "6px 0 0 0" }}>
-            INTELLIGENCE TALKS TO WISDOM
-          </p>
-          <p style={{ fontSize: "0.75rem", color: "#94a3b8", letterSpacing: "1px", textTransform: "uppercase", marginTop: "2px" }}>
-            ENTERPRISE MANAGEMENT SYSTEM — MASTER BLUEPRINT
-          </p>
-          <div style={{ display: "flex", justifyContent: "center", alignItems: "center", gap: "8px", flexWrap: "wrap", marginTop: "10px" }}>
-            <GlobalLocaleSelector compact={false} />
+
+            {/* Outer glowing metallic gold ribbon wave */}
+            <path
+              d="M 970,0 L 1035,0 C 930,68 880,165 908,265 C 958,438 908,605 732,714 C 545,830 245,840 0,775 L 0,746 C 245,810 530,802 710,692 C 882,586 930,425 882,258 C 854,158 898,60 970,0 Z"
+              fill="url(#gbsGoldRibbon)"
+            />
+
+            {/* Primary deep royal maroon satin ribbon wave */}
+            <path
+              d="M 998,0 L 1110,0 C 992,72 925,172 952,278 C 998,460 936,625 748,735 C 548,852 225,848 0,792 L 0,760 C 232,818 538,818 726,708 C 904,603 956,445 910,270 C 882,166 930,68 998,0 Z"
+              fill="url(#gbsMaroonRibbon)"
+            />
+
+            {/* Upper-right metallic gold & maroon accent sweep behind top of card */}
+            <path
+              d="M 1110,0 L 1440,0 L 1440,94 C 1315,62 1205,74 1118,125 C 1020,182 978,108 1110,0 Z"
+              fill="url(#gbsGoldRibbon)"
+              opacity="0.88"
+            />
+            <path
+              d="M 1170,0 L 1440,0 L 1440,56 C 1335,34 1245,42 1170,86 Z"
+              fill="url(#gbsMaroonRibbon)"
+              opacity="0.82"
+            />
+
+            {/* Lower-right metallic gold horizontal base sweep */}
+            <path
+              d="M 790,820 C 995,786 1225,774 1440,736 L 1440,820 Z"
+              fill="url(#gbsGoldRibbon)"
+              opacity="0.92"
+            />
+          </svg>
+        </div>
+
+        {/* TOP COMPACT UTILITY RIBBON (Uncluttered Quick Access to Key System Services) */}
+        <header className="gbs-ml-top-utility">
+          <div className="gbs-ml-utility-group gbs-ml-locale-slot">
+            <GlobalLocaleSelector compact={true} />
             <button
               type="button"
-              onClick={async () => {
-                const promptObj = typeof window !== "undefined" ? window.__gbsDeferredInstallPrompt : null;
-                if (promptObj) {
-                  try {
-                    const p = promptObj.prompt();
-                    window.__gbsDeferredInstallPrompt = null;
-                    await p;
-                    const choice = await promptObj.userChoice;
-                    if (choice?.outcome === "accepted") {
-                      window.__gbsAppInstalled = true;
-                      if (window.showGBSOpenNotice) {
-                        window.showGBSOpenNotice("✅ GBS App installed onto your device Home Screen / App Launcher!", "success", "MOBILE APP INSTALLED");
-                      }
-                      return;
-                    }
-                  } catch {
-                    window.__gbsDeferredInstallPrompt = null;
-                  }
-                }
-                setShowMobileInstallModal(true);
-              }}
-              style={{
-                padding: "7px 14px",
-                borderRadius: "10px",
-                background: "linear-gradient(135deg, #081833 0%, #0d2247 100%)",
-                border: "1.5px solid #d4af37",
-                color: "#f6dd84",
-                fontWeight: 800,
-                fontSize: "0.78rem",
-                cursor: "pointer"
-              }}
+              className="gbs-ml-util-pill"
+              onClick={handleInstallAppClick}
             >
-              📲 Install GBS App
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round">
+                <rect x="6" y="2" width="12" height="20" rx="2.5" />
+                <path d="M12 18h.01" />
+              </svg>
+              <span>Install App</span>
             </button>
           </div>
-        </div>
 
-        {/* Siri-Style AI Voice Assistant Quick Trigger Banner for Accessibility & Remote Voice Operation */}
-        <div style={{ margin: "0 0 1rem" }}>
-          <button
-            type="button"
-            onClick={() => {
-              if (window.gbsVoiceAssistant) {
-                window.gbsVoiceAssistant.open();
-              } else {
-                window.dispatchEvent(new CustomEvent("gbs_open_voice_assistant"));
-              }
-            }}
-            style={{
-              width: "100%",
-              padding: "12px 16px",
-              borderRadius: "14px",
-              background: "linear-gradient(135deg, rgba(56, 189, 248, 0.2) 0%, rgba(212, 175, 55, 0.25) 100%)",
-              border: "2px solid #38bdf8",
-              color: "#ffffff",
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "space-between",
-              cursor: "pointer",
-              boxShadow: "0 6px 20px rgba(56, 189, 248, 0.2)",
-              transition: "transform 0.2s ease, box-shadow 0.2s ease"
-            }}
-          >
-            <div style={{ display: "flex", alignItems: "center", gap: "10px", textAlign: "left" }}>
-              <span style={{ fontSize: "1.6rem" }}>🎙️</span>
-              <div>
-                <strong style={{ display: "block", fontSize: "0.88rem", letterSpacing: "0.5px", color: "#38bdf8" }}>
-                  GBS AI VOICE ASSISTANT (SIRI REMOTE)
-                </strong>
-                <span style={{ fontSize: "0.74rem", color: "#e2e8f0" }}>
-                  Tap to speak or call "Hey GBS" • Accessibility & Hands-Free Control
+          <div className="gbs-ml-utility-group">
+            <button
+              type="button"
+              className="gbs-ml-util-pill gold-accent"
+              onClick={() => {
+                setShowAdmissionModal(true);
+                setAdmissionSubmitted(false);
+              }}
+            >
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M22 10v6M2 10l10-5 10 5-10 5z" />
+                <path d="M6 12v5c3 3 9 3 12 0v-5" />
+              </svg>
+              <span>Online Admissions 2026/2027</span>
+            </button>
+
+            <button
+              type="button"
+              className="gbs-ml-util-pill"
+              onClick={() => {
+                setVideoHubRole("MASTER");
+                setShowVideoHubModal(true);
+              }}
+            >
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round">
+                <polygon points="5 3 19 12 5 21 5 3" />
+              </svg>
+              <span>Role Video Guides</span>
+            </button>
+
+            <button
+              type="button"
+              className="gbs-ml-util-pill"
+              onClick={handleOpenTranslator}
+            >
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round">
+                <circle cx="12" cy="12" r="10" />
+                <line x1="2" y1="12" x2="22" y2="12" />
+                <path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z" />
+              </svg>
+              <span>Translator</span>
+            </button>
+
+            <button
+              type="button"
+              className="gbs-ml-util-pill"
+              onClick={handleOpenVoiceAssistant}
+            >
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z" />
+                <path d="M19 10v2a7 7 0 0 1-14 0v-2" />
+                <line x1="12" y1="19" x2="12" y2="23" />
+              </svg>
+              <span>Voice AI</span>
+            </button>
+
+            <button
+              type="button"
+              className="gbs-ml-util-pill"
+              onClick={() => setShowDirectPortalsModal(true)}
+            >
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round">
+                <rect x="3" y="3" width="7" height="7" rx="1.5" />
+                <rect x="14" y="3" width="7" height="7" rx="1.5" />
+                <rect x="3" y="14" width="7" height="7" rx="1.5" />
+                <rect x="14" y="14" width="7" height="7" rx="1.5" />
+              </svg>
+              <span>All Portals</span>
+            </button>
+          </div>
+        </header>
+
+        {/* MAIN TWO-COLUMN STAGE */}
+        <main className="gbs-ml-stage">
+          {/* LEFT EXECUTIVE BRANDING & VALUE COLUMN */}
+          <section className="gbs-ml-hero-col" aria-label="GBS Company Overview">
+            {/* Exact Actual GBS System Crest Logo + Typography Lockup */}
+            <div className="gbs-ml-brand-lockup">
+              <div className="gbs-ml-crest-ring">
+                <img
+                  src="/assets/gbs_crest_badge.jpg"
+                  alt="GBS School Management System Official Crest"
+                  className="gbs-ml-crest-img"
+                />
+              </div>
+              <div className="gbs-ml-brand-text">
+                <div className="gbs-ml-brand-title-row">
+                  <span className="gbs-ml-brand-gbs">GBS</span>
+                  <span className="gbs-ml-brand-company">COMPANY</span>
+                </div>
+                <span className="gbs-ml-brand-motto">
+                  ...Innovative Solutions for a Smarter Tomorrow
+                </span>
+                <span className="gbs-ml-brand-sub-pill">
+                  GBS SCHOOL MANAGEMENT SYSTEM • INTELLIGENCE TALKS TO WISDOM
                 </span>
               </div>
             </div>
-            <span style={{ background: "#38bdf8", color: "#020617", fontSize: "0.72rem", fontWeight: 800, padding: "5px 10px", borderRadius: "20px" }}>
-              SPEAK NOW
-            </span>
-          </button>
-        </div>
 
-        {/* Online Admissions Quick Portal Callout for Prospective Parents */}
-        <div style={{ margin: "0 0 1.25rem" }}>
-          <button
-            type="button"
-            onClick={() => { setShowAdmissionModal(true); setAdmissionSubmitted(false); }}
-            style={{
-              width: "100%",
-              padding: "14px 18px",
-              borderRadius: "14px",
-              background: "linear-gradient(135deg, rgba(245, 158, 11, 0.2) 0%, rgba(16, 185, 129, 0.2) 100%)",
-              border: "2px solid #f59e0b",
-              color: "#ffffff",
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "space-between",
-              cursor: "pointer",
-              boxShadow: "0 6px 20px rgba(245, 158, 11, 0.25)",
-              transition: "transform 0.2s ease, box-shadow 0.2s ease"
-            }}
-          >
-            <div style={{ display: "flex", alignItems: "center", gap: "12px", textAlign: "left" }}>
-              <span style={{ fontSize: "2rem" }}>📝</span>
-              <div>
-                <strong style={{ display: "block", fontSize: "0.95rem", color: "#fbbf24", letterSpacing: "0.3px" }}>
-                  ENROLL YOUR WARD — ONLINE ADMISSIONS 2026/2027
-                </strong>
-                <span style={{ fontSize: "0.78rem", color: "#cbd5e1" }}>
-                  Prospective Parents: Fill admission forms & submit directly to the Headmaster
+            {/* Welcome Hero Statement */}
+            <div className="gbs-ml-welcome-block">
+              <p className="gbs-ml-welcome-kicker">Welcome to</p>
+              <h1 className="gbs-ml-welcome-heading">GBS COMPANY</h1>
+
+              {/* 3-Check Value Strip */}
+              <div className="gbs-ml-pillars-pill">
+                <span className="gbs-ml-pillar-item">
+                  <span className="gbs-ml-check-badge" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3.2" strokeLinecap="round" strokeLinejoin="round">
+                      <polyline points="20 6 9 17 4 12" />
+                    </svg>
+                  </span>
+                  Secure
+                </span>
+                <span className="gbs-ml-pillar-item">
+                  <span className="gbs-ml-check-badge" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3.2" strokeLinecap="round" strokeLinejoin="round">
+                      <polyline points="20 6 9 17 4 12" />
+                    </svg>
+                  </span>
+                  Reliable
+                </span>
+                <span className="gbs-ml-pillar-item">
+                  <span className="gbs-ml-check-badge" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3.2" strokeLinecap="round" strokeLinejoin="round">
+                      <polyline points="20 6 9 17 4 12" />
+                    </svg>
+                  </span>
+                  Innovative
                 </span>
               </div>
-            </div>
-            <span style={{ background: "#f59e0b", color: "#000", padding: "6px 14px", borderRadius: "999px", fontSize: "0.78rem", fontWeight: "900", whiteSpace: "nowrap" }}>
-              APPLY NOW →
-            </span>
-          </button>
-        </div>
 
-        {/* Real-Life Action System Video Tour Callout (All 6 Roles + MP4 Downloads) */}
-        <div style={{ margin: "0 0 1.25rem", display: "flex", gap: "8px", flexWrap: "wrap" }}>
-          <button
-            type="button"
-            onClick={() => {
-              setVideoHubRole("MASTER");
-              setShowVideoHubModal(true);
-            }}
-            style={{
-              flex: "1 1 260px",
-              padding: "12px 16px",
-              borderRadius: "14px",
-              background: "linear-gradient(135deg, rgba(56, 189, 248, 0.2) 0%, rgba(15, 23, 42, 0.9) 100%)",
-              border: "1.5px solid #38bdf8",
-              color: "#ffffff",
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "space-between",
-              gap: "10px",
-              cursor: "pointer",
-              boxShadow: "0 4px 16px rgba(56, 189, 248, 0.2)"
-            }}
-          >
-            <div style={{ display: "flex", alignItems: "center", gap: "10px", textAlign: "left" }}>
-              <span style={{ fontSize: "1.65rem" }}>🎬</span>
-              <div>
-                <strong style={{ display: "block", fontSize: "0.86rem", color: "#7dd3fc" }}>
-                  WATCH REAL-LIFE SYSTEM ACTION VIDEOS (ALL 6 ROLES)
-                </strong>
-                <span style={{ fontSize: "0.73rem", color: "#cbd5e1" }}>
-                  See real-life campus footage + live actions & download MP4 guides before signing in
+              <p className="gbs-ml-welcome-desc">
+                Your trusted partner in delivering world-class educational and institutional management solutions.
+              </p>
+            </div>
+
+            {/* 4-Column Frosted Gold-Bronze Feature Strip */}
+            <div className="gbs-ml-feature-strip" aria-label="Platform Guarantees">
+              <div className="gbs-ml-feature-cell">
+                <span className="gbs-ml-feature-icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+                    <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
+                    <rect x="9" y="11" width="6" height="5" rx="1" />
+                    <path d="M10.5 11V9.5a1.5 1.5 0 0 1 3 0V11" />
+                  </svg>
                 </span>
+                <span className="gbs-ml-feature-label">Secure<br />Access</span>
+              </div>
+
+              <div className="gbs-ml-feature-cell">
+                <span className="gbs-ml-feature-icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+                    <path d="M11 17l-1.5 1.5a2.12 2.12 0 0 1-3 0L3 15l4-4 3 1 4-4 4 4-3 3" />
+                    <path d="M14 7l3-3 4 4-3 3" />
+                    <path d="M11 13l4 4" />
+                    <path d="M9 15l3 3" />
+                  </svg>
+                </span>
+                <span className="gbs-ml-feature-label">Trusted<br />Partner</span>
+              </div>
+
+              <div className="gbs-ml-feature-cell">
+                <span className="gbs-ml-feature-icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+                    <path d="M3 20h18" />
+                    <path d="M6 16v-3" />
+                    <path d="M11 16v-6" />
+                    <path d="M16 16V8" />
+                    <polyline points="5 11 11 6 15 8 20 3" />
+                    <polyline points="16 3 20 3 20 7" />
+                  </svg>
+                </span>
+                <span className="gbs-ml-feature-label">High<br />Performance</span>
+              </div>
+
+              <div className="gbs-ml-feature-cell">
+                <span className="gbs-ml-feature-icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+                    <path d="M3 18v-6a9 9 0 0 1 18 0v6" />
+                    <path d="M21 19a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3z" />
+                    <path d="M3 19a2 2 0 0 0 2 2h1a2 2 0 0 0 2-2v-3a2 2 0 0 0-2-2H3z" />
+                  </svg>
+                </span>
+                <span className="gbs-ml-feature-label">24/7<br />Support</span>
               </div>
             </div>
-            <span style={{ background: "#38bdf8", color: "#020617", padding: "5px 12px", borderRadius: "999px", fontSize: "0.74rem", fontWeight: 900, whiteSpace: "nowrap" }}>
-              ▶ WATCH VIDEOS
-            </span>
-          </button>
+          </section>
+
+          {/* RIGHT ELEVATED IVORY-WHITE SIGN-IN CARD */}
+          <section className="gbs-ml-card-wrap" aria-label="Sign In Form">
+            <div className="gbs-ml-card">
+              <div className="gbs-ml-card-top-accent" aria-hidden="true" />
+
+              {/* Protruding Top Circular Medallion with Actual Official GBS System Crest */}
+              <div className="gbs-ml-card-medallion">
+                <img
+                  src="/assets/gbs_crest_badge.jpg"
+                  alt="GBS Crest Seal"
+                />
+              </div>
+
+              <div className="gbs-ml-card-header">
+                <h2 className="gbs-ml-card-title">Sign In to Your Account</h2>
+                <p className="gbs-ml-card-subtitle">
+                  Select your role and enter your credentials to continue
+                </p>
+              </div>
+
+              {/* Clean Segmented Switch: Live School Login vs Demo Sandbox */}
+              <div className="gbs-ml-mode-switch" role="group" aria-label="Login environment mode">
+                <button
+                  type="button"
+                  className={`gbs-ml-mode-btn live ${loginMode === "LIVE_PRODUCTION" ? "active" : ""}`}
+                  onClick={() => handleModeSwitch("LIVE_PRODUCTION")}
+                >
+                  <span className="gbs-ml-mode-dot live" aria-hidden="true" />
+                  <span>Live School Login</span>
+                </button>
+                <button
+                  type="button"
+                  className={`gbs-ml-mode-btn demo ${loginMode === "DEMO_SANDBOX" ? "active" : ""}`}
+                  onClick={() => handleModeSwitch("DEMO_SANDBOX")}
+                >
+                  <span className="gbs-ml-mode-dot demo" aria-hidden="true" />
+                  <span>Demo Sandbox</span>
+                </button>
+              </div>
+
+              {loginMode === "DEMO_SANDBOX" && (
+                <div className="gbs-ml-demo-banner">
+                  <span>Trial Mode: Sample school records active.</span>
+                  <button
+                    type="button"
+                    className="gbs-ml-demo-fill-btn"
+                    onClick={() => handleFillCredentials(selectedRole)}
+                  >
+                    Auto-Fill {activeRoleMeta.shortName}
+                  </button>
+                </div>
+              )}
+
+              <form onSubmit={handleLogin} noValidate={false}>
+                {/* Orderly Grouped Role Dropdown matching Blueprint Layout */}
+                <div className="gbs-ml-role-row">
+                  <div className="gbs-ml-role-avatar-badge" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" fill="currentColor">
+                      <path d="M16 11c1.66 0 2.99-1.34 2.99-3S17.66 5 16 5c-1.66 0-3 1.34-3 3s1.34 3 3 3zm-8 0c1.66 0 2.99-1.34 2.99-3S9.66 5 8 5C6.34 5 5 6.34 5 8s1.34 3 3 3zm0 2c-2.33 0-7 1.17-7 3.5V19h14v-2.5c0-2.33-4.67-3.5-7-3.5zm8 0c-.29 0-.62.02-.97.05 1.16.84 1.97 1.97 1.97 3.45V19h6v-2.5c0-2.33-4.67-3.5-7-3.5z" />
+                    </svg>
+                  </div>
+
+                  <div className="gbs-ml-role-field">
+                    <label htmlFor="portal-role-select" className="gbs-ml-role-label">
+                      Select Your Role <span>*</span>
+                    </label>
+                    <div className="gbs-ml-select-wrap">
+                      <select
+                        id="portal-role-select"
+                        name="portalRole"
+                        className="gbs-ml-select"
+                        value={selectedRole}
+                        onChange={(e) => handleRoleChange(e.target.value)}
+                      >
+                        {ROLE_GROUPS.map((group) => (
+                          <optgroup key={group.groupLabel} label={group.groupLabel}>
+                            {group.roles.map((role) => (
+                              <option key={role.id} value={role.id}>
+                                {role.label}
+                              </option>
+                            ))}
+                          </optgroup>
+                        ))}
+                      </select>
+                      <span className="gbs-ml-select-chevron" aria-hidden="true">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round">
+                          <polyline points="6 9 12 15 18 9" />
+                        </svg>
+                      </span>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Plain-English Role Destination & Scope Confirmation */}
+                <div className="gbs-ml-role-scope-hint">
+                  <span>
+                    Opens <strong>{activeRoleMeta.portalName}</strong> — {activeRoleMeta.desc}
+                  </span>
+                </div>
+
+                {/* Username or Email Input */}
+                <div className="gbs-ml-input-group">
+                  <span className="gbs-ml-input-icon" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" fill="currentColor">
+                      <path d="M12 12c2.76 0 5-2.24 5-5s-2.24-5-5-5-5 2.24-5 5 2.24 5 5 5zm0 2c-3.33 0-10 1.67-10 5v2h20v-2c0-3.33-6.67-5-10-5z" />
+                    </svg>
+                  </span>
+                  <input
+                    id="email"
+                    name="email"
+                    type="text"
+                    className="gbs-ml-input"
+                    inputMode="email"
+                    autoCapitalize="none"
+                    autoCorrect="off"
+                    autoComplete="username"
+                    required
+                    aria-label="Username or Email"
+                    placeholder="Username or Email"
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                  />
+                </div>
+
+                {/* Password Input with Visibility Toggle */}
+                <div className="gbs-ml-input-group">
+                  <span className="gbs-ml-input-icon" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" fill="currentColor">
+                      <path d="M18 8h-1V6c0-2.76-2.24-5-5-5S7 3.24 7 6v2H6c-1.1 0-2 .9-2 2v10c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V10c0-1.1-.9-2-2-2zm-6 9c-1.1 0-2-.9-2-2s.9-2 2-2 2 .9 2 2-.9 2-2 2zm3.1-9H8.9V6c0-1.71 1.39-3.1 3.1-3.1 1.71 0 3.1 1.39 3.1 3.1v2z" />
+                    </svg>
+                  </span>
+                  <input
+                    id="password"
+                    name="password"
+                    type={showPassword ? "text" : "password"}
+                    className="gbs-ml-input"
+                    autoComplete="current-password"
+                    required
+                    aria-label="Password"
+                    placeholder="Password"
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                  />
+                  <button
+                    type="button"
+                    className="gbs-ml-eye-btn"
+                    aria-label={showPassword ? "Hide password" : "Show password"}
+                    onClick={() => setShowPassword((prev) => !prev)}
+                  >
+                    {showPassword ? (
+                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round">
+                        <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z" />
+                        <circle cx="12" cy="12" r="3" />
+                      </svg>
+                    ) : (
+                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round">
+                        <path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94" />
+                        <path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19" />
+                        <path d="M14.12 14.12a3 3 0 1 1-4.24-4.24" />
+                        <line x1="1" y1="1" x2="23" y2="23" />
+                      </svg>
+                    )}
+                  </button>
+                </div>
+
+                {error && (
+                  <div className="gbs-ml-error-alert" role="alert">
+                    {error}
+                  </div>
+                )}
+
+                {/* Remember Me & Forgot Password? */}
+                <div className="gbs-ml-form-meta">
+                  <label htmlFor="remember-me" className="gbs-ml-remember-label">
+                    <input
+                      id="remember-me"
+                      name="rememberMe"
+                      type="checkbox"
+                      className="gbs-ml-checkbox"
+                      checked={rememberMe}
+                      onChange={(e) => setRememberMe(e.target.checked)}
+                    />
+                    <span>Remember Me</span>
+                  </label>
+                  <Link
+                    to="/forgot-password"
+                    data-testid="forgot-password-link"
+                    className="gbs-ml-forgot-link"
+                  >
+                    Forgot Password?
+                  </Link>
+                </div>
+
+                {/* Primary Deep Royal Maroon Login Button */}
+                <button
+                  type="submit"
+                  className="gbs-ml-submit-btn"
+                  disabled={loading}
+                >
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.3" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    <path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4" />
+                    <polyline points="10 17 15 12 10 7" />
+                    <line x1="15" y1="12" x2="3" y2="12" />
+                  </svg>
+                  <span>{loading ? "Signing In..." : "Login"}</span>
+                </button>
+              </form>
+
+              {/* OR Divider */}
+              <div className="gbs-ml-or-divider">
+                <span>OR</span>
+              </div>
+
+              {/* Secondary Create Account Outline Button */}
+              <button
+                type="button"
+                className="gbs-ml-create-btn"
+                onClick={() => setShowCreateAccountModal(true)}
+              >
+                <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                  <path d="M15 12c2.21 0 4-1.79 4-4s-1.79-4-4-4-4 1.79-4 4 1.79 4 4 4zm-9-2V7H4v3H1v2h3v3h2v-3h3v-2H6zm9 4c-2.67 0-8 1.34-8 4v2h16v-2c0-2.66-5.33-4-8-4z" />
+                </svg>
+                <span>Create Account</span>
+              </button>
+
+              {/* Glowing Developer Access Pill + Static Authorised Developers Only Badge */}
+              <div className="gbs-ml-dev-section">
+                <span className="gbs-ml-dev-line" aria-hidden="true" />
+                <div className="gbs-ml-dev-btn-wrap">
+                  <Link
+                    to="/developer-control-center/login"
+                    className="gbs-ml-dev-btn"
+                  >
+                    <span className="gbs-ml-dev-code-icon" aria-hidden="true">&lt;/&gt;</span>
+                    <span>Developer Access</span>
+                    <svg className="gbs-ml-dev-lock-icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                      <path d="M18 8h-1V6c0-2.76-2.24-5-5-5S7 3.24 7 6v2H6c-1.1 0-2 .9-2 2v10c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V10c0-1.1-.9-2-2-2zm-6 9c-1.1 0-2-.9-2-2s.9-2 2-2 2 .9 2 2-.9 2-2 2zm3.1-9H8.9V6c0-1.71 1.39-3.1 3.1-3.1 1.71 0 3.1 1.39 3.1 3.1v2z" />
+                    </svg>
+                  </Link>
+
+                  {/* Static visual badge matching blueprint (always visible, not a hover tooltip) */}
+                  <div className="gbs-ml-dev-callout" aria-hidden="true">
+                    <svg className="gbs-ml-dev-arrow" viewBox="0 0 26 20" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                      <path d="M24 6 C 17 15, 10 15, 3 13" />
+                      <polyline points="7 9 2 13 7 17" />
+                    </svg>
+                    <span className="gbs-ml-dev-callout-pill">
+                      For authorised<br />developers only
+                    </span>
+                  </div>
+                </div>
+                <span className="gbs-ml-dev-line" aria-hidden="true" />
+              </div>
+
+              {/* Secure & Trusted Seal */}
+              <div className="gbs-ml-trust-seal">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
+                  <path d="M12 8v6" />
+                  <path d="M9 11h6" />
+                </svg>
+                <span>Secure &amp; Trusted</span>
+              </div>
+            </div>
+          </section>
+        </main>
+      </div>
+
+      {/* BOTTOM EXECUTIVE MAROON & ANGLED GOLD FOOTER BAR */}
+      <footer className="gbs-ml-footer">
+        <div className="gbs-ml-footer-left">
+          <Link to="/website" className="gbs-ml-footer-item">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <circle cx="12" cy="12" r="10" />
+              <line x1="2" y1="12" x2="22" y2="12" />
+              <path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z" />
+            </svg>
+            <span>www.gbscompany.com</span>
+          </Link>
+
+          <a href="mailto:support@gbscompany.com" className="gbs-ml-footer-item">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <rect x="2" y="4" width="20" height="16" rx="2" />
+              <polyline points="22 6 12 13 2 6" />
+            </svg>
+            <span>support@gbscompany.com</span>
+          </a>
 
           <button
             type="button"
+            className="gbs-ml-footer-item"
             onClick={() => {
               const targetRole = ["ADMIN", "TEACHER", "STUDENT", "PARENT", "ACCOUNTANT", "STAFF"].includes(selectedRole)
                 ? selectedRole
@@ -539,693 +1134,698 @@ export default function MainLoginPage() {
               setVideoHubRole(targetRole);
               setShowVideoHubModal(true);
             }}
-            style={{
-              padding: "12px 14px",
-              borderRadius: "14px",
-              background: "rgba(245, 158, 11, 0.16)",
-              border: "1.5px solid #f59e0b",
-              color: "#fde68a",
-              fontWeight: 800,
-              fontSize: "0.78rem",
-              cursor: "pointer",
-              whiteSpace: "nowrap"
-            }}
           >
-            🎥 {selectedRole} Action Guide
-          </button>
-        </div>
-
-        {/* Role Portal Selector */}
-        <div className="role-selector">
-          <p className="section-label">SELECT PORTAL ACCESS</p>
-          <div className="role-grid">
-            {ROLES.map((role) => (
-              <button
-                key={role.id}
-                type="button"
-                className={`role-chip ${selectedRole === role.id ? "active" : ""}`}
-                onClick={() => handleRoleSelect(role.id)}
-              >
-                <span className="role-icon">{role.icon}</span>
-                <span className="role-title">{role.title}</span>
-                <span className="role-desc">{role.desc}</span>
-              </button>
-            ))}
-          </div>
-          <div className="dedicated-links-row" style={{ display: "flex", gap: "8px", flexWrap: "wrap", marginTop: "12px", justifyContent: "center", fontSize: "0.75rem", color: "#94a3b8" }}>
-            <span>Direct Role Portals:</span>
-            <Link to="/login/admin" style={{ color: "#60a5fa", textDecoration: "none" }}>Headmaster</Link> •
-            <Link to="/login/teacher" style={{ color: "#34d399", textDecoration: "none" }}>Teacher</Link> •
-            <Link to="/login/secretary" style={{ color: "#38bdf8", textDecoration: "none" }}>Secretary</Link> •
-            <Link to="/login/student" style={{ color: "#c084fc", textDecoration: "none" }}>Student</Link> •
-            <Link to="/login/parent" style={{ color: "#fbbf24", textDecoration: "none" }}>Parent</Link> •
-            <Link to="/login/accountant" style={{ color: "#f472b6", textDecoration: "none" }}>Accountant</Link> •
-            <Link to="/login/staff" style={{ color: "#cbd5e1", textDecoration: "none" }}>Staff</Link> •
-            <Link to="/login/hr" style={{ color: "#c084fc", textDecoration: "none", fontWeight: "700" }}>HR Portal</Link> •
-            <Link to="/login/clinic" style={{ color: "#34d399", textDecoration: "none", fontWeight: "700" }}>School Clinic</Link> •
-            <Link to="/login/alumni" style={{ color: "#06b6d4", textDecoration: "none" }}>Alumni</Link>
-          </div>
-        </div>
-
-        {/* Environment Separation: Live Production vs Demo Sandbox Mode */}
-        <div style={{ display: "flex", gap: "8px", margin: "0 0 1.2rem", background: "rgba(15, 23, 42, 0.75)", padding: "6px", borderRadius: "12px", border: "1px solid rgba(255, 255, 255, 0.12)" }}>
-          <button
-            type="button"
-            onClick={() => {
-              setLoginMode("LIVE_PRODUCTION");
-              syncSystemModeFlags("LIVE_PRODUCTION");
-              clearWorkspaceMutableKeys({ clearBranding: true });
-              setEmail("");
-              setPassword("");
-              setError(null);
-            }}
-            style={{
-              flex: 1,
-              padding: "10px 14px",
-              borderRadius: "8px",
-              fontWeight: 800,
-              fontSize: "0.85rem",
-              cursor: "pointer",
-              border: loginMode === "LIVE_PRODUCTION" ? "1.5px solid #10b981" : "1px solid transparent",
-              background: loginMode === "LIVE_PRODUCTION" ? "linear-gradient(135deg, rgba(16, 185, 129, 0.35), rgba(5, 150, 105, 0.2))" : "transparent",
-              color: loginMode === "LIVE_PRODUCTION" ? "#34d399" : "#94a3b8",
-              boxShadow: loginMode === "LIVE_PRODUCTION" ? "0 4px 12px rgba(16, 185, 129, 0.25)" : "none",
-              transition: "all 0.2s"
-            }}
-          >
-            🟢 Live Production Login
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              setLoginMode("DEMO_SANDBOX");
-              syncSystemModeFlags("DEMO_SANDBOX");
-              clearWorkspaceMutableKeys({ clearBranding: true });
-              handleFillCredentials(selectedRole);
-            }}
-            style={{
-              flex: 1,
-              padding: "10px 14px",
-              borderRadius: "8px",
-              fontWeight: 800,
-              fontSize: "0.85rem",
-              cursor: "pointer",
-              border: loginMode === "DEMO_SANDBOX" ? "1.5px solid #f59e0b" : "1px solid transparent",
-              background: loginMode === "DEMO_SANDBOX" ? "linear-gradient(135deg, rgba(245, 158, 11, 0.35), rgba(217, 119, 6, 0.2))" : "transparent",
-              color: loginMode === "DEMO_SANDBOX" ? "#fbbf24" : "#94a3b8",
-              boxShadow: loginMode === "DEMO_SANDBOX" ? "0 4px 12px rgba(245, 158, 11, 0.25)" : "none",
-              transition: "all 0.2s"
-            }}
-          >
-            🟡 Demo / Sandbox Mode
-          </button>
-        </div>
-
-        {loginMode === "LIVE_PRODUCTION" ? (
-          <div style={{ background: "rgba(16, 185, 129, 0.12)", border: "1px solid rgba(16, 185, 129, 0.3)", borderRadius: "8px", padding: "8px 12px", marginBottom: "1rem", fontSize: "0.78rem", color: "#34d399", display: "flex", alignItems: "center", gap: "8px" }}>
-            <span>🔒</span>
-            <span><strong>GENUINE PRODUCTION PORTAL:</strong> Log in with your registered school email/valid Gmail to access your actual real records, students, and attendance.</span>
-          </div>
-        ) : (
-          <div style={{ background: "rgba(245, 158, 11, 0.12)", border: "1px solid rgba(245, 158, 11, 0.35)", borderRadius: "8px", padding: "8px 12px", marginBottom: "1rem", fontSize: "0.78rem", color: "#fbbf24", display: "flex", alignItems: "center", gap: "8px" }}>
-            <span>⚠️</span>
-            <span><strong>DEMO / TRIAL SANDBOX:</strong> Preloaded with dummy test data for exploration and evaluation. Changes made in demo mode do not affect genuine production schools.</span>
-          </div>
-        )}
-
-        {/* Real Login Form */}
-        <form onSubmit={handleLogin} className="login-form">
-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "8px" }}>
-            <span style={{ fontSize: "0.75rem", color: "#94a3b8", fontWeight: "600" }}>CREDENTIALS ENTRY</span>
-            {loginMode === "DEMO_SANDBOX" && (
-              <button
-                type="button"
-                onClick={() => handleFillCredentials(selectedRole)}
-                style={{
-                  background: "rgba(56, 189, 248, 0.15)",
-                  border: "1px solid rgba(56, 189, 248, 0.4)",
-                  color: "#38bdf8",
-                  padding: "4px 12px",
-                  borderRadius: "16px",
-                  fontSize: "0.75rem",
-                  fontWeight: "700",
-                  cursor: "pointer"
-                }}
-              >
-                ⚡ Fill {selectedRole} Demo Login
-              </button>
-            )}
-          </div>
-
-          <div className="form-group">
-            <label htmlFor="email">Email Address or Username</label>
-            <input
-              id="email"
-              type="text"
-              inputMode="email"
-              autoCapitalize="none"
-              autoCorrect="off"
-              required
-              placeholder="e.g. admin@gbs.com or superadmin"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-            />
-          </div>
-
-          <div className="form-group">
-            <label htmlFor="password">Security Password</label>
-            <div style={{ position: "relative", display: "flex", alignItems: "center" }}>
-              <input
-                id="password"
-                type={showPassword ? "text" : "password"}
-                required
-                placeholder="Enter password"
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                style={{ width: "100%", paddingRight: "44px" }}
-              />
-              <button
-                type="button"
-                aria-label={showPassword ? "Hide password" : "View password"}
-                onClick={() => setShowPassword((prev) => !prev)}
-                style={{
-                  position: "absolute",
-                  right: "10px",
-                  background: "none",
-                  border: "none",
-                  color: "#94a3b8",
-                  cursor: "pointer",
-                  fontSize: "1.05rem",
-                  padding: "4px"
-                }}
-              >
-                {showPassword ? "🙈" : "👁️"}
-              </button>
-            </div>
-          </div>
-
-          {error && <div className="error-alert">{error}</div>}
-
-          <div className="form-actions">
-            <label className="remember-me">
-              <input type="checkbox" defaultChecked /> Remember Session
-            </label>
-            <div style={{ display: "flex", alignItems: "center", gap: "12px", flexWrap: "wrap" }}>
-              <Link
-                to="/forgot-password"
-                data-testid="forgot-password-link"
-                style={{
-                  color: "#f5d061",
-                  fontWeight: 700,
-                  fontSize: "0.85rem",
-                  textDecoration: "none"
-                }}
-              >
-                🔑 Forgot Password?
-              </Link>
-              <Link to="/developer-control-center/login" className="dev-link">
-                🔒 Developer Control Center
-              </Link>
-            </div>
-          </div>
-
-          <button type="submit" className="submit-btn" disabled={loading}>
-            {loading
-              ? "VERIFYING CREDENTIALS..."
-              : selectedRole === "POSITION"
-                ? "SIGN IN TO APPOINTED POSITION OFFICE"
-                : `SIGN IN TO ${selectedRole} PORTAL`}
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <path d="M3 18v-6a9 9 0 0 1 18 0v6" />
+              <path d="M21 19a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3z" />
+              <path d="M3 19a2 2 0 0 0 2 2h1a2 2 0 0 0 2-2v-3a2 2 0 0 0-2-2H3z" />
+            </svg>
+            <span>24/7 Support</span>
           </button>
 
-          {/* Master Blueprint Section 5: Sign Up & Onboarding Actions */}
-          <div className="signup-callouts-box" style={{ marginTop: "18px", display: "flex", flexDirection: "column", gap: "10px", textAlign: "center" }}>
-            <Link
-              to={`/signup/${selectedRole === "POSITION" ? "staff" : selectedRole.toLowerCase()}`}
-              className="signup-member-btn"
-              style={{
-                display: "block",
-                padding: "10px 14px",
-                borderRadius: "8px",
-                background: "rgba(59, 130, 246, 0.12)",
-                border: "1px solid rgba(59, 130, 246, 0.35)",
-                color: "#93c5fd",
-                textDecoration: "none",
-                fontSize: "0.85rem",
-                fontWeight: "700"
-              }}
-            >
-              {selectedRole === "POSITION"
-                ? "✨ New institutional officer? Register Staff Account for Headmaster Appointment →"
-                : `✨ New to GBS? Register as a ${selectedRole} Member →`}
-            </Link>
-            <Link
-              to="/onboarding?force=true"
-              className="signup-institution-btn"
-              onClick={() => {
-                try {
-                  localStorage.removeItem("gbs_tenant_already_onboarded");
-                } catch { }
-              }}
-              style={{
-                display: "block",
-                padding: "10px 14px",
-                borderRadius: "8px",
-                background: "rgba(16, 185, 129, 0.12)",
-                border: "1px solid rgba(16, 185, 129, 0.35)",
-                color: "#6ee7b7",
-                textDecoration: "none",
-                fontSize: "0.85rem",
-                fontWeight: "700"
-              }}
-            >
-              🏫 Onboard Your Educational Institution / School →
-            </Link>
-          </div>
-        </form>
-
-        {/* Blueprint Live Security Badge */}
-        <div className="blueprint-badge">
-          <span>SECURE</span> • <span>MULTI-TENANT</span> • <span>VOICE PROTECTED</span> • <span>REAL-TIME</span>
+          <span className="gbs-ml-health-chip">
+            <span className={`gbs-ml-health-dot ${systemChecks.apiGateway && systemChecks.postgresDb ? "" : "offline"}`} />
+            <span>
+              {systemChecks.apiGateway
+                ? systemChecks.postgresDb
+                  ? "System Online"
+                  : "Backup Ready"
+                : "Reconnecting"}
+            </span>
+          </span>
         </div>
 
-        {mobileLanUrl && (
-          <div style={{ marginTop: "10px", padding: "8px 12px", borderRadius: "10px", background: "rgba(15, 23, 42, 0.72)", border: "1px solid rgba(56, 189, 248, 0.35)", display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px", flexWrap: "wrap", fontSize: "0.74rem", color: "#cbd5e1" }}>
-            <span>📱 Mobile Phone Wi-Fi URL: <strong style={{ color: "#38bdf8" }}>{mobileLanUrl}</strong></span>
-            <button
-              type="button"
-              onClick={async () => {
-                const ok = await copyTextSafely(mobileLanUrl);
-                if (ok) {
-                  setCopiedLanUrl(true);
-                  setTimeout(() => setCopiedLanUrl(false), 2500);
-                }
-              }}
-              style={{ padding: "4px 10px", borderRadius: "6px", border: "1px solid rgba(56, 189, 248, 0.5)", background: "rgba(56, 189, 248, 0.16)", color: "#7dd3fc", cursor: "pointer", fontWeight: 700, fontSize: "0.72rem" }}
-            >
-              {copiedLanUrl ? "✓ Copied!" : "📋 Copy URL"}
-            </button>
-          </div>
-        )}
-      </div>
+        <div className="gbs-ml-footer-gold-wedge">
+          Build a Smarter Future Together
+        </div>
+      </footer>
 
-      {/* Online Admission Application Modal */}
-      {showAdmissionModal && (
+      {/* ORDERLY CREATE ACCOUNT / REGISTRATION MODAL */}
+      {showCreateAccountModal && (
         <div
-          style={{
-            position: "fixed",
-            inset: 0,
-            backgroundColor: "rgba(2, 6, 23, 0.88)",
-            backdropFilter: "blur(10px)",
-            zIndex: 1000,
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "center",
-            padding: "1rem"
+          className="gbs-ml-modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="gbs-create-account-title"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setShowCreateAccountModal(false);
           }}
         >
-          <div
-            style={{
-              maxHeight: "92dvh",
-              width: "100%",
-              maxWidth: "800px",
-              background: "linear-gradient(145deg, #0f172a 0%, #1e293b 100%)",
-              border: "2px solid rgba(245, 158, 11, 0.5)",
-              borderRadius: "18px",
-              padding: "2rem",
-              overflowY: "auto",
-              boxShadow: "0 25px 60px rgba(0, 0, 0, 0.8)",
-              color: "#f8fafc",
-              position: "relative"
-            }}
-          >
-            {/* Modal Header */}
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", borderBottom: "1px solid rgba(255, 255, 255, 0.1)", paddingBottom: "1rem", marginBottom: "1.5rem" }}>
-              <div style={{ display: "flex", alignItems: "center", gap: "12px" }}>
-                <span style={{ fontSize: "2.2rem" }}>📝</span>
-                <div>
-                  <h2 style={{ margin: 0, fontSize: "1.3rem", color: "#f8fafc", fontWeight: "800" }}>
-                    GBS SCHOOL MANAGEMENT SYSTEM — ONLINE ADMISSION
-                  </h2>
-                  <p style={{ margin: "4px 0 0", fontSize: "0.82rem", color: "#fbbf24" }}>
-                    Student Enrolment Portal • Applications Route Directly to Headmaster for Approval
-                  </p>
-                </div>
+          <div className="gbs-ml-modal-card">
+            <div className="gbs-ml-modal-head">
+              <div>
+                <h3 id="gbs-create-account-title">Create a GBS Account</h3>
+                <p>Choose the exact option that matches your role for a direct setup</p>
               </div>
               <button
                 type="button"
-                onClick={() => setShowAdmissionModal(false)}
-                style={{
-                  background: "rgba(255, 255, 255, 0.1)",
-                  border: "none",
-                  color: "#cbd5e1",
-                  fontSize: "1.2rem",
-                  width: "36px",
-                  height: "36px",
-                  borderRadius: "50%",
-                  cursor: "pointer",
-                  display: "flex",
-                  alignItems: "center",
-                  justifyContent: "center"
-                }}
+                className="gbs-ml-modal-close"
+                aria-label="Close modal"
+                onClick={() => setShowCreateAccountModal(false)}
               >
                 ✕
               </button>
             </div>
 
-            {admissionSubmitted ? (
-              /* Success / Pending Confirmation View */
-              <div style={{ textAlign: "center", padding: "1.5rem 1rem" }}>
-                <div style={{ fontSize: "3.5rem", marginBottom: "1rem" }}>🎉</div>
-                <h3 style={{ color: "#34d399", fontSize: "1.4rem", margin: "0 0 0.5rem", fontWeight: "800" }}>
-                  ADMISSION APPLICATION SUBMITTED SUCCESSFULLY!
-                </h3>
-                <p style={{ color: "#cbd5e1", fontSize: "0.9rem", maxWidth: "600px", margin: "0 auto 1.5rem" }}>
-                  Your ward's application has been registered into the institutional database and placed in the <strong>Headmaster's intake desk</strong> for executive evaluation.
-                </p>
+            <div className="gbs-ml-modal-body">
+              <div className="gbs-ml-choice-stack">
+                <Link
+                  to={activeRoleMeta.signupPath || `/signup/${selectedRole.toLowerCase()}`}
+                  className="gbs-ml-choice-card"
+                  onClick={() => setShowCreateAccountModal(false)}
+                >
+                  <span className="gbs-ml-choice-icon" aria-hidden="true">
+                    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round">
+                      <path d="M16 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2" />
+                      <circle cx="8.5" cy="7" r="4" />
+                      <line x1="20" y1="8" x2="20" y2="14" />
+                      <line x1="23" y1="11" x2="17" y2="11" />
+                    </svg>
+                  </span>
+                  <div className="gbs-ml-choice-meta">
+                    <strong>Register as {activeRoleMeta.label}</strong>
+                    <span>
+                      {selectedRole === "ADMIN"
+                        ? "Register a new school or Headmaster account for approval."
+                        : `Create your personal ${activeRoleMeta.shortName} account under your school.`}
+                    </span>
+                  </div>
+                  <span className="gbs-ml-choice-arrow" aria-hidden="true">→</span>
+                </Link>
 
-                <div style={{ background: "rgba(15, 23, 42, 0.8)", border: "1.5px solid rgba(56, 189, 248, 0.4)", borderRadius: "12px", padding: "1.25rem", margin: "1rem auto 1.5rem", maxWidth: "550px", textAlign: "left" }}>
-                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", borderBottom: "1px solid rgba(255, 255, 255, 0.08)", paddingBottom: "8px", marginBottom: "8px" }}>
-                    <span style={{ fontSize: "0.8rem", color: "#94a3b8" }}>APPLICATION TRACKING ID:</span>
-                    <strong style={{ fontSize: "1.1rem", color: "#38bdf8", fontFamily: "monospace" }}>{submittedAppDetails?.applicationNumber}</strong>
+                <Link
+                  to="/onboarding?force=true"
+                  className="gbs-ml-choice-card"
+                  onClick={() => {
+                    try {
+                      localStorage.removeItem("gbs_tenant_already_onboarded");
+                    } catch { }
+                    setShowCreateAccountModal(false);
+                  }}
+                >
+                  <span className="gbs-ml-choice-icon" aria-hidden="true">
+                    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round">
+                      <path d="M3 21h18" />
+                      <path d="M5 21V7l7-4 7 4v14" />
+                      <path d="M9 21v-6h6v6" />
+                    </svg>
+                  </span>
+                  <div className="gbs-ml-choice-meta">
+                    <strong>Onboard a New School / Institution</strong>
+                    <span>For School Proprietors, Headmasters, Principals &amp; Chancellors activating a new campus.</span>
                   </div>
-                  <div style={{ fontSize: "0.85rem", color: "#cbd5e1", marginBottom: "4px" }}>
-                    Student Name: <strong style={{ color: "#f8fafc" }}>{submittedAppDetails?.studentFirstName} {submittedAppDetails?.studentLastName}</strong>
-                  </div>
-                  <div style={{ fontSize: "0.85rem", color: "#cbd5e1", marginBottom: "4px" }}>
-                    Target Class: <strong style={{ color: "#f8fafc" }}>{submittedAppDetails?.targetClassTier}</strong>
-                  </div>
-                  <div style={{ fontSize: "0.85rem", color: "#cbd5e1", marginBottom: "4px" }}>
-                    Parent / Guardian Contact: <strong style={{ color: "#f8fafc" }}>{submittedAppDetails?.guardianPhone} ({submittedAppDetails?.guardianName})</strong>
-                  </div>
-                  <div style={{ fontSize: "0.85rem", color: "#cbd5e1" }}>
-                    Current Status: <span style={{ background: "rgba(245, 158, 11, 0.2)", color: "#fbbf24", padding: "2px 8px", borderRadius: "4px", fontWeight: "700" }}>⏳ PENDING HEADMASTER APPROVAL</span>
-                  </div>
-                </div>
-
-                {/* System Automatic Notice Protocol Box */}
-                <div style={{ background: "rgba(16, 185, 129, 0.1)", border: "1.5px solid rgba(16, 185, 129, 0.3)", borderRadius: "12px", padding: "1.25rem", textAlign: "left", maxWidth: "550px", margin: "0 auto 1.5rem" }}>
-                  <strong style={{ color: "#34d399", fontSize: "0.9rem", display: "block", marginBottom: "4px" }}>
-                    📱 AUTOMATIC VERIFICATION NOTICE PROTOCOL:
-                  </strong>
-                  <p style={{ margin: 0, fontSize: "0.85rem", color: "#f1f5f9", lineHeight: "1.5" }}>
-                    When the Headmaster reviews and approves your application, the system will automatically send an SMS and portal notice to your contact (<strong>{submittedAppDetails?.guardianPhone}</strong>) saying:
-                  </p>
-                  <blockquote style={{ margin: "10px 0 0", background: "rgba(0, 0, 0, 0.25)", padding: "10px 14px", borderRadius: "8px", fontStyle: "italic", color: "#a7f3d0", fontSize: "0.85rem", borderLeft: "3px solid #10b981" }}>
-                    "Congratulations! Your ward {submittedAppDetails?.studentFirstName} {submittedAppDetails?.studentLastName}'s application to {submittedAppDetails?.institutionName || "your school"} has been approved by the Headmaster. Please bring your ward to the campus Admissions Office with original birth certificates and academic transcripts for physical verification to finalize main admission."
-                  </blockquote>
-                </div>
+                  <span className="gbs-ml-choice-arrow" aria-hidden="true">→</span>
+                </Link>
 
                 <button
                   type="button"
-                  className="submit-btn"
-                  style={{ background: "#10b981", color: "#000", fontWeight: "800", maxWidth: "320px", margin: "0 auto" }}
-                  onClick={() => { setShowAdmissionModal(false); setAdmissionSubmitted(false); }}
+                  className="gbs-ml-choice-card"
+                  onClick={() => {
+                    setShowCreateAccountModal(false);
+                    setAdmissionSubmitted(false);
+                    setShowAdmissionModal(true);
+                  }}
                 >
-                  Return to Portal Home
+                  <span className="gbs-ml-choice-icon" aria-hidden="true">
+                    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round">
+                      <path d="M22 10v6M2 10l10-5 10 5-10 5z" />
+                      <path d="M6 12v5c3 3 9 3 12 0v-5" />
+                    </svg>
+                  </span>
+                  <div className="gbs-ml-choice-meta">
+                    <strong>Apply for Student Admission (2026/2027)</strong>
+                    <span>Prospective parents: submit your ward&apos;s admission form directly to the Headmaster.</span>
+                  </div>
+                  <span className="gbs-ml-choice-arrow" aria-hidden="true">→</span>
                 </button>
               </div>
-            ) : (
-              /* Admission Form */
-              <form onSubmit={handleAdmissionSubmit}>
-                {admissionError && (
-                  <div style={{ background: "rgba(239, 68, 68, 0.2)", border: "1px solid #ef4444", color: "#fca5a5", padding: "10px 14px", borderRadius: "8px", marginBottom: "1.25rem", fontSize: "0.85rem" }}>
-                    ⚠️ {admissionError}
-                  </div>
-                )}
 
-                {/* Target Educational Institution Selector (Routes Live Applications Directly to School Tenant) */}
-                <div style={{ marginBottom: "1.25rem", background: "rgba(56, 189, 248, 0.08)", border: "1px solid rgba(56, 189, 248, 0.3)", borderRadius: "10px", padding: "12px" }}>
-                  <label style={{ display: "block", fontSize: "0.82rem", color: "#38bdf8", fontWeight: "700", marginBottom: "6px" }}>
-                    🏫 Select Target Institution / School Campus *
-                  </label>
-                  {publicInstitutions.length > 0 && loginMode !== "DEMO_SANDBOX" ? (
-                    <select
-                      className="filter-input"
-                      style={{ width: "100%", padding: "9px 12px", background: "rgba(15, 23, 42, 0.95)", border: "1px solid rgba(56, 189, 248, 0.45)", color: "#f8fafc", borderRadius: "8px", fontWeight: "600" }}
-                      value={selectedTenantId}
-                      onChange={(e) => setSelectedTenantId(e.target.value)}
+              <div style={{ marginTop: "16px", paddingTop: "14px", borderTop: "1px solid #eadcc6" }}>
+                <p style={{ margin: "0 0 8px", fontSize: "0.76rem", fontWeight: 800, color: "#6e080e", textTransform: "uppercase", letterSpacing: "0.5px" }}>
+                  Or Register Directly by Role
+                </p>
+                <div className="gbs-ml-direct-grid">
+                  {ROLES.filter((r) => r.id !== "POSITION").map((role) => (
+                    <Link
+                      key={`reg-${role.id}`}
+                      to={role.signupPath}
+                      className="gbs-ml-direct-link"
+                      onClick={() => setShowCreateAccountModal(false)}
                     >
-                      {publicInstitutions.map((inst) => (
-                        <option key={inst.id} value={String(inst.id)}>
-                          {inst.name} ({inst.code || `TENANT-${inst.id}`})
-                        </option>
-                      ))}
-                    </select>
-                  ) : (
-                    <div style={{ fontSize: "0.82rem", color: "#cbd5e1", fontWeight: "600" }}>
-                      {loginMode === "DEMO_SANDBOX"
-                        ? "🟡 Demo Sandbox Academy (Sovereign Evaluation Campus #1)"
-                        : "🏫 GBS Primary Campus (Default Routing — Approved institutions appear automatically once active)"}
-                    </div>
-                  )}
+                      <strong>{role.label}</strong>
+                      <span>{role.desc}</span>
+                    </Link>
+                  ))}
                 </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
 
-                {/* Section 1: Ward / Student Information */}
-                <div style={{ marginBottom: "1.5rem" }}>
-                  <h4 style={{ fontSize: "0.95rem", color: "#38bdf8", margin: "0 0 10px", textTransform: "uppercase", letterSpacing: "0.5px" }}>
-                    1. Student / Ward Demographics
-                  </h4>
-                  <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: "1rem" }}>
-                    <div>
-                      <label style={{ display: "block", fontSize: "0.8rem", color: "#94a3b8", marginBottom: "4px" }}>Ward First Name *</label>
-                      <input
-                        type="text"
-                        required
-                        placeholder="e.g. Julian"
-                        className="filter-input"
-                        style={{ width: "100%", padding: "9px 12px", background: "rgba(15, 23, 42, 0.9)", border: "1px solid rgba(255, 255, 255, 0.15)", color: "#f8fafc", borderRadius: "8px" }}
-                        value={admissionForm.studentFirstName}
-                        onChange={(e) => setAdmissionForm({ ...admissionForm, studentFirstName: e.target.value })}
-                      />
-                    </div>
+      {/* ORDERLY DIRECT PORTAL DIRECTORY MODAL */}
+      {showDirectPortalsModal && (
+        <div
+          className="gbs-ml-modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="gbs-direct-portals-title"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setShowDirectPortalsModal(false);
+          }}
+        >
+          <div className="gbs-ml-modal-card wide">
+            <div className="gbs-ml-modal-head">
+              <div>
+                <h3 id="gbs-direct-portals-title">All GBS Role Portals (Orderly Grouped)</h3>
+                <p>Select your role below to pre-select it on this login screen or open its dedicated portal page</p>
+              </div>
+              <button
+                type="button"
+                className="gbs-ml-modal-close"
+                aria-label="Close modal"
+                onClick={() => setShowDirectPortalsModal(false)}
+              >
+                ✕
+              </button>
+            </div>
 
-                    <div>
-                      <label style={{ display: "block", fontSize: "0.8rem", color: "#94a3b8", marginBottom: "4px" }}>Ward Last Name *</label>
-                      <input
-                        type="text"
-                        required
-                        placeholder="e.g. Doe"
-                        className="filter-input"
-                        style={{ width: "100%", padding: "9px 12px", background: "rgba(15, 23, 42, 0.9)", border: "1px solid rgba(255, 255, 255, 0.15)", color: "#f8fafc", borderRadius: "8px" }}
-                        value={admissionForm.studentLastName}
-                        onChange={(e) => setAdmissionForm({ ...admissionForm, studentLastName: e.target.value })}
-                      />
-                    </div>
-
-                    <div>
-                      <label style={{ display: "block", fontSize: "0.8rem", color: "#94a3b8", marginBottom: "4px" }}>Date of Birth *</label>
-                      <input
-                        type="date"
-                        required
-                        className="filter-input"
-                        style={{ width: "100%", padding: "9px 12px", background: "rgba(15, 23, 42, 0.9)", border: "1px solid rgba(255, 255, 255, 0.15)", color: "#f8fafc", borderRadius: "8px" }}
-                        value={admissionForm.dateOfBirth}
-                        onChange={(e) => setAdmissionForm({ ...admissionForm, dateOfBirth: e.target.value })}
-                      />
-                    </div>
-
-                    <div>
-                      <label style={{ display: "block", fontSize: "0.8rem", color: "#94a3b8", marginBottom: "4px" }}>Gender *</label>
-                      <select
-                        className="filter-select"
-                        style={{ width: "100%", padding: "9px 12px", background: "rgba(15, 23, 42, 0.9)", border: "1px solid rgba(255, 255, 255, 0.15)", color: "#f8fafc", borderRadius: "8px" }}
-                        value={admissionForm.gender}
-                        onChange={(e) => setAdmissionForm({ ...admissionForm, gender: e.target.value })}
-                      >
-                        <option value="MALE">Male</option>
-                        <option value="FEMALE">Female</option>
-                      </select>
-                    </div>
-
-                    <div>
-                      <label style={{ display: "block", fontSize: "0.8rem", color: "#94a3b8", marginBottom: "4px" }}>Target Class / Level *</label>
-                      <select
-                        className="filter-select"
-                        style={{ width: "100%", padding: "9px 12px", background: "rgba(15, 23, 42, 0.9)", border: "1px solid rgba(255, 255, 255, 0.15)", color: "#f8fafc", borderRadius: "8px" }}
-                        value={admissionForm.targetClassTier}
-                        onChange={(e) => setAdmissionForm({ ...admissionForm, targetClassTier: e.target.value })}
-                      >
-                        <option value="Nursery 1 (Early Years)">Nursery 1 (Early Years)</option>
-                        <option value="Nursery 2 (Early Years)">Nursery 2 (Early Years)</option>
-                        <option value="Kindergarten 1">Kindergarten 1</option>
-                        <option value="Kindergarten 2">Kindergarten 2</option>
-                        <option value="Primary 1 (Lower Primary)">Primary 1 (Lower Primary)</option>
-                        <option value="Primary 2 (Lower Primary)">Primary 2 (Lower Primary)</option>
-                        <option value="Primary 3 (Lower Primary)">Primary 3 (Lower Primary)</option>
-                        <option value="Primary 4 (Upper Primary)">Primary 4 (Upper Primary)</option>
-                        <option value="Primary 5 (Upper Primary)">Primary 5 (Upper Primary)</option>
-                        <option value="Primary 6 (Upper Primary)">Primary 6 (Upper Primary)</option>
-                        <option value="JHS 1 / Grade 7">JHS 1 / Grade 7</option>
-                        <option value="JHS 2 / Grade 8">JHS 2 / Grade 8</option>
-                        <option value="JHS 3 / Grade 9">JHS 3 / Grade 9</option>
-                        <option value="SHS 1 / Grade 10 - STEM & Science">SHS 1 / Grade 10 - STEM & Science</option>
-                        <option value="SHS 2 / Grade 11 - Business & Finance">SHS 2 / Grade 11 - Business & Finance</option>
-                        <option value="SHS 3 / Grade 12 - General Arts & Law">SHS 3 / Grade 12 - General Arts & Law</option>
-                        <option value="Tertiary / University Level 100">Tertiary / University Level 100</option>
-                        <option value="Tertiary / University Level 200">Tertiary / University Level 200</option>
-                      </select>
-                    </div>
-
-                    <div>
-                      <label style={{ display: "block", fontSize: "0.8rem", color: "#94a3b8", marginBottom: "4px" }}>Previous School Name</label>
-                      <input
-                        type="text"
-                        placeholder="e.g. St. Jude Preparatory Academy"
-                        className="filter-input"
-                        style={{ width: "100%", padding: "9px 12px", background: "rgba(15, 23, 42, 0.9)", border: "1px solid rgba(255, 255, 255, 0.15)", color: "#f8fafc", borderRadius: "8px" }}
-                        value={admissionForm.previousSchool}
-                        onChange={(e) => setAdmissionForm({ ...admissionForm, previousSchool: e.target.value })}
-                      />
-                    </div>
-                  </div>
-                </div>
-
-                {/* Section 2: Parent / Guardian Contact Information */}
-                <div style={{ marginBottom: "1.5rem" }}>
-                  <h4 style={{ fontSize: "0.95rem", color: "#fbbf24", margin: "0 0 10px", textTransform: "uppercase", letterSpacing: "0.5px" }}>
-                    2. Parent / Guardian Contact (Mandatory for Automated SMS & Notice)
-                  </h4>
-                  <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: "1rem" }}>
-                    <div>
-                      <label style={{ display: "block", fontSize: "0.8rem", color: "#94a3b8", marginBottom: "4px" }}>Guardian Full Name *</label>
-                      <input
-                        type="text"
-                        required
-                        placeholder="e.g. Marcus Doe"
-                        className="filter-input"
-                        style={{ width: "100%", padding: "9px 12px", background: "rgba(15, 23, 42, 0.9)", border: "1px solid rgba(255, 255, 255, 0.15)", color: "#f8fafc", borderRadius: "8px" }}
-                        value={admissionForm.guardianName}
-                        onChange={(e) => setAdmissionForm({ ...admissionForm, guardianName: e.target.value })}
-                      />
-                    </div>
-
-                    <div>
-                      <label style={{ display: "block", fontSize: "0.8rem", color: "#34d399", fontWeight: "700", marginBottom: "4px" }}>
-                        Phone Contact (For Approval SMS Notice) *
-                      </label>
-                      <input
-                        type="tel"
-                        required
-                        placeholder="e.g. +1-555-0199 or 0244123456"
-                        className="filter-input"
-                        style={{ width: "100%", padding: "9px 12px", background: "rgba(15, 23, 42, 0.9)", border: "1.5px solid #10b981", color: "#f8fafc", borderRadius: "8px" }}
-                        value={admissionForm.guardianPhone}
-                        onChange={(e) => setAdmissionForm({ ...admissionForm, guardianPhone: e.target.value })}
-                      />
-                    </div>
-
-                    <div>
-                      <label style={{ display: "block", fontSize: "0.8rem", color: "#94a3b8", marginBottom: "4px" }}>Email Address</label>
-                      <input
-                        type="email"
-                        placeholder="e.g. parent.marcus@gmail.com"
-                        className="filter-input"
-                        style={{ width: "100%", padding: "9px 12px", background: "rgba(15, 23, 42, 0.9)", border: "1px solid rgba(255, 255, 255, 0.15)", color: "#f8fafc", borderRadius: "8px" }}
-                        value={admissionForm.guardianEmail}
-                        onChange={(e) => setAdmissionForm({ ...admissionForm, guardianEmail: e.target.value })}
-                      />
-                    </div>
-
-                    <div>
-                      <label style={{ display: "block", fontSize: "0.8rem", color: "#94a3b8", marginBottom: "4px" }}>Relationship to Ward *</label>
-                      <select
-                        className="filter-select"
-                        style={{ width: "100%", padding: "9px 12px", background: "rgba(15, 23, 42, 0.9)", border: "1px solid rgba(255, 255, 255, 0.15)", color: "#f8fafc", borderRadius: "8px" }}
-                        value={admissionForm.guardianRelationship}
-                        onChange={(e) => setAdmissionForm({ ...admissionForm, guardianRelationship: e.target.value })}
-                      >
-                        <option value="FATHER">Father</option>
-                        <option value="MOTHER">Mother</option>
-                        <option value="LEGAL_GUARDIAN">Legal Guardian</option>
-                        <option value="SPONSOR">Corporate / Educational Sponsor</option>
-                      </select>
-                    </div>
-
-                    <div style={{ gridColumn: "1 / -1" }}>
-                      <label style={{ display: "block", fontSize: "0.8rem", color: "#94a3b8", marginBottom: "4px" }}>Physical Residential Address</label>
-                      <input
-                        type="text"
-                        placeholder="e.g. 142 Oakridge Avenue, Silicon Valley / Greater Accra"
-                        className="filter-input"
-                        style={{ width: "100%", padding: "9px 12px", background: "rgba(15, 23, 42, 0.9)", border: "1px solid rgba(255, 255, 255, 0.15)", color: "#f8fafc", borderRadius: "8px" }}
-                        value={admissionForm.residentialAddress}
-                        onChange={(e) => setAdmissionForm({ ...admissionForm, residentialAddress: e.target.value })}
-                      />
-                    </div>
-                  </div>
-                </div>
-
-                {/* Section 3: Residency & Notes */}
-                <div style={{ marginBottom: "1.5rem" }}>
-                  <h4 style={{ fontSize: "0.95rem", color: "#a855f7", margin: "0 0 10px", textTransform: "uppercase", letterSpacing: "0.5px" }}>
-                    3. Residency & Enrolment Preferences
-                  </h4>
-                  <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: "1rem" }}>
-                    <div>
-                      <label style={{ display: "block", fontSize: "0.8rem", color: "#94a3b8", marginBottom: "4px" }}>Campus Residency</label>
-                      <select
-                        className="filter-select"
-                        style={{ width: "100%", padding: "9px 12px", background: "rgba(15, 23, 42, 0.9)", border: "1px solid rgba(255, 255, 255, 0.15)", color: "#f8fafc", borderRadius: "8px" }}
-                        value={admissionForm.residencyType}
-                        onChange={(e) => setAdmissionForm({ ...admissionForm, residencyType: e.target.value })}
-                      >
-                        <option value="DAY_STUDENT">Day Student (Commuter)</option>
-                        <option value="HOSTEL_BOARDING">Campus Hostel Boarding (Full Residency)</option>
-                      </select>
-                    </div>
-
-                    <div>
-                      <label style={{ display: "block", fontSize: "0.8rem", color: "#94a3b8", marginBottom: "4px" }}>Academic Program Focus</label>
-                      <select
-                        className="filter-select"
-                        style={{ width: "100%", padding: "9px 12px", background: "rgba(15, 23, 42, 0.9)", border: "1px solid rgba(255, 255, 255, 0.15)", color: "#f8fafc", borderRadius: "8px" }}
-                        value={admissionForm.academicTrack}
-                        onChange={(e) => setAdmissionForm({ ...admissionForm, academicTrack: e.target.value })}
-                      >
-                        <option value="STEM & BILINGUAL">STEM & Bilingual Curriculum</option>
-                        <option value="ARTS & HUMANITIES">Arts, Literature & Social Sciences</option>
-                        <option value="BUSINESS & ICT">Business, Accounting & ICT</option>
-                        <option value="GENERAL_SCIENCE">Pure Sciences & Pre-Medicine</option>
-                      </select>
-                    </div>
-
-                    <div style={{ gridColumn: "1 / -1" }}>
-                      <label style={{ display: "block", fontSize: "0.8rem", color: "#94a3b8", marginBottom: "4px" }}>Additional Academic Notes or Special Requirements</label>
-                      <textarea
-                        rows={2}
-                        placeholder="e.g. Inquiring about scholarship considerations, athletic track, or dietary needs..."
-                        className="filter-input"
-                        style={{ width: "100%", padding: "9px 12px", background: "rgba(15, 23, 42, 0.9)", border: "1px solid rgba(255, 255, 255, 0.15)", color: "#f8fafc", borderRadius: "8px", resize: "vertical" }}
-                        value={admissionForm.notes}
-                        onChange={(e) => setAdmissionForm({ ...admissionForm, notes: e.target.value })}
-                      />
-                    </div>
-                  </div>
-                </div>
-
-                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", borderTop: "1px solid rgba(255, 255, 255, 0.1)", paddingTop: "1.25rem", flexWrap: "wrap", gap: "10px" }}>
-                  <span style={{ fontSize: "0.78rem", color: "#94a3b8" }}>
-                    🔒 Application will be held in <strong>PENDING</strong> status until Headmaster decision.
+            <div className="gbs-ml-modal-body">
+              {mobileLanUrl && (
+                <div
+                  style={{
+                    marginBottom: "14px",
+                    padding: "10px 14px",
+                    borderRadius: "12px",
+                    background: "#faf6f0",
+                    border: "1px solid #e5c678",
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    gap: "10px",
+                    flexWrap: "wrap",
+                    fontSize: "0.8rem"
+                  }}
+                >
+                  <span>
+                    Mobile Phone Wi-Fi URL: <strong className="gbs-ml-mono" style={{ color: "#6e080e" }}>{mobileLanUrl}</strong>
                   </span>
-                  <div style={{ display: "flex", gap: "10px" }}>
-                    <button
-                      type="button"
-                      onClick={() => setShowAdmissionModal(false)}
-                      style={{ padding: "10px 18px", borderRadius: "8px", background: "rgba(255, 255, 255, 0.1)", border: "none", color: "#cbd5e1", cursor: "pointer", fontSize: "0.85rem" }}
-                    >
-                      Cancel
-                    </button>
-                    <button
-                      type="submit"
-                      disabled={admissionSubmitting}
-                      style={{ padding: "10px 24px", borderRadius: "8px", background: "linear-gradient(135deg, #f59e0b 0%, #10b981 100%)", border: "none", color: "#000", fontWeight: "800", cursor: "pointer", fontSize: "0.88rem" }}
-                    >
-                      {admissionSubmitting ? "Routing to Headmaster..." : "📤 Submit Admission Application"}
-                    </button>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const ok = await copyTextSafely(mobileLanUrl);
+                      if (ok) {
+                        setCopiedLanUrl(true);
+                        setTimeout(() => setCopiedLanUrl(false), 2500);
+                      }
+                    }}
+                    style={{
+                      padding: "5px 12px",
+                      borderRadius: "8px",
+                      border: "1px solid #6e080e",
+                      background: "#6e080e",
+                      color: "#ffffff",
+                      fontSize: "0.75rem",
+                      fontWeight: 700,
+                      cursor: "pointer"
+                    }}
+                  >
+                    {copiedLanUrl ? "Copied!" : "Copy URL"}
+                  </button>
+                </div>
+              )}
+
+              {ROLE_GROUPS.map((group) => (
+                <div key={group.groupLabel} className="gbs-ml-adm-section">
+                  <h4>{group.groupLabel}</h4>
+                  <div className="gbs-ml-direct-grid">
+                    {group.roles.map((role) => (
+                      <div key={role.id} className="gbs-ml-direct-link" style={{ gap: "8px" }}>
+                        <div>
+                          <strong>{role.label}</strong>
+                          <span style={{ display: "block", marginTop: "2px" }}>{role.desc}</span>
+                        </div>
+                        <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", marginTop: "2px" }}>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              handleRoleChange(role.id);
+                              setShowDirectPortalsModal(false);
+                            }}
+                            style={{
+                              padding: "5px 10px",
+                              borderRadius: "7px",
+                              border: "none",
+                              background: "#6e080e",
+                              color: "#ffffff",
+                              fontSize: "0.73rem",
+                              fontWeight: 700,
+                              cursor: "pointer"
+                            }}
+                          >
+                            Select Here
+                          </button>
+                          <Link
+                            to={role.directPath}
+                            onClick={() => setShowDirectPortalsModal(false)}
+                            style={{
+                              padding: "5px 10px",
+                              borderRadius: "7px",
+                              border: "1px solid #d4a024",
+                              background: "#fffbeb",
+                              color: "#6e080e",
+                              fontSize: "0.73rem",
+                              fontWeight: 700,
+                              textDecoration: "none"
+                            }}
+                          >
+                            Dedicated Login →
+                          </Link>
+                        </div>
+                      </div>
+                    ))}
                   </div>
                 </div>
-              </form>
-            )}
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ONLINE ADMISSION APPLICATION MODAL (Restyled to Royal Maroon & Ivory Blueprint) */}
+      {showAdmissionModal && (
+        <div
+          className="gbs-ml-modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="gbs-online-admission-title"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setShowAdmissionModal(false);
+          }}
+        >
+          <div className="gbs-ml-modal-card wide">
+            <div className="gbs-ml-modal-head">
+              <div>
+                <h3 id="gbs-online-admission-title">GBS School Management System — Online Admission</h3>
+                <p>Student Enrolment Portal • Applications Route Directly to the Headmaster for Approval</p>
+              </div>
+              <button
+                type="button"
+                className="gbs-ml-modal-close"
+                aria-label="Close modal"
+                onClick={() => setShowAdmissionModal(false)}
+              >
+                ✕
+              </button>
+            </div>
+
+            <div className="gbs-ml-modal-body">
+              {admissionSubmitted ? (
+                <div style={{ textAlign: "center", padding: "12px 6px" }}>
+                  <div
+                    style={{
+                      width: "56px",
+                      height: "56px",
+                      borderRadius: "50%",
+                      background: "#dcfce7",
+                      color: "#15803d",
+                      display: "inline-flex",
+                      alignItems: "center",
+                      justifyContent: "center",
+                      marginBottom: "10px",
+                      fontSize: "1.6rem",
+                      fontWeight: 900
+                    }}
+                  >
+                    ✓
+                  </div>
+                  <h3 style={{ color: "#15803d", fontSize: "1.25rem", margin: "0 0 6px", fontWeight: 800 }}>
+                    Admission Application Submitted Successfully
+                  </h3>
+                  <p style={{ color: "#475569", fontSize: "0.86rem", maxWidth: "560px", margin: "0 auto 16px" }}>
+                    Your ward&apos;s application has been registered into the school database and routed to the{" "}
+                    <strong>Headmaster&apos;s intake desk</strong> for review.
+                  </p>
+
+                  <div
+                    style={{
+                      background: "#faf6f0",
+                      border: "1.5px solid #e5c678",
+                      borderRadius: "14px",
+                      padding: "14px 16px",
+                      margin: "0 auto 14px",
+                      maxWidth: "540px",
+                      textAlign: "left"
+                    }}
+                  >
+                    <div
+                      style={{
+                        display: "flex",
+                        justifyContent: "space-between",
+                        alignItems: "center",
+                        borderBottom: "1px solid #eadcc6",
+                        paddingBottom: "8px",
+                        marginBottom: "8px"
+                      }}
+                    >
+                      <span style={{ fontSize: "0.78rem", color: "#64748b", fontWeight: 700 }}>APPLICATION TRACKING ID</span>
+                      <strong className="gbs-ml-mono" style={{ fontSize: "1.02rem", color: "#6e080e" }}>
+                        {submittedAppDetails?.applicationNumber}
+                      </strong>
+                    </div>
+                    <div style={{ fontSize: "0.84rem", color: "#334155", marginBottom: "4px" }}>
+                      Student Name:{" "}
+                      <strong>
+                        {submittedAppDetails?.studentFirstName} {submittedAppDetails?.studentLastName}
+                      </strong>
+                    </div>
+                    <div style={{ fontSize: "0.84rem", color: "#334155", marginBottom: "4px" }}>
+                      Target Class: <strong>{submittedAppDetails?.targetClassTier}</strong>
+                    </div>
+                    <div style={{ fontSize: "0.84rem", color: "#334155", marginBottom: "6px" }}>
+                      Parent / Guardian Contact:{" "}
+                      <strong>
+                        {submittedAppDetails?.guardianPhone} ({submittedAppDetails?.guardianName})
+                      </strong>
+                    </div>
+                    <div style={{ fontSize: "0.82rem", color: "#334155" }}>
+                      Status:{" "}
+                      <span
+                        style={{
+                          background: "#fef3c7",
+                          color: "#92400e",
+                          padding: "2px 8px",
+                          borderRadius: "6px",
+                          fontWeight: 800
+                        }}
+                      >
+                        PENDING HEADMASTER APPROVAL
+                      </span>
+                    </div>
+                  </div>
+
+                  <div
+                    style={{
+                      background: "#f0fdf4",
+                      border: "1px solid #86efac",
+                      borderRadius: "12px",
+                      padding: "12px 14px",
+                      textAlign: "left",
+                      maxWidth: "540px",
+                      margin: "0 auto 16px"
+                    }}
+                  >
+                    <strong style={{ color: "#15803d", fontSize: "0.84rem", display: "block", marginBottom: "4px" }}>
+                      Automatic Verification Notice Protocol
+                    </strong>
+                    <p style={{ margin: 0, fontSize: "0.81rem", color: "#334155", lineHeight: 1.48 }}>
+                      Once approved by the Headmaster, an automatic SMS and portal notice is dispatched to{" "}
+                      <strong>{submittedAppDetails?.guardianPhone}</strong> inviting you to complete physical document
+                      verification at the Admissions Office.
+                    </p>
+                  </div>
+
+                  <button
+                    type="button"
+                    className="gbs-ml-submit-btn"
+                    style={{ maxWidth: "280px", margin: "0 auto" }}
+                    onClick={() => {
+                      setShowAdmissionModal(false);
+                      setAdmissionSubmitted(false);
+                    }}
+                  >
+                    Return to Login
+                  </button>
+                </div>
+              ) : (
+                <form onSubmit={handleAdmissionSubmit}>
+                  {admissionError && <div className="gbs-ml-error-alert">{admissionError}</div>}
+
+                  <div
+                    style={{
+                      marginBottom: "16px",
+                      background: "#faf6f0",
+                      border: "1px solid #e5c678",
+                      borderRadius: "12px",
+                      padding: "12px 14px"
+                    }}
+                  >
+                    <label
+                      htmlFor="adm-institution-select"
+                      style={{ display: "block", fontSize: "0.8rem", color: "#6e080e", fontWeight: 800, marginBottom: "6px" }}
+                    >
+                      Select Target School / Institution *
+                    </label>
+                    {publicInstitutions.length > 0 && loginMode !== "DEMO_SANDBOX" ? (
+                      <select
+                        id="adm-institution-select"
+                        className="gbs-ml-select"
+                        value={selectedTenantId}
+                        onChange={(e) => setSelectedTenantId(e.target.value)}
+                      >
+                        {publicInstitutions.map((inst) => (
+                          <option key={inst.id} value={String(inst.id)}>
+                            {inst.name} ({inst.code || `TENANT-${inst.id}`})
+                          </option>
+                        ))}
+                      </select>
+                    ) : (
+                      <div style={{ fontSize: "0.82rem", color: "#475569", fontWeight: 600 }}>
+                        {loginMode === "DEMO_SANDBOX"
+                          ? "Demo Sandbox Academy (Evaluation Campus #1)"
+                          : "GBS Primary Campus (Approved institutions appear automatically once active)"}
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="gbs-ml-adm-section">
+                    <h4>1. Student / Ward Information</h4>
+                    <div className="gbs-ml-adm-grid">
+                      <div className="gbs-ml-adm-field">
+                        <label>Ward First Name *</label>
+                        <input
+                          type="text"
+                          required
+                          placeholder="e.g. Julian"
+                          value={admissionForm.studentFirstName}
+                          onChange={(e) => setAdmissionForm({ ...admissionForm, studentFirstName: e.target.value })}
+                        />
+                      </div>
+
+                      <div className="gbs-ml-adm-field">
+                        <label>Ward Last Name *</label>
+                        <input
+                          type="text"
+                          required
+                          placeholder="e.g. Doe"
+                          value={admissionForm.studentLastName}
+                          onChange={(e) => setAdmissionForm({ ...admissionForm, studentLastName: e.target.value })}
+                        />
+                      </div>
+
+                      <div className="gbs-ml-adm-field">
+                        <label>Date of Birth *</label>
+                        <input
+                          type="date"
+                          required
+                          value={admissionForm.dateOfBirth}
+                          onChange={(e) => setAdmissionForm({ ...admissionForm, dateOfBirth: e.target.value })}
+                        />
+                      </div>
+
+                      <div className="gbs-ml-adm-field">
+                        <label>Gender *</label>
+                        <select
+                          value={admissionForm.gender}
+                          onChange={(e) => setAdmissionForm({ ...admissionForm, gender: e.target.value })}
+                        >
+                          <option value="MALE">Male</option>
+                          <option value="FEMALE">Female</option>
+                        </select>
+                      </div>
+
+                      <div className="gbs-ml-adm-field">
+                        <label>Target Class / Level *</label>
+                        <select
+                          value={admissionForm.targetClassTier}
+                          onChange={(e) => setAdmissionForm({ ...admissionForm, targetClassTier: e.target.value })}
+                        >
+                          <option value="Nursery 1 (Early Years)">Nursery 1 (Early Years)</option>
+                          <option value="Nursery 2 (Early Years)">Nursery 2 (Early Years)</option>
+                          <option value="Kindergarten 1">Kindergarten 1</option>
+                          <option value="Kindergarten 2">Kindergarten 2</option>
+                          <option value="Primary 1 (Lower Primary)">Primary 1 (Lower Primary)</option>
+                          <option value="Primary 2 (Lower Primary)">Primary 2 (Lower Primary)</option>
+                          <option value="Primary 3 (Lower Primary)">Primary 3 (Lower Primary)</option>
+                          <option value="Primary 4 (Upper Primary)">Primary 4 (Upper Primary)</option>
+                          <option value="Primary 5 (Upper Primary)">Primary 5 (Upper Primary)</option>
+                          <option value="Primary 6 (Upper Primary)">Primary 6 (Upper Primary)</option>
+                          <option value="JHS 1 / Grade 7">JHS 1 / Grade 7</option>
+                          <option value="JHS 2 / Grade 8">JHS 2 / Grade 8</option>
+                          <option value="JHS 3 / Grade 9">JHS 3 / Grade 9</option>
+                          <option value="SHS 1 / Grade 10 - STEM & Science">SHS 1 / Grade 10 - STEM &amp; Science</option>
+                          <option value="SHS 2 / Grade 11 - Business & Finance">SHS 2 / Grade 11 - Business &amp; Finance</option>
+                          <option value="SHS 3 / Grade 12 - General Arts & Law">SHS 3 / Grade 12 - General Arts &amp; Law</option>
+                          <option value="Tertiary / University Level 100">Tertiary / University Level 100</option>
+                          <option value="Tertiary / University Level 200">Tertiary / University Level 200</option>
+                        </select>
+                      </div>
+
+                      <div className="gbs-ml-adm-field">
+                        <label>Previous School Name</label>
+                        <input
+                          type="text"
+                          placeholder="e.g. St. Jude Preparatory Academy"
+                          value={admissionForm.previousSchool}
+                          onChange={(e) => setAdmissionForm({ ...admissionForm, previousSchool: e.target.value })}
+                        />
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="gbs-ml-adm-section">
+                    <h4>2. Parent / Guardian Contact (For Automated SMS Notice)</h4>
+                    <div className="gbs-ml-adm-grid">
+                      <div className="gbs-ml-adm-field">
+                        <label>Guardian Full Name *</label>
+                        <input
+                          type="text"
+                          required
+                          placeholder="e.g. Marcus Doe"
+                          value={admissionForm.guardianName}
+                          onChange={(e) => setAdmissionForm({ ...admissionForm, guardianName: e.target.value })}
+                        />
+                      </div>
+
+                      <div className="gbs-ml-adm-field">
+                        <label>Phone Contact (For Approval SMS) *</label>
+                        <input
+                          type="tel"
+                          required
+                          placeholder="e.g. 0244123456"
+                          value={admissionForm.guardianPhone}
+                          onChange={(e) => setAdmissionForm({ ...admissionForm, guardianPhone: e.target.value })}
+                        />
+                      </div>
+
+                      <div className="gbs-ml-adm-field">
+                        <label>Email Address</label>
+                        <input
+                          type="email"
+                          placeholder="e.g. parent.marcus@gmail.com"
+                          value={admissionForm.guardianEmail}
+                          onChange={(e) => setAdmissionForm({ ...admissionForm, guardianEmail: e.target.value })}
+                        />
+                      </div>
+
+                      <div className="gbs-ml-adm-field">
+                        <label>Relationship to Ward *</label>
+                        <select
+                          value={admissionForm.guardianRelationship}
+                          onChange={(e) => setAdmissionForm({ ...admissionForm, guardianRelationship: e.target.value })}
+                        >
+                          <option value="FATHER">Father</option>
+                          <option value="MOTHER">Mother</option>
+                          <option value="LEGAL_GUARDIAN">Legal Guardian</option>
+                          <option value="SPONSOR">Corporate / Educational Sponsor</option>
+                        </select>
+                      </div>
+
+                      <div className="gbs-ml-adm-field" style={{ gridColumn: "1 / -1" }}>
+                        <label>Residential Address</label>
+                        <input
+                          type="text"
+                          placeholder="e.g. 142 Independence Avenue, Accra"
+                          value={admissionForm.residentialAddress}
+                          onChange={(e) => setAdmissionForm({ ...admissionForm, residentialAddress: e.target.value })}
+                        />
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="gbs-ml-adm-section">
+                    <h4>3. Residency &amp; Program Preferences</h4>
+                    <div className="gbs-ml-adm-grid">
+                      <div className="gbs-ml-adm-field">
+                        <label>Campus Residency</label>
+                        <select
+                          value={admissionForm.residencyType}
+                          onChange={(e) => setAdmissionForm({ ...admissionForm, residencyType: e.target.value })}
+                        >
+                          <option value="DAY_STUDENT">Day Student (Commuter)</option>
+                          <option value="HOSTEL_BOARDING">Campus Hostel Boarding (Full Residency)</option>
+                        </select>
+                      </div>
+
+                      <div className="gbs-ml-adm-field">
+                        <label>Academic Program Focus</label>
+                        <select
+                          value={admissionForm.academicTrack}
+                          onChange={(e) => setAdmissionForm({ ...admissionForm, academicTrack: e.target.value })}
+                        >
+                          <option value="STEM & BILINGUAL">STEM &amp; Bilingual Curriculum</option>
+                          <option value="ARTS & HUMANITIES">Arts, Literature &amp; Social Sciences</option>
+                          <option value="BUSINESS & ICT">Business, Accounting &amp; ICT</option>
+                          <option value="GENERAL_SCIENCE">Pure Sciences &amp; Pre-Medicine</option>
+                        </select>
+                      </div>
+
+                      <div className="gbs-ml-adm-field" style={{ gridColumn: "1 / -1" }}>
+                        <label>Additional Academic Notes or Special Requirements</label>
+                        <textarea
+                          rows={2}
+                          placeholder="Scholarship considerations, athletic track, or dietary needs..."
+                          value={admissionForm.notes}
+                          onChange={(e) => setAdmissionForm({ ...admissionForm, notes: e.target.value })}
+                        />
+                      </div>
+                    </div>
+                  </div>
+
+                  <div
+                    style={{
+                      display: "flex",
+                      justifyContent: "space-between",
+                      alignItems: "center",
+                      borderTop: "1px solid #eadcc6",
+                      paddingTop: "14px",
+                      flexWrap: "wrap",
+                      gap: "10px"
+                    }}
+                  >
+                    <span style={{ fontSize: "0.76rem", color: "#64748b" }}>
+                      Application stays in <strong>PENDING</strong> status until Headmaster review.
+                    </span>
+                    <div style={{ display: "flex", gap: "10px" }}>
+                      <button
+                        type="button"
+                        onClick={() => setShowAdmissionModal(false)}
+                        style={{
+                          padding: "10px 18px",
+                          borderRadius: "10px",
+                          background: "#f1f5f9",
+                          border: "1px solid #cbd5e1",
+                          color: "#334155",
+                          fontWeight: 700,
+                          cursor: "pointer",
+                          fontSize: "0.84rem"
+                        }}
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        type="submit"
+                        disabled={admissionSubmitting}
+                        className="gbs-ml-submit-btn"
+                        style={{ width: "auto", padding: "0 22px", height: "42px", fontSize: "0.86rem" }}
+                      >
+                        {admissionSubmitting ? "Routing to Headmaster..." : "Submit Admission Application"}
+                      </button>
+                    </div>
+                  </div>
+                </form>
+              )}
+            </div>
           </div>
         </div>
       )}
