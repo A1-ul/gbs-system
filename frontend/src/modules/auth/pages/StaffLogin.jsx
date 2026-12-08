@@ -2,6 +2,7 @@ import React, { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { login } from "../api/auth.api";
 import { getRoleBackgroundImage } from "../../../utils/userAvatars";
+import RoleLoginPhotoShowcase from "../components/RoleLoginPhotoShowcase";
 import "./RoleLoginPage.css";
 
 export default function StaffLogin({ defaultRole = "STAFF" }) {
@@ -61,13 +62,57 @@ export default function StaffLogin({ defaultRole = "STAFF" }) {
     }
   };
 
+  const showcaseMeta = isAlumni
+    ? {
+        alt: "Alumni graduate in convocation ceremony",
+        badge: "🏛️ Alumni & Convocation Network",
+        heading: "Alumni & Graduate Heritage",
+        duties: "Verify graduation credentials, request sealed official transcripts, reconnect with classmates, and support institutional endowment initiatives.",
+        objectPosition: "center 18%"
+      }
+    : isHR
+      ? {
+          alt: "Human Resources Director managing school staff governance",
+          badge: "👔 Human Resources Directorate",
+          heading: "HR & Staff Governance",
+          duties: "Direct staff onboarding, leave compliance reviews, salary grade progression, institutional position appointments, and Headmaster HR audits.",
+          objectPosition: "center 18%"
+        }
+      : isSecretary
+        ? {
+            alt: "School Secretary managing front office desk and correspondence",
+            badge: "🗂️ School Secretary & Front Office",
+            heading: "Front Office & Secretariat",
+            duties: "Visitor check-in registers, official school letters, parent & staff circulars, meeting minutes, Headmaster appointments, and direct SMS.",
+            objectPosition: "center 18%"
+          }
+        : isClinic
+          ? {
+              alt: "School Clinic Doctor and Nurse reviewing confidential patient care chart",
+              badge: "🏥 School Clinic — Doctors & Nurses",
+              heading: "School Clinic Medical Desk",
+              duties: "Confidential student and staff medical profiles, vital signs, sickbay admissions and discharges, hospital referrals, and clinic pharmacy.",
+              objectPosition: "center 16%"
+            }
+          : {
+              alt: "Campus Operations and Security Staff at school entry turnstile",
+              badge: "💼 Campus Operations & Logistics",
+              heading: "Campus Staff & Operations",
+              duties: "Facility maintenance work orders, inventory stock and requisitions, campus incidents, admissions support, and daily workplace clock-in.",
+              objectPosition: "center 18%"
+            };
+
   return (
-    <div className="role-login-container">
-      <div 
-        className="role-login-bg" 
-        style={{ backgroundImage: `url('${getRoleBackgroundImage(roleKey)}')` }}
-      ></div>
-      <div className="role-login-overlay"></div>
+    <div className="role-login-container role-login-split">
+      <RoleLoginPhotoShowcase
+        imageSrc={getRoleBackgroundImage(roleKey)}
+        imageAlt={showcaseMeta.alt}
+        badgeText={showcaseMeta.badge}
+        roleHeading={showcaseMeta.heading}
+        dutiesSummary={showcaseMeta.duties}
+        objectPosition={showcaseMeta.objectPosition}
+      />
+      <div className="role-login-form-pane">
       <div className="role-login-card">
         <div className="role-login-crest-box">
           <div style={{ display: "flex", justifyContent: "center", alignItems: "center", marginBottom: "8px" }}>
@@ -228,6 +273,7 @@ export default function StaffLogin({ defaultRole = "STAFF" }) {
         </div>
         <Link to="/login" className="main-portal-link">← Return to Main Portal</Link>
         <div className="role-login-site-footer">www.gbs-system.onrender.com • INTELLIGENCE TALKS TO WISDOM</div>
+      </div>
       </div>
     </div>
   );

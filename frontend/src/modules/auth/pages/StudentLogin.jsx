@@ -2,6 +2,7 @@ import React, { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { login } from "../api/auth.api";
 import { getRoleBackgroundImage } from "../../../utils/userAvatars";
+import RoleLoginPhotoShowcase from "../components/RoleLoginPhotoShowcase";
 import "./RoleLoginPage.css";
 
 export default function StudentLogin() {
@@ -31,12 +32,16 @@ export default function StudentLogin() {
   };
 
   return (
-    <div className="role-login-container">
-      <div 
-        className="role-login-bg" 
-        style={{ backgroundImage: `url('${getRoleBackgroundImage("STUDENT")}')` }}
-      ></div>
-      <div className="role-login-overlay"></div>
+    <div className="role-login-container role-login-split">
+      <RoleLoginPhotoShowcase
+        imageSrc={getRoleBackgroundImage("STUDENT")}
+        imageAlt="Student studying with digital learning lessons in the school library"
+        badgeText="🎓 Student Learning Portal"
+        roleHeading="Student Academic & Exam Hub"
+        dutiesSummary="Access live timetables, class topic videos, assignments, online proctored examinations, published results, and the school e-library."
+        objectPosition="center 22%"
+      />
+      <div className="role-login-form-pane">
       <div className="role-login-card">
         <div className="role-login-crest-box">
           <img 
@@ -134,6 +139,7 @@ export default function StudentLogin() {
         </div>
         <Link to="/login" className="main-portal-link">← Return to Main Portal</Link>
         <div className="role-login-site-footer">www.gbs-system.onrender.com • INTELLIGENCE TALKS TO WISDOM</div>
+      </div>
       </div>
     </div>
   );

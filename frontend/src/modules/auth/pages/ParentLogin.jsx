@@ -2,6 +2,7 @@ import React, { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { login } from "../api/auth.api";
 import { getRoleBackgroundImage } from "../../../utils/userAvatars";
+import RoleLoginPhotoShowcase from "../components/RoleLoginPhotoShowcase";
 import "./RoleLoginPage.css";
 
 export default function ParentLogin() {
@@ -31,12 +32,16 @@ export default function ParentLogin() {
   };
 
   return (
-    <div className="role-login-container">
-      <div
-        className="role-login-bg"
-        style={{ backgroundImage: `url('${getRoleBackgroundImage("PARENT")}')` }}
-      ></div>
-      <div className="role-login-overlay"></div>
+    <div className="role-login-container role-login-split">
+      <RoleLoginPhotoShowcase
+        imageSrc={getRoleBackgroundImage("PARENT")}
+        imageAlt="Parent reviewing child academic progress and school notices"
+        badgeText="👨‍👩‍👧 Parent & Guardian Portal"
+        roleHeading="Parent & Guardian Oversight"
+        dutiesSummary="Monitor your child's daily attendance, report cards, tuition statements, mobile money receipts, transport GPS, and direct teacher messages."
+        objectPosition="center 20%"
+      />
+      <div className="role-login-form-pane">
       <div className="role-login-card">
         <div className="role-login-crest-box">
           <img
@@ -134,6 +139,7 @@ export default function ParentLogin() {
         </div>
         <Link to="/login" className="main-portal-link">← Return to Main Portal</Link>
         <div className="role-login-site-footer">www.gbs-system.onrender.com • INTELLIGENCE TALKS TO WISDOM</div>
+      </div>
       </div>
     </div>
   );

@@ -8,6 +8,7 @@ import {
   stopMediaStream
 } from "../../../utils/universalCameraEngine";
 import "../../auth/pages/RoleLoginPage.css";
+import RoleLoginPhotoShowcase from "../../auth/components/RoleLoginPhotoShowcase";
 import "./DeveloperPlatform.css";
 
 function formatLockCountdown(totalSeconds = 0) {
@@ -908,18 +909,18 @@ export default function DeveloperLogin() {
   };
 
   return (
-    <div className="role-login-container" data-gbs-developer-portal="true" data-gbs-no-translate="true">
-      {/* Real-Life Authentic High-Tech Command Center Background Image */}
-      <div
-        className="role-login-bg"
-        style={{
-          backgroundImage: `url('/assets/developer-command-center-bg.jpg')`,
-          filter: "brightness(0.55) contrast(1.15) saturate(1.2)"
-        }}
-      ></div>
-      <div className="role-login-overlay" style={{ background: "rgba(2, 6, 23, 0.85)" }}></div>
-
-      <div className="role-login-card" style={{ maxWidth: "520px", padding: "2.5rem 2rem", borderRadius: "20px", backdropFilter: "blur(16px)", background: "rgba(15, 23, 42, 0.88)", border: "1.5px solid rgba(56, 189, 248, 0.35)", boxShadow: "0 25px 60px rgba(0,0,0,0.85)" }}>
+    <div className="role-login-container role-login-split" data-gbs-developer-portal="true" data-gbs-no-translate="true">
+      <RoleLoginPhotoShowcase
+        imageSrc="/assets/real/developer_engineer.jpg"
+        imageAlt="Lead Systems Engineer at the multi-monitor Developer Command Center"
+        badgeText="🛡️ Authorized Developer Control Center"
+        roleHeading="Platform Engineering & Mission Control"
+        dutiesSummary="Multi-tenant live billing & policy governance, PostgreSQL cluster health, global FX desk, intrusion sentinel, and real-time deployment controls."
+        objectPosition="62% 20%"
+        accentTone="developer"
+      />
+      <div className="role-login-form-pane">
+      <div className="role-login-card" style={{ maxWidth: "468px", padding: "2rem 1.85rem", borderRadius: "20px", background: "rgba(15, 23, 42, 0.94)", border: "1.5px solid rgba(56, 189, 248, 0.42)", boxShadow: "0 25px 60px rgba(0,0,0,0.85)" }}>
         {/* Top Center Crest Logo & High-Impact Typography */}
         <div style={{ textAlign: "center", marginBottom: "1.75rem" }}>
           <img
@@ -944,7 +945,7 @@ export default function DeveloperLogin() {
             margin: "0 0 4px",
             textTransform: "uppercase",
             textShadow: "0 2px 10px rgba(0,0,0,0.6)",
-            fontFamily: "'Outfit', 'Plus Jakarta Sans', sans-serif"
+            fontFamily: "'Times New Roman', Times, Georgia, serif"
           }}>
             GBS SCHOOL MANAGEMENT SYSTEM
           </h1>
@@ -1403,6 +1404,7 @@ export default function DeveloperLogin() {
         >
           ← Return to Main Portal Login
         </Link>
+      </div>
       </div>
 
       {/* FACIAL SCAN BIOMETRIC ACCESS & INTRUDER CAPTURE MODAL */}

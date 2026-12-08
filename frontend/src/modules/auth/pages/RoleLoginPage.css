@@ -1,14 +1,21 @@
+/* ============================================================================
+   GBS SCHOOL MANAGEMENT SYSTEM — EXECUTIVE SPLIT-SCREEN ROLE LOGIN PAGES
+   - Unobstructed, full-clarity real-life role photography (zero dark veil or blur
+     covering subjects; left 60% showcase stage on desktop, full-width top showcase
+     banner on mobile/tablet)
+   - Crisp Royal Maroon & Royal Gold Sign-In panel (Obsidian/Cyan on Developer)
+   - Blended Typography: Bold Times New Roman headings + Palatino Linotype body
+   - Zero HTML tooltips, zero hover layout-shake, full responsive support
+   ============================================================================ */
+
 .role-login-container {
-  min-height: 100vh;
+  min-height: 100dvh;
   position: relative;
   display: flex;
   align-items: center;
   justify-content: center;
   padding: 24px;
-  background:
-    radial-gradient(circle at 15% 15%, rgba(212, 175, 55, 0.22) 0%, transparent 48%),
-    radial-gradient(circle at 85% 20%, rgba(106, 8, 14, 0.34) 0%, transparent 48%),
-    linear-gradient(135deg, #2b0408 0%, #3d060b 48%, #1c0b14 100%);
+  background: linear-gradient(135deg, #2b0408 0%, #3d060b 52%, #1c0b14 100%);
   font-family: "Palatino Linotype", "Book Antiqua", Palatino, Georgia, serif;
   overflow-x: hidden;
   overflow-y: auto;
@@ -19,32 +26,232 @@
 .role-login-container *::before,
 .role-login-container *::after {
   font-family: "Palatino Linotype", "Book Antiqua", Palatino, Georgia, serif;
+  box-sizing: border-box;
 }
 
+/* --- SPLIT-SCREEN ARCHITECTURAL STAGE (ALL DEDICATED ROLE LOGIN PAGES) --- */
+.role-login-container.role-login-split {
+  display: grid;
+  grid-template-columns: minmax(0, 1.38fr) minmax(420px, 496px);
+  align-items: stretch;
+  justify-content: stretch;
+  padding: 0;
+  min-height: 100dvh;
+  width: 100%;
+  background: #1f0407;
+}
+
+.role-login-container.role-login-split[data-gbs-developer-portal="true"] {
+  background: #020617;
+}
+
+/* LEFT COLUMN: UNOBSTRUCTED REAL-LIFE PHOTOGRAPH SHOWCASE */
+.role-login-showcase {
+  position: relative;
+  min-height: 100dvh;
+  width: 100%;
+  overflow: hidden;
+  background: #140507;
+  border-right: 3px solid #d4af37;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+}
+
+.role-login-showcase--developer {
+  background: #020617;
+  border-right: 3px solid #38bdf8;
+}
+
+/* Full-clarity crisp photograph — NO dark sheet, NO blur covering the person/scene */
+.role-login-showcase-img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center 20%;
+  filter: contrast(1.03) saturate(1.06);
+  display: block;
+  z-index: 1;
+}
+
+/* Compact top-left brand emblem badge (never covers center subject) */
+.role-login-showcase-top-brand {
+  position: relative;
+  z-index: 3;
+  align-self: flex-start;
+  margin: 22px 24px 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  padding: 9px 16px 9px 10px;
+  border-radius: 999px;
+  background: rgba(54, 5, 11, 0.84);
+  border: 1.5px solid rgba(236, 194, 75, 0.85);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.38);
+  backdrop-filter: blur(8px);
+}
+
+.role-login-showcase--developer .role-login-showcase-top-brand {
+  background: rgba(9, 17, 36, 0.84);
+  border-color: rgba(56, 189, 248, 0.72);
+}
+
+.role-login-showcase-crest {
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  object-fit: cover;
+  border: 2px solid #ecc24b;
+  background: #ffffff;
+  flex-shrink: 0;
+}
+
+.role-login-showcase--developer .role-login-showcase-crest {
+  border-color: #38bdf8;
+}
+
+.role-login-showcase-brand-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.role-login-showcase-brand-title {
+  font-family: "Times New Roman", Times, Georgia, serif !important;
+  font-size: 0.92rem;
+  font-weight: 900;
+  letter-spacing: 1px;
+  color: #fff8e7;
+  line-height: 1.15;
+}
+
+.role-login-showcase-brand-motto {
+  font-size: 0.7rem;
+  font-weight: 800;
+  letter-spacing: 1.8px;
+  color: #f5d061;
+  text-transform: uppercase;
+  line-height: 1.1;
+}
+
+.role-login-showcase--developer .role-login-showcase-brand-motto {
+  color: #7dd3fc;
+}
+
+/* Narrow bottom caption strip ONLY along lower edge — lifted cleanly above floating bottom-left Translate pill */
+.role-login-showcase-caption {
+  position: relative;
+  z-index: 3;
+  width: 100%;
+  padding: 42px 32px 68px;
+  background: linear-gradient(
+    to top,
+    rgba(28, 4, 8, 0.94) 0%,
+    rgba(28, 4, 8, 0.68) 60%,
+    rgba(28, 4, 8, 0) 100%
+  );
+  color: #ffffff;
+}
+
+.role-login-showcase--developer .role-login-showcase-caption {
+  background: linear-gradient(
+    to top,
+    rgba(2, 6, 23, 0.92) 0%,
+    rgba(2, 6, 23, 0.62) 52%,
+    rgba(2, 6, 23, 0) 100%
+  );
+}
+
+.role-login-showcase-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 12px;
+  border-radius: 999px;
+  background: rgba(212, 175, 55, 0.24);
+  border: 1px solid rgba(245, 208, 97, 0.85);
+  color: #fef3c7;
+  font-family: "Times New Roman", Times, Georgia, serif !important;
+  font-size: 0.76rem;
+  font-weight: 800;
+  letter-spacing: 0.9px;
+  text-transform: uppercase;
+  margin-bottom: 8px;
+}
+
+.role-login-showcase--developer .role-login-showcase-pill {
+  background: rgba(56, 189, 248, 0.2);
+  border-color: rgba(56, 189, 248, 0.75);
+  color: #bae6fd;
+}
+
+.role-login-showcase-heading {
+  font-family: "Times New Roman", Times, Georgia, serif !important;
+  font-size: clamp(1.48rem, 2.2vw, 2.05rem);
+  font-weight: 900;
+  color: #ffffff;
+  margin: 0 0 6px 0;
+  line-height: 1.18;
+  text-shadow: 0 2px 12px rgba(0, 0, 0, 0.65);
+}
+
+.role-login-showcase-desc {
+  margin: 0 0 8px 0;
+  font-size: 0.96rem;
+  color: #f8eedc;
+  max-width: 600px;
+  line-height: 1.45;
+  text-shadow: 0 1px 6px rgba(0, 0, 0, 0.6);
+}
+
+.role-login-showcase-url {
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: #f5d061;
+  letter-spacing: 0.6px;
+}
+
+.role-login-showcase--developer .role-login-showcase-url {
+  color: #7dd3fc;
+}
+
+/* RIGHT COLUMN: CRISP SIGN-IN FORM PANEL */
+.role-login-form-pane {
+  position: relative;
+  z-index: 10;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px 26px;
+  background:
+    radial-gradient(circle at 85% 10%, rgba(212, 175, 55, 0.16) 0%, transparent 45%),
+    linear-gradient(165deg, #43050c 0%, #2a0409 55%, #190710 100%);
+  overflow-y: auto;
+}
+
+[data-gbs-developer-portal="true"] .role-login-form-pane {
+  background:
+    radial-gradient(circle at 85% 10%, rgba(56, 189, 248, 0.14) 0%, transparent 45%),
+    linear-gradient(165deg, #0b1528 0%, #050c1a 60%, #020617 100%);
+}
+
+/* Legacy fallback classes kept clean in case any auxiliary page uses them */
 .role-login-bg {
   position: absolute;
-  top: 0;
-  left: 0;
-  right: 0;
-  bottom: 0;
+  inset: 0;
   background-size: cover;
-  background-position: center;
+  background-position: center 20%;
   background-repeat: no-repeat;
-  filter: brightness(0.92) contrast(1.06) saturate(1.1);
-  transform: scale(1.01);
+  filter: brightness(1.02) contrast(1.04) saturate(1.06);
   z-index: 1;
 }
 
 .role-login-overlay {
   position: absolute;
-  top: 0;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  background:
-    radial-gradient(circle at 20% 20%, rgba(212, 175, 55, 0.16) 0%, transparent 48%),
-    linear-gradient(135deg, rgba(46, 5, 10, 0.56) 0%, rgba(28, 7, 14, 0.48) 50%, rgba(20, 14, 24, 0.58) 100%);
-  backdrop-filter: blur(1.5px);
+  inset: 0;
+  background: linear-gradient(90deg, rgba(20, 4, 8, 0.12) 0%, rgba(20, 4, 8, 0.28) 55%, rgba(20, 4, 8, 0.52) 100%);
   z-index: 2;
 }
 
@@ -52,13 +259,12 @@
   position: relative;
   z-index: 10;
   width: 100%;
-  max-width: 472px;
-  background: linear-gradient(155deg, rgba(64, 7, 13, 0.93) 0%, rgba(36, 9, 18, 0.94) 55%, rgba(24, 12, 22, 0.95) 100%);
-  border: 2px solid rgba(236, 194, 75, 0.78);
-  border-radius: 24px;
-  padding: 34px 32px;
-  box-shadow: 0 26px 64px -10px rgba(0, 0, 0, 0.78), 0 0 36px rgba(212, 175, 55, 0.28);
-  backdrop-filter: blur(16px);
+  max-width: 444px;
+  background: linear-gradient(160deg, rgba(68, 8, 15, 0.96) 0%, rgba(42, 7, 15, 0.97) 58%, rgba(26, 9, 18, 0.98) 100%);
+  border: 1.8px solid rgba(236, 194, 75, 0.72);
+  border-radius: 20px;
+  padding: 26px 26px 22px;
+  box-shadow: 0 22px 52px -12px rgba(0, 0, 0, 0.65), 0 0 28px rgba(212, 175, 55, 0.18);
   color: #ffffff;
 }
 
@@ -67,37 +273,31 @@
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  margin-bottom: 16px;
+  margin-bottom: 10px;
 }
 
 .role-login-crest-logo {
-  width: 82px;
-  height: 82px;
+  width: 68px;
+  height: 68px;
   object-fit: cover;
   border-radius: 50%;
-  border: 2.5px solid rgba(251, 191, 36, 0.85);
-  padding: 3px;
-  background: rgba(15, 23, 42, 0.9);
-  box-shadow: 0 0 24px rgba(251, 191, 36, 0.45), 0 8px 20px rgba(0, 0, 0, 0.5);
-  transition: transform 0.25s ease, box-shadow 0.25s ease;
-}
-
-.role-login-crest-logo:hover {
-  transform: scale(1.05);
-  box-shadow: 0 0 32px rgba(251, 191, 36, 0.68), 0 10px 24px rgba(0, 0, 0, 0.6);
+  border: 2.5px solid rgba(251, 191, 36, 0.88);
+  padding: 2px;
+  background: #ffffff;
+  box-shadow: 0 0 20px rgba(251, 191, 36, 0.4), 0 6px 16px rgba(0, 0, 0, 0.45);
 }
 
 .role-login-brand-name {
   font-family: "Times New Roman", Times, Georgia, serif !important;
-  font-size: 1.48rem;
+  font-size: 1.24rem;
   font-weight: 900;
-  letter-spacing: 1.5px;
+  letter-spacing: 1.2px;
   color: #fde68a;
-  margin-top: 10px;
-  text-shadow: 0 2px 10px rgba(0, 0, 0, 0.65);
+  margin-top: 8px;
+  text-shadow: 0 2px 8px rgba(0, 0, 0, 0.6);
   text-transform: uppercase;
   text-align: center;
-  line-height: 1.22;
+  line-height: 1.2;
 }
 
 .role-badge-pill {
@@ -108,51 +308,51 @@
   border: 1.25px solid rgba(251, 191, 36, 0.55);
   color: #fef3c7;
   font-family: "Times New Roman", Times, Georgia, serif !important;
-  font-size: 0.84rem;
+  font-size: 0.78rem;
   font-weight: 700;
-  padding: 5px 14px;
+  padding: 4px 12px;
   border-radius: 20px;
-  margin-bottom: 12px;
+  margin-bottom: 10px;
   letter-spacing: 0.6px;
   text-transform: uppercase;
 }
 
 .role-login-title {
   font-family: "Times New Roman", Times, Georgia, serif !important;
-  font-size: 1.56rem;
+  font-size: 1.42rem;
   font-weight: 800;
   color: #ffffff;
-  margin: 0 0 6px 0;
+  margin: 0 0 4px 0;
   letter-spacing: 0.4px;
   line-height: 1.22;
 }
 
 .role-login-sub {
-  font-size: 0.94rem;
+  font-size: 0.9rem;
   color: #f3e8d2;
-  margin: 0 0 20px 0;
-  line-height: 1.45;
+  margin: 0 0 16px 0;
+  line-height: 1.42;
 }
 
 .role-login-form .form-group {
-  margin-bottom: 16px;
+  margin-bottom: 14px;
 }
 
 .role-login-form label {
   display: block;
-  font-size: 0.92rem;
+  font-size: 0.9rem;
   font-weight: 700;
   color: #fff8e7;
-  margin-bottom: 6px;
+  margin-bottom: 5px;
 }
 
 .role-login-form input {
   width: 100%;
-  background: rgba(255, 253, 249, 0.96);
-  border: 1.5px solid rgba(212, 175, 55, 0.55);
+  background: rgba(255, 253, 249, 0.98);
+  border: 1.5px solid rgba(212, 175, 55, 0.58);
   border-radius: 10px;
-  padding: 12px 14px;
-  font-size: 0.98rem;
+  padding: 11px 14px;
+  font-size: 0.96rem;
   color: #111827;
   outline: none;
   transition: border-color 0.2s, box-shadow 0.2s;
@@ -169,9 +369,9 @@
 }
 
 [data-gbs-developer-portal="true"] .role-login-form input {
-  background: rgba(15, 23, 42, 0.88);
+  background: rgba(15, 23, 42, 0.92);
   color: #f8fafc;
-  border-color: rgba(148, 163, 184, 0.45);
+  border-color: rgba(148, 163, 184, 0.48);
 }
 
 [data-gbs-developer-portal="true"] .role-login-form input::placeholder {
@@ -183,14 +383,14 @@
   background: linear-gradient(135deg, #911018 0%, #6e080e 55%, #4a0408 100%);
   border: 1.5px solid #ecc24b;
   border-radius: 10px;
-  padding: 13px 16px;
+  padding: 12px 16px;
   font-family: "Times New Roman", Times, Georgia, serif !important;
-  font-size: 1rem;
+  font-size: 0.98rem;
   font-weight: 800;
   letter-spacing: 0.5px;
   color: #ffffff;
   cursor: pointer;
-  margin-top: 10px;
+  margin-top: 8px;
   transition: filter 0.2s ease, box-shadow 0.2s ease;
   box-shadow: 0 6px 18px rgba(0, 0, 0, 0.42);
 }
@@ -208,15 +408,15 @@
 .role-switch-grid {
   display: flex;
   justify-content: center;
-  gap: 8px;
+  gap: 7px;
   flex-wrap: wrap;
-  margin-top: 20px;
-  padding-top: 16px;
+  margin-top: 16px;
+  padding-top: 14px;
   border-top: 1px solid rgba(236, 194, 75, 0.28);
 }
 
 .portal-switch-link {
-  font-size: 0.84rem;
+  font-size: 0.82rem;
   font-weight: 600;
   color: #fff8e7;
   text-decoration: none;
@@ -236,8 +436,8 @@
 .main-portal-link {
   display: block;
   text-align: center;
-  margin-top: 14px;
-  font-size: 0.9rem;
+  margin-top: 12px;
+  font-size: 0.88rem;
   font-weight: 700;
   color: #fde68a;
   text-decoration: none;
@@ -249,23 +449,81 @@
 }
 
 .role-login-site-footer {
-  margin-top: 12px;
+  margin-top: 10px;
   text-align: center;
-  font-size: 0.82rem;
+  font-size: 0.8rem;
   color: #e9dcc2;
   letter-spacing: 0.3px;
 }
 
-@media (max-width: 640px) {
-  .role-login-container {
-    padding: 16px 12px 24px;
+/* --- TABLET & MOBILE RESPONSIVE STACK (100% UNOBSTRUCTED PHOTO ON TOP, CAPTION CLEANLY BELOW!) --- */
+@media (max-width: 959px) {
+  .role-login-container.role-login-split {
+    grid-template-columns: 1fr;
+    grid-template-rows: auto 1fr;
+  }
+
+  .role-login-showcase {
+    min-height: 0;
+    height: auto;
+    border-right: none;
+    border-bottom: 3px solid #d4af37;
+    justify-content: flex-start;
+  }
+
+  .role-login-showcase--developer {
+    border-bottom: 3px solid #38bdf8;
+  }
+
+  /* Pure unobstructed photo frame on mobile/tablet — ZERO text or badges covering faces */
+  .role-login-showcase-img {
+    position: relative;
+    inset: auto;
+    width: 100%;
+    height: 290px;
+    object-fit: cover;
+    object-position: center 18%;
+  }
+
+  .role-login-showcase-top-brand {
+    display: none;
+  }
+
+  .role-login-showcase-caption {
+    padding: 14px 18px 16px;
+    background: linear-gradient(135deg, #3c050c 0%, #240408 100%);
+    border-top: 2px solid rgba(212, 175, 55, 0.65);
+  }
+
+  .role-login-showcase--developer .role-login-showcase-caption {
+    background: linear-gradient(135deg, #0b1528 0%, #020617 100%);
+    border-top: 2px solid rgba(56, 189, 248, 0.6);
+  }
+
+  .role-login-showcase-heading {
+    font-size: 1.24rem;
+  }
+
+  .role-login-showcase-desc {
+    font-size: 0.84rem;
+    margin-bottom: 4px;
+  }
+
+  .role-login-form-pane {
+    padding: 18px 14px 72px;
     align-items: flex-start;
   }
 
   .role-login-card {
-    padding: 24px 18px;
+    max-width: 520px;
+    padding: 22px 18px;
     border-radius: 18px;
-    width: 100%;
+  }
+}
+
+@media (max-width: 640px) {
+  .role-login-showcase-img {
+    height: 235px;
   }
 
   .role-login-form input,
@@ -279,4 +537,3 @@
     min-height: 48px;
   }
 }
-
