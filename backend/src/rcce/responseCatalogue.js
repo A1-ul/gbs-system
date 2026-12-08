@@ -883,6 +883,94 @@ const RESPONSE_CATALOGUE = Object.freeze({
     category: 'FINANCE',
     message: 'Payment refund or reversal recorded and school ledger adjusted.',
     description: 'Confirmed payment reversed or refunded with atomic balance restoration.'
+  },
+
+  // =========================================================================
+  // UNIVERSAL HTTP STATUS CODE CANONICAL ENTRIES (202, 204, 304, 405..504)
+  // =========================================================================
+  HTTP_ACCEPTED_ASYNC: {
+    code: 'HTTP_ACCEPTED_ASYNC',
+    statusCode: 202,
+    category: 'SYSTEM',
+    message: 'Request accepted for asynchronous background processing.',
+    description: 'Asynchronous task queued cleanly.'
+  },
+  HTTP_NO_CONTENT: {
+    code: 'HTTP_NO_CONTENT',
+    statusCode: 204,
+    category: 'SYSTEM',
+    message: 'Operation completed with no content returned.',
+    description: 'HTTP 204 no-content success.'
+  },
+  HTTP_NOT_MODIFIED: {
+    code: 'HTTP_NOT_MODIFIED',
+    statusCode: 304,
+    category: 'SYSTEM',
+    message: 'Resource has not changed since the last verification.',
+    description: 'HTTP 304 conditional cache match.'
+  },
+  HTTP_METHOD_NOT_ALLOWED: {
+    code: 'HTTP_METHOD_NOT_ALLOWED',
+    statusCode: 405,
+    category: 'SYSTEM',
+    message: 'This HTTP method is not supported on the requested endpoint.',
+    description: 'Unsupported HTTP verb rejected with Allow header.'
+  },
+  REQUEST_TIMEOUT: {
+    code: 'REQUEST_TIMEOUT',
+    statusCode: 408,
+    category: 'SYSTEM',
+    message: 'The request timed out before completion. Please try again.',
+    description: 'HTTP 408 request timeout.'
+  },
+  PAYLOAD_TOO_LARGE: {
+    code: 'PAYLOAD_TOO_LARGE',
+    statusCode: 413,
+    category: 'VALIDATION',
+    message: 'The uploaded payload exceeds the maximum allowed size.',
+    description: 'HTTP 413 payload size limit exceeded.'
+  },
+  VALIDATION_FAILED: {
+    code: 'VALIDATION_FAILED',
+    statusCode: 422,
+    category: 'VALIDATION',
+    message: 'The submitted data could not be processed due to validation errors.',
+    description: 'HTTP 422 semantic validation failure.'
+  },
+  RESOURCE_LOCKED: {
+    code: 'RESOURCE_LOCKED',
+    statusCode: 423,
+    category: 'AUTH',
+    message: 'This security resource or portal is temporarily locked.',
+    description: 'HTTP 423 locked security resource.'
+  },
+  RATE_LIMIT_EXCEEDED: {
+    code: 'RATE_LIMIT_EXCEEDED',
+    statusCode: 429,
+    category: 'SYSTEM',
+    message: 'Too many requests detected. Please wait briefly before retrying.',
+    description: 'HTTP 429 rate-limit threshold exceeded.'
+  },
+  NOT_IMPLEMENTED: {
+    code: 'NOT_IMPLEMENTED',
+    statusCode: 501,
+    category: 'SYSTEM',
+    message: 'The requested functionality is not implemented on this server.',
+    description: 'HTTP 501 not implemented.'
+  },
+  BAD_GATEWAY: {
+    code: 'BAD_GATEWAY',
+    statusCode: 502,
+    category: 'SYSTEM',
+    message: 'An external upstream service returned an invalid response.',
+    description: 'HTTP 502 upstream gateway error.'
+  },
+  GATEWAY_TIMEOUT: {
+    code: 'GATEWAY_TIMEOUT',
+    statusCode: 504,
+    category: 'SYSTEM',
+    message: 'An upstream integration service timed out while processing the request.',
+    description: 'HTTP 504 upstream gateway timeout.'
   }
 });
 
@@ -908,8 +996,15 @@ function inferOperationResponse({ method = 'GET', path = '/', statusCode = 200, 
     if (s === 503 || msg.includes('maintenance')) {
       return getOperationResponse('SYSTEM_MAINTENANCE_ACTIVE', message || null, 503);
     }
+    if (s === 501) return getOperationResponse('NOT_IMPLEMENTED', message || null, 501);
+    if (s === 502) return getOperationResponse('BAD_GATEWAY', message || null, 502);
+    if (s === 504) return getOperationResponse('GATEWAY_TIMEOUT', message || null, 504);
+    if (s === 405) return getOperationResponse('HTTP_METHOD_NOT_ALLOWED', message || null, 405);
+    if (s === 408) return getOperationResponse('REQUEST_TIMEOUT', message || null, 408);
+    if (s === 413) return getOperationResponse('PAYLOAD_TOO_LARGE', message || null, 413);
+    if (s === 423) return getOperationResponse('RESOURCE_LOCKED', message || null, 423);
     if (s === 429) {
-      return getOperationResponse('SYSTEM_RATE_LIMIT_EXCEEDED', message || null, 429);
+      return getOperationResponse('RATE_LIMIT_EXCEEDED', message || null, 429);
     }
     if (s === 401) {
       if (msg.includes('invalid') && (msg.includes('password') || msg.includes('credential') || msg.includes('email') || msg.includes('username'))) {

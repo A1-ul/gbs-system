@@ -28,10 +28,12 @@ function validateMiddleware(req, res, next) {
                 errors: formattedErrors
             });
 
-            return res.status(400).json({
+            return res.status(422).json({
                 success: false,
+                status: "fail",
+                code: "VALIDATION_FAILED",
                 error: "VALIDATION_FAILED",
-                message: "Validation failed",
+                message: "Validation failed. Please review the highlighted fields.",
                 errors: formattedErrors,
                 timestamp: new Date().toISOString()
             });
@@ -46,11 +48,7 @@ function validateMiddleware(req, res, next) {
             stack: error.stack
         });
 
-        return res.status(500).json({
-            success: false,
-            error: "VALIDATION_SYSTEM_FAILURE",
-            message: "Validation system error"
-        });
+        return next(error);
     }
 }
 

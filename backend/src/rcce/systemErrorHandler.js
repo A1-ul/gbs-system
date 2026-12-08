@@ -89,10 +89,15 @@ function rcceCentralErrorHandler(err, req, res, next) {
     code = code || 'HTTP_METHOD_NOT_ALLOWED';
     userFacingMessage = rawMessage;
   }
-  // 5. Request Timeout (408)
-  else if (derivedStatus === 408) {
+  // 5. Request Timeout (408) & Payload Too Large (413)
+  else if (derivedStatus === 408 || errCodeStr === 'REQUEST_TIMEOUT') {
+    derivedStatus = 408;
     code = code || 'REQUEST_TIMEOUT';
     userFacingMessage = rawMessage || 'The request timed out before completion.';
+  } else if (derivedStatus === 413 || err.type === 'entity.too.large') {
+    derivedStatus = 413;
+    code = code || 'PAYLOAD_TOO_LARGE';
+    userFacingMessage = 'The uploaded request payload exceeds the maximum allowed size.';
   }
   // 6. Record / Route Not Found (404)
   else if (derivedStatus === 404 || lowerMsg.includes('not found') || lowerMsg.includes('does not exist')) {
@@ -127,7 +132,8 @@ function rcceCentralErrorHandler(err, req, res, next) {
     derivedStatus = 503;
     code = code || 'SYSTEM_MAINTENANCE_ACTIVE';
     userFacingMessage = rawMessage || 'The service is temporarily unavailable. Please check back shortly.';
-  } else if (derivedStatus === 504) {
+  } else if (derivedStatus === 504 || errCodeStr === 'ETIMEDOUT' || errCodeStr === 'ESOCKETTIMEDOUT' || errCodeStr === 'ECONNABORTED') {
+    derivedStatus = 504;
     code = code || 'GATEWAY_TIMEOUT';
     userFacingMessage = rawMessage || 'Upstream service timed out while processing the request.';
   }
@@ -186,15 +192,20 @@ function rcceCentralErrorHandler(err, req, res, next) {
       module: 'RCCE_ERROR_HANDLER',
       affectedRecord: req.path,
       outcome: 'FAILED',
-      details: `[${catalogueSpec.code}] ${rawMessage}`,
+      details: `[${catalogueSpec.code}] [HTTP:${resolvedStatus}] ${rawMessage}`,
+      statusCode: resolvedStatus,
+      httpMethod: req.method || 'GET',
       ipAddress: req.ip || '127.0.0.1',
       userAgent: req.headers['user-agent'] || 'GBS-Client',
       requestId
     });
   } catch (_) { }
 
+  if (err.retryAfterSeconds && Number.isFinite(Number(err.retryAfterSeconds))) {
+    res.setHeader('Retry-After', String(Math.max(1, Math.round(Number(err.retryAfterSeconds)))));
+  }
   res.setHeader('X-Request-Id', requestId);
-  res.setHeader('X-GBS-Engine', 'GBS-RCCE-v1.0');
+  res.setHeader('X-GBS-Engine', 'GBS-RCCE-v2.0');
   return res.status(resolvedStatus).json(payload);
 }
 

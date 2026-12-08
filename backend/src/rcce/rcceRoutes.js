@@ -17,7 +17,7 @@ const { cloudInfraManager } = require('../core/infrastructure/cloudInfraManager'
 const router = express.Router();
 
 const DEV_AND_SUPER_ROLES = ['DEVELOPER', 'SUPER_ADMIN'];
-const MANAGEMENT_ROLES = ['DEVELOPER', 'SUPER_ADMIN', 'ADMIN', 'HEADMASTER', 'PRINCIPAL'];
+const MANAGEMENT_ROLES = ['DEVELOPER', 'SUPER_ADMIN', 'ADMIN', 'HEADMASTER', 'PRINCIPAL', 'CHANCELLOR'];
 
 /**
  * Strict role gate with ZERO Demo-Admin bypass for sensitive global RCCE controls
@@ -104,7 +104,7 @@ router.get('/system-status', protect, restrictTo(...MANAGEMENT_ROLES), async (re
  * 5. POST /api/v1/rcce/maintenance-mode
  * Developer / Super Admin toggle for system-wide maintenance mode
  */
-router.post('/maintenance-mode', protect, requireExactRoles(...DEV_AND_SUPER_ROLES), async (req, res) => {
+router.post('/maintenance-mode', protect, requireExactRoles('DEVELOPER'), async (req, res) => {
   const body = req.body || {};
   const nextActive = body.active !== undefined ? Boolean(body.active) : Boolean(body.enabled);
   const reason = body.reason || (nextActive ? 'Scheduled system maintenance' : 'Normal service restored');
@@ -225,7 +225,7 @@ router.get('/audit-trail', protect, restrictTo(...MANAGEMENT_ROLES), async (req,
  * 9. GET /api/v1/rcce/error-monitor
  * Developer-only live error & blocked-request diagnostics monitor
  */
-router.get('/error-monitor', protect, requireExactRoles(...DEV_AND_SUPER_ROLES), async (req, res, next) => {
+router.get('/error-monitor', protect, requireExactRoles('DEVELOPER'), async (req, res, next) => {
   try {
     const [failedTrail, blockedTrail] = await Promise.all([
       auditTracker.getAuditTrail({ outcome: 'FAILED', limit: 30 }),
@@ -233,14 +233,41 @@ router.get('/error-monitor', protect, requireExactRoles(...DEV_AND_SUPER_ROLES),
     ]);
     const combined = [...failedTrail.logs, ...blockedTrail.logs]
       .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt))
-      .slice(0, 50);
+      .slice(0, 60);
+
+    const byStatusClass = { client4xx: 0, server5xx: 0, unknown: 0 };
+    const byStatusCode = {};
+    const endpointCounts = {};
+    for (const item of combined) {
+      let sc = Number(item.statusCode || 0);
+      if (!sc) {
+        const m = String(item.details || '').match(/\[HTTP:(\d{3})\]|\b([45]\d{2})\b/);
+        sc = m ? Number(m[1] || m[2]) : 0;
+      }
+      if (sc >= 500 && sc < 600) byStatusClass.server5xx++;
+      else if (sc >= 400 && sc < 500) byStatusClass.client4xx++;
+      else byStatusClass.unknown++;
+      if (sc) byStatusCode[String(sc)] = (byStatusCode[String(sc)] || 0) + 1;
+      const ep = item.affectedRecord || item.module || 'UNKNOWN';
+      endpointCounts[ep] = (endpointCounts[ep] || 0) + 1;
+    }
+    const topFailingEndpoints = Object.entries(endpointCounts)
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 8)
+      .map(([endpoint, count]) => ({ endpoint, count }));
 
     res.rcceSuccess('DEV_LOGS_RETRIEVED', {
       totalIssues: combined.length,
       failedCount: failedTrail.total,
       blockedCount: blockedTrail.total,
+      classification: {
+        byStatusClass,
+        byStatusCode,
+        topFailingEndpoints,
+        httpStandardCompliance: '200-504'
+      },
       errors: combined
-    }, `System error monitor loaded: ${combined.length} recent issue records.`);
+    }, `System error monitor loaded: ${combined.length} classified issue records.`);
   } catch (err) {
     next(err);
   }
@@ -347,7 +374,7 @@ router.post('/validate-operation', protect, (req, res) => {
  * 13. GET /api/v1/rcce/pool-status
  * Real-time PostgreSQL Connection Pool & PgBouncer Telemetry
  */
-router.get('/pool-status', async (req, res, next) => {
+router.get('/pool-status', protect, requireExactRoles('DEVELOPER'), async (req, res, next) => {
   try {
     if (typeof prisma.getPostgresLiveStatus === 'function') {
       await prisma.getPostgresLiveStatus(false);
@@ -401,7 +428,7 @@ router.post('/pool-simulate-threshold', protect, restrictTo(...MANAGEMENT_ROLES)
  * 15. GET /api/v1/rcce/infrastructure-audit
  * Complete Render.com & PostgreSQL Cloud Infrastructure, Capacity, Storage & Performance Report
  */
-router.get('/infrastructure-audit', async (req, res, next) => {
+router.get('/infrastructure-audit', protect, requireExactRoles('DEVELOPER'), async (req, res, next) => {
   try {
     const report = await cloudInfraManager.getComprehensiveInfrastructureReport(prisma);
     res.rcceSuccess('INFRA_AUDIT_COMPLETED', report);

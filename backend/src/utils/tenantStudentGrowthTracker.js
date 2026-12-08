@@ -67,6 +67,12 @@ function normalizeRatesObject(raw = {}, fallback = DEFAULT_POLICY_RATES) {
   };
 }
 
+function getRatePerStudentForTier(tierInput = 'JHS') {
+  const policy = getActiveStudentPricingPolicy();
+  const tierKey = resolveInstitutionTierKey(tierInput);
+  return Number(policy?.rates?.[tierKey] ?? DEFAULT_POLICY_RATES[tierKey] ?? DEFAULT_POLICY_RATES.JHS);
+}
+
 function getActiveStudentPricingPolicy() {
   const store = readPersistentStore();
   const savedRates = store.platformSettings?.onboardingRates || {};
@@ -666,6 +672,7 @@ module.exports = {
   resolveInstitutionTierKey,
   getTierDisplayLabel,
   normalizeRatesObject,
+  getRatePerStudentForTier,
   getActiveStudentPricingPolicy,
   updateActiveStudentPricingPolicy,
   computeStudentBasedBill,

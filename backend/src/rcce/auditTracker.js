@@ -23,6 +23,8 @@ class AuditTracker {
     affectedRecord = null,
     outcome = 'SUCCESS',
     details = '',
+    statusCode = null,
+    httpMethod = null,
     ipAddress = '127.0.0.1',
     userAgent = 'GBS-Client',
     requestId = null
@@ -32,6 +34,7 @@ class AuditTracker {
     const resolvedReqId = requestId || `REQ-${Date.now().toString(36)}`;
     const parsedUid = userId !== null && userId !== undefined && Number.isFinite(Number(userId)) ? Number(userId) : null;
     const parsedTid = tenantId !== null && tenantId !== undefined && Number.isFinite(Number(tenantId)) ? Number(tenantId) : 1;
+    const parsedStatus = statusCode !== null && statusCode !== undefined && Number.isFinite(Number(statusCode)) ? Number(statusCode) : null;
 
     const record = {
       id: `AUD-${Date.now()}-${Math.random().toString(36).slice(2, 6).toUpperCase()}`,
@@ -42,6 +45,8 @@ class AuditTracker {
       module: String(module || 'CORE').toUpperCase(),
       affectedRecord: affectedRecord ? String(affectedRecord) : null,
       outcome: String(outcome || 'SUCCESS').toUpperCase(),
+      statusCode: parsedStatus,
+      httpMethod: httpMethod ? String(httpMethod).toUpperCase() : null,
       details: cleanDetails,
       ipAddress: String(ipAddress || '127.0.0.1'),
       userAgent: String(userAgent || 'GBS-Client'),

@@ -292,7 +292,9 @@ function rcceResponseMiddleware(req, res, next) {
       module: mod,
       affectedRecord: fullPath,
       outcome,
-      details: `[${payload.code || statusCode}] ${payload.message || method + ' ' + fullPath}`,
+      statusCode,
+      httpMethod: method,
+      details: `[${payload.code || statusCode}] [HTTP:${statusCode}] ${payload.message || method + ' ' + fullPath}`,
       ipAddress: req.ip || '127.0.0.1',
       userAgent: req.headers['user-agent'] || 'GBS-Client',
       requestId: req.requestId

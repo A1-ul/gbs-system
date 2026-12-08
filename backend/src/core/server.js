@@ -86,13 +86,59 @@ app.use(hpp());
 const limiter = rateLimit({
   windowMs: envConfig.rateLimit.windowMs,
   max: envConfig.rateLimit.maxRequests,
+  standardHeaders: true,
+  legacyHeaders: false,
   skip: (req) => {
     const p = String(req.path || '');
     return p === '/v1/health' || p === '/v1/rcce/health' || p === '/v1/app-version' || p === '/v1/translate/batch';
   },
-  message: 'Too many requests from this IP, please try again later.'
+  handler: (req, res) => {
+    const retryAfterSec = Math.max(1, Math.ceil((Number(envConfig.rateLimit.windowMs) || 60000) / 1000));
+    res.setHeader('Retry-After', String(retryAfterSec));
+    return res.status(429).json({
+      success: false,
+      status: 'fail',
+      code: 'RATE_LIMIT_EXCEEDED',
+      message: 'Too many requests from this IP. Please wait briefly before retrying.',
+      data: null,
+      errors: [{ code: 'RATE_LIMIT_EXCEEDED', statusCode: 429, retryAfterSeconds: retryAfterSec, message: 'Rate limit exceeded.' }],
+      timestamp: new Date().toISOString(),
+      requestId: req.requestId || req.headers?.['x-request-id'] || `RL-${Date.now().toString(36)}`
+    });
+  }
 });
 app.use('/api', limiter);
+
+// Universal API Request Timeout Guard (HTTP 408) — skips SSE streams, media/binary uploads & long backup/export routes
+app.use('/api', (req, res, next) => {
+  const p = String(req.path || '').toLowerCase();
+  const isLongRunning =
+    p.includes('/stream') ||
+    p.includes('/upload-binary') ||
+    p.includes('/media') ||
+    p.includes('/backup') ||
+    p.includes('/export') ||
+    p.includes('/camera-ocr') ||
+    p.includes('/proctor');
+  if (isLongRunning) return next();
+
+  const timeoutMs = Number(process.env.GBS_API_TIMEOUT_MS) || 35000;
+  let timedOut = false;
+  const timer = setTimeout(() => {
+    if (res.headersSent || res.writableEnded) return;
+    timedOut = true;
+    const err = new AppError('The request timed out before the server could finish processing it. Please try again.', 408);
+    err.code = 'REQUEST_TIMEOUT';
+    next(err);
+  }, timeoutMs);
+  if (typeof timer.unref === 'function') timer.unref();
+
+  const clearGuard = () => clearTimeout(timer);
+  res.once('finish', clearGuard);
+  res.once('close', clearGuard);
+  req.__gbsIsTimedOut = () => timedOut;
+  next();
+});
 
 // Request Parsing & Compression (capture rawBody for cryptographic webhook signature verification)
 app.use(express.json({
@@ -896,13 +942,9 @@ app.post('/api/v1/subscriptions/calculate-and-subscribe', (req, res, next) => {
     return next(new AppError('studentCount must be a positive integer greater than 0.', 400));
   }
   const studentCount = Math.max(1, parseInt(rawStudentCount || 100, 10));
-  // Official GBS Student Subscription Rates:
-  // Nursery–JHS = GH₵3/mo (12/term) | SHS = GH₵5/mo (20/term) | TVET & University = GH₵10/mo (40/semester)
-  const ratePerStudent = (tier.includes('UNI') || tier.includes('TERTIARY') || tier.includes('TECH') || tier.includes('TVET') || tier.includes('VOCAT') || tier.includes('POLYTECH'))
-    ? 10
-    : (tier.includes('SHS') || tier.includes('SENIOR') || tier.includes('SECONDARY'))
-      ? 5
-      : 3;
+  // Live Developer-governed Student Subscription Policy Rates (synced automatically whenever Developer updates student-based rates)
+  const { getRatePerStudentForTier } = require('../utils/tenantStudentGrowthTracker');
+  const ratePerStudent = getRatePerStudentForTier(tier);
   // 100% student-based: zero fixed tenant fees, zero basic package fees, zero additional access charges
   const monthlyFee = ratePerStudent * studentCount;
   const plan = String(body.subscriptionPlan || body.term || '4_MONTH_TRIAL').toUpperCase();
@@ -1120,11 +1162,8 @@ app.post(
 app.post('/api/v1/subscriptions/recalculate-population', (req, res) => {
   const body = req.body || {};
   const tier = String(body.institutionType || body.tier || 'NURSERY_TO_JHS').toUpperCase();
-  const ratePerStudent = (tier.includes('UNI') || tier.includes('TERTIARY') || tier.includes('TECH') || tier.includes('TVET') || tier.includes('VOCAT') || tier.includes('POLYTECH'))
-    ? 10
-    : (tier.includes('SHS') || tier.includes('SENIOR') || tier.includes('SECONDARY'))
-      ? 5
-      : 3;
+  const { getRatePerStudentForTier } = require('../utils/tenantStudentGrowthTracker');
+  const ratePerStudent = getRatePerStudentForTier(tier);
   const previousStudents = Math.max(0, parseInt(body.previousStudents || 200, 10));
   const newActiveStudents = Math.max(0, parseInt(body.newActiveStudents || 300, 10));
   const months = Math.max(1, parseInt(body.months || 4, 10));
@@ -1228,7 +1267,8 @@ function collectAllowedMethodsForPath(requestPath) {
           const rawPaths = Array.isArray(layer.route.path) ? layer.route.path : [layer.route.path];
           for (const rp of rawPaths) {
             const full = (prefix + rp).replace(/\/+/g, '/').replace(/\/$/, '') || '/';
-            const regexStr = '^' + full.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\\:[^/]+/g, '[^/]+') + '$';
+            const escaped = full.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+            const regexStr = '^' + escaped.replace(/\/:[^/]+\\\?/g, '(?:/[^/]+)?').replace(/:[^/]+/g, '[^/]+') + '$';
             cachedRouteMethodMap.push({ regex: new RegExp(regexStr, 'i'), methods });
           }
         } else if (layer.name === 'router' && layer.handle && layer.handle.stack) {
