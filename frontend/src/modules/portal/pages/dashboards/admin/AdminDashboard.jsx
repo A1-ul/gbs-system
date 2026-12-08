@@ -5587,10 +5587,24 @@ export function AdminDashboard({ initialTab } = {}) {
     }
   };
 
+  const isDeveloperClientAuditEntry = (entry) => {
+    if (!entry || typeof entry !== "object") return false;
+    const mod = String(entry.module || "").toUpperCase();
+    const act = String(entry.action || "").toUpperCase();
+    const actorRole = String(entry.user?.role || entry.userRole || entry.role || "").toUpperCase();
+    const det = String(typeof entry.details === "string" ? entry.details : JSON.stringify(entry.details || ""));
+    if (actorRole === "DEVELOPER" || entry.userId === 0) return true;
+    if (["DEV_CONTROL", "DEVELOPER", "DEVELOPER_PRIVACY_GUARD", "RCCE", "RCCE_ERROR_HANDLER", "BIOMETRIC_SECURITY", "SYSTEM_BACKUP", "DEPLOYMENT", "PLATFORM_ENGINE"].includes(mod)) return true;
+    if (/^(DEV_|DEVELOPER_|RCCE_|ROLLBACK_|SYSTEM_ROLLBACK|MASTER_PIN_|TENANT_LOCKOUT|TENANT_PURGE|BACKUP_|RESTORE_|INTRUSION_|FACIAL_VERIFY)/i.test(act) || act.includes("DEVELOPER")) return true;
+    if (/\b(dev-control|developer-control|gabosei|gabriel\s*kubi|osei-appiah|rcce|master\s*pin|system\s+developer|usr_dev_master|rollback|biometric\s+security|live\s+frame\s+sha)\b/i.test(det)) return true;
+    return false;
+  };
+
   const fetchAuditLogs = async () => {
     try {
       const res = await apiClient.get("/audit/logs");
-      const list = res.data?.data?.logs || res.data?.data || [];
+      const rawList = res.data?.data?.logs || res.data?.data || [];
+      const list = Array.isArray(rawList) ? rawList.filter((item) => !isDeveloperClientAuditEntry(item)) : [];
       if (list.length > 0) {
         setAuditLogs(list);
       } else {
@@ -6810,21 +6824,24 @@ export function AdminDashboard({ initialTab } = {}) {
             { id: "qa_sub", label: "Renew Plan", icon: "💎", targetTab: "subscriptionRenewal" }
           ],
           activitiesViewAllTab: "audits",
-          recentActivities: (auditLogs.length > 0
-            ? auditLogs.slice(0, 5).map((log, i) => ({
-                id: log.id || `hm_log_${i}`,
-                icon: i % 2 === 0 ? "✅" : "📋",
-                tone: i % 2 === 0 ? "green" : "blue",
-                text: log.details || log.action || "Institutional record updated",
-                time: log.createdAt ? new Date(log.createdAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "Live",
-                targetTab: "audits"
-              }))
-            : [
-                { id: "hm_s1", icon: "🎓", tone: "green", text: `${headmasterAdmittedCount} enrolled & approved students active`, time: "Live", targetTab: "admissions" },
-                { id: "hm_s2", icon: "🔔", tone: "gold", text: `${staffApplicationsQueue.counts.pending} staff application(s) awaiting review`, time: "Queue", targetTab: "staff" },
-                { id: "hm_s3", icon: "💳", tone: "blue", text: `${invoices.length} institutional fee invoice(s) tracked`, time: activeCurrency.code, targetTab: "feeApprovals" },
-                { id: "hm_s4", icon: "🏛️", tone: "maroon", text: `${institutionalPositionsCount} appointed school office(s) active`, time: "Governance", targetTab: "positions" }
-              ]),
+          recentActivities: (() => {
+            const safeLogs = (auditLogs || []).filter((item) => !isDeveloperClientAuditEntry(item));
+            return safeLogs.length > 0
+              ? safeLogs.slice(0, 5).map((log, i) => ({
+                  id: log.id || `hm_log_${i}`,
+                  icon: i % 2 === 0 ? "✅" : "📋",
+                  tone: i % 2 === 0 ? "green" : "blue",
+                  text: log.details || log.action || "Institutional record updated",
+                  time: log.createdAt ? new Date(log.createdAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "Live",
+                  targetTab: "audits"
+                }))
+              : [
+                  { id: "hm_s1", icon: "🎓", tone: "green", text: `${headmasterAdmittedCount} enrolled & approved students active`, time: "Live", targetTab: "admissions" },
+                  { id: "hm_s2", icon: "🔔", tone: "gold", text: `${staffApplicationsQueue.counts.pending} staff application(s) awaiting review`, time: "Queue", targetTab: "staff" },
+                  { id: "hm_s3", icon: "💳", tone: "blue", text: `${invoices.length} institutional fee invoice(s) tracked`, time: activeCurrency.code, targetTab: "feeApprovals" },
+                  { id: "hm_s4", icon: "🏛️", tone: "maroon", text: `${institutionalPositionsCount} appointed school office(s) active`, time: "Governance", targetTab: "positions" }
+                ];
+          })(),
           calendarViewAllTab: "planner",
           calendarItems: [
             { id: "hm_c1", time: "Daily • Active", title: `Staff Clock-In Verification (${staffApplicationsQueue.counts.approved} staff)`, dotColor: "#DC2626", targetTab: "staffAttendance" },
@@ -6844,7 +6861,7 @@ export function AdminDashboard({ initialTab } = {}) {
             }))),
             { id: "hm_n1", tone: staffApplicationsQueue.counts.pending > 0 ? "red" : "green", icon: staffApplicationsQueue.counts.pending > 0 ? "!" : "✓", title: `${staffApplicationsQueue.counts.pending} Pending Staff Application(s)`, subtitle: "Review & approve qualified staff", targetTab: "staff" },
             { id: "hm_n2", tone: headmasterPendingFeeCount > 0 ? "gold" : "blue", icon: "i", title: `${headmasterPendingFeeCount} Fee Schedule Approval(s) Pending`, subtitle: `Active school currency: ${activeCurrency.code}`, targetTab: "feeApprovals" },
-            { id: "hm_n3", tone: "blue", icon: "i", title: `${parentInquiries.length} Parent Inquiry / ${developerMessages.length} Developer Directive(s)`, subtitle: "Direct leadership communication center", targetTab: "inquiries" }
+            { id: "hm_n3", tone: "blue", icon: "i", title: `${parentInquiries.length} Parent Inquiry / ${developerMessages.length} Platform Notice(s)`, subtitle: "Direct leadership communication center", targetTab: "inquiries" }
           ].slice(0, 3)
         }}
         activeTab={activeTab}

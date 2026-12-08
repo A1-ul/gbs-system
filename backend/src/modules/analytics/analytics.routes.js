@@ -7,6 +7,11 @@ const controller = require("./analytics.controller");
 const { protect } = require("../../middleware/auth.middleware");
 const prisma = require("../../core/database/prisma.client");
 const { readPersistentStore } = require("../../core/database/persistentStore");
+const {
+  isDeveloperCaller,
+  nonDeveloperAuditWhere,
+  filterLogsForCaller
+} = require("../../utils/developerConfidentialityFilter");
 
 router.get("/status", (req, res, next) => controller.getStatus(req, res, next));
 router.get("/", (req, res, next) => controller.getStatus(req, res, next));
@@ -70,12 +75,17 @@ router.get("/charts", protect, async (req, res, next) => {
 
 router.get("/activity", protect, async (req, res, next) => {
   try {
+    const isDev = isDeveloperCaller(req.user);
     const tid = parseInt(req.tenantId || req.user?.tenantId || 1, 10) || 1;
-    const logs = await prisma.auditLog.findMany({
-      where: { tenantId: tid },
+    const rawLogs = await prisma.auditLog.findMany({
+      where: isDev ? {} : nonDeveloperAuditWhere(tid),
+      include: {
+        user: { select: { id: true, firstName: true, lastName: true, role: true } }
+      },
       orderBy: { createdAt: "desc" },
-      take: 25
+      take: isDev ? 25 : 100
     });
+    const logs = filterLogsForCaller(rawLogs, req.user).slice(0, 25);
     return res.status(200).json({ status: "success", results: logs.length, data: { activities: logs } });
   } catch (err) {
     return next(err);

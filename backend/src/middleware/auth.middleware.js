@@ -441,6 +441,10 @@ const protect = async (req, res, next) => {
     }
     req.user = user;
     req.tenantId = user.tenantId;
+    try {
+      const presenceRegistry = require('../core/presence/presenceRegistry');
+      presenceRegistry.markHttpActive(user);
+    } catch { }
     next();
   } catch (error) {
     if (error.name === 'JsonWebTokenError' || error.name === 'TokenExpiredError') {

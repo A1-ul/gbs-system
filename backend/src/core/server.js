@@ -271,7 +271,7 @@ app.get('/api/v1/app-version', (req, res) => {
     status: 'success',
     data: {
       bundleHash,
-      swVersion: 'gbs-cache-v2026.37',
+      swVersion: 'gbs-cache-v2026.38',
       autoUpdateEnabled: true,
       checkedAt: new Date().toISOString()
     }
@@ -513,6 +513,7 @@ app.use('/api/v1/headmaster-ops', headmasterOpsRoutes);
 app.use('/api/v1/teacher-ops', teacherOpsRoutes);
 app.use('/api/v1/student-ops', studentOpsRoutes);
 app.use('/api/v1/alumni', require('../modules/alumni/alumni.routes'));
+app.use('/api/v1/presence', require('../modules/presence/presence.routes'));
 
 // Procedure 3: Enterprise Advanced Modules
 app.use('/api/v1/facility', facilityRoutes);
@@ -541,16 +542,25 @@ const {
 const prisma = require('./database/prisma.client');
 
 const { restrictTo } = require('../middleware/rbac.middleware');
+const {
+  isDeveloperCaller,
+  nonDeveloperAuditWhere,
+  filterLogsForCaller
+} = require('../utils/developerConfidentialityFilter');
 
 app.get('/api/v1/audit/logs', protect, restrictTo('ADMIN', 'SUPER_ADMIN', 'HEADMASTER', 'PRINCIPAL', 'DEVELOPER'), async (req, res, next) => {
   try {
-    const isDev = String(req.user?.role || '').toUpperCase() === 'DEVELOPER';
+    const isDev = isDeveloperCaller(req.user);
     const tid = parseInt(req.tenantId || req.user?.tenantId || 1, 10) || 1;
-    const logs = await prisma.auditLog.findMany({
-      where: isDev ? {} : { tenantId: tid },
+    const rawLogs = await prisma.auditLog.findMany({
+      where: isDev ? {} : nonDeveloperAuditWhere(tid),
+      include: {
+        user: { select: { id: true, firstName: true, lastName: true, role: true } }
+      },
       orderBy: { createdAt: 'desc' },
-      take: 50
+      take: isDev ? 50 : 150
     });
+    const logs = filterLogsForCaller(rawLogs, req.user).slice(0, 50);
     return res.status(200).json({ status: 'success', results: logs.length, data: { logs } });
   } catch (err) {
     return next(new AppError(`Audit log database query failed: ${err.message}`, 503));

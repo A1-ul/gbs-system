@@ -197,7 +197,7 @@ router.get('/audit-trail', protect, restrictTo(...MANAGEMENT_ROLES), async (req,
   try {
     const actorRole = String(req.user?.role || '').toUpperCase();
     const { tenantId, module: mod, action, outcome, status, limit, offset } = req.query;
-    const scopedTenantId = DEV_AND_SUPER_ROLES.includes(actorRole) ? tenantId : (req.user?.tenantId || 1);
+    const scopedTenantId = actorRole === 'DEVELOPER' ? tenantId : (req.user?.tenantId || 1);
 
     const trail = await auditTracker.getAuditTrail({
       tenantId: scopedTenantId,
@@ -205,7 +205,8 @@ router.get('/audit-trail', protect, restrictTo(...MANAGEMENT_ROLES), async (req,
       action,
       outcome: outcome || status,
       limit,
-      offset
+      offset,
+      callerRole: actorRole
     });
 
     res.rcceSuccess(

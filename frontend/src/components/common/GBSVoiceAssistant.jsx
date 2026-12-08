@@ -241,6 +241,35 @@ function renderDataSummaryCard(summary) {
     );
   }
 
+  if (summary.type === "ONLINE_PRESENCE") {
+    return (
+      <div
+        style={{
+          marginTop: "0.6rem",
+          background: "#ecfdf5",
+          border: "1px solid #10b981",
+          borderRadius: "10px",
+          padding: "0.6rem 0.75rem",
+          fontSize: "0.79rem",
+          color: "#064e3b"
+        }}
+      >
+        <div style={{ fontWeight: 800, marginBottom: "0.25rem", fontFamily: "'Times New Roman', serif" }}>
+          Online Availability Verification
+        </div>
+        <div>
+          <strong>System Developer Desk:</strong>{" "}
+          <span style={{ color: summary.developerOnline ? "#047857" : "#475569", fontWeight: 800 }}>
+            {summary.developerOnline ? "🟢 ONLINE" : "⚫ OFFLINE"}
+          </span>
+        </div>
+        <div>
+          <strong>School Members Online:</strong> {summary.schoolOnlineCount} / {summary.totalRosterCount}
+        </div>
+      </div>
+    );
+  }
+
   return null;
 }
 
@@ -275,9 +304,9 @@ export default function GBSVoiceAssistant() {
       const saved = JSON.parse(localStorage.getItem("gbs_voice_launcher_pos") || "null");
       if (saved && typeof saved.x === "number" && typeof saved.y === "number") return saved;
     } catch { }
-    return { x: 20, y: 66 };
+    return { x: 76, y: 62 };
   });
-  const dragRef = useRef({ active: false, startX: 0, startY: 0, origX: 20, origY: 66, moved: false });
+  const dragRef = useRef({ active: false, startX: 0, startY: 0, origX: 76, origY: 62, moved: false });
 
   const sessionIdRef = useRef(createSessionId());
   const lastSpokenTextRef = useRef("");

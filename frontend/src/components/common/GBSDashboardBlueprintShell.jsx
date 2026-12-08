@@ -13,6 +13,7 @@ import { setDashboardTheme } from "../../utils/dashboardTheme";
 import apiClient from "../../api/client/apiClient";
 import GlobalLocaleSelector from "./GlobalLocaleSelector";
 import BlueprintExecutiveOverviewDeck from "./BlueprintExecutiveOverviewDeck";
+import OnlinePresencePillModal from "./OnlinePresencePillModal";
 
 const BP_THEME_STORAGE_KEY = "gbs_bp_theme_mode";
 
@@ -1068,6 +1069,8 @@ function GBSDashboardBlueprintShellCore({
               </button>
             )}
 
+            <OnlinePresencePillModal isDeveloper={isDeveloper} />
+
             {typeof onNotificationsClick === "function" && (
               <button
                 type="button"
@@ -1130,7 +1133,10 @@ function GBSDashboardBlueprintShellCore({
               <button
                 type="button"
                 className="gbs-bp-util-btn danger"
-                onClick={onLogout}
+                onClick={() => {
+                  try { window.dispatchEvent(new Event("gbs_presence_signout")); } catch { }
+                  onLogout();
+                }}
                 aria-label="Sign Out"
               >
                 <span aria-hidden="true">🚪</span>

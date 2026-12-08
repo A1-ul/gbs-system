@@ -19,7 +19,7 @@ async function getStatus(req, res, next) {
 
 async function getAuditLogs(req, res, next) {
     try {
-        const logs = await service.getAuditLogs(req.query);
+        const logs = await service.getAuditLogs(req.query, req.user, req.tenantId);
         return res.status(200).json({
             success: true,
             results: logs.length,

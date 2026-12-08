@@ -2,6 +2,7 @@
 
 const { Server } =
     require("socket.io");
+const presenceRegistry = require("../presence/presenceRegistry");
 
 let io = null;
 
@@ -105,6 +106,29 @@ function initializeSocket(server) {
                             socket.join(`tenant_${tid}_user_${String(payload.userId)}`);
                         }
                     }
+                    if (payload && (payload.userId || payload.role)) {
+                        presenceRegistry.markSocketOnline({
+                            userId: payload.userId,
+                            tenantId: tid || 1,
+                            role: payload.role,
+                            displayName: payload.displayName || payload.userName || payload.name,
+                            socketId: socket.id
+                        });
+                    }
+                } catch { }
+            });
+
+            socket.on("presence_register", function (payload = {}) {
+                try {
+                    if (payload && (payload.userId || payload.role)) {
+                        presenceRegistry.markSocketOnline({
+                            userId: payload.userId,
+                            tenantId: payload.tenantId || 1,
+                            role: payload.role,
+                            displayName: payload.displayName || payload.userName || payload.name,
+                            socketId: socket.id
+                        });
+                    }
                 } catch { }
             });
 
@@ -199,7 +223,7 @@ function initializeSocket(server) {
             socket.on(
                 "disconnect",
                 function () {
-
+                    try { presenceRegistry.markSocketDisconnected(socket.id); } catch { }
                     connectionCount--;
 
                     if (

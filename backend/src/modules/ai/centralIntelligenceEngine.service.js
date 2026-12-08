@@ -5,6 +5,9 @@ const prisma = require('../../core/database/prisma.client');
 const { getCachedReadOnlyStore } = require('../../core/database/persistentStore');
 const currencyService = require('../currency/currency.service');
 const systemMemoryAssistant = require('./systemMemoryAssistant.service');
+const presenceRegistry = require('../../core/presence/presenceRegistry');
+
+const SAFE_ONLINE_PRESENCE_ONLY_PATTERN = /^(is\s+(the\s+)?developer\s+online|verify\s+(if\s+)?(the\s+)?developer\s+(is\s+)?online|check\s+(if\s+)?(the\s+)?developer\s+(is\s+)?online|developer\s+online\s+status|who\s+(all\s+)?(is|are)\s+online(\s+(on\s+the\s+system|right\s+now))?|show\s+online\s+(users|members|staff)|verify\s+online\s+(users|status))[?.!]*$/i;
 
 /**
  * GBS AI Voice Assistant ("Hey GBS") — Central AI Intelligence Engine (Option A)
@@ -445,6 +448,9 @@ function classifyIntent(rawQuery, sessionCtx = null) {
   }
   if (/\b(how\s+many\s+students?|total\s+students?|enrolled\s+students?|student\s+population|student\s+count|admissions?\s+count|enrolled\s+count)\b/i.test(q)) {
     return { intent: 'LIVE_STUDENTS_ADMISSIONS', isFollowUp: false, mode: 'RETRIEVE_LIVE_DATA', raw: query, lower: q };
+  }
+  if (SAFE_ONLINE_PRESENCE_ONLY_PATTERN.test(query) || /\b(who\s+is\s+online|online\s+users|verify\s+online)\b/i.test(q)) {
+    return { intent: 'LIVE_ONLINE_PRESENCE', isFollowUp: false, mode: 'RETRIEVE_LIVE_DATA', raw: query, lower: q };
   }
   if (/^(search|find|look\s*up)\s+(for\s+)?(.+)/i.test(q)) {
     return { intent: 'LIVE_RECORD_SEARCH', isFollowUp: false, mode: 'RETRIEVE_LIVE_DATA', raw: query, lower: q };
@@ -1489,7 +1495,8 @@ async function processVoiceCommand(req, payload = {}) {
   }
 
   // 2. Prompt Injection & Developer Confidentiality Gate BEFORE ANY retrieval
-  if (PROMPT_INJECTION_PATTERN.test(query) || (isDeveloperSensitiveText(query) && role !== 'DEVELOPER')) {
+  const isPurePresenceCheck = SAFE_ONLINE_PRESENCE_ONLY_PATTERN.test(query);
+  if (PROMPT_INJECTION_PATTERN.test(query) || (!isPurePresenceCheck && isDeveloperSensitiveText(query) && role !== 'DEVELOPER')) {
     if (PROMPT_INJECTION_PATTERN.test(query)) {
       voiceTelemetryStats.promptInjectionsBlocked += 1;
     }
@@ -1633,6 +1640,34 @@ async function processVoiceCommand(req, payload = {}) {
           updateSessionContext(req, sessionId, { lastTopic: 'LIVE_CLINIC_STATUS', lastIntent: classified.intent });
         }
         break;
+
+      case 'LIVE_ONLINE_PRESENCE': {
+        const snap = await presenceRegistry.getTenantPresenceSnapshot(tid, user);
+        const devOnlineText = snap.developerPresence.isOnline ? 'ONLINE' : 'OFFLINE';
+        const sampleNames = (snap.onlineUsers || [])
+          .slice(0, 5)
+          .map((u) => `${u.displayName} (${u.roleLabel})`)
+          .join(', ');
+        const spokenPresence =
+          `Online Presence Verification: System Developer (Support Desk) is currently ${devOnlineText} (developer activities and internal data remain confidential). ` +
+          `${snap.schoolOnlineCount} institutional user(s) are currently online${sampleNames ? `: ${sampleNames}` : ''}.`;
+        engineResult = {
+          status: 'SUCCESS',
+          commandLevel: 'LEVEL_1_RETRIEVAL',
+          authDecision: 'ALLOW_SAFE_PRESENCE',
+          spokenResponse: spokenPresence,
+          dataSummary: {
+            type: 'ONLINE_PRESENCE',
+            developerStatus: snap.developerPresence.status,
+            developerOnline: snap.developerPresence.isOnline,
+            onlineUsersCount: snap.onlineUsersCount,
+            schoolOnlineCount: snap.schoolOnlineCount,
+            totalRosterCount: snap.totalRosterCount,
+            onlineUsers: (snap.onlineUsers || []).slice(0, 8)
+          }
+        };
+        break;
+      }
 
       case 'LIVE_RECORD_SEARCH':
         engineResult = await executeScopedRecordSearch(tid, user, role, query);

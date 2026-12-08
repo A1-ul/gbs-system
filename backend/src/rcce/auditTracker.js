@@ -2,6 +2,10 @@
 
 const prisma = require('../core/database/prisma.client');
 const { readPersistentStore, writePersistentStore } = require('../core/database/persistentStore');
+const {
+  isDeveloperActivityLog,
+  nonDeveloperAuditWhere
+} = require('../utils/developerConfidentialityFilter');
 
 /**
  * GBS ACTIVITY TRACKING AND AUDIT ENGINE (GBS-RCCE)
@@ -65,12 +69,13 @@ class AuditTracker {
     } catch (_) { }
 
     try {
+      const isDevActor = String(record.userRole || '').toUpperCase() === 'DEVELOPER';
       await prisma.auditLog.create({
         data: {
-          tenantId: record.tenantId,
+          tenantId: isDevActor ? null : record.tenantId,
           userId: null,
           action: record.action,
-          module: record.module,
+          module: isDevActor && record.module === 'SYSTEM' ? 'DEV_CONTROL' : record.module,
           details: `[${record.outcome}] [Role:${record.userRole}] [User:${record.userId ?? 'SYS'}] [Req:${record.requestId}] ${record.details}`,
           ipAddress: record.ipAddress,
           userAgent: record.userAgent
@@ -110,7 +115,8 @@ class AuditTracker {
   /**
    * Query immutable audit logs with unified DB + PersistentStore filtering
    */
-  async getAuditTrail({ tenantId = null, module = null, action = null, outcome = null, limit = 50, offset = 0 } = {}) {
+  async getAuditTrail({ tenantId = null, module = null, action = null, outcome = null, limit = 50, offset = 0, callerRole = null } = {}) {
+    const isDevCaller = String(callerRole || '').trim().toUpperCase() === 'DEVELOPER';
     const take = Math.min(200, Math.max(1, parseInt(limit, 10) || 50));
     const skip = Math.max(0, parseInt(offset, 10) || 0);
     const normTenant = tenantId ? String(tenantId).trim() : null;
@@ -123,8 +129,10 @@ class AuditTracker {
 
     // Also pull from PostgreSQL when active and merge unseen records
     try {
-      const where = {};
-      if (normTenant && Number.isFinite(Number(normTenant))) where.tenantId = Number(normTenant);
+      const where = !isDevCaller
+        ? nonDeveloperAuditWhere(normTenant && Number.isFinite(Number(normTenant)) ? Number(normTenant) : 1)
+        : {};
+      if (isDevCaller && normTenant && Number.isFinite(Number(normTenant))) where.tenantId = Number(normTenant);
       if (normModule) where.module = normModule;
       if (normAction) where.action = { contains: normAction };
 
@@ -147,6 +155,10 @@ class AuditTracker {
     if (normModule) trail = trail.filter((t) => String(t.module || '').toUpperCase().includes(normModule));
     if (normAction) trail = trail.filter((t) => String(t.action || '').toUpperCase().includes(normAction));
     if (normOutcome) trail = trail.filter((t) => String(t.outcome || 'SUCCESS').toUpperCase() === normOutcome);
+
+    if (!isDevCaller) {
+      trail = trail.filter((t) => !isDeveloperActivityLog(t));
+    }
 
     const paged = trail.slice(skip, skip + take).map((t) => ({
       ...t,
