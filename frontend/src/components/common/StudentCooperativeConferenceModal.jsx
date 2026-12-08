@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef } from "react";
+import { acquireCameraStream, attachStreamToVideo } from "../../utils/universalCameraEngine";
 import { createPortal } from "react-dom";
 import apiClient from "../../api/client/apiClient";
 import LiveInSystemCallModal from "./LiveInSystemCallModal";
@@ -136,27 +137,19 @@ export default function StudentCooperativeConferenceModal({ isOpen, onClose, ini
 
   const attachLocalStreamToPreview = (stream) => {
     if (!localVideoRef.current || !stream) return;
-    localVideoRef.current.srcObject = stream;
-    localVideoRef.current.muted = true;
-    localVideoRef.current.playsInline = true;
-    localVideoRef.current.play().catch(() => { });
+    attachStreamToVideo(localVideoRef.current, stream, { muted: true }).catch(() => { });
   };
 
   const acquireFreshVideoTrack = async () => {
-    if (!navigator.mediaDevices || typeof navigator.mediaDevices.getUserMedia !== "function") {
-      return null;
-    }
     try {
-      const hdStream = await navigator.mediaDevices.getUserMedia({
-        video: { width: { ideal: 640 }, height: { ideal: 360 }, frameRate: { ideal: 30 } },
-        audio: false
+      const { stream } = await acquireCameraStream({
+        facingMode: "user",
+        audio: false,
+        width: 640,
+        height: 360,
+        timeoutMs: 7000
       });
-      const track = hdStream.getVideoTracks()[0] || null;
-      if (track) return track;
-    } catch { }
-    try {
-      const basicStream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
-      return basicStream.getVideoTracks()[0] || null;
+      return stream?.getVideoTracks?.()[0] || null;
     } catch {
       return null;
     }

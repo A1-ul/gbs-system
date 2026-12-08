@@ -650,6 +650,20 @@ const createUser = async (data, currentTenantId) => {
     } catch { }
   }
 
+  // Notify Developer Live Tenant Student Growth & Billing Tracker when a student account is provisioned
+  if (roleVal === 'STUDENT') {
+    try {
+      const { recordTenantStudentAddition } = require('../../utils/tenantStudentGrowthTracker');
+      recordTenantStudentAddition({
+        tenantId,
+        studentId: created.id,
+        studentName: `${created.firstName} ${created.lastName}`.trim(),
+        studentEmail: created.email,
+        source: 'DIRECT_STUDENT_CREATED'
+      });
+    } catch { }
+  }
+
   return {
     ...created,
     ...(parsedBaseSalary !== null ? { baseSalary: parsedBaseSalary } : {}),

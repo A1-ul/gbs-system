@@ -6,6 +6,133 @@
  * across laptops, desktops, USB webcams, Android phones, and iOS Safari.
  */
 
+const PREFERRED_CAMERA_STORAGE_KEY = "gbs_preferred_camera_device_id";
+
+export function getSavedPreferredCameraId() {
+  try {
+    return typeof localStorage !== "undefined" ? (localStorage.getItem(PREFERRED_CAMERA_STORAGE_KEY) || null) : null;
+  } catch {
+    return null;
+  }
+}
+
+export function savePreferredCameraId(deviceId) {
+  if (!deviceId) return;
+  try {
+    if (typeof localStorage !== "undefined") {
+      localStorage.setItem(PREFERRED_CAMERA_STORAGE_KEY, String(deviceId));
+    }
+  } catch { }
+}
+
+/**
+ * Inspects browser camera permission state ('granted' | 'prompt' | 'denied' | 'unknown').
+ */
+export async function queryCameraPermissionState() {
+  try {
+    if (typeof navigator === "undefined" || !navigator.permissions || typeof navigator.permissions.query !== "function") {
+      return "unknown";
+    }
+    const status = await navigator.permissions.query({ name: "camera" });
+    return status?.state || "unknown";
+  } catch {
+    return "unknown";
+  }
+}
+
+/**
+ * Automatically fires onGranted() the instant the user grants camera permission in the browser prompt
+ * without requiring the user to manually click a Retry button.
+ */
+export function watchCameraPermissionGrant(onGranted) {
+  if (typeof onGranted !== "function") return () => { };
+  let permStatus = null;
+  let active = true;
+  const handleChange = () => {
+    if (active && permStatus?.state === "granted") {
+      try { onGranted(); } catch { }
+    }
+  };
+  try {
+    if (typeof navigator !== "undefined" && navigator.permissions && typeof navigator.permissions.query === "function") {
+      navigator.permissions.query({ name: "camera" }).then((status) => {
+        if (!active || !status) return;
+        permStatus = status;
+        if (typeof permStatus.addEventListener === "function") {
+          permStatus.addEventListener("change", handleChange);
+        } else {
+          permStatus.onchange = handleChange;
+        }
+      }).catch(() => { });
+    }
+  } catch { }
+  return () => {
+    active = false;
+    if (permStatus) {
+      try {
+        if (typeof permStatus.removeEventListener === "function") {
+          permStatus.removeEventListener("change", handleChange);
+        } else if (permStatus.onchange === handleChange) {
+          permStatus.onchange = null;
+        }
+      } catch { }
+    }
+  };
+}
+
+/**
+ * Monitors active video tracks on a MediaStream and automatically invokes onRecover()
+ * if the hardware track unexpectedly ends during an online exam, live call, or CCTV session.
+ */
+export function attachAutoRecoveryOnTrackEnded(stream, onRecover) {
+  if (!stream || typeof onRecover !== "function") return () => { };
+  let active = true;
+  let recovering = false;
+  const tracks = typeof stream.getVideoTracks === "function" ? stream.getVideoTracks() : [];
+  const handleEnded = () => {
+    if (!active || recovering) return;
+    recovering = true;
+    setTimeout(() => {
+      if (!active) return;
+      try { onRecover(); } catch { }
+      recovering = false;
+    }, 650);
+  };
+  tracks.forEach((t) => {
+    try { t.addEventListener("ended", handleEnded); } catch { }
+  });
+  return () => {
+    active = false;
+    tracks.forEach((t) => {
+      try { t.removeEventListener("ended", handleEnded); } catch { }
+    });
+  };
+}
+
+/**
+ * Pre-warms browser camera authorization for camera-intensive portals (e.g., Online Exams)
+ * and releases the temporary probe stream immediately once permission & working deviceId are cached.
+ */
+export async function prewarmSystemCameraPermission({ facingMode = "user" } = {}) {
+  if (!isCameraApiAvailable() || !isSecureCameraContext()) return false;
+  try {
+    const state = await queryCameraPermissionState();
+    if (state === "denied") return false;
+    const { stream, deviceId } = await acquireCameraStream({
+      facingMode,
+      audio: false,
+      width: 640,
+      height: 480,
+      timeoutMs: 6000
+    });
+    if (deviceId) savePreferredCameraId(deviceId);
+    stopMediaStream(stream, null);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export function isCameraApiAvailable() {
   return (
     typeof navigator !== "undefined" &&
@@ -94,16 +221,19 @@ export async function acquireCameraStream({
     : false;
 
   const attempts = [];
+  const preferredId = deviceId || (facingMode === "user" ? getSavedPreferredCameraId() : null);
 
-  if (deviceId) {
+  if (preferredId) {
     attempts.push({
-      video: { deviceId: { exact: deviceId }, width: { ideal: width }, height: { ideal: height } },
+      video: { deviceId: { ideal: preferredId }, width: { ideal: width }, height: { ideal: height } },
       audio: audioConstraint
     });
-    attempts.push({
-      video: { deviceId: { exact: deviceId } },
-      audio: audioConstraint
-    });
+    if (deviceId) {
+      attempts.push({
+        video: { deviceId: { exact: deviceId } },
+        audio: audioConstraint
+      });
+    }
   }
 
   attempts.push({
@@ -136,9 +266,22 @@ export async function acquireCameraStream({
       if (stream && stream.getVideoTracks().length > 0) {
         const track = stream.getVideoTracks()[0];
         const settings = typeof track.getSettings === "function" ? track.getSettings() : {};
+        let resolvedDeviceId = settings.deviceId || deviceId || null;
+        if (!resolvedDeviceId) {
+          const enumerated = await listVideoInputDevices();
+          resolvedDeviceId = enumerated[0]?.deviceId || "default";
+        }
+        try {
+          if (typeof localStorage !== "undefined") {
+            localStorage.setItem("gbs_camera_auto_ready", "true");
+          }
+        } catch { }
+        if (resolvedDeviceId && facingMode === "user") {
+          savePreferredCameraId(resolvedDeviceId);
+        }
         return {
           stream,
-          deviceId: settings.deviceId || deviceId || null,
+          deviceId: resolvedDeviceId,
           label: track.label || "Active Camera",
           facingMode: settings.facingMode || facingMode
         };
@@ -166,6 +309,14 @@ export async function acquireCameraStream({
           Math.min(timeoutMs, 6000)
         );
         if (stream && stream.getVideoTracks().length > 0) {
+          try {
+            if (typeof localStorage !== "undefined") {
+              localStorage.setItem("gbs_camera_auto_ready", "true");
+            }
+          } catch { }
+          if (dev.deviceId && facingMode === "user") {
+            savePreferredCameraId(dev.deviceId);
+          }
           return {
             stream,
             deviceId: dev.deviceId,

@@ -23,7 +23,14 @@ import { useDashboardTabSync } from "../../../../../hooks/useDashboardTabSync";
 import GBSDashboardBlueprintShell from "../../../../../components/common/GBSDashboardBlueprintShell";
 import UniversalDigitalIDCardModal from "../../../../../components/common/UniversalDigitalIDCardModal";
 import { getActiveCurrency, syncTenantCurrencyFromServer } from "../../../../../utils/currencyEngine";
-import { acquireCameraStream, attachStreamToVideo, stopMediaStream } from "../../../../../utils/universalCameraEngine";
+import {
+  acquireCameraStream,
+  attachStreamToVideo,
+  stopMediaStream,
+  attachAutoRecoveryOnTrackEnded,
+  watchCameraPermissionGrant,
+  prewarmSystemCameraPermission
+} from "../../../../../utils/universalCameraEngine";
 import "./StudentDashboard.css";
 
 const STUDENT_TAB_ALIASES = {
@@ -452,6 +459,14 @@ export function StudentDashboard({ initialTab } = {}) {
     setExamStarted(true);
   };
 
+  // Automatically prepare & authorize exam camera when student enters the Online Exams workspace
+  const examCameraPrewarmedRef = useRef(false);
+  useEffect(() => {
+    if (activeTab !== "exams" || examStarted || examCameraPrewarmedRef.current) return;
+    examCameraPrewarmedRef.current = true;
+    prewarmSystemCameraPermission({ facingMode: "user" }).catch(() => { });
+  }, [activeTab, examStarted]);
+
   useEffect(() => {
     if (!examStarted || examSubmitted) {
       stopProctoringSession();
@@ -459,8 +474,11 @@ export function StudentDashboard({ initialTab } = {}) {
     }
 
     let cancelled = false;
+    let cleanupTrackRecovery = null;
+    let retryTimer1 = null;
+    let retryTimer2 = null;
     setProctoringStatus("INITIALIZING");
-    setProctoringDetail("Starting camera, face-centering, tab-lock & integrity monitor...");
+    setProctoringDetail("Automatically activating exam camera, face-centering, tab-lock & integrity monitor...");
 
     const handleVisibilityChange = () => {
       if (document.hidden) {
@@ -500,16 +518,23 @@ export function StudentDashboard({ initialTab } = {}) {
         }
         proctorStreamRef.current = stream;
         const bindVideoEl = () => {
-          if (proctorVideoRef.current && proctorVideoRef.current.srcObject !== stream) {
-            proctorVideoRef.current.srcObject = stream;
-            proctorVideoRef.current.muted = true;
-            proctorVideoRef.current.play().catch(() => { });
+          if (proctorVideoRef.current) {
+            attachStreamToVideo(proctorVideoRef.current, stream, { muted: true }).catch(() => { });
           }
         };
         bindVideoEl();
-        setTimeout(bindVideoEl, 80);
+        setTimeout(bindVideoEl, 90);
+        if (cleanupTrackRecovery) {
+          try { cleanupTrackRecovery(); } catch { }
+        }
+        cleanupTrackRecovery = attachAutoRecoveryOnTrackEnded(stream, () => {
+          if (!cancelled && examStarted && !examSubmitted) {
+            proctorStreamRef.current = null;
+            startCameraAndVisionMonitor();
+          }
+        });
         setProctoringStatus("CAMERA_ACTIVE");
-        setProctoringDetail("Live Webcam Face Monitor, Gaze & Tab-Lock Active");
+        setProctoringDetail("Live Webcam Face Monitor, Gaze & Tab-Lock Active (Auto-Camera Enabled)");
 
         // Push the very first live frame to the Teacher Exam Monitor wall as soon as frames decode
         const sendImmediateFirstFrame = () => {
@@ -634,15 +659,38 @@ export function StudentDashboard({ initialTab } = {}) {
       } catch {
         if (!cancelled) {
           setProctoringStatus("FOCUS_ONLY_ACTIVE");
-          setProctoringDetail("Camera denied/unavailable — Focus, Tab-Switch & Anti-Copy Guard Active");
+          setProctoringDetail("Awaiting browser camera permission — Focus, Tab-Switch & Anti-Copy Guard Active (Auto-retrying camera...)");
         }
       }
     };
 
     startCameraAndVisionMonitor();
 
+    // Auto-start exam camera immediately the moment browser camera permission transitions to 'granted'
+    const stopPermWatch = watchCameraPermissionGrant(() => {
+      if (!cancelled && !proctorStreamRef.current) {
+        startCameraAndVisionMonitor();
+      }
+    });
+
+    // Automatic hardware retry in case another tab/modal was releasing the webcam when the exam opened
+    retryTimer1 = setTimeout(() => {
+      if (!cancelled && !proctorStreamRef.current) {
+        startCameraAndVisionMonitor();
+      }
+    }, 1800);
+    retryTimer2 = setTimeout(() => {
+      if (!cancelled && !proctorStreamRef.current) {
+        startCameraAndVisionMonitor();
+      }
+    }, 4500);
+
     return () => {
       cancelled = true;
+      if (retryTimer1) clearTimeout(retryTimer1);
+      if (retryTimer2) clearTimeout(retryTimer2);
+      try { stopPermWatch(); } catch { }
+      try { if (cleanupTrackRecovery) cleanupTrackRecovery(); } catch { }
       window.removeEventListener("blur", handleWindowBlur);
       document.removeEventListener("visibilitychange", handleVisibilityChange);
       document.removeEventListener("copy", handleClipboardBlock);

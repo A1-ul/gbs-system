@@ -546,6 +546,18 @@ async function approveApplication(tenantId, applicationId, payload, adminUser) {
     });
   } catch { }
 
+  // Notify Developer Live Tenant Student Growth & Billing Tracker
+  try {
+    const { recordTenantStudentAddition } = require('../../utils/tenantStudentGrowthTracker');
+    recordTenantStudentAddition({
+      tenantId: tid,
+      studentId: result.studentUser.id,
+      studentName: result.studentUser.name,
+      studentEmail: result.studentUser.email,
+      source: 'ADMISSION_APPROVED'
+    });
+  } catch { }
+
   return result;
 }
 

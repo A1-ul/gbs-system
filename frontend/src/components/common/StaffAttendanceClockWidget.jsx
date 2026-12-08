@@ -9,7 +9,8 @@ import {
   waitForVideoFrameReady,
   stopMediaStream,
   listVideoInputDevices,
-  describeCameraError
+  describeCameraError,
+  watchCameraPermissionGrant
 } from "../../utils/universalCameraEngine";
 
 const CLINICAL_ROLES = [
@@ -352,6 +353,28 @@ export default function StaffAttendanceClockWidget({
       detectWorkplaceGps();
     }
   }, [showWelcomeModal, showDeskProofCapture, gpsStatus, detectWorkplaceGps]);
+
+  // Automatically start live workplace proof camera when clock-in capture opens and no photo is taken yet
+  const autoCameraAttemptedRef = useRef(false);
+  useEffect(() => {
+    const wantsProofCamera = (showWelcomeModal || showDeskProofCapture) && requirePhotoProof && !isAdminSupervisor && !capturedPhotoDataUrl;
+    if (!wantsProofCamera) {
+      autoCameraAttemptedRef.current = false;
+      return undefined;
+    }
+    if (!cameraOpen && !cameraStarting && !autoCameraAttemptedRef.current) {
+      autoCameraAttemptedRef.current = true;
+      startLiveProofCamera();
+    }
+    const stopPermWatch = watchCameraPermissionGrant(() => {
+      if (!cameraStreamRef.current && !capturedPhotoDataUrl) {
+        startLiveProofCamera();
+      }
+    });
+    return () => {
+      try { stopPermWatch(); } catch { }
+    };
+  }, [showWelcomeModal, showDeskProofCapture, requirePhotoProof, isAdminSupervisor, capturedPhotoDataUrl, cameraOpen, cameraStarting, startLiveProofCamera]);
 
   const handleClockIn = async () => {
     const cleanLoc = workplaceLocation.trim();

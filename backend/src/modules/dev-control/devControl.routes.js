@@ -8,7 +8,7 @@ const { restrictTo } = require('../../middleware/rbac.middleware');
 
 const router = express.Router();
 const requireDev = [protect, restrictTo('DEVELOPER')];
-const requireDevOrHeadmaster = [protect, restrictTo('ADMIN', 'SUPER_ADMIN', 'HEADMASTER', 'PRINCIPAL', 'DEVELOPER')];
+const requireDevOrHeadmaster = [protect, restrictTo('ADMIN', 'SUPER_ADMIN', 'HEADMASTER', 'CHANCELLOR', 'PRINCIPAL', 'DEVELOPER')];
 
 const devAuthLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
@@ -103,9 +103,16 @@ router.get('/pool-status', ...requireDev, async (req, res, next) => {
   }
 });
 
-// 3. Developer Tenant Registration Console (Actual DB Counts)
+// 3. Developer Tenant Registration Console & Live Student-Growth Billing Ledger (Actual DB Counts)
 router.get('/tenant-console', ...requireDev, devControlController.getTenantConsole);
 router.get('/tenants', ...requireDev, devControlController.getTenantConsole);
+router.get('/tenants-billing-ledger', ...requireDev, devControlController.getTenantsBillingLedger);
+router.get('/pricing-policy', devControlController.getLiveStudentPricingPolicy);
+
+// Policy Updates & Student-Based Pricing Policy Increment Broadcast to ALL Tenant Admins
+router.post('/policy-broadcast', ...requireDev, devControlController.broadcastPolicyUpdate);
+router.get('/policy-broadcasts', ...requireDevOrHeadmaster, devControlController.getPolicyBroadcasts);
+router.patch('/policy-broadcasts/:broadcastId/acknowledge', ...requireDevOrHeadmaster, devControlController.acknowledgePolicyBroadcast);
 
 // 4. Enterprise Countdown Engine (Step 36)
 router.get('/countdowns', ...requireDev, devControlController.getCountdowns);
@@ -307,6 +314,16 @@ router.get('/platform-settings', ...requireDev, (req, res) => {
 router.put('/platform-settings', ...requireDev, (req, res) => {
   const body = req.body || {};
   let saved = null;
+  if (body.onboardingRates && typeof body.onboardingRates === 'object') {
+    try {
+      const { updateActiveStudentPricingPolicy } = require('../../utils/tenantStudentGrowthTracker');
+      updateActiveStudentPricingPolicy(body.onboardingRates, {
+        reason: body.policyReason || 'Developer updated active Student-Based Policy Rates',
+        effectiveDate: body.effectiveDate || new Date().toISOString().slice(0, 10),
+        updatedBy: req.user?.email || 'DEVELOPER'
+      });
+    } catch { }
+  }
   writePersistentStore((curr) => {
     const prev = curr.platformSettings || {};
     saved = {

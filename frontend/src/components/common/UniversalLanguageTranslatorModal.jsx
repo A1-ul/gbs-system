@@ -5,7 +5,8 @@ import {
   acquireCameraStream,
   attachStreamToVideo,
   stopMediaStream,
-  describeCameraError
+  describeCameraError,
+  watchCameraPermissionGrant
 } from "../../utils/universalCameraEngine";
 import {
   SUPPORTED_TRANSLATION_LANGUAGES,
@@ -210,8 +211,19 @@ export default function UniversalLanguageTranslatorModal({
   useEffect(() => {
     if (!isOpen || translatorMode !== "CAMERA_INTERPRETER") {
       stopCameraStream();
+      return () => stopCameraStream();
     }
-    return () => stopCameraStream();
+    // Automatically open device camera the instant Camera Interpreter mode opens
+    startLanguageCamera(cameraFacing);
+    const stopPermWatch = watchCameraPermissionGrant(() => {
+      if (!cameraStreamRef.current) {
+        startLanguageCamera(cameraFacing);
+      }
+    });
+    return () => {
+      try { stopPermWatch(); } catch { }
+      stopCameraStream();
+    };
   }, [isOpen, translatorMode]);
 
   const loadInboxMessages = async (roleOverride = inboxFilterRole) => {

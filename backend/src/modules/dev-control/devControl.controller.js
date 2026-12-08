@@ -1353,6 +1353,108 @@ const getCountrySubscriptions = async (req, res, next) => {
   }
 };
 
+// Live All-Tenants Student Growth & Exact Billing Ledger (Developer Only)
+const getTenantsBillingLedger = async (req, res, next) => {
+  try {
+    const ledger = await devControlService.getTenantsBillingLedger();
+    res.status(200).json({
+      status: 'success',
+      results: (ledger.tenants || []).length,
+      data: ledger
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+// Active Student-Based Pricing Policy (Readable across onboarding & institutional dashboards)
+const getLiveStudentPricingPolicy = async (req, res, next) => {
+  try {
+    const policy = devControlService.getLiveStudentPricingPolicy();
+    res.status(200).json({
+      status: 'success',
+      data: { policy }
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+// Developer Broadcast Policy Update & Student-Based Pricing Increment to All Tenant Admins
+const broadcastPolicyUpdate = async (req, res, next) => {
+  try {
+    const result = await devControlService.broadcastPolicyUpdateToTenantAdmins(req.body || {}, req.user);
+    res.status(201).json({
+      status: 'success',
+      message: `Policy update '${result.broadcast.title}' broadcast to ${result.broadcast.recipientCount} tenant admin(s).`,
+      data: result
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+// List Policy Broadcasts (Developer: global with acknowledgment matrix; Tenant Admin: strictly own tenant)
+const getPolicyBroadcasts = async (req, res, next) => {
+  try {
+    const callerRole = String(req.user?.role || '').toUpperCase();
+    const isDeveloper = callerRole === 'DEVELOPER';
+    let tenantCode = req.user?.tenantCode || null;
+    const tenantId = req.tenantId || req.user?.tenantId || null;
+
+    if (!isDeveloper && !tenantCode && tenantId) {
+      try {
+        const t = await prisma.tenant.findUnique({ where: { id: Number(tenantId) }, select: { code: true } });
+        if (t?.code) tenantCode = t.code;
+      } catch { }
+    }
+
+    const broadcasts = await devControlService.getPolicyBroadcasts({ isDeveloper, tenantId, tenantCode });
+    res.status(200).json({
+      status: 'success',
+      results: broadcasts.length,
+      data: { broadcasts }
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+// Tenant Admin formal acknowledgment of Developer policy update / pricing increment
+const acknowledgePolicyBroadcast = async (req, res, next) => {
+  try {
+    const { broadcastId } = req.params;
+    const callerRole = String(req.user?.role || '').toUpperCase();
+    const isDeveloper = callerRole === 'DEVELOPER';
+    let tenantCode = req.user?.tenantCode || null;
+    const tenantId = req.tenantId || req.user?.tenantId || null;
+
+    if (!isDeveloper && !tenantCode && tenantId) {
+      try {
+        const t = await prisma.tenant.findUnique({ where: { id: Number(tenantId) }, select: { code: true } });
+        if (t?.code) tenantCode = t.code;
+      } catch { }
+    }
+
+    const actorName = `${req.user?.firstName || ''} ${req.user?.lastName || ''}`.trim() || req.user?.email || 'Tenant Admin';
+    const result = await devControlService.acknowledgePolicyBroadcast(broadcastId, {
+      isDeveloper,
+      tenantId,
+      tenantCode,
+      actorName,
+      actorEmail: req.user?.email || ''
+    });
+
+    res.status(200).json({
+      status: 'success',
+      message: 'Policy update formally acknowledged.',
+      data: result
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
 module.exports = {
   devLogin,
   verifyPin,
@@ -1421,7 +1523,12 @@ module.exports = {
   sendHeadmasterSms,
   getDeletedTenantArchives,
   restoreDeletedTenant,
-  purgeArchivedTenant
+  purgeArchivedTenant,
+  getTenantsBillingLedger,
+  getLiveStudentPricingPolicy,
+  broadcastPolicyUpdate,
+  getPolicyBroadcasts,
+  acknowledgePolicyBroadcast
 };
 
 

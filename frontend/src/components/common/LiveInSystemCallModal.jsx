@@ -10,7 +10,7 @@ import {
   stopAllCallRingtones,
   formatRolePositionLabel
 } from "../../utils/callRingtoneEngine";
-import { acquireCameraStream, attachStreamToVideo } from "../../utils/universalCameraEngine";
+import { acquireCameraStream, attachStreamToVideo, watchCameraPermissionGrant } from "../../utils/universalCameraEngine";
 
 const DEFAULT_ICE_CONFIG = {
   iceServers: [
@@ -1567,8 +1567,16 @@ export default function LiveInSystemCallModal({
 
     startCameraAndMesh();
 
+    // If video call opened before user allowed browser camera permission, auto-enable camera immediately upon grant
+    const stopPermWatch = watchCameraPermissionGrant(() => {
+      if (active && activeMediaModeRef.current === "VIDEO" && (!localStreamRef.current || localStreamRef.current.getVideoTracks().length === 0)) {
+        startCameraAndMesh();
+      }
+    });
+
     return () => {
       active = false;
+      try { stopPermWatch(); } catch { }
       clearInterval(pollInterval);
       clearInterval(watchdogInterval);
       if (eventSource) {

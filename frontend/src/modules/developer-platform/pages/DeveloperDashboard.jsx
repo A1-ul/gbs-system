@@ -27,6 +27,7 @@ import GBSLiveMapMobileTracker from "../../../components/common/GBSLiveMapMobile
 import { applyDocumentLocale, getPreferredLanguageCode, getPreferredCountryCode } from "../../../utils/i18nCountryEngine";
 import GBSDashboardBlueprintShell from "../../../components/common/GBSDashboardBlueprintShell";
 import DeveloperCurrencyExchangePanel from "../components/DeveloperCurrencyExchangePanel";
+import DeveloperTenantBillingAndPolicyPanel from "../components/DeveloperTenantBillingAndPolicyPanel";
 import { acquireCameraStream, attachStreamToVideo, stopMediaStream, describeCameraError } from "../../../utils/universalCameraEngine";
 import "./DeveloperPlatform.css";
 
@@ -3402,26 +3403,22 @@ export default function DeveloperDashboard() {
   const captureGateForensicSnapshot = async (attemptEmail) => {
     try {
       if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
-        const stream = await Promise.race([
-          navigator.mediaDevices.getUserMedia({ video: { width: 640, height: 480 }, audio: false }),
-          new Promise((_, reject) => setTimeout(() => reject(new Error("GATE_CAMERA_TIMEOUT")), 1500))
-        ]);
+        const { stream } = await acquireCameraStream({
+          facingMode: "user",
+          audio: false,
+          width: 640,
+          height: 480,
+          timeoutMs: 2200
+        });
         if (!stream) throw new Error("NO_STREAM");
         const v = document.createElement("video");
-        v.autoplay = true;
-        v.muted = true;
-        v.playsInline = true;
-        v.srcObject = stream;
-        await new Promise((r) => {
-          v.onloadedmetadata = () => v.play().then(r).catch(r);
-          setTimeout(r, 700);
-        });
+        await attachStreamToVideo(v, stream, { muted: true });
         const c = document.createElement("canvas");
         c.width = v.videoWidth || 640;
         c.height = v.videoHeight || 480;
         const ctx = c.getContext("2d");
         ctx.drawImage(v, 0, 0, c.width, c.height);
-        stream.getTracks().forEach((t) => t.stop());
+        stopMediaStream(stream, v);
         return c.toDataURL("image/jpeg", 0.85);
       }
     } catch { }
@@ -5870,6 +5867,7 @@ export default function DeveloperDashboard() {
   const unresolvedAlertsCount = alerts.filter((a) => !a.isResolved).length;
 
   const devMenuItems = [
+    { id: "billing_policy", label: "Tenants Student Billing & Policy", icon: "📈", group: "Schools & Governance", badge: onboardedTenants.length || null, description: "Live student population growth per school, exact payable amounts & policy increment broadcast to all Tenant Admins" },
     { id: "onboarding", label: "School Signups & Approvals", icon: "🏫", group: "Schools & Governance", badge: pendingAppsCount || onboardedTenants.length || null, description: "Review new school signups, approve, lock or restore tenants" },
     { id: "headmaster_verifications", label: "Headmaster Picture Verification", icon: "👑", group: "Schools & Governance", badge: pendingHmVerifyCount || null, description: "Verify Headmaster identity portraits & leadership handovers" },
     { id: "licenses", label: "School Licenses & Billing", icon: "🔑", group: "Schools & Governance", badge: licenses.length || null, description: "Subscription cycles, grace countdowns & automated lockouts" },
@@ -12207,6 +12205,17 @@ export default function DeveloperDashboard() {
                 </button>
               </div>
             </div>
+          </div>
+        )}
+
+        {activeTab === "billing_policy" && (
+          <div className="tab-pane-content" data-testid="developer-billing-policy-tab">
+            <DeveloperTenantBillingAndPolicyPanel
+              devFetch={devFetch}
+              onBroadcastComplete={() => {
+                if (typeof fetchTelemetry === "function") fetchTelemetry();
+              }}
+            />
           </div>
         )}
 

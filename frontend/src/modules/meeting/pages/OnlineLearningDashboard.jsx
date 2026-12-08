@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { createPortal } from 'react-dom';
 import apiClient from '../../../api/client/apiClient';
+import { acquireCameraStream } from '../../../utils/universalCameraEngine';
 import { getActiveSchoolName } from '../../../utils/schoolBranding';
 import { copyTextSafely } from '../../../utils/safeWindow';
 import { isDemoSandboxMode } from '../../../utils/tokenStorage';
@@ -270,19 +271,17 @@ export default function OnlineLearningDashboard() {
       );
       if (vidTrack) {
         vidTrack.enabled = true;
-      } else if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
+      } else {
         try {
-          const camStream = await navigator.mediaDevices.getUserMedia({
-            video: { width: { ideal: 640 }, height: { ideal: 360 }, frameRate: { ideal: 30 } },
-            audio: false
+          const { stream: camStream } = await acquireCameraStream({
+            facingMode: 'user',
+            audio: false,
+            width: 640,
+            height: 360,
+            timeoutMs: 7000
           });
-          vidTrack = camStream.getVideoTracks()[0] || null;
-        } catch {
-          try {
-            const fallback = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
-            vidTrack = fallback.getVideoTracks()[0] || null;
-          } catch { }
-        }
+          vidTrack = camStream?.getVideoTracks?.()[0] || null;
+        } catch { }
       }
       if (vidTrack) {
         const nextStream = new MediaStream([...liveAudioTracks, vidTrack]);

@@ -37,6 +37,7 @@ import GBSDashboardBlueprintShell from "../../../../../components/common/GBSDash
 import UniversalDigitalIDCardModal from "../../../../../components/common/UniversalDigitalIDCardModal";
 import { acquireCameraStream, attachStreamToVideo, stopMediaStream } from "../../../../../utils/universalCameraEngine";
 import { getActiveCurrency, syncTenantCurrencyFromServer } from "../../../../../utils/currencyEngine";
+import { getOnboardingRates, syncLivePricingPolicyFromServer, updateOnboardingRates } from "../../../../../utils/pricingEngine";
 import InstitutionalPositionsManagerPanel from "../../../../../components/common/InstitutionalPositionsManagerPanel";
 import CCTVFootageDecisionModal from "../../../../../components/common/CCTVFootageDecisionModal";
 import CCTVRecordedVaultSection from "../../../../../components/common/CCTVRecordedVaultSection";
@@ -592,7 +593,18 @@ export function AdminDashboard({ initialTab } = {}) {
   const [subBulkTermsAccepted, setSubBulkTermsAccepted] = useState(true);
   const [subBulkSignatory, setSubBulkSignatory] = useState(() => currentHeadmasterDisplayName);
 
-  const subPerStudentRate = (subInstitutionTier === "UNIVERSITY" || subInstitutionTier === "TECHNICAL") ? 10 : (subInstitutionTier === "SHS" || subInstitutionTier === "SENIOR_HIGH_SCHOOL") ? 5 : 3;
+  const [livePolicyRates, setLivePolicyRates] = useState(() => getOnboardingRates());
+  const [policyBroadcasts, setPolicyBroadcasts] = useState([]);
+  const [acknowledgingPolicyId, setAcknowledgingPolicyId] = useState(null);
+
+  const subPerStudentRate =
+    subInstitutionTier === "UNIVERSITY"
+      ? Number(livePolicyRates.UNIVERSITY || 10)
+      : subInstitutionTier === "TECHNICAL" || subInstitutionTier === "TVET"
+        ? Number(livePolicyRates.TVET || 10)
+        : (subInstitutionTier === "SHS" || subInstitutionTier === "SENIOR_HIGH_SCHOOL")
+          ? Number(livePolicyRates.SHS || 5)
+          : Number(livePolicyRates.JHS || 3);
   const subMonthlyFee = (Math.max(0, parseInt(subStudentCount, 10) || 0)) * subPerStudentRate;
   const subMonthsMap = { "4_MONTH_TRIAL": 4, "4_MONTHS": 4, "1_TERM": 4, "1_MONTH": 1, "3_MONTHS": 3, "6_MONTHS": 6, "9_MONTHS": 9, "12_MONTHS": 12, "LIFETIME": 12 };
   const subDiscountMap = { "4_MONTH_TRIAL": 0, "4_MONTHS": 0, "1_TERM": 0, "1_MONTH": 0, "3_MONTHS": 3, "6_MONTHS": 5, "9_MONTHS": 7, "12_MONTHS": 10, "LIFETIME": 10 };
@@ -1662,9 +1674,42 @@ export function AdminDashboard({ initialTab } = {}) {
       } catch { }
     };
     syncDevMessages();
+    const syncPolicyAndRates = async () => {
+      const [polRes, bcRes] = await Promise.allSettled([
+        syncLivePricingPolicyFromServer(apiClient),
+        apiClient.get("/dev-control/policy-broadcasts")
+      ]);
+      if (polRes.status === "fulfilled" && polRes.value?.rates) {
+        setLivePolicyRates(polRes.value.rates);
+      }
+      if (bcRes.status === "fulfilled") {
+        const list = bcRes.value?.data?.data?.broadcasts || bcRes.value?.data?.broadcasts;
+        if (Array.isArray(list)) setPolicyBroadcasts(list);
+      }
+    };
+    syncPolicyAndRates();
+
+    let policySocket = null;
+    try {
+      const baseOrigin = getServerBaseUrl() || window.location.origin;
+      policySocket = io(baseOrigin, { transports: ["websocket", "polling"], reconnectionAttempts: 5 });
+      policySocket.on("gbs_pricing_policy_updated", (evt) => {
+        if (evt?.rates) {
+          updateOnboardingRates(evt.rates);
+          setLivePolicyRates(evt.rates);
+        }
+        syncPolicyAndRates();
+      });
+      policySocket.on("gbs_developer_policy_broadcast", () => {
+        syncDevMessages();
+        syncPolicyAndRates();
+      });
+    } catch { }
+
     window.addEventListener("gbs_dev_headmaster_message_dispatched", syncDevMessages);
     window.addEventListener("storage", syncDevMessages);
     return () => {
+      try { policySocket?.disconnect(); } catch { }
       window.removeEventListener("gbs_dev_headmaster_message_dispatched", syncDevMessages);
       window.removeEventListener("storage", syncDevMessages);
     };
@@ -6786,6 +6831,94 @@ export function AdminDashboard({ initialTab } = {}) {
                 <span style={{ background: "rgba(0,0,0,0.35)", padding: "5px 12px", borderRadius: "8px", fontSize: "0.78rem", fontWeight: 800 }}>TENANT STATUS: LOCKED</span>
               </div>
             )}
+            {(() => {
+              const unackPolicies = (Array.isArray(policyBroadcasts) ? policyBroadcasts : []).filter(
+                (pb) => pb?.myTenantImpact && !pb.myTenantImpact.acknowledged
+              );
+              if (unackPolicies.length === 0) return null;
+              return (
+                <div
+                  data-testid="headmaster-policy-broadcast-banner"
+                  style={{
+                    background: "#FFFBEB",
+                    border: "2px solid #D4AF37",
+                    borderLeft: "6px solid #4A0404",
+                    borderRadius: "14px",
+                    padding: "16px 20px",
+                    color: "#111827",
+                    boxShadow: "0 8px 22px rgba(74, 4, 4, 0.14)"
+                  }}
+                >
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "10px", borderBottom: "1.5px solid #D4AF37", paddingBottom: "8px", marginBottom: "10px" }}>
+                    <strong style={{ fontSize: "1.02rem", color: "#4A0404", fontWeight: 800 }}>
+                      OFFICIAL DEVELOPER POLICY &amp; RATE UPDATE ({unackPolicies.length})
+                    </strong>
+                    <span style={{ background: "#4A0404", color: "#FDE68A", padding: "4px 10px", borderRadius: "999px", fontSize: "0.82rem", fontWeight: 800 }}>
+                      Action Required — Review &amp; Acknowledge
+                    </span>
+                  </div>
+                  <div style={{ display: "flex", flexDirection: "column", gap: "12px" }}>
+                    {unackPolicies.map((pb) => {
+                      const imp = pb.myTenantImpact;
+                      const rateChanged = Number(imp.previousRatePerStudentMonthlyGhs) !== Number(imp.newRatePerStudentMonthlyGhs);
+                      return (
+                        <div key={pb.id} style={{ background: "#FFFFFF", border: "1px solid #E5D9C3", borderRadius: "10px", padding: "12px 14px" }}>
+                          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", flexWrap: "wrap", gap: "10px" }}>
+                            <div>
+                              <div style={{ fontWeight: 800, color: "#4A0404", fontSize: "0.98rem" }}>{pb.title}</div>
+                              <div style={{ fontSize: "0.85rem", color: "#4B5563", marginTop: "2px" }}>
+                                Effective Date: <strong>{pb.effectiveDate}</strong> • From: {pb.senderName || "GBS System Developer"}
+                              </div>
+                            </div>
+                            <button
+                              type="button"
+                              disabled={acknowledgingPolicyId === pb.id}
+                              onClick={async () => {
+                                setAcknowledgingPolicyId(pb.id);
+                                try {
+                                  await apiClient.patch(`/dev-control/policy-broadcasts/${encodeURIComponent(pb.id)}/acknowledge`);
+                                  setPolicyBroadcasts((prev) =>
+                                    prev.map((x) =>
+                                      x.id === pb.id && x.myTenantImpact
+                                        ? { ...x, myTenantImpact: { ...x.myTenantImpact, acknowledged: true, acknowledgedAt: new Date().toISOString() } }
+                                        : x
+                                    )
+                                  );
+                                  setFeedback({ type: "success", message: `Policy update "${pb.title}" acknowledged and synced to System Developer.` });
+                                } catch (err) {
+                                  setFeedback({ type: "error", message: err?.response?.data?.message || "Failed to acknowledge policy update." });
+                                } finally {
+                                  setAcknowledgingPolicyId(null);
+                                }
+                              }}
+                              style={{
+                                background: "#047857",
+                                color: "#FFFFFF",
+                                border: "none",
+                                padding: "8px 16px",
+                                borderRadius: "8px",
+                                fontWeight: 800,
+                                cursor: "pointer"
+                              }}
+                            >
+                              {acknowledgingPolicyId === pb.id ? "Acknowledging..." : "Acknowledge Policy Update"}
+                            </button>
+                          </div>
+                          <p style={{ margin: "8px 0 6px", color: "#1F2937", fontSize: "0.92rem", whiteSpace: "pre-line" }}>
+                            {pb.message}
+                          </p>
+                          {rateChanged && (
+                            <div style={{ background: "#FEF2F2", border: "1px solid #FCA5A5", borderRadius: "8px", padding: "8px 12px", fontSize: "0.88rem", color: "#7F1D1D", fontWeight: 700 }}>
+                              Student-Based Policy Impact ({imp.tierLabel} • {imp.studentCountAtBroadcast} Active Students): GH₵ {imp.previousRatePerStudentMonthlyGhs}/stu/mo → GH₵ {imp.newRatePerStudentMonthlyGhs}/stu/mo | Est. 4-Month Term Payable: GH₵ {Number(imp.previousTermAmountGhs || 0).toLocaleString()} → GH₵ {Number(imp.newTermAmountGhs || 0).toLocaleString()}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              );
+            })()}
             {unacknowledgedIntrusionAlerts.length > 0 && (
               <div
                 data-testid="headmaster-intrusion-sentinel-alert-banner"

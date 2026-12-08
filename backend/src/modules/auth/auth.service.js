@@ -1040,14 +1040,20 @@ const registerInstitution = async (data) => {
   const subscriptionId = `SUB-${year}-${String(randSuffix).padStart(6, '0')}`;
 
   const studentCount = parseInt(data.totalStudentsEnrolled || data.studentsCount || data.studentCount || 0, 10);
-  let perStudentRate = 3; // Official Policy: Nursery – JHS = GH₵ 3/student/mo (GH₵ 12 / 4-month term)
-  const typeUpper = (institutionType || '').toUpperCase();
-  if (typeUpper.includes('UNIVERSITY') || typeUpper.includes('TERTIARY') || typeUpper.includes('TECH') || typeUpper.includes('TVET') || typeUpper.includes('VOCAT') || typeUpper.includes('POLYTECH')) {
-    perStudentRate = 10; // Official Policy: TVET & University = GH₵ 10/student/mo (GH₵ 40 / 4-month semester)
-  } else if (typeUpper.includes('SENIOR') || typeUpper.includes('SHS') || typeUpper.includes('SECONDARY')) {
-    perStudentRate = 5; // Official Policy: SHS = GH₵ 5/student/mo (GH₵ 20 / 4-month term)
-  } else {
-    perStudentRate = 3; // Official Policy: Nursery – JHS = GH₵ 3/student/mo (GH₵ 12 / 4-month term)
+  // Read live Developer-governed Student-Based Policy Rates (fallback defaults: JHS 3, SHS 5, TVET/University 10 GH₵/mo)
+  let perStudentRate = 3;
+  try {
+    const { computeStudentBasedBill } = require('../../utils/tenantStudentGrowthTracker');
+    perStudentRate = computeStudentBasedBill(Math.max(1, studentCount), institutionType || 'NURSERY_TO_JHS').ratePerStudentMonthly;
+  } catch {
+    const typeUpper = (institutionType || '').toUpperCase();
+    if (typeUpper.includes('UNIVERSITY') || typeUpper.includes('TERTIARY') || typeUpper.includes('TECH') || typeUpper.includes('TVET') || typeUpper.includes('VOCAT') || typeUpper.includes('POLYTECH')) {
+      perStudentRate = 10;
+    } else if (typeUpper.includes('SENIOR') || typeUpper.includes('SHS') || typeUpper.includes('SECONDARY')) {
+      perStudentRate = 5;
+    } else {
+      perStudentRate = 3;
+    }
   }
 
   const monthlyFee = studentCount > 0 ? (perStudentRate * studentCount) : (Number(data.monthlyFee || data.calculatedBaseFee || data.calculatedFee) || 0);
@@ -1757,6 +1763,19 @@ const register = async (data) => {
     const refreshToken = effPreApproved ? signRefreshToken(result.user.id) : null;
 
     if (['STUDENT', 'TEACHER', 'STAFF', 'HR', 'ACCOUNTANT'].includes(userRole)) {
+      if (userRole === 'STUDENT') {
+        try {
+          const { recordTenantStudentAddition } = require('../../utils/tenantStudentGrowthTracker');
+          recordTenantStudentAddition({
+            tenantId: result.tenant.id,
+            tenantCode: result.tenant.code,
+            studentId: result.user.id,
+            studentName: `${finalFirstName} ${finalLastName || ''}`.trim(),
+            studentEmail: result.user.email,
+            source: 'STUDENT_REGISTRATION'
+          });
+        } catch { }
+      }
       try {
         const clinicService = require('../clinic/clinic.service');
         clinicService.syncAdmissionMedicalProfile(result.tenant.id, {
@@ -1867,6 +1886,19 @@ const register = async (data) => {
     }
 
     if (['STUDENT', 'TEACHER', 'STAFF', 'HR', 'ACCOUNTANT'].includes(userRole)) {
+      if (userRole === 'STUDENT') {
+        try {
+          const { recordTenantStudentAddition } = require('../../utils/tenantStudentGrowthTracker');
+          recordTenantStudentAddition({
+            tenantId: result.tenant.id,
+            tenantCode: result.tenant.code,
+            studentId: result.user.id,
+            studentName: `${finalFirstName} ${finalLastName || ''}`.trim(),
+            studentEmail: result.user.email,
+            source: 'STUDENT_REGISTRATION'
+          });
+        } catch { }
+      }
       try {
         const clinicService = require('../clinic/clinic.service');
         clinicService.syncAdmissionMedicalProfile(finalDynamicRecord.tenantId, {

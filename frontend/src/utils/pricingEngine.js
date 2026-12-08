@@ -137,6 +137,30 @@ export function updateOnboardingRates(newRates) {
 }
 
 /**
+ * Sync live Developer-governed student-based pricing policy rates from backend across all devices.
+ */
+export async function syncLivePricingPolicyFromServer(apiClientInstance = null) {
+  try {
+    let policy = null;
+    if (apiClientInstance && typeof apiClientInstance.get === "function") {
+      const res = await apiClientInstance.get("/dev-control/pricing-policy");
+      policy = res?.data?.data?.policy || null;
+    } else if (typeof fetch === "function") {
+      const res = await fetch("/api/v1/dev-control/pricing-policy");
+      if (res.ok) {
+        const json = await res.json().catch(() => ({}));
+        policy = json?.data?.policy || null;
+      }
+    }
+    if (policy?.rates) {
+      updateOnboardingRates(policy.rates);
+      return policy;
+    }
+  } catch { }
+  return { rates: getOnboardingRates() };
+}
+
+/**
  * Resolve institution tier string to JHS (Nursery–JHS), SHS, TVET, or UNIVERSITY
  */
 export function resolveInstitutionTier(tier = "JHS") {

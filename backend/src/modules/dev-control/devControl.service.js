@@ -28,6 +28,13 @@ const {
   evaluateSubscriptionLifecycle,
   isProtectedMasterTenant
 } = require('../../utils/subscriptionLifecycle.util');
+const {
+  getActiveStudentPricingPolicy,
+  updateActiveStudentPricingPolicy,
+  computeStudentBasedBill,
+  recordTenantOnboardingBaseline,
+  buildAllTenantsBillingLedger
+} = require('../../utils/tenantStudentGrowthTracker');
 
 /**
  * Enterprise Developer Control Center & Real-Time Countdown Engine (Blueprint Box 9 & 10)
@@ -338,6 +345,16 @@ const getTenantCountdowns = async () => {
       realStudentCountsByTenant.set(Number(g.tenantId), Number(g._count?._all || 0));
     }
   } catch { }
+  // Also consult authoritative live billing ledger so student counts & exact payable amounts always reflect live growth
+  let ledgerByTenantId = new Map();
+  let ledgerByCode = new Map();
+  try {
+    const ledger = await buildAllTenantsBillingLedger({ prisma, authService });
+    for (const row of ledger.tenants || []) {
+      if (row.tenantId) ledgerByTenantId.set(Number(row.tenantId), row);
+      if (row.tenantCode) ledgerByCode.set(String(row.tenantCode).toUpperCase(), row);
+    }
+  } catch { }
   const now = Date.now();
 
   return tenants.map((t) => {
@@ -441,12 +458,15 @@ const getTenantCountdowns = async () => {
       dynMatch?.repPhone ||
       null;
     const hmPhoto = t.headmasterPhoto || dynMatch?.facePhoto || dynMatch?.institutionLogo || null;
-    const realEnrolledStudents = Number(
-      t.totalStudentsEnrolled ??
-      dynMatch?.totalStudentsEnrolled ??
-      realStudentCountsByTenant.get(Number(t.id)) ??
-      0
-    );
+    const ledgerRow = ledgerByTenantId.get(Number(t.id)) || (t.code ? ledgerByCode.get(String(t.code).toUpperCase()) : null) || null;
+    const realEnrolledStudents = ledgerRow
+      ? ledgerRow.currentBillableStudents
+      : Number(
+          t.totalStudentsEnrolled ??
+          dynMatch?.totalStudentsEnrolled ??
+          realStudentCountsByTenant.get(Number(t.id)) ??
+          0
+        );
 
     return {
       tenantId: t.id,
@@ -455,6 +475,13 @@ const getTenantCountdowns = async () => {
       institutionType: t.institutionType || dynMatch?.institutionType || 'NURSERY_TO_JHS',
       totalStudentsEnrolled: realEnrolledStudents,
       activeStudents: realEnrolledStudents,
+      onboardedStudents: ledgerRow ? ledgerRow.onboardedStudents : realEnrolledStudents,
+      studentGrowthDelta: ledgerRow ? ledgerRow.studentGrowthDelta : 0,
+      ratePerStudentMonthlyGhs: ledgerRow ? ledgerRow.ratePerStudentMonthlyGhs : computeStudentBasedBill(1, t.institutionType || dynMatch?.institutionType || 'NURSERY_TO_JHS').ratePerStudentMonthly,
+      currentMonthlyAmountGhs: ledgerRow ? ledgerRow.currentMonthlyAmountGhs : 0,
+      currentTerm4MonthsAmountGhs: ledgerRow ? ledgerRow.currentTerm4MonthsAmountGhs : 0,
+      currentAnnual12MonthsAmountGhs: ledgerRow ? ledgerRow.currentAnnual12MonthsAmountGhs : 0,
+      growthAdditionalTermGhs: ledgerRow ? ledgerRow.growthAdditionalTermGhs : 0,
       subscriptionPlan: planName,
       trialStartDate: trialStart,
       trialEndDate: trialEnd,
@@ -2189,6 +2216,18 @@ const verifyAndApproveInstitution = async (idOrTenantUid, developerNotes = 'Appr
       }
     });
   }
+
+  // Record permanent onboarding baseline student count for Developer Live Growth & Billing Ledger
+  try {
+    recordTenantOnboardingBaseline({
+      tenantId: tenant?.id || null,
+      tenantCode: reg.tenantCode,
+      institutionName: reg.institutionName,
+      institutionType: reg.institutionType || 'NURSERY_TO_JHS',
+      initialStudentCount: Number(reg.totalStudentsEnrolled || reg.studentCount || 0),
+      source: 'DEVELOPER_APPROVED_ONBOARDING'
+    });
+  } catch { }
 
   return {
     success: true,
@@ -3984,12 +4023,10 @@ const getDeveloperCountrySubscriptionsSummary = async () => {
     const countryInput = item.countryCode || item.country || localeOverride?.countryCode || 'GH';
     const countryProfile = resolveCountryNorm(countryInput);
 
-    const studentCount = Math.max(0, parseInt(item.totalStudentsEnrolled || item.studentCount || 100, 10) || 0);
-    const tierUpper = String(item.institutionType || item.planName || 'NURSERY_TO_JHS').toUpperCase();
-    const rateGhs = (tierUpper.includes('UNI') || tierUpper.includes('TERTIARY') || tierUpper.includes('TECH') || tierUpper.includes('TVET') || tierUpper.includes('VOCAT') || tierUpper.includes('POLYTECH'))
-      ? 10
-      : (tierUpper.includes('SHS') || tierUpper.includes('SENIOR') ? 5 : 3);
-    const months = Math.max(1, parseInt(item.subscribedMonths || 3, 10) || 3);
+    const studentCount = Math.max(0, parseInt(item.currentBillableStudents ?? item.totalStudentsEnrolled ?? item.studentCount ?? 0, 10) || 0);
+    const bill = computeStudentBasedBill(studentCount, item.institutionType || item.planName || 'NURSERY_TO_JHS');
+    const rateGhs = bill.ratePerStudentMonthly;
+    const months = Math.max(1, parseInt(item.subscribedMonths || 4, 10) || 4);
     const rawGhs =
       Number(item.convertedGhsAmount) ||
       Number(item.totalTermFee) ||
@@ -4586,6 +4623,15 @@ const getOnboardedTenants = async () => {
 
   tenants = tenants.filter((t) => Boolean(t && (t.name || t.code)));
   const dynamicList = authService.getDynamicInstitutions ? authService.getDynamicInstitutions() : [];
+  let ledgerMapById = new Map();
+  let ledgerMapByCode = new Map();
+  try {
+    const ledger = await buildAllTenantsBillingLedger({ prisma, authService });
+    for (const row of ledger.tenants || []) {
+      if (row.tenantId) ledgerMapById.set(Number(row.tenantId), row);
+      if (row.tenantCode) ledgerMapByCode.set(String(row.tenantCode).toUpperCase(), row);
+    }
+  } catch { }
 
   return tenants.map((t) => {
     const headmaster = t.users ? t.users[0] : null;
@@ -4616,7 +4662,8 @@ const getOnboardedTenants = async () => {
       null;
     const hmPhoto = t.headmasterPhoto || dynMatch?.facePhoto || null;
     const planName = t.subscriptions?.[0]?.planName || t.planName || dynMatch?.subscriptionPlan || '4-Month Full Term Free Trial (120 Days)';
-    const maxStu = Number(t.totalStudentsEnrolled ?? dynMatch?.totalStudentsEnrolled ?? 0);
+    const lRow = ledgerMapById.get(Number(t.id)) || (t.code ? ledgerMapByCode.get(String(t.code).toUpperCase()) : null) || null;
+    const maxStu = lRow ? lRow.currentBillableStudents : Number(t.totalStudentsEnrolled ?? dynMatch?.totalStudentsEnrolled ?? 0);
 
     return {
       id: t.id,
@@ -4625,6 +4672,7 @@ const getOnboardedTenants = async () => {
       institutionName: t.name,
       code: t.code,
       tenantCode: t.code,
+      institutionType: t.institutionType || dynMatch?.institutionType || lRow?.institutionType || 'NURSERY_TO_JHS',
       domain: t.domain || `${String(t.code || 'school').toLowerCase()}.gbs.edu`,
       status: t.status || 'ACTIVE',
       headmasterName: hmName,
@@ -4640,6 +4688,14 @@ const getOnboardedTenants = async () => {
       },
       planName,
       maxStudents: maxStu,
+      totalStudentsEnrolled: maxStu,
+      onboardedStudents: lRow ? lRow.onboardedStudents : maxStu,
+      studentGrowthDelta: lRow ? lRow.studentGrowthDelta : 0,
+      ratePerStudentMonthlyGhs: lRow ? lRow.ratePerStudentMonthlyGhs : computeStudentBasedBill(1, t.institutionType || dynMatch?.institutionType || 'NURSERY_TO_JHS').ratePerStudentMonthly,
+      currentMonthlyAmountGhs: lRow ? lRow.currentMonthlyAmountGhs : 0,
+      currentTerm4MonthsAmountGhs: lRow ? lRow.currentTerm4MonthsAmountGhs : 0,
+      currentAnnual12MonthsAmountGhs: lRow ? lRow.currentAnnual12MonthsAmountGhs : 0,
+      growthAdditionalTermGhs: lRow ? lRow.growthAdditionalTermGhs : 0,
       subscription: {
         tier: planName,
         planName,
@@ -5041,6 +5097,372 @@ const purgeArchivedTenant = async (tenantId, user = null) => {
   return developerTenantAction(tenantId, 'PURGE_PERMANENT', {}, user);
 };
 
+// 21. Developer Live Tenants Student Growth & Exact Billing Ledger + Policy & Pricing Increment Broadcast Engine
+const getTenantsBillingLedger = async () => {
+  await syncDynamicInstitutionsToTenants();
+  return buildAllTenantsBillingLedger({ prisma, authService });
+};
+
+const getLiveStudentPricingPolicy = () => {
+  return getActiveStudentPricingPolicy();
+};
+
+const broadcastPolicyUpdateToTenantAdmins = async (payload = {}, developerUser = null) => {
+  const title = String(payload.title || payload.subject || '').trim();
+  const message = String(payload.message || payload.messageText || '').trim();
+  if (!title) {
+    throw new AppError('Policy update title/subject is required.', 400);
+  }
+  if (!message) {
+    throw new AppError('Policy update message body is required.', 400);
+  }
+
+  const ALLOWED_CATEGORIES = [
+    'STUDENT_PRICING_INCREMENT',
+    'SYSTEM_POLICY_UPDATE',
+    'SUBSCRIPTION_TERMS',
+    'SECURITY_COMPLIANCE',
+    'GENERAL_NOTICE'
+  ];
+  const policyCategory = ALLOWED_CATEGORIES.includes(String(payload.policyCategory || '').trim().toUpperCase())
+    ? String(payload.policyCategory).trim().toUpperCase()
+    : 'SYSTEM_POLICY_UPDATE';
+
+  const targetScope = String(payload.targetScope || 'ALL_TENANTS').trim().toUpperCase();
+  const targetTier = payload.targetTier ? String(payload.targetTier).trim().toUpperCase() : null;
+  const selectedTenantIds = Array.isArray(payload.tenantIds) ? payload.tenantIds.map((x) => String(x)) : [];
+  const effectiveDate = String(payload.effectiveDate || new Date().toISOString().slice(0, 10)).trim();
+  const sendSms = Boolean(payload.sendSms);
+  const urgency = ['LOW', 'NORMAL', 'HIGH', 'CRITICAL'].includes(String(payload.urgency || '').toUpperCase())
+    ? String(payload.urgency).toUpperCase()
+    : (policyCategory === 'STUDENT_PRICING_INCREMENT' ? 'CRITICAL' : 'HIGH');
+
+  const prevPolicy = getActiveStudentPricingPolicy();
+  const previousRates = { ...prevPolicy.rates };
+  let updatedPolicyResult = null;
+  let effectiveRates = { ...previousRates };
+  let rateChanges = [];
+
+  const hasRatePayload = payload.newRates && typeof payload.newRates === 'object' && Object.keys(payload.newRates).length > 0;
+  const shouldApplyRates = Boolean(payload.applyRatesLive) || (policyCategory === 'STUDENT_PRICING_INCREMENT' && hasRatePayload);
+
+  if (hasRatePayload) {
+    for (const k of ['JHS', 'SHS', 'TVET', 'UNIVERSITY']) {
+      if (payload.newRates[k] !== undefined && payload.newRates[k] !== null && payload.newRates[k] !== '') {
+        const num = Number(payload.newRates[k]);
+        if (!Number.isFinite(num) || num <= 0) {
+          throw new AppError(`Invalid student policy rate for ${k}. Rate must be a positive number greater than 0.`, 400);
+        }
+      }
+    }
+    if (shouldApplyRates) {
+      updatedPolicyResult = updateActiveStudentPricingPolicy(payload.newRates, {
+        effectiveDate,
+        reason: title,
+        updatedBy: developerUser?.email || 'gabosei48@gmail.com'
+      });
+      effectiveRates = { ...updatedPolicyResult.rates };
+      rateChanges = updatedPolicyResult.changes || [];
+    } else {
+      effectiveRates = {
+        JHS: Number(payload.newRates.JHS) > 0 ? Number(payload.newRates.JHS) : previousRates.JHS,
+        SHS: Number(payload.newRates.SHS) > 0 ? Number(payload.newRates.SHS) : previousRates.SHS,
+        TVET: Number(payload.newRates.TVET) > 0 ? Number(payload.newRates.TVET) : previousRates.TVET,
+        UNIVERSITY: Number(payload.newRates.UNIVERSITY) > 0 ? Number(payload.newRates.UNIVERSITY) : previousRates.UNIVERSITY
+      };
+      rateChanges = ['JHS', 'SHS', 'TVET', 'UNIVERSITY']
+        .filter((k) => Number(previousRates[k]) !== Number(effectiveRates[k]))
+        .map((k) => ({
+          tier: k,
+          previousRate: previousRates[k],
+          newRate: effectiveRates[k],
+          delta: Math.round((effectiveRates[k] - previousRates[k]) * 100) / 100
+        }));
+    }
+  }
+
+  await syncDynamicInstitutionsToTenants();
+  const ledger = await buildAllTenantsBillingLedger({ prisma, authService });
+  let targets = Array.isArray(ledger.tenants) ? ledger.tenants : [];
+
+  if (targetScope === 'INSTITUTION_TIER' && targetTier && targetTier !== 'ALL') {
+    targets = targets.filter((t) => String(t.tierKey || '').toUpperCase() === targetTier || String(t.institutionType || '').toUpperCase().includes(targetTier));
+  } else if (targetScope === 'SELECTED_TENANTS' && selectedTenantIds.length > 0) {
+    targets = targets.filter((t) => selectedTenantIds.includes(String(t.tenantId)) || selectedTenantIds.includes(String(t.tenantCode)));
+  }
+
+  if (targets.length === 0) {
+    throw new AppError('No registered tenant institutions matched the selected broadcast audience.', 400);
+  }
+
+  const nowIso = new Date().toISOString();
+  const broadcastId = `POL-BC-${Date.now()}-${Math.floor(100 + Math.random() * 899)}`;
+  const senderName = `${developerUser?.firstName || 'Gabriel'} ${developerUser?.lastName || 'Osei-Appiah Kubi'}`.trim() + ' (System Developer)';
+
+  const recipientRecords = [];
+  let smsSentCount = 0;
+
+  for (const t of targets) {
+    const oldBill = computeStudentBasedBill(t.currentBillableStudents, t.institutionType, previousRates);
+    const newBill = computeStudentBasedBill(t.currentBillableStudents, t.institutionType, effectiveRates);
+    const termDeltaGhs = Math.round((newBill.term4MonthsAmount - oldBill.term4MonthsAmount) * 100) / 100;
+    const rateChangedForTenant = Number(oldBill.ratePerStudentMonthly) !== Number(newBill.ratePerStudentMonthly);
+
+    const rateSummaryLine = (policyCategory === 'STUDENT_PRICING_INCREMENT' || rateChangedForTenant)
+      ? `\n\n[STUDENT-BASED POLICY RATE NOTICE — EFFECTIVE ${effectiveDate}]\n` +
+        `• Institution Category: ${newBill.tierLabel}\n` +
+        `• Current Active Billable Students: ${t.currentBillableStudents} (Onboarded: ${t.onboardedStudents}, Growth: +${t.studentGrowthDelta})\n` +
+        `• Previous Policy Rate: GH₵ ${oldBill.ratePerStudentMonthly}/student/month (GH₵ ${oldBill.ratePerStudentTerm}/term)\n` +
+        `• Updated Policy Rate: GH₵ ${newBill.ratePerStudentMonthly}/student/month (GH₵ ${newBill.ratePerStudentTerm}/term)\n` +
+        `• Estimated Monthly Payable: GH₵ ${oldBill.monthlyAmount.toLocaleString()} → GH₵ ${newBill.monthlyAmount.toLocaleString()}\n` +
+        `• Estimated 4-Month Term/Semester Payable: GH₵ ${oldBill.term4MonthsAmount.toLocaleString()} → GH₵ ${newBill.term4MonthsAmount.toLocaleString()} (${termDeltaGhs >= 0 ? '+' : ''}GH₵ ${termDeltaGhs.toLocaleString()})`
+      : '';
+
+    const fullDirectiveText = `${message}${rateSummaryLine}\n\n— Official GBS School Management System Policy Broadcast (${broadcastId})`;
+
+    const directiveMsg = await createHeadmasterMessage({
+      tenantCode: t.tenantCode,
+      institutionName: t.tenantName,
+      headmasterName: t.headmasterName,
+      headmasterEmail: t.headmasterEmail,
+      sender: 'DEVELOPER',
+      senderName,
+      senderRole: 'DEVELOPER',
+      subject: `[POLICY UPDATE] ${title}`,
+      messageText: fullDirectiveText,
+      urgency,
+      requiresReply: true
+    });
+
+    let smsStatus = 'NOT_REQUESTED';
+    if (sendSms && t.headmasterPhone) {
+      try {
+        await smsService.sendDirectSms({
+          tenantId: t.tenantId || 1,
+          recipientPhone: t.headmasterPhone,
+          recipientName: t.headmasterName,
+          message: `GBS POLICY UPDATE (${t.tenantName}): ${title}. ${message.slice(0, 220)}${rateChangedForTenant ? ` New Rate: GHS ${newBill.ratePerStudentMonthly}/student/mo effective ${effectiveDate}.` : ''}`
+        });
+        smsStatus = 'SENT';
+        smsSentCount += 1;
+      } catch {
+        smsStatus = 'SKIPPED_GATEWAY_OFFLINE';
+      }
+    }
+
+    recipientRecords.push({
+      tenantId: t.tenantId,
+      tenantCode: t.tenantCode,
+      tenantName: t.tenantName,
+      institutionType: t.institutionType,
+      tierKey: newBill.tierKey,
+      tierLabel: newBill.tierLabel,
+      headmasterName: t.headmasterName,
+      headmasterEmail: t.headmasterEmail,
+      headmasterPhone: t.headmasterPhone,
+      studentCountAtBroadcast: t.currentBillableStudents,
+      previousRatePerStudentMonthlyGhs: oldBill.ratePerStudentMonthly,
+      newRatePerStudentMonthlyGhs: newBill.ratePerStudentMonthly,
+      previousTermAmountGhs: oldBill.term4MonthsAmount,
+      newTermAmountGhs: newBill.term4MonthsAmount,
+      termDeltaGhs,
+      directiveMessageId: directiveMsg.id,
+      smsStatus,
+      acknowledged: false,
+      acknowledgedAt: null,
+      acknowledgedBy: null
+    });
+  }
+
+  const broadcastRecord = {
+    id: broadcastId,
+    title,
+    message,
+    policyCategory,
+    urgency,
+    targetScope,
+    targetTier: targetTier || 'ALL',
+    effectiveDate,
+    ratesAppliedLive: Boolean(updatedPolicyResult),
+    previousRates,
+    newRates: effectiveRates,
+    rateChanges,
+    senderName,
+    senderEmail: developerUser?.email || 'gabosei48@gmail.com',
+    recipientCount: recipientRecords.length,
+    acknowledgedCount: 0,
+    smsSentCount,
+    recipients: recipientRecords,
+    createdAt: nowIso
+  };
+
+  writePersistentStore((curr) => ({
+    ...curr,
+    policyBroadcasts: [
+      broadcastRecord,
+      ...(Array.isArray(curr.policyBroadcasts) ? curr.policyBroadcasts : [])
+    ].slice(0, 150)
+  }));
+
+  try {
+    await prisma.auditLog.create({
+      data: {
+        tenantId: 1,
+        userId: null,
+        module: 'DEV_CONTROL',
+        action: policyCategory === 'STUDENT_PRICING_INCREMENT' ? 'STUDENT_PRICING_POLICY_INCREMENT_BROADCAST' : 'DEVELOPER_POLICY_BROADCAST',
+        details: `Broadcast '${title}' (${broadcastId}) sent to ${recipientRecords.length} tenant admin(s). RatesAppliedLive=${Boolean(updatedPolicyResult)}. Effective=${effectiveDate}.`,
+        ipAddress: '127.0.0.1'
+      }
+    }).catch(() => { });
+  } catch { }
+
+  try {
+    const io = typeof socketServer.getIO === 'function' ? socketServer.getIO() : null;
+    if (io) {
+      io.emit('gbs_developer_policy_broadcast', {
+        broadcastId,
+        title,
+        policyCategory,
+        urgency,
+        effectiveDate,
+        ratesAppliedLive: Boolean(updatedPolicyResult),
+        newRates: effectiveRates,
+        targetTenantCodes: recipientRecords.map((r) => r.tenantCode),
+        createdAt: nowIso
+      });
+    }
+  } catch { }
+
+  return {
+    broadcast: broadcastRecord,
+    policy: getActiveStudentPricingPolicy()
+  };
+};
+
+const getPolicyBroadcasts = async ({ isDeveloper = false, tenantId = null, tenantCode = null } = {}) => {
+  const store = readPersistentStore();
+  const list = Array.isArray(store.policyBroadcasts) ? store.policyBroadcasts : [];
+  if (isDeveloper) {
+    return list.map((b) => {
+      const recips = Array.isArray(b.recipients) ? b.recipients : [];
+      return {
+        ...b,
+        recipientCount: recips.length,
+        acknowledgedCount: recips.filter((r) => r.acknowledged).length
+      };
+    });
+  }
+
+  const cleanCode = String(tenantCode || '').trim().toUpperCase();
+  const cleanTid = Number(tenantId) || 0;
+  const scoped = [];
+  for (const b of list) {
+    const recips = Array.isArray(b.recipients) ? b.recipients : [];
+    const ownRecip = recips.find(
+      (r) =>
+        (cleanTid > 0 && Number(r.tenantId) === cleanTid) ||
+        (cleanCode && String(r.tenantCode || '').trim().toUpperCase() === cleanCode)
+    );
+    if (!ownRecip) continue;
+    // Strip all other schools' recipient records to preserve strict cross-tenant confidentiality
+    scoped.push({
+      id: b.id,
+      title: b.title,
+      message: b.message,
+      policyCategory: b.policyCategory,
+      urgency: b.urgency,
+      effectiveDate: b.effectiveDate,
+      ratesAppliedLive: b.ratesAppliedLive,
+      previousRates: b.previousRates,
+      newRates: b.newRates,
+      rateChanges: b.rateChanges,
+      senderName: b.senderName,
+      createdAt: b.createdAt,
+      myTenantImpact: ownRecip
+    });
+  }
+  return scoped;
+};
+
+const acknowledgePolicyBroadcast = async (broadcastId, { isDeveloper = false, tenantId = null, tenantCode = null, actorName = '', actorEmail = '' } = {}) => {
+  const cleanId = String(broadcastId || '').trim();
+  const store = readPersistentStore();
+  const list = Array.isArray(store.policyBroadcasts) ? store.policyBroadcasts : [];
+  const targetBroadcast = list.find((b) => String(b.id) === cleanId);
+  if (!targetBroadcast) {
+    throw new AppError(`Policy broadcast '${cleanId}' was not found.`, 404);
+  }
+
+  const cleanCode = String(tenantCode || '').trim().toUpperCase();
+  const cleanTid = Number(tenantId) || 0;
+  const recips = Array.isArray(targetBroadcast.recipients) ? targetBroadcast.recipients : [];
+  const matchedRecip = recips.find(
+    (r) =>
+      (cleanTid > 0 && Number(r.tenantId) === cleanTid) ||
+      (cleanCode && String(r.tenantCode || '').trim().toUpperCase() === cleanCode)
+  );
+
+  if (!matchedRecip && !isDeveloper) {
+    throw new AppError('Access denied: this policy broadcast is not addressed to your school.', 403);
+  }
+
+  const nowIso = new Date().toISOString();
+  let updatedRecip = null;
+  let newAckCount = 0;
+
+  writePersistentStore((curr) => {
+    const curList = Array.isArray(curr.policyBroadcasts) ? curr.policyBroadcasts : [];
+    return {
+      ...curr,
+      policyBroadcasts: curList.map((b) => {
+        if (String(b.id) !== cleanId) return b;
+        const nextRecips = (Array.isArray(b.recipients) ? b.recipients : []).map((r) => {
+          const isMatch = matchedRecip
+            ? (String(r.tenantCode) === String(matchedRecip.tenantCode) && Number(r.tenantId) === Number(matchedRecip.tenantId))
+            : false;
+          if (!isMatch) return r;
+          updatedRecip = {
+            ...r,
+            acknowledged: true,
+            acknowledgedAt: nowIso,
+            acknowledgedBy: actorName || actorEmail || 'Tenant Admin'
+          };
+          return updatedRecip;
+        });
+        newAckCount = nextRecips.filter((r) => r.acknowledged).length;
+        return {
+          ...b,
+          acknowledgedCount: newAckCount,
+          recipients: nextRecips
+        };
+      })
+    };
+  });
+
+  try {
+    const io = typeof socketServer.getIO === 'function' ? socketServer.getIO() : null;
+    if (io && updatedRecip) {
+      io.emit('gbs_policy_broadcast_acknowledged', {
+        broadcastId: cleanId,
+        tenantId: updatedRecip.tenantId,
+        tenantCode: updatedRecip.tenantCode,
+        tenantName: updatedRecip.tenantName,
+        acknowledgedAt: nowIso,
+        acknowledgedBy: updatedRecip.acknowledgedBy,
+        acknowledgedCount: newAckCount
+      });
+    }
+  } catch { }
+
+  return {
+    broadcastId: cleanId,
+    acknowledged: true,
+    acknowledgedAt: nowIso,
+    recipient: updatedRecip
+  };
+};
+
 module.exports = {
   verifyDevPin,
   getSystemMetrics,
@@ -5106,7 +5528,12 @@ module.exports = {
   getPendingInstitutionApplications,
   verifyAndApproveInstitution,
   rejectInstitutionRegistration,
-  sendDeveloperSmsToHeadmaster
+  sendDeveloperSmsToHeadmaster,
+  getTenantsBillingLedger,
+  getLiveStudentPricingPolicy,
+  broadcastPolicyUpdateToTenantAdmins,
+  getPolicyBroadcasts,
+  acknowledgePolicyBroadcast
 };
 
 

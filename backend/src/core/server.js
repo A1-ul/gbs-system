@@ -71,6 +71,11 @@ app.use(helmet({
   crossOriginEmbedderPolicy: false,
   crossOriginResourcePolicy: { policy: "cross-origin" }
 }));
+// Explicitly permit browser camera, microphone, geolocation & fullscreen on our own origin across exams, live video calls, CCTV, ID card, OCR & clock-in
+app.use((_req, res, next) => {
+  res.setHeader('Permissions-Policy', 'camera=(self), microphone=(self), geolocation=(self), fullscreen=(self), display-capture=(self)');
+  next();
+});
 app.use(cors({
   origin: true,
   credentials: true
@@ -220,7 +225,7 @@ app.get('/api/v1/app-version', (req, res) => {
     status: 'success',
     data: {
       bundleHash,
-      swVersion: 'gbs-cache-v2026.32',
+      swVersion: 'gbs-cache-v2026.33',
       autoUpdateEnabled: true,
       checkedAt: new Date().toISOString()
     }
