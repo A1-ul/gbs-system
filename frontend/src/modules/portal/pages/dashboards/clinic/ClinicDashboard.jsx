@@ -206,6 +206,47 @@ export default function ClinicDashboard() {
         heroSubtitle="Dedicated Institutional Medical Command • Strict Confidentiality (Doctors & Nurses Only) • Clinical Care, Sickbay, Pharmacy & External Hospital Transfers"
         kpis={kpiCards}
         menuItems={clinicMenuItems}
+        blueprintOverview={{
+          analyticsTitle: "Campus Medical Care, Sickbay & Pharmacy Overview",
+          primarySeriesLabel: "Live Clinical Telemetry",
+          secondarySeriesLabel: "Care Baseline",
+          analyticsSeries: [
+            { label: "Profiles", current: clinicKpis.totalRegisteredProfiles, baseline: clinicKpis.studentMedicalProfiles },
+            { label: "Visits", current: clinicKpis.totalClinicVisits, baseline: clinicKpis.activeSickbayCount },
+            { label: "Sickbay", current: clinicKpis.activeSickbayCount, baseline: 0 },
+            { label: "Transfers", current: clinicKpis.totalReferrals, baseline: clinicKpis.activeReferrals },
+            { label: "Low Stock", current: clinicKpis.lowStockItemsCount, baseline: 0 }
+          ],
+          quickActions: [
+            { id: "cq_tr", label: "Admit / Treat", icon: "🩺", targetTab: "treat" },
+            { id: "cq_rf", label: "Hospital Transfers", icon: "🚑", targetTab: "referrals" },
+            { id: "cq_vs", label: "Sickbay & Visits", icon: "🏥", targetTab: "visits" },
+            { id: "cq_dr", label: "Patient Profiles", icon: "👥", targetTab: "directory" },
+            { id: "cq_ph", label: "Pharmacy Stock", icon: "💊", targetTab: "pharmacy" },
+            { id: "cq_cl", label: "Emergency Calls", icon: "📞", targetTab: "calls" }
+          ],
+          fourthStatusText: "PHI Confidential",
+          activitiesViewAllTab: "visits",
+          recentActivities: [
+            { id: "ca1", icon: "👥", tone: "blue", text: `${clinicKpis.totalRegisteredProfiles} Medical Profile(s) Protected (${clinicKpis.studentMedicalProfiles} Students, ${clinicKpis.teacherAndStaffMedicalProfiles} Staff)`, time: "Protected", targetTab: "directory" },
+            { id: "ca2", icon: "🛏️", tone: clinicKpis.activeSickbayCount > 0 ? "maroon" : "green", text: `${clinicKpis.activeSickbayCount} Active Sickbay Patient(s) • ${clinicKpis.totalClinicVisits} Total Visit(s)`, time: "Live", targetTab: "visits" },
+            { id: "ca3", icon: "🚑", tone: clinicKpis.activeReferrals > 0 ? "maroon" : "green", text: `${clinicKpis.activeReferrals} Active Hospital Transfer(s) (${clinicKpis.totalReferrals} Total)`, time: "Tracked", targetTab: "referrals" },
+            { id: "ca4", icon: "💊", tone: clinicKpis.lowStockItemsCount > 0 ? "gold" : "green", text: `${clinicKpis.lowStockItemsCount} Low-Stock Pharmacy Medicine Alert(s)`, time: "Dispensary", targetTab: "pharmacy" }
+          ],
+          calendarViewAllTab: "visits",
+          calendarItems: [
+            { id: "cc1", time: "Active Triage", title: `Sickbay Monitoring (${clinicKpis.activeSickbayCount} admitted)`, dotColor: "#DC2626", targetTab: "visits" },
+            { id: "cc2", time: "Hospital Desk", title: `External Referrals (${clinicKpis.activeReferrals} active)`, dotColor: "#2563EB", targetTab: "referrals" },
+            { id: "cc3", time: "Pharmacy Audit", title: `Medicine Stock Check (${clinicKpis.lowStockItemsCount} low)`, dotColor: "#D97706", targetTab: "pharmacy" }
+          ],
+          notificationsViewAllTab: "referrals",
+          notificationBadgeCount: clinicKpis.activeReferrals + clinicKpis.activeSickbayCount + clinicKpis.lowStockItemsCount,
+          notifications: [
+            { id: "cn1", tone: clinicKpis.activeReferrals > 0 ? "red" : "green", icon: clinicKpis.activeReferrals > 0 ? "!" : "✓", title: `${clinicKpis.activeReferrals} Active Hospital Transfer(s)`, subtitle: "Emergency guardian SMS & transfer tracking active", targetTab: "referrals" },
+            { id: "cn2", tone: clinicKpis.lowStockItemsCount > 0 ? "gold" : "green", icon: clinicKpis.lowStockItemsCount > 0 ? "!" : "✓", title: `${clinicKpis.lowStockItemsCount} Low-Stock Pharmacy Item(s)`, subtitle: "Review clinic dispensary stock levels", targetTab: "pharmacy" },
+            { id: "cn3", tone: "blue", icon: "i", title: "Strict Medical Non-Disclosure Shield Active", subtitle: "Clinical records restricted exclusively to Doctors & Nurses", targetTab: "directory" }
+          ]
+        }}
         activeTab={activeTab}
         onSelectTab={(id) => setActiveTab(id)}
         searchPlaceholder="Search patients, hospital transfers, visits, medicines..."

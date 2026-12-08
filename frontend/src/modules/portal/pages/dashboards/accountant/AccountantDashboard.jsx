@@ -1448,6 +1448,50 @@ export default function AccountantDashboard() {
         heroSubtitle={`Treasury & Financial Control • Official Currency: ${activeCurrency.flag || "🌍"} ${activeCurrency.code} (${currencySymbol}) — Synced Across Entire School & Headmaster Audits`}
         kpis={accountantKpis}
         menuItems={accountantMenuItems}
+        blueprintOverview={{
+          analyticsTitle: `Treasury & Fee Collection Overview (${activeCurrency.code})`,
+          primarySeriesLabel: "Live Fiscal Figure",
+          secondarySeriesLabel: "Collection Target",
+          analyticsSeries: [
+            { label: "Billed", current: Math.round(kpiBilled), baseline: Math.round(kpiBilled) },
+            { label: "Collected", current: Math.round(kpiCollected), baseline: Math.round(kpiBilled * 0.85) },
+            { label: "Arrears", current: Math.round(kpiPending), baseline: 0 },
+            { label: "Invoices", current: invoices.length, baseline: invoices.length },
+            { label: "Debtors", current: filteredDebtors.filter((d) => Number(d.totalArrears || 0) > 0).length, baseline: 0 }
+          ],
+          quickActions: [
+            { id: "aq_inv", label: "Issue Invoices", icon: "🧾", targetTab: "invoices" },
+            { id: "aq_pay", label: "Record Payment", icon: "💳", targetTab: "payments" },
+            { id: "aq_deb", label: "Debtor Ledger", icon: "⏳", targetTab: "debtors" },
+            { id: "aq_exp", label: "School Expenses", icon: "📉", targetTab: "expenses" },
+            { id: "aq_st", label: "Statements", icon: "📊", targetTab: "statements" },
+            { id: "aq_pr", label: "Staff Payroll", icon: "💼", targetTab: "payroll" }
+          ],
+          activitiesViewAllTab: "invoices",
+          recentActivities: (invoices.length > 0
+            ? invoices.slice(0, 4).map((inv, i) => ({
+                id: inv.id || `acc_inv_${i}`,
+                icon: String(inv.status || "").toUpperCase() === "PAID" ? "✅" : "🧾",
+                tone: String(inv.status || "").toUpperCase() === "PAID" ? "green" : "gold",
+                text: `Invoice ${inv.invoiceNumber || inv.id}: ${currencySymbol}${Number(inv.totalAmount || inv.amount || 0).toLocaleString()} (${inv.status || "OPEN"})`,
+                time: inv.createdAt ? new Date(inv.createdAt).toLocaleDateString() : "Active",
+                targetTab: "invoices"
+              }))
+            : [{ id: "acc_sync", icon: "✅", tone: "green", text: `Treasury synchronized in ${activeCurrency.code} (${currencySymbol})`, time: "Live", targetTab: "statements" }]),
+          calendarViewAllTab: "statements",
+          calendarItems: [
+            { id: "ac1", time: "Active Term", title: `Collection Rate: ${kpiRate}% (${currencySymbol}${kpiCollected.toLocaleString()})`, dotColor: "#16A34A", targetTab: "payments" },
+            { id: "ac2", time: "Debtor Audit", title: `${filteredDebtors.filter((d) => Number(d.totalArrears || 0) > 0).length} Account(s) With Outstanding Fees`, dotColor: "#DC2626", targetTab: "debtors" },
+            { id: "ac3", time: "Fiscal Reporting", title: "Headmaster Financial Audit & SHA-256 Archive", dotColor: "#D97706", targetTab: "statements" }
+          ],
+          notificationsViewAllTab: "debtors",
+          notificationBadgeCount: filteredDebtors.filter((d) => Number(d.totalArrears || 0) > 0).length,
+          notifications: [
+            { id: "an1", tone: kpiPending > 0 ? "red" : "green", icon: kpiPending > 0 ? "!" : "✓", title: `Outstanding Arrears: ${currencySymbol}${kpiPending.toLocaleString()}`, subtitle: `${filteredDebtors.filter((d) => Number(d.totalArrears || 0) > 0).length} debtor account(s) tracked`, targetTab: "debtors" },
+            { id: "an2", tone: "green", icon: "✓", title: `Total Collected: ${currencySymbol}${kpiCollected.toLocaleString()}`, subtitle: `Collection rate ${kpiRate}% across ${invoices.length} invoice(s)`, targetTab: "payments" },
+            { id: "an3", tone: "blue", icon: "i", title: `Official Currency: ${activeCurrency.code} (${currencySymbol})`, subtitle: "Synced with Headmaster & HR payroll", targetTab: "statements" }
+          ]
+        }}
         activeTab={activeTab}
         onSelectTab={(id) => setActiveTab(id)}
         searchPlaceholder="Search invoices, debtors, gateways, payroll, reports..."

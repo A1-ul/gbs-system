@@ -12,6 +12,7 @@ import {
 import { setDashboardTheme } from "../../utils/dashboardTheme";
 import apiClient from "../../api/client/apiClient";
 import GlobalLocaleSelector from "./GlobalLocaleSelector";
+import BlueprintExecutiveOverviewDeck from "./BlueprintExecutiveOverviewDeck";
 
 const BP_THEME_STORAGE_KEY = "gbs_bp_theme_mode";
 
@@ -173,6 +174,8 @@ function GBSDashboardBlueprintShellCore({
   sectionActions = null,
   showSectionHeader = true,
   enableDedicatedModulePages = true,
+  showExecutiveDeck = true,
+  blueprintOverview = null,
   onOverviewClick = null,
   testId = "gbs-blueprint-dashboard",
   routerNavigate = null,
@@ -229,7 +232,9 @@ function GBSDashboardBlueprintShellCore({
       : schoolNameOverride || getActiveSchoolName({ isDeveloperContext: false })
   );
   const [liveSchoolLogo, setLiveSchoolLogo] = useState(() =>
-    schoolLogoOverride || getActiveSchoolLogo({ isDeveloperContext: isDeveloper }) || "/assets/gbs_crest_badge.jpg"
+    isDeveloper
+      ? (schoolLogoOverride || "/assets/gbs_crest_badge.jpg")
+      : (schoolLogoOverride || getActiveSchoolLogo({ isDeveloperContext: false }) || "/assets/gbs_crest_badge.jpg")
   );
   const [avatarSrc, setAvatarSrc] = useState(() => getUserProfilePhoto(currentUser, role));
   const [liveAssignedPosition, setLiveAssignedPosition] = useState(() => {
@@ -325,9 +330,9 @@ function GBSDashboardBlueprintShellCore({
     } catch { }
   };
 
-  // Keep live date/time pill accurate every 30s (zero-jitter, no per-second layout churn)
+  // Keep live date/time pill ticking smoothly every second (tabular-nums prevents any width jitter)
   useEffect(() => {
-    const timer = setInterval(() => setNowDate(new Date()), 30000);
+    const timer = setInterval(() => setNowDate(new Date()), 1000);
     return () => clearInterval(timer);
   }, []);
 
@@ -349,7 +354,9 @@ function GBSDashboardBlueprintShellCore({
         setLiveSchoolName(schoolNameOverride || getActiveSchoolName({ isDeveloper: false, user: currentUser }));
       }
       setLiveSchoolLogo(
-        schoolLogoOverride || getActiveSchoolLogo(currentUser) || "/assets/gbs_crest_badge.jpg"
+        isDeveloper
+          ? (schoolLogoOverride || "/assets/gbs_crest_badge.jpg")
+          : (schoolLogoOverride || getActiveSchoolLogo(currentUser) || "/assets/gbs_crest_badge.jpg")
       );
       setAvatarSrc(getUserProfilePhoto(currentUser, role));
     };
@@ -459,7 +466,8 @@ function GBSDashboardBlueprintShellCore({
     try {
       return nowDate.toLocaleTimeString("en-US", {
         hour: "2-digit",
-        minute: "2-digit"
+        minute: "2-digit",
+        second: "2-digit"
       });
     } catch {
       return "";
@@ -1179,7 +1187,7 @@ function GBSDashboardBlueprintShellCore({
             </section>
           )}
 
-          {/* 4-COLUMN CRISP WHITE KPI STAT CARDS */}
+          {/* 4-COLUMN EXECUTIVE BLUEPRINT KPI STAT CARDS (MEDALLION + METRIC + GOLDEN SPARKLINE BARS) */}
           {Array.isArray(kpis) && kpis.length > 0 && (
             <section className="gbs-bp-kpi-grid" aria-label="Key metrics">
               {kpis.map((kpi, idx) => (
@@ -1195,19 +1203,66 @@ function GBSDashboardBlueprintShellCore({
                     }
                   }}
                 >
-                  <div className="gbs-bp-kpi-icon" aria-hidden="true">
-                    {kpi.icon || "📊"}
-                  </div>
-                  <div className="gbs-bp-kpi-body">
-                    <div className="gbs-bp-kpi-value-row">
-                      <span className="gbs-bp-kpi-value">{kpi.value ?? 0}</span>
-                      {kpi.trend && <span className="gbs-bp-kpi-trend">{kpi.trend}</span>}
+                  <div className="gbs-bp-kpi-top-row">
+                    <div
+                      className={`gbs-bp-kpi-icon ${idx % 2 === 0 ? "medallion-maroon" : "medallion-gold"}`}
+                      aria-hidden="true"
+                    >
+                      {kpi.icon || "📊"}
                     </div>
-                    <div className="gbs-bp-kpi-label">{kpi.label}</div>
+                    <div className="gbs-bp-kpi-body">
+                      <div className="gbs-bp-kpi-label">{kpi.label}</div>
+                      <div className="gbs-bp-kpi-value-row">
+                        <span className="gbs-bp-kpi-value">{kpi.value ?? 0}</span>
+                      </div>
+                    </div>
+                  </div>
+                  <div className="gbs-bp-kpi-footer-row">
+                    <span className="gbs-bp-kpi-trend">
+                      {kpi.trend || kpi.meta || "Live verified"}
+                    </span>
+                    <svg
+                      className="gbs-bp-kpi-sparkline"
+                      viewBox="0 0 46 28"
+                      width="46"
+                      height="28"
+                      aria-hidden="true"
+                    >
+                      <defs>
+                        <linearGradient id={`gbsKpiBar_${idx}`} x1="0" y1="0" x2="0" y2="1">
+                          <stop offset="0%" stopColor={idx % 2 === 0 ? "#F59E0B" : "#D97706"} />
+                          <stop offset="100%" stopColor={idx % 2 === 0 ? "#7F1D1D" : "#FDE68A"} />
+                        </linearGradient>
+                      </defs>
+                      <rect x="2" y="20" width="5" height="8" rx="1.5" fill={`url(#gbsKpiBar_${idx})`} opacity="0.45" />
+                      <rect x="10" y="17" width="5" height="11" rx="1.5" fill={`url(#gbsKpiBar_${idx})`} opacity="0.58" />
+                      <rect x="18" y="14" width="5" height="14" rx="1.5" fill={`url(#gbsKpiBar_${idx})`} opacity="0.72" />
+                      <rect x="26" y="10" width="5" height="18" rx="1.5" fill={`url(#gbsKpiBar_${idx})`} opacity="0.84" />
+                      <rect x="34" y="6" width="5" height="22" rx="1.5" fill={`url(#gbsKpiBar_${idx})`} opacity="0.94" />
+                      <rect x="41" y="2" width="5" height="26" rx="1.5" fill={`url(#gbsKpiBar_${idx})`} />
+                    </svg>
                   </div>
                 </button>
               ))}
             </section>
+          )}
+
+          {/* STAGE 2 EXECUTIVE BLUEPRINT COMMAND DECK (ANALYTICS, QUICK ACTIONS, SYSTEM STATUS, ACTIVITIES, CALENDAR, NOTIFICATIONS) */}
+          {showExecutiveDeck && (
+            <BlueprintExecutiveOverviewDeck
+              role={role}
+              roleLabel={roleLabel}
+              isDeveloper={isDeveloper}
+              kpis={kpis}
+              menuItems={menuItems}
+              notificationCount={notificationCount}
+              messageCount={messageCount}
+              onSelectTab={handleTabSelect}
+              onNotificationsClick={onNotificationsClick}
+              onMessagesClick={onMessagesClick}
+              blueprintOverview={blueprintOverview}
+              nowDate={nowDate}
+            />
           )}
 
           {/* ACTIVE SECTION HEADER */}

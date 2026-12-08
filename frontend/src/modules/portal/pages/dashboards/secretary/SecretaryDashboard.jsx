@@ -618,6 +618,69 @@ export default function SecretaryDashboard() {
         heroSubtitle={`Front Office & Secretariat Desk • Visitors, Official Correspondence, Headmaster Appointments, Defaulters Checkups (${activeCurrency.code}) & Staff ID`}
         kpis={secretaryKpis}
         menuItems={secretaryMenuItems}
+        blueprintOverview={{
+          analyticsTitle: "Front Office & Secretariat Operations Overview",
+          primarySeriesLabel: "Live Secretariat Volume",
+          secondarySeriesLabel: "Daily Baseline",
+          analyticsSeries: [
+            { label: "Visitors", current: visitorRecords.length, baseline: overview.activeVisitors || 0 },
+            { label: "Circulars", current: letterRecords.length, baseline: Math.max(0, Math.round(letterRecords.length * 0.75)) },
+            { label: "Appointments", current: appointmentRecords.length, baseline: overview.upcomingAppointments || 0 },
+            { label: "Follow-ups", current: defaulterFollowups.length, baseline: Math.max(0, defaulterFollowups.length - pendingFollowupsCount) },
+            { label: "Stationery", current: overview.stationeryItemsCount || 0, baseline: overview.stationeryItemsCount || 0 }
+          ],
+          quickActions: [
+            { id: "sq_vis", label: "Log Visitor", icon: "🪪", targetTab: "visitors" },
+            { id: "sq_let", label: "Draft Circular", icon: "✉️", targetTab: "letters" },
+            { id: "sq_app", label: "Book Visit", icon: "📅", targetTab: "appointments" },
+            { id: "sq_def", label: "Defaulters", icon: "📞", targetTab: "defaultersFollowup" },
+            { id: "sq_sta", label: "Stationery", icon: "🎒", targetTab: "stationery" },
+            { id: "sq_cal", label: "Calls & SMS", icon: "🎙️", targetTab: "calls" }
+          ],
+          activitiesViewAllTab: "visitors",
+          recentActivities: [
+            ...(visitorRecords.slice(0, 2).map((v, i) => ({
+              id: v.id || `sv_${i}`,
+              icon: "🪪",
+              tone: "green",
+              text: `Visitor: ${v.visitorName || v.fullName || "Campus Guest"} (${v.purpose || "Front Desk"})`,
+              time: v.checkInTime || "Logged",
+              targetTab: "visitors"
+            }))),
+            ...(letterRecords.slice(0, 2).map((l, i) => ({
+              id: l.id || `sl_${i}`,
+              icon: "✉️",
+              tone: "blue",
+              text: `Circular/Letter: ${l.subject || l.title || "Official Dispatch"}`,
+              time: l.date || "Recorded",
+              targetTab: "letters"
+            }))),
+            ...(visitorRecords.length === 0 && letterRecords.length === 0
+              ? [{ id: "sec_ready", icon: "✅", tone: "green", text: "Secretariat front-office desk active & synchronized", time: "Live", targetTab: "visitors" }]
+              : [])
+          ].slice(0, 5),
+          calendarViewAllTab: "appointments",
+          calendarItems: (appointmentRecords.length > 0
+            ? appointmentRecords.slice(0, 3).map((a, i) => ({
+                id: a.id || `sapp_${i}`,
+                time: a.time || a.scheduledAt || "Scheduled",
+                title: `${a.visitorName || a.guestName || "Stakeholder"} — ${a.purpose || "Headmaster Office"}`,
+                dotColor: i === 0 ? "#DC2626" : i === 1 ? "#2563EB" : "#D97706",
+                targetTab: "appointments"
+              }))
+            : [
+                { id: "sc1", time: "Front Desk", title: `Visitor Register (${overview.activeVisitors} active)`, dotColor: "#DC2626", targetTab: "visitors" },
+                { id: "sc2", time: "Headmaster Calls", title: `${pendingFollowupsCount} Defaulter Call Checkup(s) Pending`, dotColor: "#2563EB", targetTab: "defaultersFollowup" },
+                { id: "sc3", time: "Correspondence", title: `${letterRecords.length} Official Circular(s) Logged`, dotColor: "#D97706", targetTab: "letters" }
+              ]),
+          notificationsViewAllTab: "defaultersFollowup",
+          notificationBadgeCount: pendingFollowupsCount,
+          notifications: [
+            { id: "sn1", tone: pendingFollowupsCount > 0 ? "red" : "green", icon: pendingFollowupsCount > 0 ? "!" : "✓", title: `${pendingFollowupsCount} Defaulter Checkup Call(s) Pending`, subtitle: "Contact guardians & log Headmaster feedback", targetTab: "defaultersFollowup" },
+            { id: "sn2", tone: "blue", icon: "i", title: `${overview.upcomingAppointments} Headmaster Appointment(s)`, subtitle: "Manage executive visitor schedule", targetTab: "appointments" },
+            { id: "sn3", tone: "green", icon: "✓", title: `${overview.stationeryItemsCount} Approved Stationery Item(s) Synced`, subtitle: `School currency: ${activeCurrency.code}`, targetTab: "stationery" }
+          ]
+        }}
         activeTab={activeTab}
         onSelectTab={(id) => setActiveTab(id)}
         searchPlaceholder="Search visitors, circulars, appointments, call checkups..."

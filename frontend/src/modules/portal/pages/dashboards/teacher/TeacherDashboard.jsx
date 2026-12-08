@@ -4511,6 +4511,70 @@ export default function TeacherDashboard() {
         heroSubtitle={`${assignedStaffPosition?.positionTitle || "Senior Educator"} (${assignedStaffPosition?.schoolTier || "SHS"}) • Live Online Classrooms, Multi-Format Exams & AI OMR Grading`}
         kpis={teacherKpis}
         menuItems={teacherMenuItems}
+        blueprintOverview={{
+          analyticsTitle: "Faculty Teaching & Assessment Overview",
+          primarySeriesLabel: "Active Teaching Load",
+          secondarySeriesLabel: "Completed / Baseline",
+          analyticsSeries: [
+            { label: "Classes", current: classes.length, baseline: classes.length },
+            { label: "Students", current: roster.length, baseline: roster.length },
+            { label: "Assignments", current: assignments.length, baseline: Math.max(0, assignments.length) },
+            { label: "Online Classes", current: meetings.length, baseline: Math.max(0, meetings.length) },
+            { label: "Lesson Plans", current: Math.max(1, teacherPendingPlansCount), baseline: 0 },
+            { label: "Transcripts", current: teacherPendingTranscriptsCount, baseline: 0 }
+          ],
+          quickActions: [
+            { id: "tq_att", label: "Roll Call", icon: "📋", targetTab: "attendance" },
+            { id: "tq_asg", label: "Homework", icon: "📝", targetTab: "assignments" },
+            { id: "tq_vet", label: "Exam Vetting", icon: "✅", targetTab: "examVetting" },
+            { id: "tq_omr", label: "OMR Scanner", icon: "📱", targetTab: "scanner" },
+            { id: "tq_pln", label: "Lesson Plans", icon: "📑", targetTab: "lessonPlans" },
+            { id: "tq_cls", label: "Live Class", icon: "🎥", targetTab: "meetings" }
+          ],
+          activitiesViewAllTab: "assignments",
+          recentActivities: [
+            ...(assignments.slice(0, 3).map((a, i) => ({
+              id: a.id || `ta_${i}`,
+              icon: "📝",
+              tone: "blue",
+              text: `Assignment: ${a.title || "Academic Task"}`,
+              time: a.dueDate ? new Date(a.dueDate).toLocaleDateString() : "Active",
+              targetTab: "assignments"
+            }))),
+            ...(meetings.slice(0, 2).map((m, i) => ({
+              id: m.id || `tm_${i}`,
+              icon: "🎥",
+              tone: "green",
+              text: `Online Class: ${m.title || "Virtual Session"}`,
+              time: m.startTime ? new Date(m.startTime).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "Scheduled",
+              targetTab: "meetings"
+            }))),
+            ...(assignments.length === 0 && meetings.length === 0
+              ? [{ id: "t_sync", icon: "✅", tone: "green", text: `${classes.length} assigned class(es) & ${roster.length} student(s) synced`, time: "Live", targetTab: "classes" }]
+              : [])
+          ].slice(0, 5),
+          calendarViewAllTab: "meetings",
+          calendarItems: (meetings.length > 0
+            ? meetings.slice(0, 3).map((m, i) => ({
+                id: m.id || `tcal_${i}`,
+                time: m.startTime ? new Date(m.startTime).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "Scheduled",
+                title: m.title || "Live Virtual Class",
+                dotColor: i === 0 ? "#DC2626" : i === 1 ? "#2563EB" : "#D97706",
+                targetTab: "meetings"
+              }))
+            : [
+                { id: "tc1", time: "Today • Roll Call", title: `Class Attendance (${roster.length} enrolled)`, dotColor: "#DC2626", targetTab: "attendance" },
+                { id: "tc2", time: "Weekly Submission", title: `Lesson Plans (${teacherPendingPlansCount} pending vetting)`, dotColor: "#2563EB", targetTab: "lessonPlans" },
+                { id: "tc3", time: "Examination Desk", title: "Live Exam Proctoring & Vetting", dotColor: "#D97706", targetTab: "examsMonitor" }
+              ]),
+          notificationsViewAllTab: "communications",
+          notificationBadgeCount: teacherPendingPlansCount + teacherPendingTranscriptsCount,
+          notifications: [
+            { id: "tn1", tone: teacherPendingPlansCount > 0 ? "gold" : "green", icon: teacherPendingPlansCount > 0 ? "!" : "✓", title: `${teacherPendingPlansCount} Lesson Plan(s) Pending Vetting`, subtitle: "Track Headmaster weekly approval", targetTab: "lessonPlans" },
+            { id: "tn2", tone: teacherPendingTranscriptsCount > 0 ? "red" : "blue", icon: "i", title: `${teacherPendingTranscriptsCount} Terminal Report(s) Awaiting Review`, subtitle: "Verify remarks & grades before release", targetTab: "transcripts" },
+            { id: "tn3", tone: "green", icon: "✓", title: `${meetings.length} Scheduled Live Online Class(es)`, subtitle: "Starting class automatically notifies Headmaster", targetTab: "meetings" }
+          ]
+        }}
         activeTab={activeTab}
         onSelectTab={(id) => setActiveTab(id)}
         searchPlaceholder="Search teacher tabs, classes, exams, lesson plans..."

@@ -565,6 +565,61 @@ export default function StaffDashboard() {
         heroSubtitle={`Facilities, Gate Security & Campus Logistics • Workplace Clock-In Proof, Inventory (${activeCurrency.code}), Maintenance & Official Staff ID`}
         kpis={staffKpis}
         menuItems={staffMenuItems}
+        blueprintOverview={{
+          analyticsTitle: "Campus Facilities, Inventory & Operations Overview",
+          primarySeriesLabel: "Live Operations Volume",
+          secondarySeriesLabel: "Completed / Baseline",
+          analyticsSeries: [
+            { label: "Tickets", current: tasks.length, baseline: Math.max(0, tasks.length - openTasksCount) },
+            { label: "Inventory SKUs", current: inventoryItems.length, baseline: Math.max(0, inventoryItems.length - lowStockCount) },
+            { label: "Admissions", current: applications.length, baseline: applications.length },
+            { label: "Requisitions", current: requisitions.length, baseline: Math.max(0, requisitions.length - pendingRequisitionsCount) },
+            { label: "Low Stock", current: lowStockCount, baseline: 0 }
+          ],
+          quickActions: [
+            { id: "stfq_du", label: "Work Orders", icon: "📌", targetTab: "duties" },
+            { id: "stfq_in", label: "Inventory", icon: "📦", targetTab: "inventory" },
+            { id: "stfq_ad", label: "Admissions", icon: "📂", targetTab: "admissions" },
+            { id: "stfq_st", label: "Stationery", icon: "🎒", targetTab: "stationery" },
+            { id: "stfq_ca", label: "Intercom", icon: "📞", targetTab: "calls" },
+            { id: "stfq_cl", label: "My Health", icon: "🩺", targetTab: "clinic" }
+          ],
+          activitiesViewAllTab: "duties",
+          recentActivities: [
+            ...(tasks.slice(0, 2).map((t, i) => ({
+              id: t.id || `stft_${i}`,
+              icon: "🔧",
+              tone: String(t.status || "").toUpperCase() === "COMPLETED" ? "green" : "gold",
+              text: `Ticket: ${t.title || t.description || "Facility Task"} (${t.status || "OPEN"})`,
+              time: t.priority || "Active",
+              targetTab: "duties"
+            }))),
+            ...(requisitions.slice(0, 2).map((r, i) => ({
+              id: r.id || `stfr_${i}`,
+              icon: "📋",
+              tone: "blue",
+              text: `Requisition: ${r.itemName || "Campus Supply"} × ${r.quantityRequested ?? r.quantity ?? 1} (${r.status || "PENDING"})`,
+              time: "Store",
+              targetTab: "inventory"
+            }))),
+            ...(tasks.length === 0 && requisitions.length === 0
+              ? [{ id: "stf_sync", icon: "✅", tone: "green", text: `${inventoryItems.length} inventory SKU(s) & ${applications.length} admissions file(s) synced`, time: "Live", targetTab: "inventory" }]
+              : [])
+          ].slice(0, 5),
+          calendarViewAllTab: "duties",
+          calendarItems: [
+            { id: "stfc1", time: "Active Shift", title: `${openTasksCount} Open Maintenance Work Order(s)`, dotColor: "#DC2626", targetTab: "duties" },
+            { id: "stfc2", time: "Store & Supplies", title: `${pendingRequisitionsCount} Pending Requisition(s) • ${lowStockCount} Low Stock`, dotColor: "#D97706", targetTab: "inventory" },
+            { id: "stfc3", time: "Intake Desk", title: `${applications.length} Admissions File(s) for Document Check`, dotColor: "#2563EB", targetTab: "admissions" }
+          ],
+          notificationsViewAllTab: "duties",
+          notificationBadgeCount: openTasksCount + lowStockCount + pendingRequisitionsCount,
+          notifications: [
+            { id: "stfn1", tone: openTasksCount > 0 ? "red" : "green", icon: openTasksCount > 0 ? "!" : "✓", title: `${openTasksCount} Open Facility Work Order(s)`, subtitle: `${tasks.length} total maintenance ticket(s) logged`, targetTab: "duties" },
+            { id: "stfn2", tone: lowStockCount > 0 ? "gold" : "green", icon: lowStockCount > 0 ? "!" : "✓", title: lowStockCount > 0 ? `${lowStockCount} Low-Stock Inventory SKU(s)` : "All Inventory Stock Healthy", subtitle: `${inventoryItems.length} depot SKU(s) monitored in ${activeCurrency.code}`, targetTab: "inventory" },
+            { id: "stfn3", tone: "blue", icon: "i", title: `${pendingRequisitionsCount} Supply Requisition(s) Pending`, subtitle: "Track approval & stock replenishment", targetTab: "inventory" }
+          ]
+        }}
         activeTab={activeTab}
         onSelectTab={(id) => setActiveTab(id)}
         searchValue={searchQuery}

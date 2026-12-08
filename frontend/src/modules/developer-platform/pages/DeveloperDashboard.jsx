@@ -5932,10 +5932,69 @@ export default function DeveloperDashboard() {
         roleLabel="Root Platform Architect • LIVE_PRODUCTION"
         isDeveloper={true}
         currentUser={developerIdentity}
-        schoolNameOverride="GBS Company of Management System"
-        heroSubtitle="LIVE_PRODUCTION Command Center • School Onboarding, 38-Currency Global FX Converter, Payment Gateways, Intrusion Sentinel, RCCE & PostgreSQL Cluster"
+        schoolNameOverride="GBS SCHOOL MANAGEMENT SYSTEM"
+        schoolLogoOverride="/assets/gbs_crest_badge.jpg"
+        heroSubtitle="LIVE_PRODUCTION Command Center • Tenants Student Growth & Billing, Policy Broadcasts, 38-Currency Global FX, Payment Gateways, Intrusion Sentinel & PostgreSQL"
         kpis={devKpis}
         menuItems={devMenuItems}
+        blueprintOverview={{
+          analyticsTitle: "Platform Tenants, Security & Infrastructure Overview",
+          primarySeriesLabel: "Live Platform Counts",
+          secondarySeriesLabel: "Operational Baseline",
+          analyticsSeries: [
+            { label: "Tenants", current: onboardedTenants.length, baseline: Math.max(0, onboardedTenants.length) },
+            { label: "Signups", current: pendingAppsCount, baseline: 0 },
+            { label: "Alerts", current: unresolvedAlertsCount, baseline: 0 },
+            { label: "Intrusions", current: securityViolations.length, baseline: 0 },
+            { label: "Backups", current: backups.length, baseline: Math.max(0, backups.length) },
+            { label: "Releases", current: deployments.length, baseline: Math.max(0, deployments.length) }
+          ],
+          quickActions: [
+            { id: "dq_bill", label: "Tenant Billing", icon: "📈", targetTab: "billing_policy" },
+            { id: "dq_app", label: "Approvals", icon: "🏫", targetTab: "onboarding" },
+            { id: "dq_fx", label: "Global FX (38)", icon: "💱", targetTab: "currency_exchange" },
+            { id: "dq_sec", label: "Security Hub", icon: "🚨", targetTab: "intrusion_sentinel" },
+            { id: "dq_bkp", label: "DB Backups", icon: "💾", targetTab: "backups" },
+            { id: "dq_log", label: "Audit Logs", icon: "📜", targetTab: "audit-logs" }
+          ],
+          fourthStatusText: `${backups.length} Snapshot(s)`,
+          activitiesViewAllTab: "audit-logs",
+          recentActivities: (auditLogs.length > 0
+            ? auditLogs.slice(0, 5).map((log, i) => ({
+                id: log.id || `dev_act_${i}`,
+                icon: i % 2 === 0 ? "🛡️" : "📜",
+                tone: i % 2 === 0 ? "maroon" : "blue",
+                text: log.details || log.action || "Platform audit event logged",
+                time: log.createdAt ? new Date(log.createdAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "Live",
+                targetTab: "audit-logs"
+              }))
+            : [
+                { id: "da1", icon: "🏫", tone: "green", text: `${onboardedTenants.length} LIVE_PRODUCTION school tenant(s) active`, time: "Live", targetTab: "billing_policy" },
+                { id: "da2", icon: "💾", tone: "blue", text: `${backups.length} encrypted database backup snapshot(s) ready`, time: "Verified", targetTab: "backups" },
+                { id: "da3", icon: "🚀", tone: "gold", text: `${deployments.length} production release(s) recorded`, time: "Render", targetTab: "deployments" }
+              ]),
+          calendarViewAllTab: "deployments",
+          calendarItems: (deployments.length > 0
+            ? deployments.slice(0, 3).map((d, i) => ({
+                id: d.id || `drel_${i}`,
+                time: d.deployedAt ? new Date(d.deployedAt).toLocaleDateString() : "Active Release",
+                title: `${d.version || "Production Build"} (${d.status || "DEPLOYED"})`,
+                dotColor: i === 0 ? "#16A34A" : i === 1 ? "#2563EB" : "#D97706",
+                targetTab: "deployments"
+              }))
+            : [
+                { id: "dc1", time: "Hourly Sweep", title: "Automated Tenant Expiry & Grace Monitor", dotColor: "#DC2626", targetTab: "licenses" },
+                { id: "dc2", time: "Live Production", title: "Tenants Student Growth & Policy Ledger", dotColor: "#2563EB", targetTab: "billing_policy" },
+                { id: "dc3", time: "Continuous", title: "Encrypted PostgreSQL Backup Readiness", dotColor: "#D97706", targetTab: "backups" }
+              ]),
+          notificationsViewAllTab: "alerts",
+          notificationBadgeCount: pendingAppsCount + unresolvedAlertsCount + securityViolations.length,
+          notifications: [
+            { id: "dn1", tone: pendingAppsCount > 0 ? "red" : "green", icon: pendingAppsCount > 0 ? "!" : "✓", title: `${pendingAppsCount} School Signup(s) Awaiting Approval`, subtitle: "Approve or review institutional onboarding", targetTab: "onboarding" },
+            { id: "dn2", tone: securityViolations.length > 0 ? "red" : "blue", icon: securityViolations.length > 0 ? "!" : "i", title: `${securityViolations.length} Intrusion Sentinel Event(s)`, subtitle: `${unresolvedAlertsCount} unresolved infrastructure alert(s)`, targetTab: "intrusion_sentinel" },
+            { id: "dn3", tone: "blue", icon: "i", title: `${headmasterMessages.length} Headmaster Directive Thread(s)`, subtitle: "Direct Landlord ↔ Tenant Admin support", targetTab: "headmaster_messages" }
+          ]
+        }}
         activeTab={activeTab}
         onSelectTab={(id) => setActiveTab(id)}
         onBack={handleDevBack}

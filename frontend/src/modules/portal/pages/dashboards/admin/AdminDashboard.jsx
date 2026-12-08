@@ -6789,6 +6789,64 @@ export function AdminDashboard({ initialTab } = {}) {
         heroSubtitle={`Executive Command Center • Currency: ${activeCurrency.code} (${activeCurrency.symbol}) • Voice & Role Security Active`}
         kpis={headmasterKpis}
         menuItems={headmasterMenuItems}
+        blueprintOverview={{
+          analyticsTitle: "School Operations & Enrollment Overview",
+          primarySeriesLabel: "Live Institutional Count",
+          secondarySeriesLabel: "Operational Baseline",
+          analyticsSeries: [
+            { label: "Students", current: headmasterAdmittedCount, baseline: Math.max(0, enrolledStudents.length) },
+            { label: "Admissions", current: applications.length, baseline: applications.filter((a) => a.stage === "APPROVED" || a.status === "APPROVED").length },
+            { label: "Classes", current: classes.length, baseline: classes.length },
+            { label: "Invoices", current: invoices.length, baseline: Math.max(0, invoices.length - headmasterPendingFeeCount) },
+            { label: "Transport", current: busAssignments.length, baseline: busAssignments.length },
+            { label: "Inquiries", current: parentInquiries.length + developerMessages.length, baseline: developerMessages.length }
+          ],
+          quickActions: [
+            { id: "qa_staff", label: "Approve Staff", icon: "🔔", targetTab: "staff" },
+            { id: "qa_adm", label: "Admissions", icon: "📂", targetTab: "admissions" },
+            { id: "qa_fee", label: "Fee Approvals", icon: "💳", targetTab: "feeApprovals" },
+            { id: "qa_vet", label: "Exam Vetting", icon: "📝", targetTab: "examVetting" },
+            { id: "qa_pos", label: "School Roles", icon: "🏛️", targetTab: "positions" },
+            { id: "qa_sub", label: "Renew Plan", icon: "💎", targetTab: "subscriptionRenewal" }
+          ],
+          activitiesViewAllTab: "audits",
+          recentActivities: (auditLogs.length > 0
+            ? auditLogs.slice(0, 5).map((log, i) => ({
+                id: log.id || `hm_log_${i}`,
+                icon: i % 2 === 0 ? "✅" : "📋",
+                tone: i % 2 === 0 ? "green" : "blue",
+                text: log.details || log.action || "Institutional record updated",
+                time: log.createdAt ? new Date(log.createdAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "Live",
+                targetTab: "audits"
+              }))
+            : [
+                { id: "hm_s1", icon: "🎓", tone: "green", text: `${headmasterAdmittedCount} enrolled & approved students active`, time: "Live", targetTab: "admissions" },
+                { id: "hm_s2", icon: "🔔", tone: "gold", text: `${staffApplicationsQueue.counts.pending} staff application(s) awaiting review`, time: "Queue", targetTab: "staff" },
+                { id: "hm_s3", icon: "💳", tone: "blue", text: `${invoices.length} institutional fee invoice(s) tracked`, time: activeCurrency.code, targetTab: "feeApprovals" },
+                { id: "hm_s4", icon: "🏛️", tone: "maroon", text: `${institutionalPositionsCount} appointed school office(s) active`, time: "Governance", targetTab: "positions" }
+              ]),
+          calendarViewAllTab: "planner",
+          calendarItems: [
+            { id: "hm_c1", time: "Daily • Active", title: `Staff Clock-In Verification (${staffApplicationsQueue.counts.approved} staff)`, dotColor: "#DC2626", targetTab: "staffAttendance" },
+            { id: "hm_c2", time: "Academic Term", title: `Lesson Notes Vetting (${teacherLessonPlans.filter((p) => p.status === "PENDING_VETTING").length} pending)`, dotColor: "#2563EB", targetTab: "lessonVetting" },
+            { id: "hm_c3", time: "Weekly Audit", title: `Attendance Cross-Check (${weeklyAttendanceReports.filter((r) => r.status === "PENDING_CROSS_CHECK").length} pending)`, dotColor: "#D97706", targetTab: "attendanceCrossCheck" }
+          ],
+          notificationsViewAllTab: "devDirectives",
+          notificationBadgeCount: staffApplicationsQueue.counts.pending + headmasterPendingFeeCount + policyBroadcasts.filter((pb) => pb?.myTenantImpact && !pb.myTenantImpact.acknowledged).length,
+          notifications: [
+            ...(policyBroadcasts.filter((pb) => pb?.myTenantImpact && !pb.myTenantImpact.acknowledged).slice(0, 1).map((pb) => ({
+              id: `hm_pol_${pb.id}`,
+              tone: "red",
+              icon: "!",
+              title: `Policy Update: ${pb.title}`,
+              subtitle: `Effective ${pb.effectiveDate} — Acknowledgment required`,
+              targetTab: "devDirectives"
+            }))),
+            { id: "hm_n1", tone: staffApplicationsQueue.counts.pending > 0 ? "red" : "green", icon: staffApplicationsQueue.counts.pending > 0 ? "!" : "✓", title: `${staffApplicationsQueue.counts.pending} Pending Staff Application(s)`, subtitle: "Review & approve qualified staff", targetTab: "staff" },
+            { id: "hm_n2", tone: headmasterPendingFeeCount > 0 ? "gold" : "blue", icon: "i", title: `${headmasterPendingFeeCount} Fee Schedule Approval(s) Pending`, subtitle: `Active school currency: ${activeCurrency.code}`, targetTab: "feeApprovals" },
+            { id: "hm_n3", tone: "blue", icon: "i", title: `${parentInquiries.length} Parent Inquiry / ${developerMessages.length} Developer Directive(s)`, subtitle: "Direct leadership communication center", targetTab: "inquiries" }
+          ].slice(0, 3)
+        }}
         activeTab={activeTab}
         onSelectTab={(id) => setActiveTab(id)}
         searchPlaceholder="Search Headmaster tabs, staff, students, reports..."

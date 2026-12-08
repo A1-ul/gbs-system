@@ -653,6 +653,61 @@ export default function HRDashboard() {
         heroSubtitle={`Workforce & Personnel Operations • ${employees.length} Personnel • Compliance: ${dynamicCompliancePct} • Currency: ${activeCurrency.code} (${currencySymbol})`}
         kpis={hrKpis}
         menuItems={hrMenuItems}
+        blueprintOverview={{
+          analyticsTitle: "Workforce, Attendance & Payroll Governance Overview",
+          primarySeriesLabel: "Live Personnel Count",
+          secondarySeriesLabel: "Active Target",
+          analyticsSeries: [
+            { label: "Total Staff", current: employees.length, baseline: employees.filter((e) => e.status === "ACTIVE").length },
+            { label: "Clock-Ins", current: attendanceRecords.length, baseline: employees.length },
+            { label: "Leaves", current: leaveRequests.length, baseline: Math.max(0, leaveRequests.length - pendingLeavesCount) },
+            { label: "Pending Leaves", current: pendingLeavesCount, baseline: 0 },
+            { label: "Pending Audits", current: pendingAuditsCount, baseline: 0 }
+          ],
+          quickActions: [
+            { id: "hq_ros", label: "Staff Roster", icon: "👥", targetTab: "staff_roster" },
+            { id: "hq_lvs", label: "Leave Requests", icon: "🏖️", targetTab: "leaves" },
+            { id: "hq_aud", label: "HR Audits", icon: "⚖️", targetTab: "hr_audits" },
+            { id: "hq_pay", label: "Salary Tiers", icon: "💰", targetTab: "payroll_structure" },
+            { id: "hq_cal", label: "Live Interviews", icon: "🎥", targetTab: "calls" },
+            { id: "hq_cli", label: "My Health", icon: "🩺", targetTab: "clinic" }
+          ],
+          activitiesViewAllTab: "leaves",
+          recentActivities: [
+            ...(leaveRequests.slice(0, 3).map((lv, i) => ({
+              id: lv.id || `hlv_${i}`,
+              icon: "🏖️",
+              tone: String(lv.status || "").toUpperCase() === "APPROVED" ? "green" : "gold",
+              text: `Leave (${lv.status || "PENDING"}): ${lv.staffName || lv.employeeName || "Staff Member"} — ${lv.leaveType || "Leave"}`,
+              time: lv.startDate ? new Date(lv.startDate).toLocaleDateString() : "Filed",
+              targetTab: "leaves"
+            }))),
+            ...(employees.slice(0, 2).map((emp, i) => ({
+              id: emp.id || `hemp_${i}`,
+              icon: "👤",
+              tone: "blue",
+              text: `Staff Member: ${emp.fullName || `${emp.firstName || ""} ${emp.lastName || ""}`.trim() || emp.email} (${emp.role || "STAFF"})`,
+              time: emp.status || "ACTIVE",
+              targetTab: "staff_roster"
+            }))),
+            ...(leaveRequests.length === 0 && employees.length === 0
+              ? [{ id: "hr_sync", icon: "✅", tone: "green", text: "HR governance workspace synchronized", time: "Live", targetTab: "staff_roster" }]
+              : [])
+          ].slice(0, 5),
+          calendarViewAllTab: "hr_audits",
+          calendarItems: [
+            { id: "hc1", time: "Daily Roll Call", title: `${attendanceRecords.length} Workplace Clock-In Log(s) (${dynamicCompliancePct})`, dotColor: "#16A34A", targetTab: "hr_audits" },
+            { id: "hc2", time: "Leave Queue", title: `${pendingLeavesCount} Leave Request(s) Pending Review`, dotColor: "#DC2626", targetTab: "leaves" },
+            { id: "hc3", time: "Monthly Cycle", title: `Payroll Estimate: ${currencySymbol}${totalMonthlyPayroll.toLocaleString()} (${activeCurrency.code})`, dotColor: "#D97706", targetTab: "payroll_structure" }
+          ],
+          notificationsViewAllTab: "leaves",
+          notificationBadgeCount: pendingLeavesCount + pendingAuditsCount,
+          notifications: [
+            { id: "hn1", tone: pendingLeavesCount > 0 ? "red" : "green", icon: pendingLeavesCount > 0 ? "!" : "✓", title: `${pendingLeavesCount} Pending Staff Leave Application(s)`, subtitle: "Review & approve leave dates", targetTab: "leaves" },
+            { id: "hn2", tone: pendingAuditsCount > 0 ? "gold" : "blue", icon: "i", title: `${pendingAuditsCount} HR Governance Audit(s) Pending`, subtitle: "Compile & submit SHA-256 report to Headmaster", targetTab: "hr_audits" },
+            { id: "hn3", tone: "green", icon: "✓", title: `${employees.length} Institutional Personnel Active`, subtitle: `Monthly payroll synced in ${activeCurrency.code}`, targetTab: "payroll_structure" }
+          ]
+        }}
         activeTab={activeTab}
         onSelectTab={(id) => setActiveTab(id)}
         searchPlaceholder="Search staff, departments, leave requests, clock-ins, salary tiers..."

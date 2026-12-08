@@ -3145,6 +3145,61 @@ export function StudentDashboard({ initialTab } = {}) {
         heroSubtitle={`${academicLevel} • ${academicTerm} • Official Student Portal, Online Exams, Digital Library & Student ID`}
         kpis={studentKpis}
         menuItems={studentMenuItems}
+        blueprintOverview={{
+          analyticsTitle: "Academic Performance & Learning Overview",
+          primarySeriesLabel: "Live Scholar Activity",
+          secondarySeriesLabel: "Term Target",
+          analyticsSeries: [
+            { label: "Exams", current: exams.length, baseline: Math.max(0, Object.keys(submittedExams || {}).length) },
+            { label: "Homework", current: assignments.length, baseline: Math.max(0, Math.round(assignments.length * 0.7)) },
+            { label: "Attendance", current: attendanceSummary?.presentCount || 0, baseline: attendanceSummary?.totalCount || 0 },
+            { label: "Live Classes", current: Array.isArray(meetings) ? meetings.length : 0, baseline: 0 },
+            { label: "Roll Calls", current: Array.isArray(attendanceRecords) ? attendanceRecords.length : 0, baseline: attendanceSummary?.presentCount || 0 }
+          ],
+          quickActions: [
+            { id: "stq_ex", label: "Online Exams", icon: "🎯", targetTab: "exams" },
+            { id: "stq_as", label: "Homework", icon: "📝", targetTab: "assignments" },
+            { id: "stq_tt", label: "Timetable", icon: "📅", targetTab: "timetable" },
+            { id: "stq_rc", label: "Report Card", icon: "📄", targetTab: "report-card" },
+            { id: "stq_lb", label: "E-Library", icon: "📖", targetTab: "library" },
+            { id: "stq_cl", label: "Live Classes", icon: "💻", targetTab: "meetings" }
+          ],
+          activitiesViewAllTab: "assignments",
+          recentActivities: [
+            ...(assignments.slice(0, 3).map((a, i) => ({
+              id: a.id || `sta_${i}`,
+              icon: "📝",
+              tone: "blue",
+              text: `Homework: ${a.title || "Class Assignment"}`,
+              time: a.dueDate ? new Date(a.dueDate).toLocaleDateString() : "Assigned",
+              targetTab: "assignments"
+            }))),
+            ...(exams.slice(0, 2).map((ex, i) => ({
+              id: ex.id || `ste_${i}`,
+              icon: "🎯",
+              tone: "maroon",
+              text: `Exam: ${ex.title || "Scheduled Assessment"}`,
+              time: ex.durationMinutes ? `${ex.durationMinutes} min` : "CBT Ready",
+              targetTab: "exams"
+            }))),
+            ...(assignments.length === 0 && exams.length === 0
+              ? [{ id: "st_sync", icon: "✅", tone: "green", text: `${academicLevel} (${academicTerm}) learning portal synced`, time: "Live", targetTab: "timetable" }]
+              : [])
+          ].slice(0, 5),
+          calendarViewAllTab: "timetable",
+          calendarItems: [
+            { id: "stc1", time: `${academicTerm}`, title: `${exams.length} Scheduled Examination(s) (Auto-Camera Ready)`, dotColor: "#DC2626", targetTab: "exams" },
+            { id: "stc2", time: "Homework Queue", title: `${assignments.length} Active Assignment Task(s)`, dotColor: "#2563EB", targetTab: "assignments" },
+            { id: "stc3", time: "Attendance Roll", title: `Attendance: ${attendanceSummary?.rate || "No roll-call yet"}`, dotColor: "#D97706", targetTab: "attendance" }
+          ],
+          notificationsViewAllTab: "assignments",
+          notificationBadgeCount: assignments.length + (isExamPortalLocked ? 1 : 0),
+          notifications: [
+            { id: "stn1", tone: isExamPortalLocked ? "red" : "green", icon: isExamPortalLocked ? "!" : "✓", title: isExamPortalLocked ? "Exam Portal Fee Clearance Required" : "Online Examination Portal Ready", subtitle: isExamPortalLocked ? "Check Fees & Receipts ledger" : "Auto-proctoring camera enabled automatically", targetTab: isExamPortalLocked ? "fees-history" : "exams" },
+            { id: "stn2", tone: "blue", icon: "i", title: `${assignments.length} Active Homework Task(s)`, subtitle: "Submit work before teacher deadlines", targetTab: "assignments" },
+            { id: "stn3", tone: "green", icon: "✓", title: `Current Standing: ${computedGpa ? `${computedGpa} / 4.0 GPA` : "Results Pending"}`, subtitle: `${academicLevel} • ${academicTerm}`, targetTab: "report-card" }
+          ]
+        }}
         activeTab={activeTab}
         onSelectTab={(id) => setActiveTab(id)}
         searchPlaceholder="Search timetable, exams, assignments, library, fees..."

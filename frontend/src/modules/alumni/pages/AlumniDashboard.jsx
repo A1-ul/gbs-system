@@ -608,6 +608,61 @@ export default function AlumniDashboard() {
         heroSubtitle={`Permanent Convocation Registry • Index: ${alumniProfile.indexNumber || "Assigned on Sync"} • ${alumniProfile.completionBatch} • ${reportSchoolName}`}
         kpis={alumniKpis}
         menuItems={alumniMenuItems}
+        blueprintOverview={{
+          analyticsTitle: `Alumni Network, Credentials & Giving Overview (${activeCurrency.code})`,
+          primarySeriesLabel: "Live Alumni Activity",
+          secondarySeriesLabel: "Cohort Baseline",
+          analyticsSeries: [
+            { label: "Directory", current: directory.length, baseline: Math.max(0, directory.length) },
+            { label: "Connections", current: connections.length, baseline: connections.length },
+            { label: "Transcripts", current: transcripts.length, baseline: transcripts.length },
+            { label: "Requests", current: transcriptRequests.length, baseline: transcriptRequests.length },
+            { label: "Endowment", current: endowmentGifts.length, baseline: endowmentGifts.length }
+          ],
+          quickActions: [
+            { id: "alq_cl", label: "Verify ID", icon: "🎓", targetTab: "CLEARANCE" },
+            { id: "alq_tr", label: "Transcripts", icon: "📜", targetTab: "CUMULATIVE_RECORDS" },
+            { id: "alq_dr", label: "Directory", icon: "🤝", targetTab: "DIRECTORY" },
+            { id: "alq_en", label: "Endowment", icon: "💝", targetTab: "ENDOWMENT" },
+            { id: "alq_pr", label: "My Profile", icon: "👤", targetTab: "PROFILE" },
+            { id: "alq_hl", label: "My Health", icon: "🏥", targetTab: "MY_HEALTH" }
+          ],
+          activitiesViewAllTab: "CUMULATIVE_RECORDS",
+          recentActivities: [
+            ...(transcriptRequests.slice(0, 2).map((tr, i) => ({
+              id: tr.id || `altr_${i}`,
+              icon: "📜",
+              tone: "blue",
+              text: `Transcript Request: ${tr.destination || tr.purpose || "Official Sealed Copy"} (${tr.status || "SUBMITTED"})`,
+              time: tr.requestedAt ? new Date(tr.requestedAt).toLocaleDateString() : "Sealed",
+              targetTab: "CUMULATIVE_RECORDS"
+            }))),
+            ...(endowmentGifts.slice(0, 2).map((g, i) => ({
+              id: g.id || `alg_${i}`,
+              icon: "💝",
+              tone: "green",
+              text: `Endowment Pledge: ${activeCurrency.symbol} ${Number(g.amount || 0).toLocaleString()} (${g.purpose || "Bursary Fund"})`,
+              time: g.status || "Synced",
+              targetTab: "ENDOWMENT"
+            }))),
+            ...(transcriptRequests.length === 0 && endowmentGifts.length === 0
+              ? [{ id: "al_sync", icon: "🎓", tone: "green", text: `Convocation Registry Verified (${alumniProfile.completionBatch || `Class of ${alumniProfile.graduationYear}`})`, time: "SHA-256", targetTab: "CLEARANCE" }]
+              : [])
+          ].slice(0, 5),
+          calendarViewAllTab: "ZOOM_REUNIONS",
+          calendarItems: [
+            { id: "alc1", time: `Class of ${alumniProfile.graduationYear}`, title: `${directory.length} Registered Peer(s) in Alumni Directory`, dotColor: "#2563EB", targetTab: "DIRECTORY" },
+            { id: "alc2", time: "Official Records", title: `${transcriptRequests.length} Sealed Transcript Request(s)`, dotColor: "#DC2626", targetTab: "CUMULATIVE_RECORDS" },
+            { id: "alc3", time: "Giving Impact", title: `Endowment Total: ${activeCurrency.symbol} ${totalPledged.toLocaleString()} (${endowmentGifts.length} pledge(s))`, dotColor: "#D97706", targetTab: "ENDOWMENT" }
+          ],
+          notificationsViewAllTab: "CUMULATIVE_RECORDS",
+          notificationBadgeCount: transcriptRequests.length + connections.length,
+          notifications: [
+            { id: "aln1", tone: "green", icon: "✓", title: `Credential Seal Ready (${alumniProfile.indexNumber || "Verified Alumni"})`, subtitle: "Verify or recover official SHA-256 credentials anytime", targetTab: "CLEARANCE" },
+            { id: "aln2", tone: "blue", icon: "i", title: `${connections.length} Peer Connection(s) Active`, subtitle: `${directory.length} fellow alumni in privacy-safe directory`, targetTab: "DIRECTORY" },
+            { id: "aln3", tone: "gold", icon: "✓", title: `${endowmentGifts.length} Endowment Gift(s) Synced With Accountant`, subtitle: `Total pledged: ${activeCurrency.symbol} ${totalPledged.toLocaleString()}`, targetTab: "ENDOWMENT" }
+          ]
+        }}
         activeTab={activeTab}
         onSelectTab={(id) => setActiveTab(id)}
         searchValue={searchQuery}

@@ -971,6 +971,69 @@ export default function ParentDashboard() {
         heroSubtitle={`Official Guardian Hub • Linked Wards: ${children.length} • Attendance, Report Cards, Fees (${currencyCode}), Bus GPS & Guardian ID`}
         kpis={parentKpis}
         menuItems={parentMenuItems}
+        blueprintOverview={{
+          analyticsTitle: "Ward Progress, Attendance & Fee Overview",
+          primarySeriesLabel: "Live Family Metrics",
+          secondarySeriesLabel: "Verified Baseline",
+          analyticsSeries: [
+            { label: "Linked Wards", current: children.length, baseline: children.length },
+            { label: "Attendance", current: childAttendance.length, baseline: childAttendance.filter((a) => String(a.status || "").toUpperCase() === "PRESENT").length },
+            { label: "Grades", current: childGrades.length, baseline: childGrades.length },
+            { label: "Admissions", current: parentApplications.length, baseline: parentApplications.length },
+            { label: "Meetings", current: meetings.length, baseline: meetings.length }
+          ],
+          quickActions: [
+            { id: "pq_ch", label: "Child Profile", icon: "👨‍👩‍👧", targetTab: "children" },
+            { id: "pq_at", label: "Attendance", icon: "📋", targetTab: "attendance" },
+            { id: "pq_gr", label: "Report Cards", icon: "📄", targetTab: "grades" },
+            { id: "pq_fe", label: "Pay School Fees", icon: "💳", targetTab: "fees" },
+            { id: "pq_cl", label: "Clinic Alerts", icon: "🏥", targetTab: "clinic" },
+            { id: "pq_gp", label: "Bus GPS Map", icon: "📍", targetTab: "locator" }
+          ],
+          activitiesViewAllTab: "grades",
+          recentActivities: [
+            ...(childGrades.slice(0, 2).map((g, i) => ({
+              id: g.id || `pg_${i}`,
+              icon: "⭐",
+              tone: "gold",
+              text: `${g.subject || g.courseName || "Subject"}: ${g.score ?? g.marks ?? "Published"} (${g.grade || "Graded"})`,
+              time: "Published",
+              targetTab: "grades"
+            }))),
+            ...(childAttendance.slice(0, 2).map((a, i) => ({
+              id: a.id || `pa_${i}`,
+              icon: "📋",
+              tone: String(a.status || "").toUpperCase() === "PRESENT" ? "green" : "maroon",
+              text: `Attendance: ${a.status || "Recorded"} (${a.date ? new Date(a.date).toLocaleDateString() : "Term"})`,
+              time: "Verified",
+              targetTab: "attendance"
+            }))),
+            ...(childGrades.length === 0 && childAttendance.length === 0
+              ? [{ id: "p_sync", icon: "✅", tone: "green", text: `${children.length} linked ward(s) synced with school portal`, time: "Live", targetTab: "children" }]
+              : [])
+          ].slice(0, 5),
+          calendarViewAllTab: "meetings",
+          calendarItems: (meetings.length > 0
+            ? meetings.slice(0, 3).map((m, i) => ({
+                id: m.id || `pm_${i}`,
+                time: m.startTime ? new Date(m.startTime).toLocaleDateString() : "Upcoming PTA",
+                title: m.title || "Parent-Teacher Meeting",
+                dotColor: i === 0 ? "#DC2626" : i === 1 ? "#2563EB" : "#D97706",
+                targetTab: "meetings"
+              }))
+            : [
+                { id: "pc1", time: "Daily Roll Call", title: `Ward Attendance: ${attendancePctLabel}`, dotColor: "#DC2626", targetTab: "attendance" },
+                { id: "pc2", time: "Term Billing", title: totalDueSum > 0 ? `Fee Balance: ${currencySymbol} ${totalDueSum.toLocaleString()}` : "All Term Fees Settled", dotColor: "#2563EB", targetTab: "fees" },
+                { id: "pc3", time: "PTA & Calls", title: "Direct Teacher Chat & Meetings", dotColor: "#D97706", targetTab: "communications" }
+              ]),
+          notificationsViewAllTab: "admissions",
+          notificationBadgeCount: (admissionStatusNotice ? 1 : 0) + (totalDueSum > 0 ? 1 : 0),
+          notifications: [
+            { id: "pn1", tone: totalDueSum > 0 ? "gold" : "green", icon: totalDueSum > 0 ? "!" : "✓", title: totalDueSum > 0 ? `Outstanding Tuition: ${currencySymbol} ${totalDueSum.toLocaleString()}` : "No Outstanding Tuition Balance", subtitle: totalDueSum > 0 ? "Pay securely via MoMo, Card or Bank" : "Receipts available anytime", targetTab: "fees" },
+            { id: "pn2", tone: "blue", icon: "i", title: `${childGrades.length} Published Subject Grade(s)`, subtitle: computedGpa ? `Computed Ward GPA: ${computedGpa} / 4.0` : "Awaiting end-of-term results", targetTab: "grades" },
+            { id: "pn3", tone: "green", icon: "✓", title: `${parentApplications.length} Family Admission Application(s)`, subtitle: "Track status & download admission letters", targetTab: "admissions" }
+          ]
+        }}
         activeTab={activeTab}
         onSelectTab={(id) => setActiveTab(id)}
         searchQuery={searchQuery}
