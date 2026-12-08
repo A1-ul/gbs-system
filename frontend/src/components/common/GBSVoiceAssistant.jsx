@@ -92,20 +92,18 @@ function buildRoleQuickPrompts(role, isAuthenticated) {
   }
   if (["ADMIN", "SUPER_ADMIN", "HEADMASTER", "PRINCIPAL", "CHANCELLOR", "DEVELOPER"].includes(role)) {
     return [
-      "How much fees have been collected today?",
+      "Identify students with outstanding fees and notify parents",
+      "What needs my attention today?",
       "Show today's student attendance summary",
-      "How many students are enrolled?",
-      "Staff attendance summary",
-      "Pending approvals summary",
-      "Send notification to parents about PTA meeting tomorrow"
+      "Is the developer online?"
     ];
   }
   if (role === "ACCOUNTANT") {
     return [
+      "Identify students with outstanding fees and notify parents",
       "How much fees have been collected?",
-      "How many unpaid invoices remain?",
-      "Generate financial summary report",
-      "How many students are enrolled?"
+      "What needs my attention today?",
+      "Generate financial summary report"
     ];
   }
   if (role === "TEACHER") {
@@ -235,6 +233,60 @@ function renderDataSummaryCard(summary) {
         {summary.matches.map((m, idx) => (
           <div key={`${m.entityType}-${m.id}-${idx}`} style={{ padding: "2px 0", borderTop: idx > 0 ? "1px solid #e2e8f0" : "none" }}>
             <strong>[{m.entityType}]</strong> {m.label} • <span style={{ color: "#475569" }}>{m.code}</span>
+          </div>
+        ))}
+      </div>
+    );
+  }
+
+  if (summary.type === "RATIONAL_GOAL_DEBTORS") {
+    const sym = summary.symbol || "GH₵";
+    return (
+      <div
+        data-testid="rational-debtors-card"
+        style={{
+          marginTop: "0.6rem",
+          background: "#fffbeb",
+          border: "1px solid #d97706",
+          borderRadius: "10px",
+          padding: "0.65rem 0.8rem",
+          color: "#1e293b",
+          fontSize: "0.79rem"
+        }}
+      >
+        <div style={{ fontWeight: 800, color: "#4A0404", marginBottom: "0.3rem", fontFamily: "'Times New Roman', serif" }}>
+          Rational Agent Analysis: Outstanding Fees ({summary.schoolName})
+        </div>
+        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "0.25rem 0.6rem" }}>
+          <div><strong>Debtors Found:</strong> {summary.studentsWithBalanceCount}</div>
+          <div><strong>Total Owed:</strong> {sym} {Number(summary.totalOutstanding || 0).toLocaleString()}</div>
+          <div><strong>Parents Linked:</strong> {summary.notifiableParentsCount}</div>
+          <div><strong>Unlinked Skipped:</strong> {summary.unlinkedStudentsCount}</div>
+        </div>
+      </div>
+    );
+  }
+
+  if (summary.type === "RATIONAL_EXECUTIVE_BRIEFING" && Array.isArray(summary.items)) {
+    return (
+      <div
+        data-testid="rational-briefing-card"
+        style={{
+          marginTop: "0.6rem",
+          background: "#f8fafc",
+          border: "1px solid #4A0404",
+          borderRadius: "10px",
+          padding: "0.6rem 0.75rem",
+          fontSize: "0.78rem",
+          color: "#1e293b"
+        }}
+      >
+        <div style={{ fontWeight: 800, color: "#4A0404", marginBottom: "0.25rem", fontFamily: "'Times New Roman', serif" }}>
+          Daily Priority Briefing ({summary.date})
+        </div>
+        {summary.items.map((it, idx) => (
+          <div key={idx} style={{ padding: "2px 0", borderTop: idx > 0 ? "1px solid #e2e8f0" : "none" }}>
+            • {it}
           </div>
         ))}
       </div>
@@ -569,6 +621,7 @@ export default function GBSVoiceAssistant() {
           intent: payload.intent,
           commandLevel: payload.commandLevel,
           dataSummary: payload.dataSummary || null,
+          agentCycle: Array.isArray(payload.agentCycle) ? payload.agentCycle : null,
           pendingAction: payload.pendingAction || null,
           navigationAction: payload.navigationAction || null,
           txRef: payload.txRef || null,
@@ -654,6 +707,7 @@ export default function GBSVoiceAssistant() {
             text: replyText,
             status: data.status || (isCancel ? "CANCELLED" : "SUCCESS"),
             txRef: data.txRef || null,
+            agentCycle: Array.isArray(data.agentCycle) ? data.agentCycle : null,
             verificationResult: data.verificationResult || null
           }
         ]);
@@ -945,7 +999,7 @@ export default function GBSVoiceAssistant() {
   );
 
   return (
-    <div style={{ position: "fixed", zIndex: 9950, fontFamily: "'Palatino Linotype', Palatino, Georgia, serif" }}>
+    <div style={{ position: "fixed", zIndex: 10020, fontFamily: "'Palatino Linotype', Palatino, Georgia, serif" }}>
       {/* Incoming Call Live Indicator Pill */}
       {incomingCallBanner && !isOpen && (
         <div
@@ -1061,8 +1115,8 @@ export default function GBSVoiceAssistant() {
           aria-label="Hey GBS Voice Assistant"
           style={{
             position: "fixed",
-            right: "14px",
-            bottom: "14px",
+            right: typeof window !== "undefined" && window.innerWidth >= 560 ? "72px" : "12px",
+            bottom: "16px",
             width: "min(440px, calc(100vw - 24px))",
             maxHeight: "min(650px, calc(100vh - 28px))",
             display: "flex",
@@ -1430,6 +1484,41 @@ export default function GBSVoiceAssistant() {
                   <div>{msg.text}</div>
 
                   {msg.dataSummary && renderDataSummaryCard(msg.dataSummary)}
+
+                  {msg.verificationResult && typeof msg.verificationResult.deliveredCount === "number" && (
+                    <div
+                      data-testid="rational-verification-outcome"
+                      style={{
+                        marginTop: "0.55rem",
+                        background: "#ecfdf5",
+                        border: "1px solid #059669",
+                        borderRadius: "9px",
+                        padding: "0.5rem 0.7rem",
+                        fontSize: "0.77rem",
+                        color: "#064e3b"
+                      }}
+                    >
+                      <strong>Post-Action Verification:</strong> Delivered & Confirmed:{" "}
+                      <strong>{msg.verificationResult.deliveredCount}</strong> | Unlinked Skipped:{" "}
+                      <strong>{msg.verificationResult.unlinkedSkippedCount || 0}</strong> | Failed:{" "}
+                      <strong>{msg.verificationResult.failedCount || 0}</strong>
+                    </div>
+                  )}
+
+                  {Array.isArray(msg.agentCycle) && msg.agentCycle.length > 0 && (
+                    <details data-testid="rational-agent-cycle" style={{ marginTop: "0.45rem", fontSize: "0.73rem", color: "#475569" }}>
+                      <summary style={{ cursor: "pointer", fontWeight: 700, color: "#4A0404" }}>
+                        Rational Reasoning Cycle (01 Perceive → 06 Respond)
+                      </summary>
+                      <div style={{ marginTop: "4px", display: "flex", flexDirection: "column", gap: "2px", paddingLeft: "4px", borderLeft: "2px solid #D4AF37" }}>
+                        {msg.agentCycle.map((step) => (
+                          <div key={step.stage}>
+                            <strong>{step.stage}</strong> [{step.status}]: {step.detail}
+                          </div>
+                        ))}
+                      </div>
+                    </details>
+                  )}
 
                   {msg.navigationAction?.route && (
                     <button

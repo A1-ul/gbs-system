@@ -271,7 +271,7 @@ app.get('/api/v1/app-version', (req, res) => {
     status: 'success',
     data: {
       bundleHash,
-      swVersion: 'gbs-cache-v2026.38',
+      swVersion: 'gbs-cache-v2026.39',
       autoUpdateEnabled: true,
       checkedAt: new Date().toISOString()
     }

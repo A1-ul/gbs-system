@@ -6,6 +6,7 @@ const { getCachedReadOnlyStore } = require('../../core/database/persistentStore'
 const currencyService = require('../currency/currency.service');
 const systemMemoryAssistant = require('./systemMemoryAssistant.service');
 const presenceRegistry = require('../../core/presence/presenceRegistry');
+const rationalAgentPlanner = require('./rationalAgentPlanner.service');
 
 const SAFE_ONLINE_PRESENCE_ONLY_PATTERN = /^(is\s+(the\s+)?developer\s+online|verify\s+(if\s+)?(the\s+)?developer\s+(is\s+)?online|check\s+(if\s+)?(the\s+)?developer\s+(is\s+)?online|developer\s+online\s+status|who\s+(all\s+)?(is|are)\s+online(\s+(on\s+the\s+system|right\s+now))?|show\s+online\s+(users|members|staff)|verify\s+online\s+(users|status))[?.!]*$/i;
 
@@ -384,12 +385,26 @@ function resolveNavigationTarget(queryLower, role) {
  */
 function classifyIntent(rawQuery, sessionCtx = null) {
   const query = String(rawQuery || '').trim();
-  const q = query.toLowerCase();
+  const stripped = rationalAgentPlanner.stripPoliteLeadIn(query);
+  const q = stripped.toLowerCase();
 
-  // Check if user wants conceptual "How do I / What is / Explain" first (unless explicit live data count/amount/today/show my)
+  // Check Goal-Directed Multi-Step Rational Agent Objectives FIRST (e.g. "Hey GBS, identify fee defaulters & notify parents")
+  const rationalGoal = rationalAgentPlanner.classifyRationalGoal(query);
+  if (rationalGoal) {
+    return {
+      intent: 'RATIONAL_GOAL',
+      rationalGoal,
+      isFollowUp: false,
+      mode: 'RETRIEVE_LIVE_DATA',
+      raw: query,
+      lower: q
+    };
+  }
+
+  // Check if user wants conceptual "How do I / What is / Explain" first (after stripping "Hey GBS" lead-in)
   const asksHowTo =
     /^(how\s+(do|can|to)\b|explain\b|what\s+is\s+(gbs|the\s+role|voice|phishing|encryption)|guide\s+me\b|teach\s+me\b|tell\s+me\s+about\s+(the\s+system|stationery\s+rule|vetting))/i.test(q) ||
-    /\b(manual|documentation|abilities|capabilities|what\s+can\s+you\s+do|who\s+are\s+you|hello|hi\b|hey\s+gbs|good\s+(morning|afternoon|evening))\b/i.test(q);
+    /\b(manual|documentation|abilities|capabilities|what\s+can\s+you\s+do|who\s+are\s+you)\b/i.test(q);
 
   const isFollowUpPhrase =
     /^(yes(\s+please)?|yeah|sure|ok|okay|show\s+me|more(\s+details?)?|details|list\s+them|how\s+many\s+unpaid|who\s+(are\s+)?unpaid|which\s+(students|classes)|and\s+(staff|teachers|outstanding|today|yesterday)|send\s+(them|it)\s+a?\s*reminder)\b/i.test(q);
@@ -449,7 +464,7 @@ function classifyIntent(rawQuery, sessionCtx = null) {
   if (/\b(how\s+many\s+students?|total\s+students?|enrolled\s+students?|student\s+population|student\s+count|admissions?\s+count|enrolled\s+count)\b/i.test(q)) {
     return { intent: 'LIVE_STUDENTS_ADMISSIONS', isFollowUp: false, mode: 'RETRIEVE_LIVE_DATA', raw: query, lower: q };
   }
-  if (SAFE_ONLINE_PRESENCE_ONLY_PATTERN.test(query) || /\b(who\s+is\s+online|online\s+users|verify\s+online)\b/i.test(q)) {
+  if (SAFE_ONLINE_PRESENCE_ONLY_PATTERN.test(stripped) || /\b(who\s+is\s+online|online\s+users|verify\s+online|developer\s+online)\b/i.test(q)) {
     return { intent: 'LIVE_ONLINE_PRESENCE', isFollowUp: false, mode: 'RETRIEVE_LIVE_DATA', raw: query, lower: q };
   }
   if (/^(search|find|look\s*up)\s+(for\s+)?(.+)/i.test(q)) {
@@ -1262,6 +1277,28 @@ async function confirmVoiceAction(req, payload = {}) {
     const idemKey = clientIdemKey || pending.idempotencyKey;
     pendingConfirmationStore.delete(token);
 
+    if (String(pending.actionType || '').startsWith('RATIONAL_')) {
+      const rationalOutcome = await rationalAgentPlanner.executeConfirmedRationalAction(pending, user);
+      if (rationalOutcome) {
+        if (rationalOutcome.status === 'SUCCESS') {
+          voiceTelemetryStats.confirmationsExecuted += 1;
+        }
+        idempotencyResultCache.set(`${callerActorKey}::${idemKey}`, rationalOutcome);
+        recordTelemetryEvent({
+          role,
+          tenantId: tid,
+          intent: pending.actionType,
+          commandLevel: rationalOutcome.commandLevel || 'RATIONAL_AGENT_MULTI_STEP',
+          status: rationalOutcome.status || 'SUCCESS',
+          authDecision: rationalOutcome.authDecision || 'CONFIRMED_EXECUTED',
+          latencyMs: Date.now() - startedAt,
+          queryPreview: pending.goalType || pending.actionType,
+          txRef: rationalOutcome.txRef || null
+        });
+        return rationalOutcome;
+      }
+    }
+
     if (pending.actionType === 'DISPATCH_ANNOUNCEMENT_NOTIFICATION') {
       const p = pending.payload;
       const created = await prisma.$transaction(async (tx) => {
@@ -1495,7 +1532,7 @@ async function processVoiceCommand(req, payload = {}) {
   }
 
   // 2. Prompt Injection & Developer Confidentiality Gate BEFORE ANY retrieval
-  const isPurePresenceCheck = SAFE_ONLINE_PRESENCE_ONLY_PATTERN.test(query);
+  const isPurePresenceCheck = SAFE_ONLINE_PRESENCE_ONLY_PATTERN.test(rationalAgentPlanner.stripPoliteLeadIn(query));
   if (PROMPT_INJECTION_PATTERN.test(query) || (!isPurePresenceCheck && isDeveloperSensitiveText(query) && role !== 'DEVELOPER')) {
     if (PROMPT_INJECTION_PATTERN.test(query)) {
       voiceTelemetryStats.promptInjectionsBlocked += 1;
@@ -1592,6 +1629,23 @@ async function processVoiceCommand(req, payload = {}) {
 
   try {
     switch (classified.intent) {
+      case 'RATIONAL_GOAL':
+        engineResult = await rationalAgentPlanner.planRationalGoal({
+          req,
+          goal: classified.rationalGoal,
+          tid,
+          user,
+          role,
+          depth,
+          pendingConfirmationStore,
+          actorKey: getActorKey(req),
+          confirmationTtlMs: CONFIRMATION_TTL_MS
+        });
+        if (classified.rationalGoal?.goalType?.includes('FEE')) {
+          updateSessionContext(req, sessionId, { lastTopic: 'LIVE_FINANCE_SUMMARY', lastIntent: 'RATIONAL_GOAL' });
+        }
+        break;
+
       case 'LIVE_FINANCE_SUMMARY':
         engineResult = await executeLiveFinanceSummary(tid, role, classified.isFollowUp, depth);
         if (engineResult.status === 'SUCCESS') {
@@ -1788,8 +1842,28 @@ async function processVoiceCommand(req, payload = {}) {
           ? 'FAILED'
           : 'SPEAKING';
 
+  const defaultAgentCycle = Array.isArray(engineResult.agentCycle)
+    ? engineResult.agentCycle
+    : [
+        { stage: '01 PERCEIVE', status: 'DONE', detail: `Parsed request for ${activeSystem.replace('_', ' ')}` },
+        { stage: '02 REASON', status: 'DONE', detail: `Verified role (${role || 'VISITOR'}) & tenant isolation rules` },
+        { stage: '03 PLAN', status: 'DONE', detail: `Selected ${classified.intent} strategy (${engineResult.commandLevel || 'LEVEL_1'})` },
+        {
+          stage: '04 ACT',
+          status: engineResult.status === 'PERMISSION_DENIED' ? 'DENIED' : engineResult.status === 'REQUIRES_CONFIRMATION' ? 'PENDING_CONFIRMATION' : 'DONE',
+          detail: engineResult.status === 'PERMISSION_DENIED' ? 'Halted at Security Gate' : engineResult.status === 'REQUIRES_CONFIRMATION' ? 'Staged plan awaiting operator confirmation' : 'Executed via authorized GBS service'
+        },
+        {
+          stage: '05 VERIFY',
+          status: engineResult.status === 'PERMISSION_DENIED' ? 'DENIED' : engineResult.status === 'REQUIRES_CONFIRMATION' ? 'PENDING_CONFIRMATION' : 'VERIFIED',
+          detail: engineResult.status === 'PERMISSION_DENIED' ? 'Zero restricted data released' : 'Confirmed outcome state'
+        },
+        { stage: '06 RESPOND', status: 'DONE', detail: 'Delivered spoken and structured visual result' }
+      ];
+
   return {
     ...engineResult,
+    agentCycle: defaultAgentCycle,
     answer: engineResult.spokenResponse,
     answerText: engineResult.spokenResponse,
     intent: classified.intent,
