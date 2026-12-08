@@ -126,44 +126,73 @@ export default function UniversalAIAssistantHUD() {
   };
 
   const handleRunAutonomousRepair = async () => {
+    const startedAt = performance.now();
     setIsRepairing(true);
     setSystemStatus("REPAIRING");
-    setRepairLog(["🚀 Initializing AI System Diagnostic & Self-Repair Engine..."]);
+    setRepairLog(["🚀 Running real-time production diagnostic & state verification..."]);
 
-    await new Promise((r) => setTimeout(r, 600));
-    setRepairLog((prev) => [...prev, "🔍 Auditing browser session tokens & localStorage keys..."]);
-
-    // Clean mock or corrupted entries without clearing user credentials
+    // Clean stale synthetic keys without clearing active production credentials
     clearFakeDataEntries();
 
-    await new Promise((r) => setTimeout(r, 600));
-    setRepairLog((prev) => [...prev, "⚡ Reconnecting memory resilience cache & PostgreSQL pool fallbacks..."]);
-
-    try {
-      await fetch(resolveApiUrl("/api/v1/health"));
-    } catch { }
-
-    await new Promise((r) => setTimeout(r, 600));
-    setRepairLog((prev) => [
-      ...prev,
-      "🛡️ Multi-Tenant isolation barriers re-verified (Zero collision)",
-      "✅ Autonomous self-repair complete. All dashboard operations nominal."
+    const devToken = localStorage.getItem("gbs_dev_token") || localStorage.getItem("gbs_token");
+    const [healthResult, metricsResult] = await Promise.all([
+      fetch(resolveApiUrl("/api/v1/health"), { cache: "no-store" })
+        .then(async (r) => ({ ok: r.ok, status: r.status, body: await r.json().catch(() => null) }))
+        .catch((err) => ({ ok: false, status: 0, error: err.message })),
+      devToken
+        ? fetch(resolveApiUrl("/api/v1/dev-control/metrics"), {
+            cache: "no-store",
+            headers: { Authorization: `Bearer ${devToken}` }
+          })
+            .then(async (r) => ({ ok: r.ok, status: r.status, body: await r.json().catch(() => null) }))
+            .catch((err) => ({ ok: false, status: 0, error: err.message }))
+        : Promise.resolve(null)
     ]);
 
-    setDetectedIssues([]);
-    setUnreadCount(0);
-    setSystemStatus("REPAIRED");
+    const elapsedMs = Math.max(1, Math.round(performance.now() - startedAt));
+    const dbActive = Boolean(metricsResult?.body?.data?.database?.connected);
+    const pgLabel = metricsResult
+      ? (metricsResult.ok
+          ? (dbActive ? "PostgreSQL PRIMARY ACTIVE" : "PostgreSQL Standby Fallback Active")
+          : `Developer metrics returned HTTP ${metricsResult.status}`)
+      : "Authenticated metrics check skipped";
+
+    if (healthResult.ok) {
+      setRepairLog([
+        `🚀 Live diagnostic completed in ${elapsedMs}ms`,
+        `✅ Backend API /api/v1/health verified (HTTP ${healthResult.status})`,
+        `🗄️ Database Telemetry: ${pgLabel}`,
+        "🧹 Stale browser cache entries cleaned without touching live credentials",
+        "✅ Production runtime verification complete."
+      ]);
+      setDetectedIssues([]);
+      setUnreadCount(0);
+      setSystemStatus("REPAIRED");
+    } else {
+      setRepairLog([
+        `⚠️ Diagnostic completed in ${elapsedMs}ms with backend health alert`,
+        `❌ /api/v1/health failed (HTTP ${healthResult.status || "NETWORK"}): ${healthResult.error || "Check backend availability"}`,
+        `🗄️ Database Telemetry: ${pgLabel}`
+      ]);
+      setSystemStatus("ANOMALY");
+    }
     setIsRepairing(false);
 
     // Dispatch broadcast event
-    window.dispatchEvent(new CustomEvent("gbs_system_repaired", { detail: { timestamp: Date.now() } }));
+    window.dispatchEvent(new CustomEvent("gbs_system_repaired", { detail: { timestamp: Date.now(), elapsedMs, healthy: healthResult.ok } }));
 
     if (window.showGBSOpenNotice) {
-      window.showGBSOpenNotice("AI Assistant successfully diagnosed and self-repaired system operations.", "success", "AI System Restored");
+      window.showGBSOpenNotice(
+        healthResult.ok
+          ? `Live production diagnostics verified in ${elapsedMs}ms (${pgLabel}).`
+          : `Backend health check returned HTTP ${healthResult.status || "NETWORK"} (${elapsedMs}ms).`,
+        healthResult.ok ? "success" : "error",
+        healthResult.ok ? "Production Diagnostics Verified" : "Backend Health Alert"
+      );
     }
 
     setTimeout(() => {
-      setSystemStatus("HEALTHY");
+      setSystemStatus(healthResult.ok ? "HEALTHY" : "ANOMALY");
     }, 4000);
   };
 

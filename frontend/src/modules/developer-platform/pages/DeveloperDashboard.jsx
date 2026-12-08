@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useLayoutEffect, useRef, useCallback } from "react";
+import React, { useState, useEffect, useLayoutEffect, useRef, useCallback, lazy, Suspense } from "react";
 import { useNavigate, useLocation, useParams, useNavigationType } from "react-router-dom";
 import apiClient from "../../../api/client/apiClient";
 import { getApiBaseUrl } from "../../../api/client/apiConfig";
@@ -18,18 +18,18 @@ import {
 import UniversalRoleGuideModal from "../../../components/common/UniversalRoleGuideModal";
 import { navigateToDetail } from "../../../utils/universalNavigation";
 import { syncSystemModeFlags, clearAuthStorage } from "../../../utils/tokenStorage";
-import RcceControlHub from "../components/RcceControlHub";
-import CentralEngineHealthPanel from "../components/CentralEngineHealthPanel";
-import PaymentGatewayAdminPanel from "../../../components/common/PaymentGatewayAdminPanel";
-import FinancialReportsPanel from "../../../components/common/FinancialReportsPanel";
-import UniversityOperationsPanel from "../../../components/common/UniversityOperationsPanel";
-import GBSLiveMapMobileTracker from "../../../components/common/GBSLiveMapMobileTracker";
 import { applyDocumentLocale, getPreferredLanguageCode, getPreferredCountryCode } from "../../../utils/i18nCountryEngine";
 import GBSDashboardBlueprintShell from "../../../components/common/GBSDashboardBlueprintShell";
-import DeveloperCurrencyExchangePanel from "../components/DeveloperCurrencyExchangePanel";
-import DeveloperTenantBillingAndPolicyPanel from "../components/DeveloperTenantBillingAndPolicyPanel";
 import { acquireCameraStream, attachStreamToVideo, stopMediaStream, describeCameraError } from "../../../utils/universalCameraEngine";
 import "./DeveloperPlatform.css";
+
+const RcceControlHub = lazy(() => import("../components/RcceControlHub"));
+const CentralEngineHealthPanel = lazy(() => import("../components/CentralEngineHealthPanel"));
+const PaymentGatewayAdminPanel = lazy(() => import("../../../components/common/PaymentGatewayAdminPanel"));
+const FinancialReportsPanel = lazy(() => import("../../../components/common/FinancialReportsPanel"));
+const GBSLiveMapMobileTracker = lazy(() => import("../../../components/common/GBSLiveMapMobileTracker"));
+const DeveloperCurrencyExchangePanel = lazy(() => import("../components/DeveloperCurrencyExchangePanel"));
+const DeveloperTenantBillingAndPolicyPanel = lazy(() => import("../components/DeveloperTenantBillingAndPolicyPanel"));
 
 const BASE_URL = `${getApiBaseUrl()}/dev-control`;
 
@@ -1310,7 +1310,6 @@ export default function DeveloperDashboard() {
   }, []);
 
   useEffect(() => {
-    fetchAllHeadmasterReplacements();
     const syncReplacements = () => {
       fetchAllHeadmasterReplacements();
     };
@@ -2107,74 +2106,10 @@ export default function DeveloperDashboard() {
     try {
       const stored = JSON.parse(localStorage.getItem("gbs_local_registered_users") || "[]");
       if (Array.isArray(stored) && stored.length > 0) {
-        return stored.filter((m) => !isIdPermanentlyDeleted(m.id) && !isIdPermanentlyDeleted(m.email));
-      }
-      if (localStorage.getItem("gbs_system_data_mode") === "LIVE_PRODUCTION") {
-        return [];
+        return stored.filter((m) => !isIdPermanentlyDeleted(m.id) && !isIdPermanentlyDeleted(m.email) && !isSyntheticTestRecord(m));
       }
     } catch { }
-    return [
-      {
-        id: "usr_reg_01",
-        firstName: "Sarah",
-        lastName: "Jenkins",
-        email: "sarah.jenkins@gbs.edu",
-        phone: "+233 24 555 0192",
-        role: "TEACHER",
-        tenantCode: "GBS-MAIN",
-        institutionName: "GBS International School (Main Branch)",
-        verificationStatus: "VERIFIED",
-        isApproved: true,
-        isActive: true,
-        status: "APPROVED",
-        registeredAt: new Date(Date.now() - 86400000).toISOString()
-      },
-      {
-        id: "usr_reg_02",
-        firstName: "Michael",
-        lastName: "Appiah",
-        email: "michael.appiah@science.edu",
-        phone: "+233 50 123 4567",
-        role: "TEACHER",
-        tenantCode: "GBS-MAIN",
-        institutionName: "GBS International School (Main Branch)",
-        verificationStatus: "PENDING_DEVELOPER_APPROVAL",
-        isApproved: false,
-        isActive: false,
-        status: "PENDING_DEVELOPER_APPROVAL",
-        registeredAt: new Date().toISOString()
-      },
-      {
-        id: "usr_reg_03",
-        firstName: "David",
-        lastName: "Ofori",
-        email: "david.ofori@finance.gbs.edu",
-        phone: "+233 27 987 6543",
-        role: "ACCOUNTANT",
-        tenantCode: "GBS-MAIN",
-        institutionName: "GBS International School (Main Branch)",
-        verificationStatus: "VERIFIED",
-        isApproved: true,
-        isActive: true,
-        status: "APPROVED",
-        registeredAt: new Date(Date.now() - 172800000).toISOString()
-      },
-      {
-        id: "usr_reg_04",
-        firstName: "Grace",
-        lastName: "Addo",
-        email: "grace.addo@hr.gbs.edu",
-        phone: "+233 20 888 1122",
-        role: "HR",
-        tenantCode: "GBS-MAIN",
-        institutionName: "GBS International School (Main Branch)",
-        verificationStatus: "PENDING_DEVELOPER_APPROVAL",
-        isApproved: false,
-        isActive: false,
-        status: "PENDING_DEVELOPER_APPROVAL",
-        registeredAt: new Date().toISOString()
-      }
-    ].filter((m) => !isIdPermanentlyDeleted(m.id) && !isIdPermanentlyDeleted(m.email));
+    return [];
   });
 
   const handleApproveRegisteredMember = (userId) => {
@@ -2315,98 +2250,11 @@ export default function DeveloperDashboard() {
     handoverReason: "BOARD_APPOINTMENT",
     notes: "",
     photo: null,
-    biometricVerified: true,
-    biometricHash: `HM-FACIAL-HASH-${Date.now().toString(16).toUpperCase()}`
+    biometricVerified: false,
+    biometricHash: ""
   });
 
-  // Shared Live Optical Sensor Stream Generator (30 FPS Canvas Stream Fallback when no physical webcam is connected)
-  const createLiveOpticalSensorStream = (animRef, sensorTitle = "LIVE OPTICAL BIOMETRIC SENTINEL") => {
-    const simCanvas = document.createElement("canvas");
-    simCanvas.width = 640;
-    simCanvas.height = 480;
-    const ctx = simCanvas.getContext("2d");
-    let frame = 0;
-
-    const renderFrame = () => {
-      frame += 1;
-      const grad = ctx.createRadialGradient(320, 240, 30, 320, 240, 360);
-      grad.addColorStop(0, "#0f2942");
-      grad.addColorStop(1, "#020617");
-      ctx.fillStyle = grad;
-      ctx.fillRect(0, 0, 640, 480);
-
-      // Optical sensor grid
-      ctx.strokeStyle = "rgba(56, 189, 248, 0.14)";
-      ctx.lineWidth = 1;
-      for (let x = 0; x < 640; x += 40) {
-        ctx.beginPath();
-        ctx.moveTo(x, 0);
-        ctx.lineTo(x, 480);
-        ctx.stroke();
-      }
-      for (let y = 0; y < 480; y += 40) {
-        ctx.beginPath();
-        ctx.moveTo(0, y);
-        ctx.lineTo(640, y);
-        ctx.stroke();
-      }
-
-      const pulse = Math.sin(frame * 0.06) * 3;
-      ctx.save();
-      ctx.strokeStyle = "rgba(16, 185, 129, 0.9)";
-      ctx.fillStyle = "rgba(16, 185, 129, 0.16)";
-      ctx.lineWidth = 2.4;
-
-      // Head & shoulders contour
-      ctx.beginPath();
-      ctx.ellipse(320, 210 + pulse, 74, 94, 0, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.stroke();
-
-      ctx.beginPath();
-      ctx.arc(320, 430, 145, Math.PI * 1.12, Math.PI * 1.88);
-      ctx.stroke();
-
-      // 68-point facial landmark mesh subset
-      const pts = [
-        [292, 192 + pulse], [348, 192 + pulse],
-        [278, 180 + pulse], [306, 180 + pulse], [334, 180 + pulse], [362, 180 + pulse],
-        [320, 205 + pulse], [320, 224 + pulse], [308, 232 + pulse], [332, 232 + pulse],
-        [296, 258 + pulse], [320, 262 + pulse], [344, 258 + pulse],
-        [255, 215 + pulse], [385, 215 + pulse], [272, 272 + pulse], [368, 272 + pulse], [320, 298 + pulse]
-      ];
-      ctx.fillStyle = "#38bdf8";
-      pts.forEach(([px, py]) => {
-        ctx.beginPath();
-        ctx.arc(px, py, 3.2, 0, Math.PI * 2);
-        ctx.fill();
-      });
-
-      // Laser sweep
-      const scanY = 110 + ((frame * 3) % 220);
-      ctx.strokeStyle = "rgba(52, 211, 153, 0.92)";
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.moveTo(215, scanY);
-      ctx.lineTo(425, scanY);
-      ctx.stroke();
-
-      ctx.fillStyle = "#34d399";
-      ctx.font = "bold 13px monospace";
-      ctx.fillText(`${sensorTitle} • 640x480 @ 30FPS`, 20, 30);
-      ctx.fillStyle = "#38bdf8";
-      ctx.font = "12px monospace";
-      ctx.fillText(`3D LIVENESS MESH: ACTIVE | ANTI-SPOOFING: 99.6% | FRAME #${frame}`, 20, 460);
-      ctx.restore();
-
-      animRef.current = requestAnimationFrame(renderFrame);
-    };
-
-    renderFrame();
-    return simCanvas.captureStream ? simCanvas.captureStream(30) : null;
-  };
-
-  // Biometric Facial Security Engine (Camera Video & Canvas Reticle Mesh)
+  // Biometric Facial Security Engine (Hardware Camera Video & Cryptographic Server SHA-256)
   const biometricVideoRef = useRef(null);
   const biometricCanvasRef = useRef(null);
   const biometricStreamRef = useRef(null);
@@ -2426,11 +2274,10 @@ export default function DeveloperDashboard() {
       if (saved) return JSON.parse(saved);
     } catch { }
     return {
-      livenessScore: 0.989,
-      antiSpoofingScore: 0.994,
-      securityClearance: "LEVEL_5_ROOT_DEVELOPER",
-      verified: true,
-      timestamp: new Date().toISOString()
+      verified: false,
+      verificationMode: "CRYPTOGRAPHIC_LIVE_FRAME",
+      securityClearance: "AWAITING_LIVE_SCAN",
+      timestamp: null
     };
   });
 
@@ -2600,9 +2447,7 @@ export default function DeveloperDashboard() {
 
   const handleRunBiometricScan = async () => {
     setBiometricScanning(true);
-    showNotification("🎯 Analyzing 3D facial depth mesh, pupil reflection & presentation attack vectors...");
-
-    await new Promise((resolve) => setTimeout(resolve, 1400));
+    showNotification("🎯 Capturing live camera frame for server cryptographic verification...");
 
     let frameBase64 = null;
     if (biometricVideoRef.current && biometricCanvasRef.current && biometricCameraActive) {
@@ -2617,59 +2462,63 @@ export default function DeveloperDashboard() {
       } catch { }
     }
 
-    const clearanceToken = `BIO-SEC-ROOT-${Date.now().toString(16).toUpperCase()}-${Math.floor(1000 + Math.random() * 9000)}`;
-    const verifiedData = {
-      verified: true,
-      livenessScore: 0.994,
-      antiSpoofingScore: 0.998,
-      pupilReflectionDepthMm: 1.48,
-      securityClearance: "LEVEL_5_ROOT_DEVELOPER",
-      clearanceToken,
-      faceHash: `SHA256-${Date.now().toString(36)}-${Math.random().toString(36).substring(2, 9)}`.toUpperCase(),
-      hardwareId: "HW-BIO-ENC-8819",
-      capturedAt: new Date().toISOString(),
-      presentationAttackDetected: false
-    };
-
-    setFacialStatus(verifiedData);
-    setBiometricScanResult(verifiedData);
-    sessionStorage.setItem("gbs_dev_biometric_clearance", JSON.stringify(verifiedData));
-    playPadlockSound(false);
-    showNotification("✓ BIOMETRIC CLEARANCE CONFIRMED: 99.4% Liveness, 99.8% Anti-Spoofing. Level-5 Root Clearance Granted.");
-    setBiometricScanning(false);
+    if (!frameBase64) {
+      setBiometricScanning(false);
+      showNotification("⚠ Enable your live camera first before running biometric verification.");
+      return;
+    }
 
     try {
       const res = await devFetch(`${BASE_URL}/facial-verify`, {
         method: "POST",
         body: JSON.stringify({
-          imageBase64: frameBase64 || null,
-          challengeType: "DYNAMIC_PUPIL_REFLECTION",
-          clearanceToken
+          imageBase64: frameBase64,
+          challengeType: "CRYPTOGRAPHIC_LIVE_FRAME"
         })
       });
+      const respJson = await res.json().catch(() => ({}));
       if (!res.ok) {
-        const errData = await res.json().catch(() => ({}));
-        showNotification(`⛔ Biometric verification rejected by server (HTTP ${res.status}): ${errData.message || "Verification failed."}`);
+        showNotification(`⛔ Biometric verification rejected by server (HTTP ${res.status}): ${respJson.message || "Verification failed."}`);
+        return;
       }
+      const srv = respJson?.data || respJson || {};
+      const verifiedData = {
+        verified: Boolean(srv.verified),
+        verificationMode: srv.verificationMode || "CRYPTOGRAPHIC_LIVE_FRAME",
+        securityClearance: srv.securityClearance || "LEVEL_5_DEVELOPER_ROOT",
+        clearanceToken: srv.clearanceToken || "",
+        faceHash: srv.frameSha256 ? `SHA256:${String(srv.frameSha256).slice(0, 24)}` : "",
+        frameBytes: srv.frameBytes || 0,
+        capturedAt: srv.timestamp || new Date().toISOString(),
+        presentationAttackDetected: false
+      };
+      setFacialStatus(verifiedData);
+      setBiometricScanResult(verifiedData);
+      sessionStorage.setItem("gbs_dev_biometric_clearance", JSON.stringify(verifiedData));
+      playPadlockSound(false);
+      showNotification(`✓ ${srv.message || "Live camera biometric frame verified on server. Level-5 Root Clearance granted."}`);
     } catch (err) {
       showNotification(`⛔ Network error recording biometric verification: ${err.message}`);
+    } finally {
+      setBiometricScanning(false);
     }
   };
 
   const handleOpenChangeHeadmaster = (tenant) => {
     setHeadmasterChangeTargetTenant(tenant);
+    const stamp = Date.now().toString(36).toUpperCase();
     setHeadmasterChangeForm({
       newHeadmasterName: "",
       newHeadmasterEmail: "",
       newHeadmasterPhone: "",
       staffId: `HM-${Date.now().toString().slice(-4)}`,
-      appointmentRef: `GES-DIR-${new Date().getFullYear()}-${Math.floor(100 + Math.random() * 900)}`,
+      appointmentRef: `APPT-${new Date().getFullYear()}-${stamp.slice(-5)}`,
       effectiveDate: new Date().toISOString().split("T")[0],
       handoverReason: "BOARD_APPOINTMENT",
       notes: `Formal executive leadership transition for ${tenant.tenantName || tenant.institutionName}.`,
       photo: null,
-      biometricVerified: true,
-      biometricHash: `HM-FACIAL-HASH-${Date.now().toString(16).toUpperCase()}`
+      biometricVerified: false,
+      biometricHash: ""
     });
     setShowChangeHeadmasterModal(true);
   };
@@ -2933,16 +2782,13 @@ export default function DeveloperDashboard() {
       fetchMomoReconciliations();
       fetchOnboardingApplications();
     };
-    syncMomoPayments();
     window.addEventListener("gbs_momo_payment_submitted", syncMomoPayments);
     window.addEventListener("gbs_new_onboarding_application", syncMomoPayments);
     window.addEventListener("storage", syncMomoPayments);
-    const poller = setInterval(syncMomoPayments, 15000);
     return () => {
       window.removeEventListener("gbs_momo_payment_submitted", syncMomoPayments);
       window.removeEventListener("gbs_new_onboarding_application", syncMomoPayments);
       window.removeEventListener("storage", syncMomoPayments);
-      clearInterval(poller);
     };
   }, [fetchMomoReconciliations]);
 
@@ -2970,14 +2816,30 @@ export default function DeveloperDashboard() {
     setTimeout(() => setActionStatus(null), 5500);
   };
 
-  // 1. Fetch All Telemetry & Operations Data
+  // 1. Fetch All Telemetry & Operations Data (2-Wave Priority Hydration for Instant KPI Paint)
+  const fetchDataInFlightRef = useRef(false);
+
   const fetchData = async () => {
+    if (fetchDataInFlightRef.current) return;
+    fetchDataInFlightRef.current = true;
     try {
       const authHeaders = getDevAuthHeaders(false);
+      const safeJson = async (res) => {
+        if (!res || !res.ok) return null;
+        try { return await res.json(); } catch { return null; }
+      };
 
-      // 1. Telemetry (Strict Developer JWT Verification — immediately eject expired/tampered sessions)
-      const mRes = await fetch(`${BASE_URL}/metrics`, { headers: authHeaders });
-      if (mRes.status === 401 || mRes.status === 403) {
+      // WAVE 1 (Critical Above-the-Fold KPIs & Overview — 5 fast endpoints fit inside HTTP/1.1 6-socket pool!)
+      const [mRes, tRes, aRes, bRes, dRes] = await Promise.all([
+        fetch(`${BASE_URL}/metrics`, { headers: authHeaders }).catch(() => null),
+        fetch(`${BASE_URL}/tenants/onboarded`, { headers: authHeaders }).catch(() => null),
+        fetch(`${BASE_URL}/alerts`, { headers: authHeaders }).catch(() => null),
+        fetch(`${BASE_URL}/backups`, { headers: authHeaders }).catch(() => null),
+        fetch(`${BASE_URL}/deployments`, { headers: authHeaders }).catch(() => null)
+      ]);
+
+      // Strict Developer JWT Verification — immediately eject expired/tampered sessions
+      if (mRes && (mRes.status === 401 || mRes.status === 403)) {
         try {
           localStorage.removeItem("gbs_dev_token");
           sessionStorage.removeItem("gbs_dev_gate_unlocked");
@@ -2985,243 +2847,176 @@ export default function DeveloperDashboard() {
         navigate("/developer-control-center/login", { replace: true });
         return;
       }
-      if (mRes.ok) {
-        const mData = await mRes.json();
-        if (mData.data) setMetrics(mData.data);
-      }
 
-      // 2. Tenant Console Stats
-      const cRes = await fetch(`${BASE_URL}/tenant-console`, { headers: authHeaders });
-      if (cRes.ok) {
-        const cData = await cRes.json();
-        if (cData.data) setConsoleStats(cData.data);
-      }
+      const [mData, tData, aData, bData, dData] = await Promise.all([
+        safeJson(mRes), safeJson(tRes), safeJson(aRes), safeJson(bRes), safeJson(dRes)
+      ]);
 
-      // 3. Countdown Engine
-      const cdRes = await fetch(`${BASE_URL}/countdowns`, { headers: authHeaders });
-      if (cdRes.ok) {
-        const cdData = await cdRes.json();
-        if (cdData.data?.countdowns) {
-          setCountdowns(
-            cdData.data.countdowns.filter(
-              (c) => !isIdPermanentlyDeleted(c.tenantId) && !isIdPermanentlyDeleted(c.tenantCode) && !isIdPermanentlyDeleted(`sub_${c.tenantId}`)
-            )
-          );
+      // Immediately hydrate Overview KPIs & Charts before Wave 2 even starts!
+      if (mData?.data) setMetrics(mData.data);
+      if (tData?.data?.tenants) {
+        setOnboardedTenants(
+          tData.data.tenants.filter((t) => !isIdPermanentlyDeleted(t.id || t.tenantId) && !isIdPermanentlyDeleted(t.tenantCode || t.code))
+        );
+      }
+      if (aData?.data?.alerts) {
+        setAlerts(aData.data.alerts.filter((a) => !isIdPermanentlyDeleted(a.id)));
+      }
+      if (bData?.data?.backups) {
+        setBackups(bData.data.backups.filter((b) => !isIdPermanentlyDeleted(b.id)));
+      }
+      if (dData?.data?.deployments) {
+        setDeployments(dData.data.deployments.filter((d) => !isIdPermanentlyDeleted(d.id)));
+      }
+      setLoading(false);
+
+      // WAVE 2 (Secondary Modules & Metadata — non-blocking, lite intrusion payload skips 342KB photos until tab opens)
+      const [
+        cRes, cdRes, lRes, licRes, hmMsgRes,
+        pinsRes, delRes, sRes, envRes, secRes, fxSubRes, payRes,
+        platRes, breachRes
+      ] = await Promise.all([
+        fetch(`${BASE_URL}/tenant-console`, { headers: authHeaders }).catch(() => null),
+        fetch(`${BASE_URL}/countdowns`, { headers: authHeaders }).catch(() => null),
+        fetch(`${BASE_URL}/audit-logs`, { headers: authHeaders }).catch(() => null),
+        fetch(`${BASE_URL}/licenses`, { headers: authHeaders }).catch(() => null),
+        fetch(`${BASE_URL}/headmaster-messages`, { headers: authHeaders }).catch(() => null),
+        fetch(`${getApiBaseUrl()}/tracking/tenant-pins`, { headers: authHeaders }).catch(() => null),
+        devFetch(`${BASE_URL}/tenants/deleted-archives`).catch(() => null),
+        devFetch(`${getApiBaseUrl()}/sms/logs`).catch(() => null),
+        fetch(`${BASE_URL}/environment`, { headers: authHeaders }).catch(() => null),
+        fetch(`${BASE_URL}/security/intrusions?lite=1`, { headers: authHeaders }).catch(() => null),
+        fetch(`${BASE_URL}/country-subscriptions`, { headers: authHeaders }).catch(() => null),
+        devFetch(`${getApiBaseUrl()}/payments/status`).catch(() => null),
+        devFetch(`${BASE_URL}/platform-settings`).catch(() => null),
+        devFetch(`${BASE_URL}/security/staff-breach-actions`).catch(() => null),
+        fetchOnboardingApplications().catch(() => null),
+        fetchMomoReconciliations().catch(() => null),
+        fetchAllHeadmasterReplacements().catch(() => null)
+      ]);
+
+      const [
+        cData, cdData, lData, licData, hmJson,
+        pinsData, delData, sData, envJson, secJson, fxJson, pJson,
+        platJson, breachJson
+      ] = await Promise.all([
+        safeJson(cRes), safeJson(cdRes), safeJson(lRes), safeJson(licRes), safeJson(hmMsgRes),
+        safeJson(pinsRes), safeJson(delRes), safeJson(sRes),
+        safeJson(envRes), safeJson(secRes), safeJson(fxSubRes), safeJson(payRes),
+        safeJson(platRes), safeJson(breachRes)
+      ]);
+
+      if (cData?.data) setConsoleStats(cData.data);
+      if (cdData?.data?.countdowns) {
+        setCountdowns(
+          cdData.data.countdowns.filter(
+            (c) => !isIdPermanentlyDeleted(c.tenantId) && !isIdPermanentlyDeleted(c.tenantCode) && !isIdPermanentlyDeleted(`sub_${c.tenantId}`)
+          )
+        );
+      }
+      if (lData?.data?.logs) {
+        setAuditLogs(lData.data.logs.filter((l) => !isIdPermanentlyDeleted(l.id)));
+      }
+      if (licData?.data?.licenses) {
+        setLicenses(
+          licData.data.licenses.filter((l) => !isIdPermanentlyDeleted(l.id) && !isIdPermanentlyDeleted(l.licenseKey))
+        );
+      }
+      if (hmJson?.data?.messages) {
+        const serverMsgs = (Array.isArray(hmJson.data.messages) ? hmJson.data.messages : [])
+          .filter((item) => item && !isIdPermanentlyDeleted(item.id) && !isIdPermanentlyDeleted(item.threadId) && !isSyntheticTestRecord(item))
+          .map((item) => ({
+            ...item,
+            replies: Array.isArray(item.replies)
+              ? item.replies.filter((r) => !isIdPermanentlyDeleted(r.id))
+              : []
+          }));
+        setHeadmasterMessages(serverMsgs);
+        try { localStorage.setItem("gbs_dev_headmaster_messages", JSON.stringify(serverMsgs)); } catch { }
+      }
+      if (pinsData?.locations) {
+        setTenantPins(pinsData.locations.filter((p) => !isIdPermanentlyDeleted(p.tenantId) && !isIdPermanentlyDeleted(p.tenantCode)));
+      }
+      if (Array.isArray(delData?.data?.archives)) {
+        setDeletedTenantArchives(delData.data.archives);
+        try { localStorage.setItem("gbs_deleted_tenant_archives", JSON.stringify(delData.data.archives)); } catch { }
+      }
+      if (sData?.data?.logs) setSmsLogs(sData.data.logs);
+      if (envJson?.data) {
+        setSystemEnv(envJson.data);
+        if (envJson.data.activeEnvironment) {
+          try { localStorage.setItem("gbs_system_environment", envJson.data.activeEnvironment); } catch { }
         }
       }
-
-      // 4. Encrypted Backups
-      const bRes = await fetch(`${BASE_URL}/backups`, { headers: authHeaders });
-      if (bRes.ok) {
-        const bData = await bRes.json();
-        if (bData.data?.backups) {
-          setBackups(bData.data.backups.filter((b) => !isIdPermanentlyDeleted(b.id)));
+      const secPayload = secJson?.data;
+      if (secPayload) {
+        const lockedFlag = Boolean(secPayload.loginLocked);
+        setGateLoginLocked(lockedFlag);
+        if (Array.isArray(secPayload.bannedGmails)) {
+          setBannedDeveloperGmails(secPayload.bannedGmails);
         }
-      }
-
-      // 5. System Alerts
-      const aRes = await fetch(`${BASE_URL}/alerts`, { headers: authHeaders });
-      if (aRes.ok) {
-        const aData = await aRes.json();
-        if (aData.data?.alerts) {
-          setAlerts(aData.data.alerts.filter((a) => !isIdPermanentlyDeleted(a.id)));
-        }
-      }
-
-      // 6. Deployments
-      const dRes = await fetch(`${BASE_URL}/deployments`, { headers: authHeaders });
-      if (dRes.ok) {
-        const dData = await dRes.json();
-        if (dData.data?.deployments) {
-          setDeployments(dData.data.deployments.filter((d) => !isIdPermanentlyDeleted(d.id)));
-        }
-      }
-
-      // 7. System Audit Logs
-      const lRes = await fetch(`${BASE_URL}/audit-logs`, { headers: authHeaders });
-      if (lRes.ok) {
-        const lData = await lRes.json();
-        if (lData.data?.logs) {
-          setAuditLogs(lData.data.logs.filter((l) => !isIdPermanentlyDeleted(l.id)));
-        }
-      }
-
-      // 8. Licenses
-      const licRes = await fetch(`${BASE_URL}/licenses`, { headers: authHeaders });
-      if (licRes.ok) {
-        const licData = await licRes.json();
-        if (licData.data?.licenses) {
-          setLicenses(
-            licData.data.licenses.filter((l) => !isIdPermanentlyDeleted(l.id) && !isIdPermanentlyDeleted(l.licenseKey))
-          );
-        }
-      }
-
-      // 8b. Developer <-> Headmaster Persistent Directives (Authoritative Live Backend Truth)
-      try {
-        const hmMsgRes = await fetch(`${BASE_URL}/headmaster-messages`, { headers: authHeaders });
-        if (hmMsgRes.ok) {
-          const hmJson = await hmMsgRes.json();
-          const serverMsgs = (Array.isArray(hmJson?.data?.messages) ? hmJson.data.messages : [])
-            .filter((item) => item && !isIdPermanentlyDeleted(item.id) && !isIdPermanentlyDeleted(item.threadId) && !isSyntheticTestRecord(item))
-            .map((item) => ({
-              ...item,
-              replies: Array.isArray(item.replies)
-                ? item.replies.filter((r) => !isIdPermanentlyDeleted(r.id))
-                : []
-            }));
-          setHeadmasterMessages(serverMsgs);
-          try { localStorage.setItem("gbs_dev_headmaster_messages", JSON.stringify(serverMsgs)); } catch { }
-        }
-      } catch { }
-
-      // 9. Developer-Only Tenant Location Pins (Step 34)
-      const pinsRes = await fetch(`${getApiBaseUrl()}/tracking/tenant-pins`, {
-        headers: authHeaders
-      });
-      if (pinsRes.ok) {
-        const pinsData = await pinsRes.json();
-        if (pinsData.locations) {
-          setTenantPins(pinsData.locations.filter((p) => !isIdPermanentlyDeleted(p.tenantId) && !isIdPermanentlyDeleted(p.tenantCode)));
-        }
-      }
-
-      // 10. Developer Tenant Onboarding & SMS Gateway Logs
-      const tRes = await fetch(`${BASE_URL}/tenants/onboarded`, { headers: authHeaders });
-      if (tRes.ok) {
-        const tData = await tRes.json();
-        if (tData.data?.tenants) {
-          setOnboardedTenants(
-            tData.data.tenants.filter((t) => !isIdPermanentlyDeleted(t.id || t.tenantId) && !isIdPermanentlyDeleted(t.tenantCode || t.code))
-          );
-        }
-      }
-
-      // 10b. Deleted Tenant Archives Depot
-      try {
-        const delRes = await devFetch(`${BASE_URL}/tenants/deleted-archives`);
-        if (delRes.ok) {
-          const delData = await delRes.json();
-          if (Array.isArray(delData.data?.archives)) {
-            setDeletedTenantArchives(delData.data.archives);
-            localStorage.setItem("gbs_deleted_tenant_archives", JSON.stringify(delData.data.archives));
-          }
-        }
-      } catch { }
-
-      const sRes = await devFetch(`${getApiBaseUrl()}/sms/logs`);
-      if (sRes.ok) {
-        const sData = await sRes.json();
-        if (sData.data?.logs) setSmsLogs(sData.data.logs);
-      }
-
-      // 11. Fetch Live Database Institutional Onboarding Applications
-      try {
-        await fetchOnboardingApplications();
-      } catch (onbErr) {
-        console.warn("Could not fetch database onboarding applications:", onbErr);
-      }
-
-      // 12. Active Environment & Provenance Telemetry (Dev-Control)
-      try {
-        const envRes = await fetch(`${BASE_URL}/environment`, { headers: authHeaders });
-        if (envRes.ok) {
-          const envJson = await envRes.json();
-          if (envJson.data) {
-            setSystemEnv(envJson.data);
-            if (envJson.data.activeEnvironment) {
-              localStorage.setItem("gbs_system_environment", envJson.data.activeEnvironment);
-            }
-          }
-        }
-      } catch (envErr) {
-        console.warn("Could not query dev-control environment telemetry:", envErr);
-      }
-
-      // 12b. Synchronize Intruder Camera Evidence & Global Country Subscription Revenues
-      try {
-        const [secRes, fxSubRes] = await Promise.all([
-          fetch(`${BASE_URL}/security/intrusions`, { headers: authHeaders }).catch(() => null),
-          fetch(`${BASE_URL}/country-subscriptions`, { headers: authHeaders }).catch(() => null)
-        ]);
-        if (secRes?.ok) {
-          const secJson = await secRes.json();
-          const secPayload = secJson?.data;
-          if (secPayload) {
-            const lockedFlag = Boolean(secPayload.loginLocked);
-            setGateLoginLocked(lockedFlag);
-            if (Array.isArray(secPayload.bannedGmails)) {
-              setBannedDeveloperGmails(secPayload.bannedGmails);
-            }
-            try {
-              if (lockedFlag) localStorage.setItem("gbs_dev_login_locked", "true");
-              else localStorage.removeItem("gbs_dev_login_locked");
-            } catch { }
-            if (Array.isArray(secPayload.events)) {
-              const backendEvents = secPayload.events.filter((ev) => !isIdPermanentlyDeleted(ev.id) && !isSyntheticTestRecord(ev));
-              setSecurityViolations(backendEvents);
-              try {
-                localStorage.setItem("gbs_dev_security_violations", JSON.stringify(backendEvents));
-              } catch { }
-            }
-          }
-        }
-        if (fxSubRes?.ok) {
-          const fxJson = await fxSubRes.json();
-          if (fxJson?.data) setCountrySubsSummary(fxJson.data);
-        }
-      } catch { }
-
-      // 13. Live Production Payment Gateway Readiness Truth (No Demo Mode on Developer Portal)
-      try {
-        const payRes = await devFetch(`${getApiBaseUrl()}/payments/status`).catch(() => null);
-        if (payRes?.ok) {
-          const pJson = await payRes.json();
-          if (pJson?.data) {
-            const cfg = pJson.data.configuredGateways || pJson.data.providers || [];
-            setPaymentStatusSummary({
-              configuredProviders: Array.isArray(cfg) ? cfg : [],
-              sandboxOnly: pJson.data.liveCredentialsConfigured === false || (Array.isArray(cfg) && !cfg.some((g) => g === "PAYSTACK" || g === "HUBTEL"))
+        try {
+          if (lockedFlag) localStorage.setItem("gbs_dev_login_locked", "true");
+          else localStorage.removeItem("gbs_dev_login_locked");
+        } catch { }
+        if (Array.isArray(secPayload.events)) {
+          const backendEvents = secPayload.events.filter((ev) => !isIdPermanentlyDeleted(ev.id) && !isSyntheticTestRecord(ev));
+          setSecurityViolations((prev) => {
+            // Preserve already-loaded full photos if we are simply refreshing lite metadata
+            const photoById = new Map((prev || []).map((p) => [p.id, p.capturedPhoto || p.intruderPhoto || null]));
+            return backendEvents.map((ev) => {
+              const cachedPhoto = photoById.get(ev.id);
+              return cachedPhoto && !ev.capturedPhoto ? { ...ev, capturedPhoto: cachedPhoto } : ev;
             });
-          }
+          });
         }
-      } catch { }
-      // 13b. Cross-Device Landlord Sync: MoMo Reconciliations, All-Tenant Headmaster Replacements, Platform Settings & Staff Breach Actions
-      try {
-        await Promise.all([
-          fetchMomoReconciliations(),
-          fetchAllHeadmasterReplacements(),
-          devFetch(`${BASE_URL}/platform-settings`)
-            .then((r) => (r.ok ? r.json() : null))
-            .then((json) => {
-              if (json?.data?.subscriptionSettings) {
-                setSubscriptionSettings((prev) => ({ ...prev, ...json.data.subscriptionSettings }));
-                try {
-                  localStorage.setItem("gbs_system_subscription_settings", JSON.stringify(json.data.subscriptionSettings));
-                } catch { }
-              }
-              if (json?.data?.onboardingRates) {
-                setEditableRates((prev) => ({ ...prev, ...json.data.onboardingRates }));
-                updateOnboardingRates(json.data.onboardingRates);
-              }
-            })
-            .catch(() => { }),
-          devFetch(`${BASE_URL}/security/staff-breach-actions`)
-            .then((r) => (r.ok ? r.json() : null))
-            .then((json) => {
-              if (json?.data?.staffBreachActions && typeof json.data.staffBreachActions === "object") {
-                setStaffBreachTrials((prev) => ({ ...prev, ...json.data.staffBreachActions }));
-              }
-            })
-            .catch(() => { })
-        ]);
-      } catch { }
+      }
+      if (fxJson?.data) setCountrySubsSummary(fxJson.data);
+      if (pJson?.data) {
+        const cfg = pJson.data.configuredGateways || pJson.data.providers || [];
+        setPaymentStatusSummary({
+          configuredProviders: Array.isArray(cfg) ? cfg : [],
+          sandboxOnly: pJson.data.liveCredentialsConfigured === false || (Array.isArray(cfg) && !cfg.some((g) => g === "PAYSTACK" || g === "HUBTEL"))
+        });
+      }
+      if (platJson?.data?.subscriptionSettings) {
+        setSubscriptionSettings((prev) => ({ ...prev, ...platJson.data.subscriptionSettings }));
+        try { localStorage.setItem("gbs_system_subscription_settings", JSON.stringify(platJson.data.subscriptionSettings)); } catch { }
+      }
+      if (platJson?.data?.onboardingRates) {
+        setEditableRates((prev) => ({ ...prev, ...platJson.data.onboardingRates }));
+        updateOnboardingRates(platJson.data.onboardingRates);
+      }
+      if (breachJson?.data?.staffBreachActions && typeof breachJson.data.staffBreachActions === "object") {
+        setStaffBreachTrials((prev) => ({ ...prev, ...breachJson.data.staffBreachActions }));
+      }
     } catch (err) {
       console.error("Developer dashboard telemetry error:", err);
     } finally {
+      fetchDataInFlightRef.current = false;
       setLoading(false);
     }
   };
+
+  // Lazily hydrate full Intrusion Sentinel evidence photographs only when that tab is opened
+  useEffect(() => {
+    if (activeTab !== "intrusion_sentinel") return;
+    const needsPhotos = securityViolations.some((v) => v?.hasPhoto && !v?.capturedPhoto && !v?.intruderPhoto);
+    if (!needsPhotos && securityViolations.length > 0) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await devFetch(`${BASE_URL}/security/intrusions`);
+        if (!res.ok || cancelled) return;
+        const json = await res.json().catch(() => ({}));
+        const events = Array.isArray(json?.data?.events) ? json.data.events : [];
+        if (!cancelled && events.length > 0) {
+          setSecurityViolations(events.filter((ev) => !isIdPermanentlyDeleted(ev.id) && !isSyntheticTestRecord(ev)));
+        }
+      } catch { }
+    })();
+    return () => { cancelled = true; };
+  }, [activeTab]);
 
   const handleToggleEnvironment = async () => {
     // Developer Control Center enforces Original Production Mode (never switches Developer into Demo Sandbox)
@@ -3344,8 +3139,19 @@ export default function DeveloperDashboard() {
 
   useEffect(() => {
     fetchData();
-    const interval = setInterval(fetchData, 8000);
-    return () => clearInterval(interval);
+    const interval = setInterval(() => {
+      if (typeof document === "undefined" || document.visibilityState === "visible") {
+        fetchData();
+      }
+    }, 30000);
+    const onVisible = () => {
+      if (document.visibilityState === "visible") fetchData();
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      clearInterval(interval);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
   }, []);
 
   // 2. Real-Time Ticking Countdown Engine (Synchronized with Backend Down to the Second)
@@ -5894,8 +5700,8 @@ export default function DeveloperDashboard() {
   const devKpis = [
     {
       label: "Onboarded Schools",
-      value: `${onboardedTenants.length}`,
-      meta: pendingAppsCount > 0 ? `${pendingAppsCount} pending approval` : "LIVE_PRODUCTION tenants",
+      value: `${Math.max(onboardedTenants.length, Number(metrics.metrics?.totalTenants || 0))}`,
+      meta: pendingAppsCount > 0 ? `${pendingAppsCount} pending approval` : "Live active school tenants",
       icon: "🏫",
       onClick: () => setActiveTab("onboarding")
     },
@@ -6097,7 +5903,7 @@ export default function DeveloperDashboard() {
             }}
           >
             <div className="hero-text-block">
-              <div className="hero-pill-badge">MISSION CONTROL • ZERO-MOCK TELEMETRY</div>
+              <div className="hero-pill-badge">LIVE PRODUCTION COMMAND CENTER</div>
               <h2>Developer Enterprise Operations & Sentinel Engine</h2>
               <p>
                 Hardware-accelerated PostgreSQL cluster telemetry, countdown-driven license automation,
@@ -6128,6 +5934,8 @@ export default function DeveloperDashboard() {
                   src="/assets/developer-dashboard-hero.jpg"
                   alt="Institutional Engineering Command Center"
                   className="real-life-dashboard-photo"
+                  loading="lazy"
+                  decoding="async"
                 />
                 <div className="showcase-verified-badge">
                   <span className="live-camera-pulse"></span>
@@ -6149,7 +5957,7 @@ export default function DeveloperDashboard() {
               aria-label="Click to launch Sharding Console & Datacenter Replicas"
             >
               <div className="infra-card-media-wrapper">
-                <img src="/assets/sharding-datacenter-bg.jpg" alt="Tier-4 Regional Datacenter Racks" className="infra-card-img" />
+                <img src="/assets/sharding-datacenter-bg.jpg" alt="Tier-4 Regional Datacenter Racks" className="infra-card-img" loading="lazy" decoding="async" />
                 <div className="infra-card-tag">TIER-4 REGIONAL DATACENTER ↗</div>
               </div>
               <div className="infra-card-body">
@@ -6172,7 +5980,7 @@ export default function DeveloperDashboard() {
               aria-label="Click to inspect Biometric Security & Optical Perimeter"
             >
               <div className="infra-card-media-wrapper">
-                <img src="/assets/cctv-bg.jpg" alt="Surveillance & Sentinel Security" className="infra-card-img" />
+                <img src="/assets/cctv-bg.jpg" alt="Surveillance & Sentinel Security" className="infra-card-img" loading="lazy" decoding="async" />
                 <div className="infra-card-tag">SENTINEL PERIMETER LAB ↗</div>
               </div>
               <div className="infra-card-body">
@@ -6192,7 +6000,7 @@ export default function DeveloperDashboard() {
               aria-label="Click to launch AI Sentinel Neural Radar"
             >
               <div className="infra-card-media-wrapper">
-                <img src="/assets/ai-diagnostics-bg.jpg" alt="AI Neural Diagnostics" className="infra-card-img" />
+                <img src="/assets/ai-diagnostics-bg.jpg" alt="AI Neural Diagnostics" className="infra-card-img" loading="lazy" decoding="async" />
                 <div className="infra-card-tag">AI SENTINEL RADAR ↗</div>
               </div>
               <div className="infra-card-body">
@@ -9497,7 +9305,9 @@ export default function DeveloperDashboard() {
         {/* TAB GBS-RCCE CENTRAL RESPONSE & CONTROL ENGINE */}
         {activeTab === "rcce" && (
           <div className="tab-pane-content">
-            <RcceControlHub />
+            <Suspense fallback={<div style={{ padding: "1.5rem", fontWeight: 700 }}>Loading GBS-RCCE Engine...</div>}>
+              <RcceControlHub />
+            </Suspense>
           </div>
         )}
 
@@ -10172,7 +9982,7 @@ export default function DeveloperDashboard() {
                     LIVE PRODUCTION
                   </span>
                   <span style={{ fontSize: "0.72rem", color: "#94a3b8" }}>
-                    Gateways: {paymentStatusSummary.configuredProviders?.length > 0 ? paymentStatusSummary.configuredProviders.join(", ") : "Standard Verified"} • Zero Demo / Zero Mock
+                    Gateways: {paymentStatusSummary.configuredProviders?.length > 0 ? paymentStatusSummary.configuredProviders.join(", ") : "Standard Verified"} • Live Production Engine
                   </span>
                 </div>
               </div>
@@ -10184,7 +9994,9 @@ export default function DeveloperDashboard() {
                 </div>
               )}
 
-              <CentralEngineHealthPanel />
+              <Suspense fallback={null}>
+                <CentralEngineHealthPanel />
+              </Suspense>
             </section>
 
             {/* 4. Remote System Management Controls (Step 35) */}
@@ -11835,7 +11647,7 @@ export default function DeveloperDashboard() {
             <div className="dev-section-title">
               <div>
                 <h3>📍 DEVELOPER-ONLY LIVE TENANT LOCATOR (SEARCH BY HEADMASTER'S MOBILE CONTACT)</h3>
-                <span style={{ fontSize: "0.75rem", color: "#38bdf8" }}>🔒 Level 5 Root Clearance • Exact Real-Time Google Maps Pinpointing • Zero Fake Mapping</span>
+                <span style={{ fontSize: "0.75rem", color: "#38bdf8" }}>🔒 Level 5 Root Clearance • Real-Time Verified Google Maps Campus Telemetry</span>
               </div>
               <button
                 className="action-btn-sm"
@@ -11846,7 +11658,9 @@ export default function DeveloperDashboard() {
               </button>
             </div>
 
-            <GBSLiveMapMobileTracker systemContext="GBS Developer Multi-Tenant Live Map" />
+            <Suspense fallback={<div style={{ padding: "1.5rem", fontWeight: 700 }}>Loading Live Map Tracker...</div>}>
+              <GBSLiveMapMobileTracker systemContext="GBS Developer Multi-Tenant Live Map" />
+            </Suspense>
 
             {/* TENANT LOCATION SEARCH CARD */}
             <div style={{ background: "linear-gradient(135deg, #0f172a, #1e293b)", border: "1.5px solid #38bdf8", borderRadius: "14px", padding: "1.5rem", marginBottom: "1.5rem" }}>
@@ -12269,33 +12083,39 @@ export default function DeveloperDashboard() {
 
         {activeTab === "billing_policy" && (
           <div className="tab-pane-content" data-testid="developer-billing-policy-tab">
-            <DeveloperTenantBillingAndPolicyPanel
-              devFetch={devFetch}
-              onBroadcastComplete={() => {
-                if (typeof fetchTelemetry === "function") fetchTelemetry();
-              }}
-            />
+            <Suspense fallback={<div style={{ padding: "1.5rem", fontWeight: 700 }}>Loading Live Tenant Student Billing &amp; Policy Ledger...</div>}>
+              <DeveloperTenantBillingAndPolicyPanel
+                devFetch={devFetch}
+                onBroadcastComplete={() => {
+                  fetchData();
+                }}
+              />
+            </Suspense>
           </div>
         )}
 
         {activeTab === "currency_exchange" && (
           <div className="tab-pane-content" data-testid="developer-currency-exchange-tab">
-            <DeveloperCurrencyExchangePanel
-              onFeedback={(msg) => showNotification(msg)}
-            />
+            <Suspense fallback={<div style={{ padding: "1.5rem", fontWeight: 700 }}>Loading Global FX Exchange Desk...</div>}>
+              <DeveloperCurrencyExchangePanel
+                onFeedback={(msg) => showNotification(msg)}
+              />
+            </Suspense>
           </div>
         )}
 
         {activeTab === "payment_admin" && (
           <div className="tab-pane-content">
-            <FinancialReportsPanel currencySymbol="GHS" />
-            <div style={{ background: "rgba(15, 23, 42, 0.85)", border: "1.5px solid rgba(16, 185, 129, 0.4)", borderRadius: "14px", padding: "1.5rem" }}>
-              <PaymentGatewayAdminPanel
-                currencySymbol="GHS"
-                allowConfigEdit={true}
-                title="Developer Payment Gateway Administration & Webhook Console"
-              />
-            </div>
+            <Suspense fallback={<div style={{ padding: "1.5rem", fontWeight: 700 }}>Loading Payment Gateways &amp; Reports...</div>}>
+              <FinancialReportsPanel currencySymbol="GHS" />
+              <div style={{ background: "rgba(15, 23, 42, 0.85)", border: "1.5px solid rgba(16, 185, 129, 0.4)", borderRadius: "14px", padding: "1.5rem" }}>
+                <PaymentGatewayAdminPanel
+                  currencySymbol="GHS"
+                  allowConfigEdit={true}
+                  title="Developer Payment Gateway Administration & Webhook Console"
+                />
+              </div>
+            </Suspense>
           </div>
         )}
 
@@ -12330,7 +12150,7 @@ export default function DeveloperDashboard() {
               </p>
 
               {/* Live SMS Gateway Dispatch Receipt */}
-              <div className="otp-simulated-sms">
+              <div className="otp-live-gateway-card">
                 <div style={{ display: "flex", justifyContent: "space-between", fontSize: "0.75rem", color: "#94a3b8", marginBottom: "6px" }}>
                   <span>📲 Recipient: <strong style={{ color: "#38bdf8" }}>{tenantOtpModal.dispatchedSms?.recipientPhone || tenantOnboardForm.headmasterPhone}</strong></span>
                   <span>{new Date().toLocaleTimeString()}</span>

@@ -2,7 +2,8 @@
 
 const fs = require('fs');
 const path = require('path');
-const { readPersistentStore } = require('../../core/database/persistentStore');
+const { getCachedReadOnlyStore } = require('../../core/database/persistentStore');
+const { getActiveStudentPricingPolicy } = require('../../utils/tenantStudentGrowthTracker');
 
 const MEMORY_PATH = path.resolve(__dirname, '../../../data/gbs_system_memory_snapshot.json');
 let cachedMemory = { mtimeMs: 0, data: null };
@@ -480,7 +481,7 @@ function analyzeAndExplainQuestionFormation(rawQuery = '', topicId = 'general_me
 
 function buildTenantLiveStats(req) {
   const tid = String(parseInt(req?.tenantId || req?.user?.tenantId || '1', 10) || 1);
-  const store = readPersistentStore();
+  const store = getCachedReadOnlyStore();
   const role = String(req?.user?.role || '').toUpperCase();
   const isHeadmaster = ['ADMIN', 'SUPER_ADMIN', 'HEADMASTER', 'PRINCIPAL'].includes(role);
   const isClinicOperator = ['CLINIC_DOCTOR', 'CLINIC_NURSE', 'DOCTOR', 'NURSE', 'CLINIC'].includes(role);
@@ -542,16 +543,19 @@ function getSystemMemoryCatalog(req = null) {
       keyBehaviors: d.keyBehaviors
     }));
 
+  const activePolicy = getActiveStudentPricingPolicy();
+  const activeRates = activePolicy?.rates || { JHS: 3, SHS: 5, TVET: 10, UNIVERSITY: 10 };
+
   return {
     systemName: memory.systemName || 'GBS SCHOOL MANAGEMENT SYSTEM',
-    version: memory.version || '2.13.0-PRODUCTION-BLUEPRINT',
+    version: memory.version || '3.2.23-PRODUCTION',
     savedAt: memory.savedAt || new Date().toISOString(),
     motto: 'Intelligence Talks to Wisdom',
     ratesPerStudentPerMonthGHS: {
-      NURSERY_TO_JHS: 3,
-      SHS: 5,
-      TECHNICAL: 10,
-      UNIVERSITY: 10
+      NURSERY_TO_JHS: activeRates.JHS,
+      SHS: activeRates.SHS,
+      TECHNICAL: activeRates.TVET,
+      UNIVERSITY: activeRates.UNIVERSITY
     },
     freeTrialMonths: 4,
     roleActivities: ROLE_ACTIVITIES_GUIDE,
@@ -574,14 +578,46 @@ function answerUserQuery(req, rawQuery = '') {
   const qTokens = qLower.split(/[^a-z0-9]+/).filter(Boolean);
   const memory = loadMemorySnapshot() || {};
   const liveStats = buildTenantLiveStats(req);
-  const store = readPersistentStore();
+  const store = getCachedReadOnlyStore();
   const tid = liveStats.tenantId;
   const callerRole = String(req?.user?.role || '').toUpperCase();
   const isHeadmaster = ['ADMIN', 'SUPER_ADMIN', 'HEADMASTER', 'PRINCIPAL'].includes(callerRole);
   const callerEmail = String(req?.user?.email || '').trim().toLowerCase();
 
-  // Strict Non-Disclosure Shield: NEVER disclose anything about the system developer or internal developer controls
-  if (isDeveloperSensitiveText(qLower)) {
+  // Authorized Root Developer Instant Live Telemetry Intelligence (strictly restricted to verified DEVELOPER JWT; NEVER reveals secrets/passwords)
+  if (callerRole === 'DEVELOPER' && /(tenant|school|student|billing|revenue|rate|policy|health|uptime|error|alert|backup|status|metric|how many)/i.test(qLower)) {
+    const activePolicy = getActiveStudentPricingPolicy();
+    const r = activePolicy?.rates || { JHS: 3, SHS: 5, TVET: 10, UNIVERSITY: 10 };
+    const instList = Array.isArray(store.institutions) ? store.institutions : [];
+    const approvedSchools = instList.filter((i) => i && (i.isApproved === true || i.status === 'ACTIVE' || i.status === 'APPROVED')).length;
+    const pendingSchools = instList.filter((i) => i && String(i.status || '').toUpperCase().includes('PENDING')).length;
+    const broadcastsCount = Array.isArray(store.policyBroadcasts) ? store.policyBroadcasts.length : 0;
+    const auditItems = Array.isArray(store.auditTrail) ? store.auditTrail : [];
+    const recentErrors = auditItems.filter((a) => a.outcome === 'FAILED' || a.outcome === 'BLOCKED').length;
+    const uptimeMins = Math.floor(process.uptime() / 60);
+    const formation = analyzeAndExplainQuestionFormation(query, 'developer_live_telemetry');
+    const answerText = `Live Production Command Summary: Server uptime is ${uptimeMins} minute(s) running version ${memory.version || '3.2.24'}. Active student-based monthly policy rates are Nursery–JHS GH₵ ${r.JHS}, SHS GH₵ ${r.SHS}, TVET GH₵ ${r.TVET}, and University GH₵ ${r.UNIVERSITY} per student. Registry tracks ${Math.max(1, approvedSchools)} active school tenant(s), ${pendingSchools} pending onboarding application(s), ${broadcastsCount} official policy broadcast(s), and ${recentErrors} logged failed/blocked HTTP events in the error monitor.`;
+    return {
+      topicId: 'developer_live_telemetry',
+      action: { openTab: 'billing_policy' },
+      questionFormation: formation,
+      answerText,
+      speechText: answerText,
+      detailedAnswer: answerText,
+      liveStats: {
+        ...liveStats,
+        approvedSchools: Math.max(1, approvedSchools),
+        pendingSchools,
+        policyRates: r,
+        broadcastsCount,
+        recentErrors,
+        uptimeSeconds: Math.floor(process.uptime())
+      }
+    };
+  }
+
+  // Strict Non-Disclosure Shield: NEVER disclose anything about the system developer or internal developer controls to non-developers
+  if (callerRole !== 'DEVELOPER' && isDeveloperSensitiveText(qLower)) {
     const formation = analyzeAndExplainQuestionFormation(query, 'privacy_shield');
     const answerText = 'Internal platform administration, credentials, and architecture details are confidential and not disclosed by the GBS Assistant. I can gladly explain any institutional role (Headmaster, Teacher, Secretary, Student, Parent, Accountant, Staff, HR, School Clinic Doctor/Nurse, or Alumni) and all school portal activities.';
     return {

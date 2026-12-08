@@ -5,7 +5,7 @@
 ================================================================================
 */
 
-const CACHE_NAME = "gbs-cache-v2026.34";
+const CACHE_NAME = "gbs-cache-v2026.35";
 const OFFLINE_URL = "/offline.html";
 
 const PRECACHE_ASSETS = [
@@ -88,6 +88,24 @@ self.addEventListener("fetch", (event) => {
   if (url.pathname.startsWith("/api/") || event.request.headers.get("range")) return;
 
   const isDocument = event.request.mode === "navigate" || event.request.headers.get("accept")?.includes("text/html") || url.pathname === "/manifest.json" || url.pathname === "/index.html";
+  const isImmutableHashedAsset = url.origin === self.location.origin && /^\/assets\/[^/]+-[A-Za-z0-9_-]{6,}\.(?:js|css)$/i.test(url.pathname);
+
+  // Cache-First for Vite content-hashed immutable JS/CSS chunks (instant <5ms load; new builds always get new hashes via Network-First HTML)
+  if (isImmutableHashedAsset) {
+    event.respondWith(
+      caches.match(event.request).then((cached) => {
+        if (cached) return cached;
+        return fetch(event.request).then((networkRes) => {
+          if (networkRes && networkRes.ok) {
+            const clone = networkRes.clone();
+            caches.open(CACHE_NAME).then((cache) => cache.put(event.request, clone)).catch(() => { });
+          }
+          return networkRes;
+        });
+      })
+    );
+    return;
+  }
 
   event.respondWith(
     fetch(isDocument ? new Request(event.request, { cache: "no-store" }) : event.request)

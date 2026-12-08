@@ -1,7 +1,6 @@
 import React, { useState, useEffect, useCallback } from "react";
 import { rcceApi, displayRcceNotice } from "../../../utils/rcceClient";
 import { copyTextSafely } from "../../../utils/safeWindow";
-import { resetDemoSandboxData } from "../../../utils/tokenStorage";
 import CentralEngineHealthPanel from "./CentralEngineHealthPanel";
 
 export default function RcceControlHub() {
@@ -187,16 +186,6 @@ export default function RcceControlHub() {
     });
   };
 
-  const handleResetDemoCounters = async () => {
-    await resetDemoSandboxData({ reloadPage: false });
-    displayRcceNotice({
-      success: true,
-      code: "RECORD_UPDATED_SUCCESS",
-      message: "All Demo Sandbox module trial counters (0/10) restored cleanly."
-    }, "DEMO SANDBOX RESET");
-    await loadSystemTelemetry();
-  };
-
   const handleInspectPrivacyUsers = async (e) => {
     e.preventDefault();
     const res = await rcceApi.inspectPrivacyUsers(privacyReason, privacyQuery);
@@ -232,13 +221,15 @@ export default function RcceControlHub() {
   const dbInfo = telemetry?.database || {};
   const livePool = poolStatus || telemetry?.connectionPool || dbInfo.connectionPool || {};
   const liveInfra = infraAudit || telemetry?.infrastructure || {};
-  const demoModules = Object.values(telemetry?.demoUsage?.modules || {});
 
-  const handleSimulatePoolAlert = async (pct) => {
-    const res = await rcceApi.simulatePoolThreshold(pct);
-    displayRcceNotice(res, pct >= 95 ? "CRITICAL 95% POOL ALERT" : "WARNING 80% POOL NOTICE");
+  const handleRefreshLivePool = async () => {
     await loadSystemTelemetry();
-    await loadNotifications();
+    displayRcceNotice({
+      success: true,
+      code: "POOL_STATUS_VERIFIED",
+      status: 200,
+      message: "Live PostgreSQL connection pool and cloud infrastructure telemetry refreshed."
+    }, "LIVE PRODUCTION POOL CHECK");
   };
 
   return (
@@ -274,7 +265,7 @@ export default function RcceControlHub() {
       <div style={{ display: "flex", gap: 8, borderBottom: "1px solid #1e293b", paddingBottom: 12, marginBottom: 20, flexWrap: "wrap" }}>
         {[
           { id: "catalogue", label: `📖 Response Catalogue (${catalogue.length})` },
-          { id: "telemetry", label: "🛰️ Live Engine & Demo 10-Cap" },
+          { id: "telemetry", label: "🛰️ Live Production Engine & Pool" },
           { id: "maintenance", label: `🛡️ Maintenance ${maintenanceStatus.active ? "(ACTIVE)" : "(Normal)"}` },
           { id: "audit", label: `📜 Audit Trail (${auditLogs.length})` },
           { id: "errors", label: `🚨 Error Monitor (${errorMonitor.totalIssues || 0})` },
@@ -410,7 +401,7 @@ export default function RcceControlHub() {
         </div>
       )}
 
-      {/* SUB-TAB 2: TRUE ENGINE TELEMETRY & DEMO 10-ENTRY CAP */}
+      {/* SUB-TAB 2: LIVE PRODUCTION ENGINE TELEMETRY & POOL */}
       {activeSubTab === "telemetry" && (
         <div style={{ display: "flex", flexDirection: "column", gap: 20 }}>
           <CentralEngineHealthPanel compact={true} />
@@ -504,17 +495,10 @@ export default function RcceControlHub() {
               <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
                 <button
                   type="button"
-                  onClick={() => handleSimulatePoolAlert(82)}
-                  style={{ background: "rgba(245, 158, 11, 0.18)", color: "#fbbf24", border: "1px solid #f59e0b", borderRadius: 6, padding: "6px 11px", fontSize: 11.5, fontWeight: 700, cursor: "pointer" }}
+                  onClick={handleRefreshLivePool}
+                  style={{ background: "rgba(16, 185, 129, 0.18)", color: "#34d399", border: "1px solid #10b981", borderRadius: 6, padding: "6px 12px", fontSize: 11.5, fontWeight: 700, cursor: "pointer" }}
                 >
-                  ⚠️ Test 80% Pool Warning
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleSimulatePoolAlert(96)}
-                  style={{ background: "rgba(239, 68, 68, 0.18)", color: "#f87171", border: "1px solid #ef4444", borderRadius: 6, padding: "6px 11px", fontSize: 11.5, fontWeight: 700, cursor: "pointer" }}
-                >
-                  🚨 Test 95% Critical Alert
+                  ⚡ Refresh Live Pool Telemetry
                 </button>
               </div>
             </div>
@@ -545,40 +529,6 @@ export default function RcceControlHub() {
                 <div>Enterprise Scale (Up to 100 Schools): {liveInfra.renderHostingEvaluation.estimatedMonthlyHostingCostSummary.recommendedEnterpriseMultiSchoolScaleUsd}</div>
               </div>
             )}
-          </div>
-
-          {/* Demo Sandbox 10-Entry Cap Monitor */}
-          <div style={{ background: "#0f172a", borderRadius: 10, padding: 18, border: "1px solid #334155" }}>
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 12, flexWrap: "wrap", gap: 10 }}>
-              <div>
-                <h4 style={{ margin: 0, color: "#fbbf24", fontSize: 15 }}>
-                  🟡 Demo Sandbox 10-Entry Limit Telemetry (Total Demo Entries Used: {telemetry?.demoUsage?.totalUsed ?? 0})
-                </h4>
-                <p style={{ margin: "4px 0 0 0", color: "#94a3b8", fontSize: 12 }}>
-                  Demo Sandbox runs identical production business rules and caps each module at 10 trial entries. Live Production accounts remain unlimited.
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={handleResetDemoCounters}
-                style={{ background: "rgba(212, 175, 55, 0.2)", color: "#fbbf24", border: "1px solid #d4af37", borderRadius: 8, padding: "7px 14px", fontSize: 12, fontWeight: 800, cursor: "pointer" }}
-              >
-                🔄 Reset Server Demo Counters (0/10)
-              </button>
-            </div>
-            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(210px, 1fr))", gap: 10 }}>
-              {demoModules.map((m) => (
-                <div key={m.module} style={{ background: "#020617", border: "1px solid #1e293b", borderRadius: 8, padding: "10px 12px" }}>
-                  <div style={{ fontSize: 12, fontWeight: 700, color: "#e2e8f0" }}>{m.label}</div>
-                  <div style={{ display: "flex", justifyContent: "space-between", marginTop: 6, fontSize: 12 }}>
-                    <span style={{ color: "#94a3b8" }}>{m.module}</span>
-                    <span style={{ fontWeight: 800, color: m.limitReached ? "#f87171" : "#34d399" }}>
-                      {m.used} / {m.limit}
-                    </span>
-                  </div>
-                </div>
-              ))}
-            </div>
           </div>
 
           {/* Live Session API Trace */}

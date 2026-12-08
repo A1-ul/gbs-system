@@ -470,7 +470,10 @@ const createDeployment = async (req, res, next) => {
 
 const rollbackDeployment = async (req, res, next) => {
   try {
-    const result = await devControlService.triggerDeploymentRollback(req.body.version, req.body.reason);
+    const result = await devControlService.triggerDeploymentRollback(
+      req.body?.version || req.body?.targetVersion,
+      req.body?.reason
+    );
     res.status(200).json({
       status: 'success',
       data: result
@@ -1203,9 +1206,23 @@ const resetDeveloperLockout = async (req, res, next) => {
 const getIntrusionEvents = async (req, res, next) => {
   try {
     const result = devControlService.getDeveloperIntrusionEvents();
+    const isLite = req.query?.lite === '1' || req.query?.lite === 'true';
+    const data = isLite && result && Array.isArray(result.events)
+      ? {
+          ...result,
+          liteMode: true,
+          events: result.events.map((ev) => {
+            const { capturedPhoto, intruderPhoto, snapshot, ...rest } = ev || {};
+            return {
+              ...rest,
+              hasPhoto: Boolean(capturedPhoto || intruderPhoto || snapshot)
+            };
+          })
+        }
+      : result;
     res.status(200).json({
       status: 'success',
-      data: result
+      data
     });
   } catch (error) {
     next(error);

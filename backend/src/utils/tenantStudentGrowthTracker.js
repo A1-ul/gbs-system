@@ -2,6 +2,7 @@
 
 const {
   readPersistentStore,
+  getCachedReadOnlyStore,
   writePersistentStore,
   isPermanentlyDeleted
 } = require('../core/database/persistentStore');
@@ -74,7 +75,7 @@ function getRatePerStudentForTier(tierInput = 'JHS') {
 }
 
 function getActiveStudentPricingPolicy() {
-  const store = readPersistentStore();
+  const store = getCachedReadOnlyStore();
   const savedRates = store.platformSettings?.onboardingRates || {};
   const meta = store.platformSettings?.pricingPolicyMeta || {};
   const rates = normalizeRatesObject(savedRates, DEFAULT_POLICY_RATES);

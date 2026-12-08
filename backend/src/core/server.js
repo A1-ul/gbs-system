@@ -271,7 +271,7 @@ app.get('/api/v1/app-version', (req, res) => {
     status: 'success',
     data: {
       bundleHash,
-      swVersion: 'gbs-cache-v2026.34',
+      swVersion: 'gbs-cache-v2026.35',
       autoUpdateEnabled: true,
       checkedAt: new Date().toISOString()
     }
@@ -1203,14 +1203,20 @@ const candidateDistPaths = [
 ];
 const frontendDistPath = candidateDistPaths.find(p => fs.existsSync(p));
 if (frontendDistPath) {
+  const HASHED_ASSET_RE = /[\\/]assets[\\/][^\\/]+-[A-Za-z0-9_-]{6,}\.(?:js|css)$/i;
+  const STATIC_MEDIA_RE = /\.(?:jpg|jpeg|png|webp|gif|svg|ico|woff2?|ttf|mp4)$/i;
   app.use(express.static(frontendDistPath, {
-    etag: false,
-    lastModified: false,
+    etag: true,
+    lastModified: true,
     setHeaders: (res, filePath) => {
-      if (filePath.endsWith('.html')) {
+      if (filePath.endsWith('.html') || /[\\/]sw\.js$/i.test(filePath)) {
         res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
         res.setHeader('Pragma', 'no-cache');
         res.setHeader('Expires', '0');
+      } else if (HASHED_ASSET_RE.test(filePath)) {
+        res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+      } else if (STATIC_MEDIA_RE.test(filePath)) {
+        res.setHeader('Cache-Control', 'public, max-age=86400');
       } else {
         res.setHeader('Cache-Control', 'public, max-age=0, must-revalidate');
       }
@@ -1223,7 +1229,11 @@ if (frontendDistPath) {
     const assetsDir = path.join(frontendDistPath, 'assets');
     const exactPath = path.join(assetsDir, requested);
     if (fs.existsSync(exactPath)) {
-      res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+      if (/-[A-Za-z0-9_-]{6,}\.(?:js|css)$/i.test(requested)) {
+        res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+      } else {
+        res.setHeader('Cache-Control', 'public, max-age=86400');
+      }
       return res.sendFile(exactPath);
     }
     const match = requested.match(/^([A-Za-z0-9_]+)-[A-Za-z0-9_-]+\.(js|css)$/);

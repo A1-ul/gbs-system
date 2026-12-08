@@ -495,6 +495,7 @@ function restoreDatabaseBackup(fileName) {
 
 module.exports = {
   readPersistentStore,
+  getCachedReadOnlyStore,
   writePersistentStore,
   addPermanentlyDeletedIds,
   isPermanentlyDeleted,

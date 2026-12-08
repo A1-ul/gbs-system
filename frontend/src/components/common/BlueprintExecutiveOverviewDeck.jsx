@@ -30,6 +30,8 @@ function buildSmoothPath(points) {
   return d;
 }
 
+let cachedDeckHealthState = null;
+
 export default function BlueprintExecutiveOverviewDeck({
   role = "ADMIN",
   roleLabel = "Portal",
@@ -46,13 +48,13 @@ export default function BlueprintExecutiveOverviewDeck({
 }) {
   const [chartWindow, setChartWindow] = useState("CURRENT"); // "CURRENT" | "COMPARE"
   const [hoveredIdx, setHoveredIdx] = useState(null);
-  const [healthState, setHealthState] = useState({
+  const [healthState, setHealthState] = useState(() => cachedDeckHealthState || {
     loaded: false,
     serverOnline: true,
     dbStatus: "CHECKING",
-    dbLabel: "Checking...",
-    securityLabel: "Active",
-    syncLabel: "Live",
+    dbLabel: "Syncing...",
+    securityLabel: "Protected",
+    syncLabel: "Active",
     checkedAt: null
   });
 
@@ -67,7 +69,7 @@ export default function BlueprintExecutiveOverviewDeck({
         const dbActive = Boolean(data.databaseActive ?? data.database?.active ?? data.database?.connected);
         const dbRole = String(data.database?.status || data.databaseRole || "").toUpperCase();
         const engineOnline = res.ok && String(data.centralEngine?.status || "ONLINE").toUpperCase() !== "MAINTENANCE";
-        setHealthState({
+        const nextHealth = {
           loaded: true,
           serverOnline: engineOnline,
           dbStatus: dbActive ? "ONLINE" : (dbRole.includes("DEGRAD") || dbRole.includes("STANDBY") ? "STANDBY" : "OFFLINE"),
@@ -75,10 +77,12 @@ export default function BlueprintExecutiveOverviewDeck({
           securityLabel: "Protected",
           syncLabel: typeof navigator !== "undefined" && navigator.onLine === false ? "Offline" : "Active",
           checkedAt: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
-        });
+        };
+        cachedDeckHealthState = nextHealth;
+        setHealthState(nextHealth);
       } catch {
         if (!active) return;
-        setHealthState({
+        const offlineHealth = {
           loaded: true,
           serverOnline: false,
           dbStatus: "OFFLINE",
@@ -86,7 +90,9 @@ export default function BlueprintExecutiveOverviewDeck({
           securityLabel: "Guarded",
           syncLabel: "Offline Queue",
           checkedAt: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
-        });
+        };
+        cachedDeckHealthState = offlineHealth;
+        setHealthState(offlineHealth);
       }
     };
     probeHealth();
