@@ -1,1711 +1,1568 @@
-import React, { useState, useEffect, useRef } from "react";
-import { useNavigate } from "react-router-dom";
+import React, { useState, useEffect, useRef, useCallback, useMemo } from "react";
+import { useLocation, useNavigate } from "react-router-dom";
 import apiClient from "../../api/client/apiClient";
 import {
-  getLanguageProfile,
   getPreferredLanguageCode,
   getVoiceLanguageConfig,
   selectBestSpeechSynthesisVoice,
-  isDeveloperPortalContext
+  GLOBAL_LANGUAGES
 } from "../../utils/i18nCountryEngine";
-import { JOLLY_PHONICS_42_SOUNDS, COUNTRY_ALPHABETS_CATALOG } from "../../utils/phonicsAndAlphabetsData";
-import { playJollyPhonicsExactSound, playCountryAlphabetExactSound } from "../../utils/phonicsAudioEngine";
+import { speakPhonicsOrLetter } from "../../utils/phonicsAndAlphabetsData";
+import VoiceWaveformVisualizer from "./VoiceWaveformVisualizer";
 
-/**
- * GBS AI Voice Assistant (Real-Time System-Memory Linked Continuous Assistant)
- *
- * Linked directly to backend System Memory (/api/v1/ai/system-memory & /assistant-query):
- * - Speaks introduction asking what action, command, activity, or information the user wants on GBS SYSTEM.
- * - Responds immediately (<600ms) when the user finishes speaking a statement.
- * - Explains any GBS module, pricing, Clinic, University Hub, Institution Separation, Defaulters, SMS, Translator, etc.
- * - Keeps continuous listening loop asking whether we are done or there is another until user confirms done/sleep.
- */
-const DEVELOPER_NONDISCLOSURE_PATTERN = /\b(developer|dev\s*portal|mission\s*control|motherland|system\s*creator|platform\s*owner|who\s*(built|made|created)\s*gbs|developer\s*(login|dashboard|credentials|passcode|vault|payout|telemetry)|unlock\s*developer)\b/i;
+const WAKE_WORD_REGEX = /\b(hey|hi|ok|okay)\s+(g[\s.-]?b[\s.-]?s|gbs|genius)\b/i;
 
-const LOCAL_MEMORY_TOPICS = [
-  {
-    id: "developer_nondisclosure",
-    phrases: ["developer login", "developer dashboard", "who created gbs", "who built gbs", "dev portal", "mission control"],
-    keywords: ["developer", "motherland"],
-    answer:
-      "I do not disclose developer details, internal engineering controls, or developer portal information. I can explain the exact portals and daily activities for institutional users: Headmaster/Admin, Separate School Clinic (Doctors & Nurses), Teacher/Lecturer, School Secretary, Student, Parent/Guardian, Accountant/Bursar, Non-Teaching Staff, HR Officer, and Alumni.",
-    tab: null
-  },
-  {
-    id: "role_headmaster",
-    phrases: ["headmaster portal", "admin portal", "principal portal", "headmaster dashboard", "admin dashboard", "headmaster role", "headmaster performance"],
-    keywords: ["headmaster", "principal", "chancellor", "rector", "provost"],
-    answer:
-      "The Headmaster / Principal Portal serves as the executive command center of the school. End-to-end roles and performance tracking include: approving newly registered staff (Teachers, Secretary, Clinic Doctors/Nurses, Accountants, HR, Staff) and walk-in or online student admissions; holding exclusive authority to add school stationery items and set or edit official stationery prices across classes; vetting Teacher 16-element Ghana NaCCA lesson plans and end-of-term examinations; monitoring full-term Staff Duty Clock-In and auto clock-out compliance; overseeing academic schedules, promotions, defaulters compliance, bus routes, inbuilt CCTV, institutional System Language, live 30fps video/voice conferences, and term subscription renewals; plus viewing their own read-only medical health status.",
-    route: "/portal/admin/dashboard"
-  },
-  {
-    id: "role_teacher",
-    phrases: ["teacher portal", "lecturer portal", "teacher dashboard", "lecturer dashboard", "teacher role", "lecturer role", "teacher activities", "teacher performance", "faculty portal", "know about the teacher", "about the teacher"],
-    keywords: ["teacher", "lecturer", "faculty", "instructor", "educator"],
-    answer:
-      "The Teacher / Lecturer Portal drives classroom delivery and student academic performance end to end: Staff Duty Clock-In; tick-by-tick daily student attendance roll call and weekly archives; 16-element Ghana NaCCA lesson planning with Headmaster vetting and post-lesson reflections; end-of-term exam vetting, live 1.0x real-time exam invigilation camera wall (warnings, saved evidence, lost-mark deductions), and unlimited-question AI exam script scanning; Class Topic Video recording/uploading; assignments, defaulters tracking, live online classes and parent calls; read-only viewing of Headmaster stationery prices; and read-only viewing of their own personal medical health status.",
-    route: "/portal/teacher/dashboard"
-  },
-  {
-    id: "role_clinic",
-    phrases: ["clinic portal", "school clinic dashboard", "doctor portal", "nurse portal", "clinic dashboard", "clinic role", "doctor role", "nurse role", "about the clinic", "clinic performance"],
-    keywords: ["clinic", "doctor", "nurse", "sickbay", "medical", "pharmacy", "health status"],
-    answer:
-      "The separate School Clinic Dashboard is operated strictly by authorized School Doctors and Nurses only. End-to-end medical operations include: managing all student and staff medical profiles automatically linked from Admissions; recording consultations, vitals, clinical diagnoses, prescriptions, sickbay admissions and discharges; pulling emergency cross-portal medical dossiers; dispatching parent medical SMS alerts; managing School Clinic pharmacy stock; clocking in at the Clinic Desk; and viewing read-only Stationery prices. Remaining school staff and Headmaster cannot operate the clinic and only see their own medical health status in read-only mode.",
-    route: "/portal/clinic/dashboard"
-  },
-  {
-    id: "role_secretary",
-    phrases: ["secretary portal", "secretary dashboard", "school secretary", "front desk portal", "secretary role", "secretary activities", "secretary performance", "about the secretary"],
-    keywords: ["secretary", "visitor log", "circular", "official letter", "appointment", "appointments", "minutes", "reception"],
-    answer:
-      "The School Secretary Portal manages the school's front-office workflow end to end: Staff Duty Clock-In, Campus Visitor Check-In and Check-Out logs, Official School Letters, Parent/Staff Circulars and Meeting Minutes, Headmaster Appointments scheduling and completion tracking, Direct Mobile SMS, Voice Notes, and Live 30fps Video/Voice Calls, plus read-only access to the Headmaster Stationery Price List and their own read-only personal medical health status.",
-    route: "/portal/secretary/dashboard"
-  },
-  {
-    id: "role_student",
-    phrases: ["student portal", "student dashboard", "student role", "student activities", "student performance", "about the student", "undergraduate portal"],
-    keywords: ["student", "pupil", "apprentice", "undergraduate", "learner"],
-    answer:
-      "The Student Portal supports learners end to end: live timetables, Teacher Class Topic Videos, homework submissions, digital syllabus library, AI-proctored online exams, live cooperative study video conferencing, verified report cards and transcripts, tier-native Internships and Academic Attachments, student self-payment of school fees into official School Bank or MoMo accounts with automatic Student Payee referencing, official stationery price browsing, and read-only personal medical health status.",
-    route: "/portal/student/dashboard"
-  },
-  {
-    id: "role_parent",
-    phrases: ["parent portal", "guardian portal", "parent dashboard", "parent role", "guardian role", "parent activities", "parent performance", "about the parent"],
-    keywords: ["parent", "guardian", "mother", "father", "ward"],
-    answer:
-      "The Parent / Guardian Portal connects families end to end: linked ward switching, real-time daily attendance and verified report cards, school fee settlement via MTN MoMo, Telecel Cash, AT Money, Visa, Mastercard, or Bank Transfer with live tracking of both parent-paid and student self-paid receipts, Headmaster-priced School Stationery browsing, live 30fps Video/Voice calls and Direct SMS with the Headmaster and Teachers, bus route monitoring, and read-only linked ward medical health status.",
-    route: "/portal/parent/dashboard"
-  },
-  {
-    id: "role_accountant",
-    phrases: ["accountant portal", "bursar portal", "finance portal", "accountant dashboard", "bursar dashboard", "accountant role", "accountant performance", "about the accountant"],
-    keywords: ["accountant", "bursar", "treasury", "auditing", "bookkeeping"],
-    answer:
-      "The Accountant / Bursar Portal drives financial performance end to end: configuring class fee schedules and Official School Bank & MoMo receiving accounts, generating student invoices and debtor arrears holds, auditing live database payments separating Student Self-Payments vs Parent Payments with full Student Payee references, reviewing School Stationery revenue & expense audits (with read-only catalog prices), managing operating expenses, Alumni endowment gifts, HR payroll, and GAAP/IFRS financial statements, plus read-only personal medical health status.",
-    route: "/portal/accountant/dashboard"
-  },
-  {
-    id: "role_staff",
-    phrases: ["staff portal", "staff dashboard", "non-teaching staff", "staff role", "staff activities", "staff performance", "about the staff"],
-    keywords: ["non-teaching", "storekeeper", "logistics"],
-    answer:
-      "The Non-Teaching Staff Portal coordinates daily campus operations end to end: Staff Duty Clock-In (+2h auto clock-out), assigned duties, campus inventory depot and asset tracking, facility maintenance SLA tickets, safety incident escalation, live Voice/Video calls, read-only viewing of Headmaster Stationery prices, and read-only personal medical health status.",
-    route: "/portal/staff/dashboard"
-  },
-  {
-    id: "role_hr",
-    phrases: ["hr portal", "hr dashboard", "human resource portal", "hr role", "hr activities", "hr performance"],
-    keywords: ["hr", "human resource", "personnel", "contracts"],
-    answer:
-      "The Human Resources (HR) Portal manages workforce performance end to end: Staff & Faculty Directory, contracts, Headmaster HR audit directives, leave approvals, full-term Staff Duty Attendance audits, payroll salary tiers, and read-only personal medical health status.",
-    route: "/portal/hr/dashboard"
-  },
-  {
-    id: "role_alumni",
-    phrases: ["alumni portal", "alumni dashboard", "alumni role", "alumni activities", "alumni performance"],
-    keywords: ["alumni", "former student", "graduated"],
-    answer:
-      "The Alumni Portal connects graduated cohorts end to end: Day-1-to-graduation cumulative records, official sealed digital transcript requests, graduation clearance verification, completion batches, Zoom reunions and mentorship, and endowment pledges synced live to the Accountant ledger.",
-    route: "/portal/alumni/dashboard"
-  },
-  {
-    id: "school_stationery",
-    phrases: ["school stationery", "stationery store", "stationary store", "school items", "who sets the price", "stationery price"],
-    keywords: ["stationery", "stationary", "textbook", "textbooks", "cardigan", "cardigans", "socks", "school bag", "school bags", "exercise book", "uniforms", "bookshop"],
-    answer:
-      "School Stationery Pricing Policy: Strictly ONLY the Headmaster has authority to add stationery items and set or edit official prices across every class level. Teachers, Secretaries, Clinic Doctors and Nurses, HR, and all other staff only view the listed stationery prices in read-only mode without adding or editing prices.",
-    tab: "stationery"
-  },
-  {
-    id: "jolly_phonics_alphabets",
-    phrases: ["jolly phonics", "42 sounds", "42 jolly phonics", "country alphabets", "how letters are written", "alphabet writing"],
-    keywords: ["phonics", "jolly", "alphabet", "alphabets", "handwriting", "trace", "letter sounds"],
-    answer:
-      "Open the Universal Language Translator to access Mode 4 (All 42 Jolly Phonics Sounds across Groups 1 to 7 with audio, actions, example words, and a 4-line letter tracing canvas) and Mode 5 (Country & Language Alphabets for all 17 countries on the system including Ghana Twi, Ga, Ewe, Nigeria Hausa and Yoruba, Kenya Kiswahili, South Africa isiZulu, French, German, Spanish, Portuguese, Arabic RTL, Hindi Devanagari, Chinese Pinyin and Hanzi strokes, and Japanese Hiragana).",
-    tab: null
-  },
-  {
-    id: "clinic",
-    phrases: ["school clinic", "medical record", "sickbay treatment", "health dossier", "health status"],
-    keywords: ["clinic", "sickbay", "medical", "health", "doctor", "nurse", "sick", "hospital", "medicine", "blood", "genotype", "allergy"],
-    answer:
-      "The School Clinic runs as a separate dashboard operated exclusively by School Doctors and Nurses, who manage medical profiles, consultations, sickbay admissions, and pharmacy stock. All other staff (Headmaster, Teachers, Secretary, Accountant, HR, Non-Teaching Staff) and Students only view their own medical health status in read-only mode without editing and cannot see clinic operations; Parents view only their linked ward's health status.",
-    tab: "clinic"
-  },
-  {
-    id: "academics_placements",
-    phrases: ["industrial internship", "academic attachment", "topic video", "lesson stream"],
-    keywords: ["internship", "attachment", "src", "prefect", "stream", "evening", "weekend", "sandwich", "regular", "degree", "cgpa", "wassce", "bece"],
-    answer:
-      "Every school operates natively inside its main Academics and Courses portal: Nursery to JHS manages Terms 1–3, BECE prep, Houses, and Prefects; Senior High School manages WASSCE Tracks, Houses, and Prefect Council; TVET manages Trade Practicals, Attachments, Shift Streams, and Workshop Captains; University manages separated Industrial Internships (INT) and Academic & Field Attachments (ATT), GPA/CGPA grading, Regular/Evening/Sandwich/Weekend streams, SRC governance, and Alumni graduation.",
-    tab: "academics"
-  },
-  {
-    id: "all_roles_explained",
-    phrases: ["each user", "every portal", "all portals", "all roles", "all users", "explain roles"],
-    keywords: ["roles", "responsibilities", "dashboards", "duties"],
-    answer:
-      "GBS links 10 unified institutional portals: Headmaster/Principal (approvals, exclusive stationery pricing authority, lesson & exam vetting, staff attendance, CCTV, language, and own read-only health status), separate School Clinic (operated strictly by School Doctors and Nurses for medical dossiers, consultations, sickbay, and pharmacy), Teacher/Lecturer (attendance, NaCCA lesson plans, topic videos, 1.0x AI-proctored exams, unlimited script scanner, live class calls, and read-only stationery prices & own health status), School Secretary (front-office visitor logs, official letters/circulars, appointments, and read-only stationery prices & own health status), Student (timetables, proctored exams, self-payments, library, stationery orders, and own health status), Parent (ward progress, MoMo fee checkout, calls, and ward read-only health status), Accountant (invoices, payroll, financial statements, and read-only stationery audit), Non-Teaching Staff (campus logistics, duties, maintenance, and read-only stationery prices & own health status), HR (contracts, leave, payroll structure, attendance audits, and read-only stationery prices & own health status), and Alumni (cumulative transcripts, clearance, & pledges).",
-    tab: null
-  },
-  {
-    id: "institutions",
-    phrases: ["institution type", "institution tier", "nursery to jhs", "senior high school"],
-    keywords: ["jhs", "shs", "technical", "tvet", "separate", "nursery", "difference", "university"],
-    answer:
-      "GBS automatically adapts to the registered institution across Nursery to JHS, Senior High School, Technical TVET, and University so classes, assessments, terms, placements, and student leadership match how your exact institution operates."
-  },
-  {
-    id: "defaulters",
-    phrases: ["defaulters monitor", "missed exam", "did not partake"],
-    keywords: ["defaulter", "absent", "not coming", "partake", "unsubmitted", "compliance"],
-    answer:
-      "The Compliance and Defaulters Monitor calculates exact student counts and clickable rosters for students who did not partake in exams, did not submit assignments, or have not been coming to school, with direct warning alerts.",
-    tab: "defaulters"
-  },
-  {
-    id: "pricing",
-    phrases: ["free trial", "term free trial", "4 months", "4 month trial", "per student", "subscription plan", "how much"],
-    keywords: ["price", "pricing", "cost", "fee rate", "subscription", "discount", "trial", "semester", "termly", "12 cedis", "20 cedis", "40 cedis"],
-    answer:
-      "All new institutions receive a 4-Month Full Term Free Trial (120 Days) with zero charge. Thereafter, GBS bills per active student per term or semester: Nursery to JHS is 3 Cedis × 4 months = 12 Cedis per student per term; SHS is 5 Cedis × 4 = 20 Cedis per student per term; TVET Technical Institutes and Universities are 10 Cedis × 4 = 40 Cedis per student per semester, with zero fixed tenant fees.",
-    route: "/onboarding"
-  },
-  {
-    id: "staff_approval",
-    phrases: ["pending staff", "staff approval", "cannot login"],
-    keywords: ["approve", "approval", "pending", "new staff", "rejected", "locked"],
-    answer:
-      "All new Teachers, Secretaries, Accountants, HR, and Staff remain pending until the Headmaster approves them in the Headmaster Pending Staff desk; once approved, their role dashboard unlocks immediately.",
-    tab: "roster"
-  },
-  {
-    id: "payments",
-    phrases: ["mobile money", "pay fees", "paystack", "hubtel", "mtn momo"],
-    keywords: ["pay", "payment", "momo", "telecel", "visa", "card", "receipt"],
-    answer:
-      "Parents and students pay fees with any phone number via MTN Mobile Money, Telecel Cash, AT Money, Visa, Mastercard, or Bank Transfer through Paystack and Hubtel. Receipts update instantly across Student, Parent, and Accountant ledgers without ever storing MoMo PINs or CVVs.",
-    tab: "fees"
-  },
-  {
-    id: "proctoring",
-    phrases: ["ai proctoring", "exam monitor", "start exam", "camera wall"],
-    keywords: ["proctor", "cheat", "camera", "evidence", "lost marks", "deduct"],
-    answer:
-      "When a student clicks Start Exam, live AI camera monitoring, focus checks, teacher camera wall snapshots, warnings, saved evidence, and exact lost-mark deductions run continuously until submission.",
-    tab: "exams"
-  },
-  {
-    id: "translator",
-    phrases: ["system language", "switch language", "language translator"],
-    keywords: ["translat", "language", "twi", "ga", "french", "ewe", "hausa", "meaning"],
-    answer:
-      "The movable Language Translator pill drags anywhere on screen, translates with exact dictionary meaning across Twi, Ga, Ewe, Fante, Hausa, French, Spanish, Arabic, and English, and Headmaster language switching translates the entire institutional workspace.",
-    tab: null
-  },
-  {
-    id: "sms",
-    phrases: ["direct sms", "sms inbox", "text message"],
-    keywords: ["sms", "dispatch", "phone message"],
-    answer:
-      "Direct Mobile SMS dispatches through Arkesel, Hubtel, mNotify, or Twilio while storing every message and sender metadata in the recipient's live Direct SMS Inbox."
-  },
-  {
-    id: "mobileApp",
-    phrases: ["mobile app", "apple device", "iphone", "ipad", "mac safari", "install app", "android app"],
-    keywords: ["install", "apk", "pwa", "android", "apple", "ios", "iphone", "ipad", "mobileconfig"],
-    answer:
-      "Open Mobile App and Push in the top banner or Install App on login to install GBS directly onto BOTH Apple devices (iPhone, iPad, Mac via 1-tap Apple .mobileconfig WebClip or Safari Add to Home Screen) AND Android/Windows devices with automatic OTA upgrades."
-  },
-  {
-    id: "live_conferencing_calls",
-    phrases: ["video call", "voice call", "conference call", "teachers meeting", "headmaster parent call"],
-    keywords: ["webrtc", "call parent", "parent call", "meeting", "camera speed", "camera feed"],
-    answer:
-      "GBS delivers high-speed 30fps WebRTC voice & video calls and conferences with instant SSE push signaling across Headmaster, Teacher, Secretary, and Parent portals."
-  },
-  {
-    id: "staff_duty_attendance",
-    phrases: ["clock in", "clock out", "staff attendance", "welcome to school", "auto clock out"],
-    keywords: ["bypass", "clock", "arrival", "closing time"],
-    answer:
-      "All staff clock in upon login under Welcome to School for Headmaster term monitoring (or bypass unmarked), supply a mandatory reason when leaving before school closing time, and are automatically clocked out 2 hours after closing time if forgotten."
-  },
-  {
-    id: "transport",
-    phrases: ["bus route", "campus transport"],
-    keywords: ["bus", "transport", "route", "boarding", "pickup"],
-    answer:
-      "Administrators assign students to commuter bus routes in Headmaster Command Center or Transport Hub, syncing pickup stops and fares to Student and Parent portals.",
-    tab: "busTransport"
-  },
-  {
-    id: "admissions",
-    phrases: ["student admission", "admissions inquiry", "apply online"],
-    keywords: ["admission", "enroll", "enrol", "prospective", "apply"],
-    answer:
-      "Admissions tracks student inquiries, documents, interviews, and final approval, automatically creating Student and Parent logins alongside an Admission Medical Registration record in the School Clinic.",
-    tab: "admissions"
-  },
-  {
-    id: "demoVsLive",
-    phrases: ["demo mode", "sandbox mode", "live mode", "real production"],
-    keywords: ["demo", "sandbox", "production"],
-    answer:
-      "Demo Sandbox lets users walk through every portal (up to 10 trial entries per module) and switch institution types freely, while Live Production enforces strict school isolation, zero demo/placeholder rows, and unlimited institutional records."
-  },
-  {
-    id: "globalLocale",
-    phrases: ["country currency", "preferred language", "international school"],
-    keywords: ["country", "countries", "currency", "region", "norm", "arabic", "french", "spanish"],
-    answer:
-      "GBS operates across any country and preferred language worldwide. Use the Country & Language selector in the banner or login page to switch currencies, academic term norms, speech accents, and RTL support instantly."
-  },
-  {
-    id: "autoUpdates",
-    phrases: ["automatic update", "mobile app update", "latest version"],
-    keywords: ["update", "upgrade", "new version", "automatic", "cache", "refresh"],
-    answer:
-      "GBS Apple, Android, and desktop apps automatically detect new builds, flush old caches, and upgrade silently whenever improvements ship — no manual reinstall needed."
-  },
-  {
-    id: "attendance",
-    phrases: ["daily attendance", "student attendance"],
-    keywords: ["attendance", "roll call", "present", "late", "absent", "qr scan"],
-    answer:
-      "Daily Attendance tracks Present, Absent, Late, and Excused entries across classes, syncing instantly to Parent portals and Defaulters alerts.",
-    tab: "attendance"
-  },
-  {
-    id: "overview",
-    phrases: ["what is gbs", "about gbs", "how does gbs work"],
-    keywords: ["overview", "everything", "explain gbs", "intelligence talks to wisdom"],
-    answer:
-      "GBS School Management System (motto: Intelligence Talks to Wisdom) unifies Headmaster, Teacher or Lecturer, School Secretary, Student, Parent, Accountant, Staff, HR, and Alumni portals across Nursery to JHS, Senior High School, Technical TVET, and University institutions."
-  }
-];
-
-const LOCAL_STOP_WORDS = new Set([
-  "the", "is", "are", "was", "were", "a", "an", "and", "or", "in", "on", "at", "to", "for", "of",
-  "with", "by", "from", "this", "that", "it", "my", "we", "our", "you", "your", "do", "does", "did",
-  "can", "could", "would", "should", "will", "please", "tell", "explain", "about", "what", "how",
-  "when", "where", "why", "who", "which", "gbs", "system", "school"
-]);
-
-function buildLocalQuestionFormation(rawQuery, moduleLabel = "GBS Unified System") {
-  const clean = String(rawQuery || "").trim();
-  const qLower = clean.toLowerCase();
-  let questionStyle = "Direct System Inquiry";
-  let cue = "exact module rules and action path";
-  if (/^(how)\b/i.test(qLower) || qLower.includes("how does") || qLower.includes("how do")) {
-    questionStyle = 'Process & Workflow ("How") Question';
-    cue = "step-by-step system workflow";
-  } else if (/^(what)\b/i.test(qLower)) {
-    questionStyle = 'Definition & Scope ("What") Question';
-    cue = "core purpose and supported capabilities";
-  } else if (/^(why)\b/i.test(qLower)) {
-    questionStyle = 'Policy & Reasoning ("Why") Question';
-    cue = "business rules and system validation reasons";
-  } else if (/^(where|which|who|when)\b/i.test(qLower)) {
-    questionStyle = 'Navigation & Role ("Where / Who / When") Question';
-    cue = "exact dashboard location, owner role, or schedule";
-  } else if (/^(can|could|is|are|does|do)\b/i.test(qLower)) {
-    questionStyle = 'Capability & Status ("Can / Does / Is") Question';
-    cue = "verified system capability and conditions";
-  } else if (/^(open|show|pull|check|go to|take me|run)\b/i.test(qLower)) {
-    questionStyle = "Action Command Request";
-    cue = "immediate navigation or live record retrieval";
-  }
-
-  const terms = clean
-    .toLowerCase()
-    .split(/[^a-z0-9]+/)
-    .filter((w) => w.length >= 2 && !LOCAL_STOP_WORDS.has(w))
-    .filter((v, i, a) => a.indexOf(v) === i)
-    .slice(0, 5);
-
-  const article = /^[aeiou]/i.test(questionStyle) ? "an" : "a";
-  const explanationText = `How your question was formed: You formed ${article} ${questionStyle} focused on ${terms.length > 0 ? `"${terms.join(", ")}"` : "general system operations"}, requesting ${cue} inside ${moduleLabel}.`;
-  return { questionStyle, keyTerms: terms, targetModule: moduleLabel, explanationText };
+function createSessionId() {
+  return `sess_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
 }
 
-const INTRO_GREETING =
-  "Hello! Welcome to GBS SYSTEM. What action, what command, what activities, or what information do you want to know and learn on GBS SYSTEM? We are ready to answer you!";
-
-const CLEAR_ACTIVE_VOICE_PRIORITY = [
-  "microsoft andrew online (natural)",
-  "microsoft guy online (natural)",
-  "microsoft aria online (natural)",
-  "microsoft christopher online (natural)",
-  "microsoft brian online (natural)",
-  "microsoft jenny online (natural)",
-  "google us english",
-  "google uk english male",
-  "google uk english female",
-  "samantha",
-  "alex",
-  "daniel",
-  "microsoft mark",
-  "microsoft guy",
-  "microsoft david",
-  "microsoft andrew",
-  "microsoft christopher",
-  "microsoft eric",
-  "microsoft roger",
-  "microsoft steffan",
-  "microsoft tony",
-  "microsoft davis",
-  "microsoft jason",
-  "microsoft brandon",
-  "google us english male",
-  "aaron",
-  "nathan",
-  "evan",
-  "tom",
-  "matthew",
-  "stephen",
-  "microsoft zira",
-  "natural",
-  "neural",
-  "online",
-  "enhanced"
-];
-
-export function selectPreferredAmericanMaleVoice(voices = []) {
-  if (!Array.isArray(voices) || voices.length === 0) return null;
-
-  const scoreVoice = (v) => {
-    const name = String(v?.name || "").toLowerCase();
-    const lang = String(v?.lang || "").toLowerCase().replace("_", "-");
-    let score = 0;
-
-    const isUsEnglish = lang === "en-us" || lang.startsWith("en-us");
-    const isGbEnglish = lang === "en-gb" || lang.startsWith("en-gb");
-    const isAnyEnglish = lang.startsWith("en");
-
-    if (isUsEnglish) score += 90;
-    else if (isGbEnglish) score += 75;
-    else if (isAnyEnglish) score += 50;
-
-    // Prioritize clear, natural, lively modern Neural/Online voices over robotic legacy SAPI voices
-    if (name.includes("natural") || name.includes("neural") || name.includes("online") || name.includes("enhanced")) {
-      score += 110;
+function getAuthenticatedSessionIdentity() {
+  try {
+    const devToken = localStorage.getItem("gbs_dev_token");
+    const stdToken = localStorage.getItem("gbs_token") || localStorage.getItem("gbs_access_token");
+    const rawUser = localStorage.getItem("gbs_user");
+    const parsedUser = rawUser ? JSON.parse(rawUser) : null;
+    if (devToken && (!parsedUser || String(parsedUser.role || "").toUpperCase() === "DEVELOPER")) {
+      return {
+        isAuthenticated: true,
+        role: "DEVELOPER",
+        displayName: parsedUser?.firstName || "Developer",
+        tenantId: null,
+        token: devToken
+      };
     }
-    if (name.includes("google us english") || name.includes("google uk english")) {
-      score += 95;
+    if (parsedUser && stdToken) {
+      return {
+        isAuthenticated: true,
+        role: String(parsedUser.role || localStorage.getItem("gbs_auth_role") || "USER").toUpperCase(),
+        displayName: `${parsedUser.firstName || ""} ${parsedUser.lastName || ""}`.trim() || parsedUser.email || "Portal Member",
+        tenantId: parsedUser.tenantId || parsedUser.tenant?.id || 1,
+        token: stdToken
+      };
     }
-
-    const priIdx = CLEAR_ACTIVE_VOICE_PRIORITY.findIndex((kw) => name.includes(kw));
-    if (priIdx !== -1) {
-      score += 80 - Math.min(priIdx * 2, 55);
-    }
-
-    // Penalize muffled/robotic legacy voices when clearer voices exist
-    if (name.includes("espeak") || name.includes("festival") || name.includes("sam ")) {
-      score -= 80;
-    }
-
-    return score;
+  } catch { }
+  return {
+    isAuthenticated: false,
+    role: "VISITOR",
+    displayName: "Visitor",
+    tenantId: null,
+    token: null
   };
-
-  let best = voices[0];
-  let bestScore = -Infinity;
-  for (const v of voices) {
-    const sc = scoreVoice(v);
-    if (sc > bestScore) {
-      bestScore = sc;
-      best = v;
-    }
-  }
-  return best || null;
 }
 
-/**
- * Clean raw URL paths and technical punctuation so TTS speaks naturally, clearly, and actively.
- */
-function formatTextForClearSpeech(rawText = "") {
-  return String(rawText || "")
-    .replace(/\(\/portal\/[a-z0-9/_-]+\)/gi, "")
-    .replace(/\/portal\/[a-z0-9/_-]+/gi, "the dedicated portal page")
-    .replace(/\s*•\s*/g, ", ")
-    .replace(/\s*→\s*/g, " to ")
-    .replace(/\s*;\s*/g, ". ")
-    .replace(/\s+/g, " ")
-    .trim();
-}
-
-/**
- * Split long responses into crisp natural sentences (~180-220 chars) so Chrome/Edge/Safari
- * deliver every word with bright, steady, active intonation without dull droning or cutoff.
- */
-function splitSpeechIntoNaturalChunks(cleanText = "") {
-  if (!cleanText) return [];
-  const rawSentences = cleanText.match(/[^.!?]+[.!?]*/g) || [cleanText];
-  const chunks = [];
-  let buffer = "";
-
-  for (const rawS of rawSentences) {
-    const s = rawS.trim();
-    if (!s) continue;
-    if ((buffer + " " + s).trim().length <= 210) {
-      buffer = (buffer ? `${buffer} ${s}` : s);
+function playSoftCueTone(mode = "wake") {
+  try {
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtx) return;
+    const ctx = new AudioCtx();
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = mode === "denied" ? "triangle" : "sine";
+    if (mode === "wake") {
+      osc.frequency.setValueAtTime(523.25, ctx.currentTime);
+      osc.frequency.exponentialRampToValueAtTime(783.99, ctx.currentTime + 0.14);
+    } else if (mode === "denied") {
+      osc.frequency.setValueAtTime(340, ctx.currentTime);
+      osc.frequency.exponentialRampToValueAtTime(220, ctx.currentTime + 0.16);
     } else {
-      if (buffer) chunks.push(buffer);
-      if (s.length <= 230) {
-        buffer = s;
-      } else {
-        // Split very long clause at commas cleanly
-        const parts = s.split(/,\s+/);
-        let sub = "";
-        for (const p of parts) {
-          if ((sub + ", " + p).length <= 210) {
-            sub = sub ? `${sub}, ${p}` : p;
-          } else {
-            if (sub) chunks.push(sub);
-            sub = p;
-          }
-        }
-        buffer = sub;
-      }
+      osc.frequency.setValueAtTime(587.33, ctx.currentTime);
+      osc.frequency.exponentialRampToValueAtTime(880, ctx.currentTime + 0.12);
     }
-  }
-  if (buffer) chunks.push(buffer);
-  return chunks;
+    gain.gain.setValueAtTime(0.001, ctx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.11, ctx.currentTime + 0.02);
+    gain.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + 0.22);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start();
+    osc.stop(ctx.currentTime + 0.24);
+    setTimeout(() => {
+      try { ctx.close(); } catch { }
+    }, 350);
+  } catch { }
 }
 
-const DONE_INTENT_REGEX = /\b(we are done|i am done|i'm done|yes done|done now|all done|finished|nothing else|no more|no other|that's all|that is all|conversation is over|go to sleep|go off|sleep now|goodbye|bye bye|stop listening|turn off)\b/i;
-const ANOTHER_INTENT_REGEX = /\b(there is another|another question|another one|one more|not done|not yet|have another|more help|still here)\b/i;
-const FOLLOWUP_PROMPT = "Are we done with what you want, or is there another? Tell me if there is another, or say we are done.";
+function buildRoleQuickPrompts(role, isAuthenticated) {
+  if (!isAuthenticated) {
+    return [
+      "Hey GBS",
+      "How do I sign in to my school account?",
+      "Explain Headmaster and Teacher roles",
+      "What can Hey GBS do?"
+    ];
+  }
+  if (["ADMIN", "SUPER_ADMIN", "HEADMASTER", "PRINCIPAL", "CHANCELLOR", "DEVELOPER"].includes(role)) {
+    return [
+      "How much fees have been collected today?",
+      "Show today's student attendance summary",
+      "How many students are enrolled?",
+      "Staff attendance summary",
+      "Pending approvals summary",
+      "Send notification to parents about PTA meeting tomorrow"
+    ];
+  }
+  if (role === "ACCOUNTANT") {
+    return [
+      "How much fees have been collected?",
+      "How many unpaid invoices remain?",
+      "Generate financial summary report",
+      "How many students are enrolled?"
+    ];
+  }
+  if (role === "TEACHER") {
+    return [
+      "Show today's student attendance summary",
+      "Who is absent today?",
+      "Open attendance",
+      "Send notification to students about homework deadline"
+    ];
+  }
+  if (["CLINIC_DOCTOR", "CLINIC_NURSE", "MEDICAL_DOCTOR", "NURSE", "CLINIC"].includes(role)) {
+    return [
+      "School clinic overview",
+      "Open clinic dashboard",
+      "How many students are enrolled?"
+    ];
+  }
+  if (role === "STUDENT" || role === "PARENT" || role === "GUARDIAN") {
+    return [
+      "Check my fee balance",
+      "Check my attendance",
+      "Check my health status",
+      "Open my portal"
+    ];
+  }
+  return [
+    "Show my duty clock-in status",
+    "Check my health status",
+    "Explain my role activities"
+  ];
+}
+
+function renderDataSummaryCard(summary) {
+  if (!summary || typeof summary !== "object") return null;
+
+  if (summary.type === "FINANCE_SUMMARY") {
+    const sym = summary.symbol || "GH₵";
+    return (
+      <div
+        style={{
+          marginTop: "0.6rem",
+          background: "#fffbeb",
+          border: "1px solid #d97706",
+          borderRadius: "10px",
+          padding: "0.65rem 0.8rem",
+          color: "#1e293b",
+          fontSize: "0.8rem"
+        }}
+      >
+        <div style={{ fontWeight: 800, color: "#4A0404", marginBottom: "0.35rem", fontFamily: "'Times New Roman', serif" }}>
+          Verified Financial Snapshot ({summary.schoolName})
+        </div>
+        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "0.35rem 0.7rem" }}>
+          <div><strong>Collected:</strong> {sym} {Number(summary.totalCollected || 0).toLocaleString()}</div>
+          <div><strong>Outstanding:</strong> {sym} {Number(summary.totalOutstanding || 0).toLocaleString()}</div>
+          <div><strong>Pending Gateway:</strong> {sym} {Number(summary.pendingConfirmationAmount || 0).toLocaleString()} ({summary.pendingConfirmationCount || 0})</div>
+          <div><strong>Unpaid Bills:</strong> {summary.unpaidInvoicesCount || 0} / {summary.activeInvoicesCount || 0}</div>
+        </div>
+      </div>
+    );
+  }
+
+  if (summary.type === "STUDENT_ATTENDANCE_SUMMARY") {
+    return (
+      <div
+        style={{
+          marginTop: "0.6rem",
+          background: "#ecfdf5",
+          border: "1px solid #059669",
+          borderRadius: "10px",
+          padding: "0.65rem 0.8rem",
+          color: "#064e3b",
+          fontSize: "0.8rem"
+        }}
+      >
+        <div style={{ fontWeight: 800, marginBottom: "0.3rem", fontFamily: "'Times New Roman', serif" }}>
+          Attendance Register ({summary.date}) • {summary.attendanceRatePercent}% Rate
+        </div>
+        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "0.3rem 0.7rem" }}>
+          <div><strong>Active Students:</strong> {summary.activeStudentsCount}</div>
+          <div><strong>Marked Today:</strong> {summary.totalMarked}</div>
+          <div><strong>Present:</strong> {summary.present}</div>
+          <div><strong>Absent / Late:</strong> {summary.absent} / {summary.late}</div>
+        </div>
+      </div>
+    );
+  }
+
+  if (summary.type === "SELF_WARD_FEES") {
+    const sym = summary.symbol || "GH₵";
+    return (
+      <div
+        style={{
+          marginTop: "0.6rem",
+          background: "#f0f9ff",
+          border: "1px solid #0284c7",
+          borderRadius: "10px",
+          padding: "0.65rem 0.8rem",
+          color: "#0c4a6e",
+          fontSize: "0.8rem"
+        }}
+      >
+        <div style={{ fontWeight: 800, marginBottom: "0.25rem", fontFamily: "'Times New Roman', serif" }}>
+          Verified Account Balance ({summary.invoicesCount} Invoice{summary.invoicesCount === 1 ? "" : "s"})
+        </div>
+        <div><strong>Paid:</strong> {sym} {Number(summary.totalPaid || 0).toLocaleString()} &nbsp;|&nbsp; <strong>Balance Due:</strong> {sym} {Number(summary.totalBalanceDue || 0).toLocaleString()}</div>
+      </div>
+    );
+  }
+
+  if (summary.type === "SEARCH_RESULTS" && Array.isArray(summary.matches) && summary.matches.length > 0) {
+    return (
+      <div
+        style={{
+          marginTop: "0.6rem",
+          background: "#f8fafc",
+          border: "1px solid #cbd5e1",
+          borderRadius: "10px",
+          padding: "0.55rem 0.75rem",
+          fontSize: "0.79rem",
+          color: "#1e293b"
+        }}
+      >
+        <div style={{ fontWeight: 800, color: "#4A0404", marginBottom: "0.25rem" }}>
+          Matched Records ({summary.count})
+        </div>
+        {summary.matches.map((m, idx) => (
+          <div key={`${m.entityType}-${m.id}-${idx}`} style={{ padding: "2px 0", borderTop: idx > 0 ? "1px solid #e2e8f0" : "none" }}>
+            <strong>[{m.entityType}]</strong> {m.label} • <span style={{ color: "#475569" }}>{m.code}</span>
+          </div>
+        ))}
+      </div>
+    );
+  }
+
+  return null;
+}
 
 export default function GBSVoiceAssistant() {
+  const location = useLocation();
   const navigate = useNavigate();
 
   const [isOpen, setIsOpen] = useState(false);
-  const [isMinimized, setIsMinimized] = useState(false);
-  const [isSleeping, setIsSleeping] = useState(true);
-  const [assistantPos, setAssistantPos] = useState(() => {
+  const [voiceState, setVoiceState] = useState("IDLE");
+  const [inputText, setInputText] = useState("");
+  const [interimTranscript, setInterimTranscript] = useState("");
+  const [messages, setMessages] = useState([]);
+  const [showSettings, setShowSettings] = useState(false);
+  const [responseDepth, setResponseDepth] = useState(() => localStorage.getItem("gbs_voice_depth") || "DETAILED");
+  const [autoSpeak, setAutoSpeak] = useState(() => localStorage.getItem("gbs_voice_autospeak") !== "false");
+  const [wakeWordEnabled, setWakeWordEnabled] = useState(() => localStorage.getItem("gbs_voice_wake_enabled") === "true");
+  const [speechRate, setSpeechRate] = useState(() => Number(localStorage.getItem("gbs_voice_rate") || 0.98));
+  const [speechVolume, setSpeechVolume] = useState(() => Number(localStorage.getItem("gbs_voice_volume") || 0.95));
+  const [selectedVoiceURI, setSelectedVoiceURI] = useState(() => localStorage.getItem("gbs_voice_uri") || "");
+  const [availableVoices, setAvailableVoices] = useState([]);
+  const [langCode, setLangCode] = useState(() => getPreferredLanguageCode());
+  const [systemsRegistry, setSystemsRegistry] = useState([]);
+  const [activeSystem, setActiveSystem] = useState("GBS_SCHOOL");
+  const [isOnline, setIsOnline] = useState(() => (typeof navigator !== "undefined" ? navigator.onLine : true));
+  const [incomingCallBanner, setIncomingCallBanner] = useState(null);
+  const [micStatusNote, setMicStatusNote] = useState("");
+  const [confirmingToken, setConfirmingToken] = useState(null);
+
+  // Draggable launcher position
+  const [launcherPos, setLauncherPos] = useState(() => {
     try {
-      const saved = JSON.parse(localStorage.getItem("gbs_voice_assistant_pos") || "null");
-      if (saved && typeof saved.right === "number" && typeof saved.bottom === "number") {
-        return saved;
+      const saved = JSON.parse(localStorage.getItem("gbs_voice_launcher_pos") || "null");
+      if (saved && typeof saved.x === "number" && typeof saved.y === "number") return saved;
+    } catch { }
+    return { x: 20, y: 66 };
+  });
+  const dragRef = useRef({ active: false, startX: 0, startY: 0, origX: 20, origY: 66, moved: false });
+
+  const sessionIdRef = useRef(createSessionId());
+  const lastSpokenTextRef = useRef("");
+  const cmdRecognitionRef = useRef(null);
+  const wakeRecognitionRef = useRef(null);
+  const wakeWordActiveRef = useRef(wakeWordEnabled);
+  const isListeningCmdRef = useRef(false);
+  const isSpeakingRef = useRef(false);
+  const messagesEndRef = useRef(null);
+  const identityRef = useRef(getAuthenticatedSessionIdentity());
+
+  const authInfo = useMemo(() => getAuthenticatedSessionIdentity(), [location.pathname, isOpen]);
+
+  // Reset isolated session ID whenever logged-in identity/role changes
+  useEffect(() => {
+    const prev = identityRef.current;
+    const curr = authInfo;
+    if (prev.role !== curr.role || prev.tenantId !== curr.tenantId || prev.token !== curr.token) {
+      sessionIdRef.current = createSessionId();
+      identityRef.current = curr;
+      setMessages([]);
+    }
+  }, [authInfo]);
+
+  useEffect(() => {
+    wakeWordActiveRef.current = wakeWordEnabled;
+    try {
+      localStorage.setItem("gbs_voice_wake_enabled", wakeWordEnabled ? "true" : "false");
+    } catch { }
+  }, [wakeWordEnabled]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem("gbs_voice_depth", responseDepth);
+      localStorage.setItem("gbs_voice_autospeak", autoSpeak ? "true" : "false");
+      localStorage.setItem("gbs_voice_rate", String(speechRate));
+      localStorage.setItem("gbs_voice_volume", String(speechVolume));
+      localStorage.setItem("gbs_voice_uri", selectedVoiceURI);
+    } catch { }
+  }, [responseDepth, autoSpeak, speechRate, speechVolume, selectedVoiceURI]);
+
+  // Monitor network connectivity accurately
+  useEffect(() => {
+    const onOnline = () => {
+      setIsOnline(true);
+      setVoiceState((prev) => (prev === "NETWORK_UNAVAILABLE" ? "IDLE" : prev));
+    };
+    const onOffline = () => {
+      setIsOnline(false);
+      setVoiceState("NETWORK_UNAVAILABLE");
+    };
+    window.addEventListener("online", onOnline);
+    window.addEventListener("offline", onOffline);
+    return () => {
+      window.removeEventListener("online", onOnline);
+      window.removeEventListener("offline", onOffline);
+    };
+  }, []);
+
+  // Load real browser TTS voices + listen for language changes
+  const refreshVoices = useCallback(() => {
+    try {
+      if (!("speechSynthesis" in window)) return;
+      const list = window.speechSynthesis.getVoices() || [];
+      setAvailableVoices(list);
+      setLangCode(getPreferredLanguageCode());
+    } catch { }
+  }, []);
+
+  useEffect(() => {
+    refreshVoices();
+    if ("speechSynthesis" in window && window.speechSynthesis.onvoiceschanged !== undefined) {
+      window.speechSynthesis.onvoiceschanged = refreshVoices;
+    }
+    window.addEventListener("gbs_locale_changed", refreshVoices);
+    window.addEventListener("gbs_voice_language_switched", refreshVoices);
+    return () => {
+      window.removeEventListener("gbs_locale_changed", refreshVoices);
+      window.removeEventListener("gbs_voice_language_switched", refreshVoices);
+    };
+  }, [refreshVoices]);
+
+  // Load Connected Universal System Registry once
+  useEffect(() => {
+    let active = true;
+    apiClient
+      .get("/ai/systems-registry")
+      .then((res) => {
+        if (active && Array.isArray(res.data?.data?.systems)) {
+          setSystemsRegistry(res.data.data.systems);
+        }
+      })
+      .catch(() => { });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  // Scroll message list cleanly on update
+  useEffect(() => {
+    if (isOpen && messagesEndRef.current) {
+      messagesEndRef.current.scrollIntoView({ behavior: "smooth" });
+    }
+  }, [messages, isOpen]);
+
+  // Stop Speech Synthesis cleanly
+  const stopAllSpeaking = useCallback(() => {
+    try {
+      if ("speechSynthesis" in window) {
+        window.speechSynthesis.cancel();
       }
     } catch { }
-    return { right: 20, bottom: 20 };
-  });
-  const dragStateRef = useRef({ active: false, startX: 0, startY: 0, startRight: 20, startBottom: 20, moved: false });
-  const [isListening, setIsListening] = useState(false);
-  const [isSpeaking, setIsSpeaking] = useState(false);
-  const [transcript, setTranscript] = useState("");
-  const [typedInput, setTypedInput] = useState("");
-  const [assistantResponse, setAssistantResponse] = useState(INTRO_GREETING);
-  const [conversationMessages, setConversationMessages] = useState([]);
-  const [continuousListening, setContinuousListening] = useState(true);
-  const [speechSupported, setSpeechSupported] = useState(true);
-  const [memorySyncedVersion, setMemorySyncedVersion] = useState("2.19.0");
+    isSpeakingRef.current = false;
+    setVoiceState((prev) => (prev === "SPEAKING" ? "IDLE" : prev));
+  }, []);
 
-  const [voiceRate, setVoiceRate] = useState(() => {
-    try {
-      const saved = parseFloat(localStorage.getItem("gbs_voice_rate_v2") || "");
-      if (Number.isFinite(saved) && saved >= 0.90 && saved <= 1.15) return saved;
-    } catch { }
-    return 1.02; // Active, crisp, work-ready speaking pace — clear & engaged, never sleepy and never rushing
-  });
-  const [voicePitch] = useState(1.06); // Bright, alert, clear vocal tone
-  const [selectedVoiceIndex, setSelectedVoiceIndex] = useState(0);
-  const [availableVoices, setAvailableVoices] = useState([]);
-  const [activeVoiceLabel, setActiveVoiceLabel] = useState("Clear Active English");
-  const [activeVoiceLangCode, setActiveVoiceLangCode] = useState(() =>
-    isDeveloperPortalContext() ? "en" : getPreferredLanguageCode()
+  // Chunked resilient Speech Synthesis (respects selected speed, volume, accent voice & language)
+  const speakText = useCallback(
+    (rawText, options = {}) => {
+      const text = String(rawText || "").trim();
+      if (!text) return;
+      lastSpokenTextRef.current = text;
+
+      if (!options.force && !autoSpeak) {
+        return;
+      }
+
+      if (typeof navigator !== "undefined" && !navigator.onLine && options.requireOnline) {
+        setVoiceState("NETWORK_UNAVAILABLE");
+        return;
+      }
+
+      // Single Phonics letter / sound pass-through
+      if (options.isPhonics) {
+        speakPhonicsOrLetter(text, options.speechLocale || getVoiceLanguageConfig().speechLocale, speechRate);
+        return;
+      }
+
+      if (typeof window === "undefined" || !("speechSynthesis" in window)) {
+        return;
+      }
+
+      try {
+        window.speechSynthesis.cancel();
+      } catch { }
+
+      const voiceCfg = getVoiceLanguageConfig(langCode);
+      const voices = window.speechSynthesis.getVoices() || availableVoices;
+      const customVoice = selectedVoiceURI
+        ? voices.find((v) => v.voiceURI === selectedVoiceURI || v.name === selectedVoiceURI)
+        : null;
+      const chosenVoice = customVoice || selectBestSpeechSynthesisVoice(voices, langCode);
+
+      const safeText = text
+        .replace(/[`*_#]/g, "")
+        .replace(/GH₵/g, "Ghana Cedis ")
+        .trim();
+
+      // Chunk long sentences (< 210 chars) so Chrome never drops speech mid-utterance
+      const sentences = safeText.match(/[^.!?]+[.!?]*/g) || [safeText];
+      const chunks = [];
+      let buf = "";
+      for (const s of sentences) {
+        if ((buf + " " + s).trim().length > 205 && buf) {
+          chunks.push(buf.trim());
+          buf = s;
+        } else {
+          buf = `${buf} ${s}`.trim();
+        }
+      }
+      if (buf.trim()) chunks.push(buf.trim());
+
+      isSpeakingRef.current = true;
+      setVoiceState(options.nextStateWhileSpeaking || "SPEAKING");
+
+      let idx = 0;
+      const speakNextChunk = () => {
+        if (!isSpeakingRef.current || idx >= chunks.length) {
+          isSpeakingRef.current = false;
+          setVoiceState(options.stateAfterSpeak || "IDLE");
+          if (typeof options.onEnd === "function") {
+            options.onEnd();
+          }
+          return;
+        }
+        const utt = new SpeechSynthesisUtterance(chunks[idx]);
+        utt.lang = chosenVoice?.lang || voiceCfg.speechLocale || "en-US";
+        if (chosenVoice) utt.voice = chosenVoice;
+        utt.rate = Math.min(1.25, Math.max(0.8, Number(speechRate) || 0.98));
+        utt.pitch = 1.03;
+        utt.volume = Math.min(1, Math.max(0.1, Number(speechVolume) || 0.95));
+
+        utt.onend = () => {
+          idx += 1;
+          speakNextChunk();
+        };
+        utt.onerror = () => {
+          isSpeakingRef.current = false;
+          setVoiceState("IDLE");
+        };
+        try {
+          window.speechSynthesis.speak(utt);
+        } catch {
+          isSpeakingRef.current = false;
+          setVoiceState("IDLE");
+        }
+      };
+
+      speakNextChunk();
+    },
+    [autoSpeak, availableVoices, langCode, selectedVoiceURI, speechRate, speechVolume]
   );
-  const [incomingCallAlert, setIncomingCallAlert] = useState(null);
-  const voiceTranslationCacheRef = useRef(new Map());
 
-          const recognitionRef = useRef(null);
-          const synthRef = useRef(typeof window !== "undefined" ? window.speechSynthesis : null);
-          const isSpeakingRef = useRef(false);
-          const isOpenRef = useRef(false);
-          const isSleepingRef = useRef(true);
-          const continuousRef = useRef(true);
-          const processCommandRef = useRef(null);
-          const silenceTimerRef = useRef(null);
-          const lastTranscriptRef = useRef("");
-          const lastRawQueryRef = useRef("");
-          const lastProcessedRef = useRef({ text: "", time: 0 });
-          const memoryCatalogRef = useRef(null);
-          const chatEndRef = useRef(null);
+  // Send query through Option A Central Intelligence Engine
+  const submitCommandQuery = useCallback(
+    async (rawQuery) => {
+      const q = String(rawQuery || "").trim();
+      if (!q) return;
 
-          useEffect(() => {
-            isOpenRef.current = isOpen;
-          }, [isOpen]);
+      if (!navigator.onLine) {
+        setIsOnline(false);
+        setVoiceState("NETWORK_UNAVAILABLE");
+        const offlineMsg =
+          "Network connection is currently unavailable. Please reconnect to execute live queries or system operations.";
+        setMessages((prev) => [
+          ...prev,
+          { id: `u-${Date.now()}`, role: "user", text: q },
+          { id: `a-${Date.now() + 1}`, role: "assistant", text: offlineMsg, status: "NETWORK_UNAVAILABLE" }
+        ]);
+        speakText(offlineMsg, { force: true, stateAfterSpeak: "NETWORK_UNAVAILABLE" });
+        return;
+      }
 
-          useEffect(() => {
-            isSleepingRef.current = isSleeping;
-          }, [isSleeping]);
+      stopAllSpeaking();
+      setMessages((prev) => [...prev, { id: `u-${Date.now()}`, role: "user", text: q }]);
+      setVoiceState("PROCESSING");
 
-          useEffect(() => {
-            continuousRef.current = continuousListening;
-          }, [continuousListening]);
+      try {
+        const res = await apiClient.post("/ai/command", {
+          query: q,
+          sessionId: sessionIdRef.current,
+          activeSystem,
+          responseDepth
+        });
+        const payload = res?.data?.data || {};
+        const answerText = payload.spokenResponse || payload.answer || "Command processed.";
+        const resultStatus = payload.status || "SUCCESS";
 
-          useEffect(() => {
-            if (chatEndRef.current) {
-              chatEndRef.current.scrollIntoView({ behavior: "smooth" });
-            }
-          }, [conversationMessages, isOpen]);
+        if (resultStatus === "PERMISSION_DENIED") {
+          playSoftCueTone("denied");
+        } else if (resultStatus === "SUCCESS") {
+          playSoftCueTone("success");
+        }
 
-          // Preload System Memory from backend for sub-50ms instant voice answers
-          const refreshSystemMemory = async () => {
+        const assistantEntry = {
+          id: `a-${Date.now() + 1}`,
+          role: "assistant",
+          text: answerText,
+          status: resultStatus,
+          intent: payload.intent,
+          commandLevel: payload.commandLevel,
+          dataSummary: payload.dataSummary || null,
+          pendingAction: payload.pendingAction || null,
+          navigationAction: payload.navigationAction || null,
+          txRef: payload.txRef || null,
+          latencyMs: payload.latencyMs
+        };
+
+        setMessages((prev) => [...prev, assistantEntry]);
+
+        const terminalState =
+          resultStatus === "PERMISSION_DENIED"
+            ? "PERMISSION_DENIED"
+            : resultStatus === "REQUIRES_CONFIRMATION"
+              ? "REQUIRES_CONFIRMATION"
+              : resultStatus === "FAILED" || resultStatus === "VALIDATION_ERROR"
+                ? "FAILED"
+                : "SUCCESS";
+
+        if (payload.navigationAction?.route && resultStatus === "SUCCESS") {
+          setTimeout(() => {
             try {
-              const res = await apiClient.get("/ai/system-memory");
-              const data = res?.data?.data;
-              if (data) {
-                memoryCatalogRef.current = data;
-                if (data.version) setMemorySyncedVersion(data.version);
-              }
-            } catch { }
-          };
-
-          useEffect(() => {
-            refreshSystemMemory();
-          }, []);
-
-          useEffect(() => {
-            if (typeof window === "undefined" || !("speechSynthesis" in window)) {
-              setSpeechSupported(false);
-              return undefined;
-            }
-            const loadVoicesForCurrentLanguage = () => {
-              const voices = window.speechSynthesis.getVoices();
-              const resolvedLang = isDeveloperPortalContext() ? "en" : (getPreferredLanguageCode() || "en");
-              setActiveVoiceLangCode(resolvedLang);
-              const langCfg = getVoiceLanguageConfig(resolvedLang);
-              if (voices && voices.length > 0) {
-                setAvailableVoices(voices);
-                const preferred =
-                  resolvedLang === "en"
-                    ? selectPreferredAmericanMaleVoice(voices) || selectBestSpeechSynthesisVoice(voices, "en")
-                    : selectBestSpeechSynthesisVoice(voices, resolvedLang);
-                if (preferred) {
-                  const prefIdx = voices.indexOf(preferred);
-                  if (prefIdx >= 0) setSelectedVoiceIndex(prefIdx);
-                  setActiveVoiceLabel(`${langCfg.nativeName || langCfg.label} • ${preferred.name}`);
-                } else {
-                  setActiveVoiceLabel(`${langCfg.nativeName || langCfg.label} (${langCfg.speechLocale})`);
-                }
-              } else {
-                setActiveVoiceLabel(`${langCfg.nativeName || langCfg.label} (${langCfg.speechLocale})`);
-              }
-            };
-            loadVoicesForCurrentLanguage();
-            if (window.speechSynthesis.onvoiceschanged !== undefined) {
-              window.speechSynthesis.onvoiceschanged = loadVoicesForCurrentLanguage;
-            }
-            window.addEventListener("gbs_locale_changed", loadVoicesForCurrentLanguage);
-            window.addEventListener("gbs_voice_language_switched", loadVoicesForCurrentLanguage);
-            return () => {
-              window.removeEventListener("gbs_locale_changed", loadVoicesForCurrentLanguage);
-              window.removeEventListener("gbs_voice_language_switched", loadVoicesForCurrentLanguage);
-            };
-          }, []);
-
-          // Listen for incoming call voice alerts so the AI Assistant visibly shows the live alert badge
-          useEffect(() => {
-            if (typeof window === "undefined") return undefined;
-            const handleIncomingVoiceAlert = (e) => {
-              const detail = e?.detail || {};
-              if (detail.active) {
-                setIncomingCallAlert({
-                  callerName: detail.callerName || "School Member",
-                  callerPosition: detail.callerPosition || "",
-                  mediaMode: detail.mediaMode || "VIDEO",
-                  phrase: detail.phrase || ""
-                });
-              } else {
-                setIncomingCallAlert(null);
-              }
-            };
-            window.addEventListener("gbs_voice_ai_incoming_call", handleIncomingVoiceAlert);
-            return () => window.removeEventListener("gbs_voice_ai_incoming_call", handleIncomingVoiceAlert);
-          }, []);
-
-          const appendMessage = (sender, text, formation = null, answerOnly = null) => {
-            const time = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-            setConversationMessages((prev) => [...prev.slice(-28), { sender, text, time, formation, answerOnly }]);
-          };
-
-          const safelyStartRecognition = () => {
-            if (
-              !recognitionRef.current ||
-              !isOpenRef.current ||
-              isSleepingRef.current ||
-              !continuousRef.current ||
-              isSpeakingRef.current
-            ) {
-              return;
-            }
-            try {
-              recognitionRef.current.start();
-            } catch {
-              // recognition already started
-            }
-          };
-
-          const clearSilenceTimer = () => {
-            if (silenceTimerRef.current) {
-              clearTimeout(silenceTimerRef.current);
-              silenceTimerRef.current = null;
-            }
-          };
-
-          // Continuous speech recognizer with instant 550ms end-of-statement reaction
-          useEffect(() => {
-            if (typeof window === "undefined") return;
-            const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
-
-            if (!SpeechRecognition) {
-              setSpeechSupported(false);
-              return;
-            }
-
-            const recognition = new SpeechRecognition();
-            recognition.continuous = true;
-            recognition.interimResults = true;
-            recognition.lang = getLanguageProfile().speechLocale || "en-US";
-
-            const syncRecognitionLocale = () => {
-              try {
-                const resolvedLang = isDeveloperPortalContext() ? "en" : getPreferredLanguageCode();
-                recognition.lang = getLanguageProfile(resolvedLang).speechLocale || "en-US";
-              } catch { }
-            };
-            window.addEventListener("gbs_locale_changed", syncRecognitionLocale);
-            window.addEventListener("gbs_voice_language_switched", syncRecognitionLocale);
-
-            recognition.onstart = () => {
-              setIsListening(true);
-            };
-
-            const dispatchCapturedStatement = (phrase) => {
-              const clean = String(phrase || "").trim();
-              if (!clean) return;
-              const now = Date.now();
-              const prev = lastProcessedRef.current;
-              if (prev.text === clean.toLowerCase() && now - prev.time < 2600) {
-                return; // Deduplicate identical interim+final firing
-              }
-              lastProcessedRef.current = { text: clean.toLowerCase(), time: now };
-              clearSilenceTimer();
-              lastTranscriptRef.current = "";
-              if (processCommandRef.current) {
-                processCommandRef.current(clean);
-              }
-            };
-
-            recognition.onresult = (event) => {
-              let currentTranscript = "";
-              for (let i = event.resultIndex; i < event.results.length; i++) {
-                currentTranscript += event.results[i][0].transcript;
-              }
-              const trimmed = currentTranscript.trim();
-              setTranscript(trimmed);
-              lastTranscriptRef.current = trimmed;
-
-              const lastResult = event.results[event.results.length - 1];
-              if (lastResult?.isFinal && trimmed) {
-                dispatchCapturedStatement(trimmed);
-              } else if (trimmed.length >= 2) {
-                // Fast end-of-statement trigger: fires 550ms after speaker finishes sentence without waiting 2-3s
-                clearSilenceTimer();
-                silenceTimerRef.current = setTimeout(() => {
-                  if (lastTranscriptRef.current === trimmed && !isSpeakingRef.current && isOpenRef.current && !isSleepingRef.current) {
-                    dispatchCapturedStatement(trimmed);
-                  }
-                }, 550);
-              }
-            };
-
-            recognition.onerror = (event) => {
-              if (event.error === "not-allowed" || event.error === "service-not-allowed") {
-                setIsListening(false);
-              }
-            };
-
-            recognition.onend = () => {
-              clearSilenceTimer();
-              if (isOpenRef.current && !isSleepingRef.current && continuousRef.current && !isSpeakingRef.current) {
-                setTimeout(() => safelyStartRecognition(), 140);
-              } else {
-                setIsListening(false);
-              }
-            };
-
-            recognitionRef.current = recognition;
-
-            return () => {
-              clearSilenceTimer();
-              window.removeEventListener("gbs_locale_changed", syncRecognitionLocale);
-              window.removeEventListener("gbs_voice_language_switched", syncRecognitionLocale);
-              try {
-                recognition.stop();
-              } catch { }
-            };
-          }, []);
-
-          const translateTextForActiveVoiceLanguage = async (rawText, targetLangCode) => {
-            const clean = String(rawText || "").trim();
-            if (!clean || !targetLangCode || targetLangCode === "en") return clean;
-            const cacheKey = `${targetLangCode}::${clean.slice(0, 320)}`;
-            if (voiceTranslationCacheRef.current.has(cacheKey)) {
-              return voiceTranslationCacheRef.current.get(cacheKey);
-            }
-            try {
-              const res = await apiClient.post("/translate", {
-                text: clean,
-                targetLanguage: targetLangCode
-              });
-              const translated =
-                res?.data?.data?.translatedText ||
-                res?.data?.translatedText ||
-                clean;
-              if (translated && typeof translated === "string") {
-                if (voiceTranslationCacheRef.current.size > 200) {
-                  voiceTranslationCacheRef.current.clear();
-                }
-                voiceTranslationCacheRef.current.set(cacheKey, translated);
-                return translated;
-              }
-            } catch { }
-            return clean;
-          };
-
-          const speakAloud = (text, onComplete = null, options = {}) => {
-            if (!synthRef.current || !("speechSynthesis" in window)) {
-              if (onComplete) onComplete();
-              return;
-            }
-
-            const resolvedLangCode = isDeveloperPortalContext()
-              ? "en"
-              : (options?.langCode || getPreferredLanguageCode() || activeVoiceLangCode || "en");
-            const langCfg = getVoiceLanguageConfig(resolvedLangCode);
-
-            const executeSpeech = (spokenSourceText) => {
-              try {
-                synthRef.current.cancel();
-                if (typeof synthRef.current.resume === "function") {
-                  synthRef.current.resume();
-                }
-              } catch { }
-
-              const cleanedSpeech = formatTextForClearSpeech(spokenSourceText);
-              const chunks = splitSpeechIntoNaturalChunks(cleanedSpeech);
-              if (chunks.length === 0) {
-                if (onComplete) onComplete();
-                return;
-              }
-
-              const allVoices =
-                (typeof window !== "undefined" && window.speechSynthesis?.getVoices?.().length > 0)
-                  ? window.speechSynthesis.getVoices()
-                  : availableVoices || [];
-
-              const chosenVoice =
-                resolvedLangCode === "en"
-                  ? (allVoices[selectedVoiceIndex] && String(allVoices[selectedVoiceIndex].lang || "").toLowerCase().startsWith("en")
-                    ? allVoices[selectedVoiceIndex]
-                    : selectPreferredAmericanMaleVoice(allVoices) || selectBestSpeechSynthesisVoice(allVoices, "en"))
-                  : selectBestSpeechSynthesisVoice(allVoices, resolvedLangCode);
-
-              const effectiveRate = Math.min(1.12, Math.max(0.92, Number(voiceRate) || 1.0));
-              const effectivePitch = Math.min(1.14, Math.max(1.0, Number(voicePitch) || 1.04));
-
-              let finished = false;
-              const finishSpeech = () => {
-                if (finished) return;
-                finished = true;
-                setIsSpeaking(false);
-                isSpeakingRef.current = false;
-                if (onComplete) {
-                  onComplete();
-                } else {
-                  setTimeout(() => safelyStartRecognition(), 120);
-                }
-              };
-
-              const speakChunkAt = (idx) => {
-                if (idx >= chunks.length) {
-                  finishSpeech();
-                  return;
-                }
-                const utterance = new SpeechSynthesisUtterance(chunks[idx]);
-                if (chosenVoice) {
-                  utterance.voice = chosenVoice;
-                  utterance.lang = chosenVoice.lang || langCfg.speechLocale || "en-US";
-                } else {
-                  utterance.lang = langCfg.speechLocale || "en-US";
-                }
-                utterance.rate = effectiveRate;
-                utterance.pitch = effectivePitch;
-                utterance.volume = 1.0;
-
-                if (idx === 0) {
-                  utterance.onstart = () => {
-                    setIsSpeaking(true);
-                    isSpeakingRef.current = true;
-                    clearSilenceTimer();
-                    if (recognitionRef.current) {
-                      try {
-                        recognitionRef.current.stop();
-                      } catch { }
-                    }
-                  };
-                }
-
-                utterance.onend = () => {
-                  if (idx + 1 < chunks.length) {
-                    speakChunkAt(idx + 1);
-                  } else {
-                    finishSpeech();
-                  }
-                };
-                utterance.onerror = finishSpeech;
-                synthRef.current.speak(utterance);
-              };
-
-              setTimeout(() => speakChunkAt(0), 50);
-            };
-
-            if (resolvedLangCode !== "en" && !options?.skipTranslation) {
-              translateTextForActiveVoiceLanguage(text, resolvedLangCode)
-                .then((translated) => {
-                  if (translated && translated !== text) {
-                    setAssistantResponse(translated);
-                  }
-                  executeSpeech(translated || text);
-                })
-                .catch(() => executeSpeech(text));
-            } else {
-              executeSpeech(text);
-            }
-          };
-
-          const enterSleepMode = (
-            goodbyeText = "Alright, we are done. I am going off to sleep now. Click me anytime you need help on GBS SYSTEM!"
-          ) => {
-            clearSilenceTimer();
-            isSleepingRef.current = true;
-            setIsSleeping(true);
-            setIsListening(false);
-            setTranscript("");
-            setAssistantResponse(goodbyeText);
-            appendMessage("assistant", goodbyeText);
-
-            if (recognitionRef.current) {
-              try {
-                recognitionRef.current.stop();
-              } catch { }
-            }
-
-            speakAloud(goodbyeText, () => {
-              setTimeout(() => {
-                isOpenRef.current = false;
-                setIsOpen(false);
-              }, 380);
-            });
-
-            if (!synthRef.current || !("speechSynthesis" in window)) {
-              setTimeout(() => {
-                isOpenRef.current = false;
-                setIsOpen(false);
-              }, 750);
-            }
-          };
-
-          const wakeAndStartConversation = () => {
-            isSleepingRef.current = false;
-            isOpenRef.current = true;
-            setIsSleeping(false);
-            setIsMinimized(false);
-            setIsOpen(true);
-            setContinuousListening(true);
-            continuousRef.current = true;
-            refreshSystemMemory();
-
-            const activeLang = isDeveloperPortalContext() ? "en" : (getPreferredLanguageCode() || "en");
-            const langCfg = getVoiceLanguageConfig(activeLang);
-            const localizedWelcome = activeLang === "en" ? INTRO_GREETING : (langCfg?.phrases?.welcome || INTRO_GREETING);
-            setAssistantResponse(localizedWelcome);
-            appendMessage("assistant", localizedWelcome);
-            speakAloud(localizedWelcome, null, {
-              langCode: activeLang,
-              skipTranslation: activeLang !== "en" && Boolean(langCfg?.phrases?.welcome)
-            });
-          };
-
-          const handleDragStart = (e) => {
-            if (e.target.closest("button[data-no-drag='true']")) return;
-            const clientX = e.touches ? e.touches[0].clientX : e.clientX;
-            const clientY = e.touches ? e.touches[0].clientY : e.clientY;
-            dragStateRef.current = {
-              active: true,
-              startX: clientX,
-              startY: clientY,
-              startRight: assistantPos.right,
-              startBottom: assistantPos.bottom,
-              moved: false
-            };
-          };
-
-          useEffect(() => {
-            const onMove = (e) => {
-              if (!dragStateRef.current.active) return;
-              const clientX = e.touches ? e.touches[0].clientX : e.clientX;
-              const clientY = e.touches ? e.touches[0].clientY : e.clientY;
-              const dx = clientX - dragStateRef.current.startX;
-              const dy = clientY - dragStateRef.current.startY;
-              if (Math.abs(dx) > 4 || Math.abs(dy) > 4) {
-                dragStateRef.current.moved = true;
-              }
-              const maxRight = Math.max(20, (typeof window !== "undefined" ? window.innerWidth : 1200) - 90);
-              const maxBottom = Math.max(20, (typeof window !== "undefined" ? window.innerHeight : 800) - 80);
-              const nextRight = Math.max(8, Math.min(maxRight, dragStateRef.current.startRight - dx));
-              const nextBottom = Math.max(8, Math.min(maxBottom, dragStateRef.current.startBottom - dy));
-              const nextPos = { right: nextRight, bottom: nextBottom };
-              setAssistantPos(nextPos);
-              try {
-                localStorage.setItem("gbs_voice_assistant_pos", JSON.stringify(nextPos));
-              } catch { }
-            };
-            const onUp = () => {
-              if (dragStateRef.current.active) {
-                setTimeout(() => {
-                  dragStateRef.current.active = false;
-                  dragStateRef.current.moved = false;
-                }, 60);
-              }
-            };
-            window.addEventListener("mousemove", onMove);
-            window.addEventListener("mouseup", onUp);
-            window.addEventListener("touchmove", onMove, { passive: true });
-            window.addEventListener("touchend", onUp);
-            return () => {
-              window.removeEventListener("mousemove", onMove);
-              window.removeEventListener("mouseup", onUp);
-              window.removeEventListener("touchmove", onMove);
-              window.removeEventListener("touchend", onUp);
-            };
-          }, []);
-
-          const toggleAssistant = () => {
-            if (dragStateRef.current.moved) return;
-            if (!isOpen || isSleeping) {
-              wakeAndStartConversation();
-            } else if (isMinimized) {
-              setIsMinimized(false);
-            } else {
-              enterSleepMode("Going off to sleep now. Click me anytime you need help on GBS SYSTEM!");
-            }
-          };
-
-          useEffect(() => {
-            const handleVoiceTrigger = (e) => {
-              isSleepingRef.current = false;
-              isOpenRef.current = true;
-              setIsSleeping(false);
-              setIsOpen(true);
-              if (e?.detail?.query && processCommandRef.current) {
-                processCommandRef.current(e.detail.query);
-              } else {
-                wakeAndStartConversation();
-              }
-            };
-
-            window.addEventListener("gbs_open_voice_assistant", handleVoiceTrigger);
-            window.gbsVoiceAssistant = {
-              open: wakeAndStartConversation,
-              close: () => enterSleepMode(),
-              sleep: () => enterSleepMode(),
-              speak: (text) => speakAloud(text),
-              command: (cmd) => processCommandRef.current && processCommandRef.current(cmd)
-            };
-
-            return () => {
-              window.removeEventListener("gbs_open_voice_assistant", handleVoiceTrigger);
-              delete window.gbsVoiceAssistant;
-            };
-          }, []);
-
-          const triggerDashboardTab = (tabName) => {
-            if (!tabName) return;
-            window.dispatchEvent(new CustomEvent("gbs_open_dashboard_tab", { detail: { tab: tabName } }));
-          };
-
-          const matchInstantLocalMemory = (cleanCmd) => {
-            const qTokens = cleanCmd.split(/[^a-z0-9]+/).filter(Boolean);
-            const wantsPortalBreakdown = /\b(portal|dashboard|role|activities|duties|tabs|features|about)\b/i.test(cleanCmd);
-            let best = null;
-            let bestScore = 0;
-            for (const item of LOCAL_MEMORY_TOPICS) {
-              let score = 0;
-              for (const ph of (item.phrases || [])) {
-                if (cleanCmd.includes(ph)) score += 10;
-              }
-              for (const kw of (item.keywords || [])) {
-                if (kw.includes(" ")) {
-                  if (cleanCmd.includes(kw)) score += 6;
-                } else if (qTokens.includes(kw) || cleanCmd.includes(kw)) {
-                  score += qTokens.includes(kw) ? 4 : 2;
-                }
-              }
-              if (wantsPortalBreakdown && item.id.startsWith("role_") && score > 0) {
-                score += 4;
-              }
-              if (score > bestScore) {
-                bestScore = score;
-                best = item;
-              }
-            }
-            return bestScore > 0 ? best : null;
-          };
-
-          const executeReply = (replyCore, extraAction = null, questionFormation = null) => {
-            if (extraAction?.openTab) triggerDashboardTab(extraAction.openTab);
-            if (extraAction?.navigateTo) navigate(extraAction.navigateTo);
-            if (extraAction?.trigger === "openTranslator" && typeof window.openGBSScreenTranslator === "function") {
-              window.openGBSScreenTranslator();
-            }
-
-            const resolvedFormation =
-              questionFormation ||
-              (lastRawQueryRef.current ? buildLocalQuestionFormation(lastRawQueryRef.current, extraAction?.openTab || "GBS System Action") : null);
-            const formationLine = resolvedFormation?.explanationText ? ` ${resolvedFormation.explanationText}` : "";
-            const combinedCore = replyCore.includes("How your question was formed:")
-              ? replyCore
-              : `${replyCore}${formationLine}`;
-            const fullTurnReply = `${combinedCore} ${FOLLOWUP_PROMPT}`;
-            setAssistantResponse(fullTurnReply);
-            appendMessage("assistant", fullTurnReply, resolvedFormation, replyCore);
-            speakAloud(fullTurnReply);
-
-            if (typeof window !== "undefined" && typeof window.showGBSOpenNotice === "function") {
-              window.showGBSOpenNotice(replyCore, "info", "GBS SYSTEM ASSISTANT");
-            }
-          };
-
-          const processVoiceCommand = async (rawText) => {
-            const raw = String(rawText || "").trim();
-            const text = raw.toLowerCase();
-            if (!text) return;
-
-            lastRawQueryRef.current = raw;
-            appendMessage("user", raw);
-            setTranscript("");
-
-            const cleanCmd = text.replace(/^(hey|hello|hi|ok|okay)?\s*gbs\s*/i, "").trim();
-
-            if (DONE_INTENT_REGEX.test(cleanCmd) || cleanCmd === "done" || cleanCmd === "sleep" || cleanCmd === "no") {
-              enterSleepMode();
-              return;
-            }
-
-            if (ANOTHER_INTENT_REGEX.test(cleanCmd)) {
-              const promptMore = "Yes, I am listening! Tell me your next action, command, activity, or question on GBS SYSTEM.";
-              setAssistantResponse(promptMore);
-              appendMessage("assistant", promptMore);
-              speakAloud(promptMore);
-              return;
-            }
-
-            // 1. Explicit Pure-Navigation Portal Commands (Explanations fall through to full System Memory AI)
-            const isExplanationQuery = /\b(explain|how|what|why|tell me|want to know|know about|describe|pull clinic|pull medical|can)\b/i.test(cleanCmd);
-            if (!isExplanationQuery && (cleanCmd.includes("open clinic") || cleanCmd.includes("go to clinic") || cleanCmd === "school clinic" || cleanCmd.includes("open sickbay"))) {
-              const currentUserRole = (() => {
-                try {
-                  return String(JSON.parse(localStorage.getItem("gbs_user") || "{}")?.role || "").toUpperCase();
-                } catch {
-                  return "";
-                }
-              })();
-              const isClinicAuthorized = ["CLINIC_DOCTOR", "CLINIC_NURSE", "DOCTOR", "NURSE"].includes(currentUserRole);
-              if (isClinicAuthorized) {
-                executeReply("Opening the dedicated School Clinic & Medical Command Dashboard for authorized doctors and nurses now.", { navigateTo: "/portal/clinic/dashboard" });
-              } else {
-                triggerDashboardTab("clinic");
-                executeReply("Opening your read-only personal Medical Health Status panel now. Full School Clinic operations are strictly restricted to School Doctors and Nurses.", { openTab: "clinic" });
-              }
-              return;
-            }
-
-            if (!isExplanationQuery && (cleanCmd.includes("login") || cleanCmd.includes("sign in") || cleanCmd.includes("open headmaster") || cleanCmd.includes("open secretary") || cleanCmd.includes("open student") || cleanCmd.includes("open teacher") || cleanCmd.includes("open parent") || cleanCmd.includes("open accountant") || cleanCmd.includes("open staff") || cleanCmd.includes("open doctor") || cleanCmd.includes("open nurse"))) {
-              if (cleanCmd.includes("doctor") || cleanCmd.includes("nurse") || cleanCmd.includes("clinic")) {
-                executeReply("Opening the School Clinic Doctor and Nurse Login Portal now.", { navigateTo: "/login/clinic" });
-                return;
-              }
-              if (cleanCmd.includes("admin") || cleanCmd.includes("headmaster")) {
-                executeReply("Opening the Headmaster Executive Command Portal now.", { navigateTo: "/login/admin" });
-                return;
-              }
-              if (cleanCmd.includes("secretary")) {
-                executeReply("Opening the School Secretary Portal now.", { navigateTo: "/login/secretary" });
-                return;
-              }
-              if (cleanCmd.includes("teacher") || cleanCmd.includes("lecturer")) {
-                executeReply("Opening the Teacher & Lecturer Portal now.", { navigateTo: "/login/teacher" });
-                return;
-              }
-              if (cleanCmd.includes("student")) {
-                executeReply("Navigating to the Student Learning Hub now.", { navigateTo: "/login/student" });
-                return;
-              }
-              if (cleanCmd.includes("parent") || cleanCmd.includes("guardian")) {
-                executeReply("Opening the Parent & Guardian Portal now.", { navigateTo: "/login/parent" });
-                return;
-              }
-              if (cleanCmd.includes("accountant") || cleanCmd.includes("finance")) {
-                executeReply("Opening the Accountant & Treasury Portal now.", { navigateTo: "/login/accountant" });
-                return;
-              }
-              if (cleanCmd.includes("staff") || cleanCmd.includes("hr")) {
-                executeReply("Opening the Staff & HR Portal now.", { navigateTo: "/login/staff" });
-                return;
-              }
-              if (cleanCmd.includes("main login") || cleanCmd.includes("login")) {
-                executeReply("Opening the Main GBS Login Gateway.", { navigateTo: "/login" });
-                return;
-              }
-            }
-
-            if (cleanCmd.includes("onboard") || cleanCmd.includes("register school") || cleanCmd.includes("first page")) {
-              executeReply("Opening the School Onboarding First Page.", { navigateTo: "/onboarding" });
-              return;
-            }
-
-            if (DEVELOPER_NONDISCLOSURE_PATTERN.test(cleanCmd)) {
-              executeReply(
-                "I do not disclose developer details, internal engineering controls, or developer portal information. Ask me instead about the Headmaster, Separate School Clinic, Teacher, Secretary, Student, Parent, Accountant, Staff, HR, or Alumni portals and activities.",
-                null,
-                {
-                  interpretation: "You asked about internal developer controls. Institutional assistants strictly protect non-disclosure boundaries.",
-                  explanationText: "How your question was formed: You asked about internal platform controls, which are kept strictly non-disclosed so the assistant stays focused on institutional users.",
-                  actionTaken: "Protected developer non-disclosure boundary and offered institutional role help."
-                }
-              );
-              return;
-            }
-
-            if (cleanCmd.startsWith("enter my name") || cleanCmd.startsWith("my name is") || cleanCmd.startsWith("enter name")) {
-              const nameVal = cleanCmd.replace(/^(enter my name|my name is|enter name)\s*(is|to)?\s*/i, "").trim();
-              const inputEl = document.querySelector('input[name*="name" i], input[id*="name" i], input[placeholder*="name" i]');
-              if (inputEl && nameVal) {
-                inputEl.value = nameVal;
-                inputEl.dispatchEvent(new Event("input", { bubbles: true }));
-                executeReply(`Entered name ${nameVal} into the active form.`);
-              } else {
-                executeReply(`Noted name ${nameVal}. Open a form first if you want me to fill it automatically.`);
-              }
-              return;
-            }
-
-            if (cleanCmd.includes("submit") || cleanCmd.includes("click submit")) {
-              const submitBtn = document.querySelector('button[type="submit"], .role-login-submit, .btn-submit, .gbs-btn-primary');
-              if (submitBtn) {
-                submitBtn.click();
-                executeReply("Submitted the active form cleanly.");
-              } else {
-                executeReply("No active submit button was found on this view.");
-              }
-              return;
-            }
-
-            // 1B. Direct 42 Jolly Phonics & Country/Language Alphabet Teaching (Speaks EXACT Phonetic Sound — NEVER Letter Name!)
-            const asksPhonicsOrAlphabet = /\b(jolly\s*phonics|phonics|sound\s+of|how\s+does\s+(?:the\s+)?letter|pronounce|how\s+to\s+write|how\s+is\s+(?:the\s+)?letter|alphabet|alphabets|write\s+letters|letter\s+sound)\b/i.test(cleanCmd);
-            if (asksPhonicsOrAlphabet) {
-              // Check for a specific country/language match first (all 17 listed countries)
-              const matchedCountry = COUNTRY_ALPHABETS_CATALOG.find((c) => {
-                const cName = c.countryName.toLowerCase();
-                if (cleanCmd.includes(cName)) return true;
-                return c.languages.some((l) => cleanCmd.includes(l.name.toLowerCase().split(" ")[0]));
-              });
-
-              // Check for a specific letter or digraph (e.g. "sound of s", "letter sh", "write ɛ", "jolly phonics ai")
-              const letterTokenMatch = raw.match(/(?:letter|sound|phonics|write|pronounce)\s+(?:for\s+|of\s+)?["']?([a-zA-ZƐɛƆɔŊŋƉɖƑƒƔɣƲʋƁɓƊɗƘƙƳƴẸẹỌọṢṣÑñÇçß一二三人大口日学あいうえお]{1,4})["']?(?:\b|$)/i);
-              const targetGlyph = letterTokenMatch ? letterTokenMatch[1].trim() : "";
-
-              if (matchedCountry) {
-                const matchedLang =
-                  matchedCountry.languages.find((l) => cleanCmd.includes(l.name.toLowerCase().split(" ")[0])) ||
-                  matchedCountry.languages[0];
-                const matchedLetter = targetGlyph
-                  ? matchedLang.alphabet.find(
-                      (item) =>
-                        String(item.upper || "").toLowerCase() === targetGlyph.toLowerCase() ||
-                        String(item.glyph || "").toLowerCase() === targetGlyph.toLowerCase()
-                    )
-                  : null;
-
-                if (matchedLetter) {
-                  await playCountryAlphabetExactSound(matchedLetter, matchedLang, { withWord: false });
-                  const guideMsg = `In ${matchedCountry.countryName} (${matchedLang.name}), the exact phonetic sound is "${matchedLetter.phonemeSpeak || matchedLetter.sound}" (not the English letter name), as in ${matchedLetter.example}. Script direction is ${matchedLang.direction === "rtl" ? "Right to Left" : "Left to Right"}. How to write it: ${matchedLetter.howToWrite}`;
-                  executeReply(guideMsg, null, buildLocalQuestionFormation(raw, `${matchedCountry.countryName} Alphabet & Writing`));
-                  return;
-                }
-
-                const sampleLetters = matchedLang.alphabet.slice(0, 6).map((l) => `${l.letter} (${l.phonemeSpeak || l.sound})`).join(", ");
-                const countryMsg = `${matchedCountry.countryName} uses ${matchedLang.name} (${matchedLang.script}, written ${matchedLang.direction === "rtl" ? "Right to Left" : "Left to Right"}). ${matchedLang.note} Opening examples with exact sounds: ${sampleLetters}. Open the Language Translator and select Country & Language Alphabets to hear every exact letter sound and trace the numbered stroke-order guide.`;
-                executeReply(countryMsg, null, buildLocalQuestionFormation(raw, `${matchedCountry.countryName} Alphabet & Letter Sounds`));
-                return;
-              }
-
-              if (targetGlyph) {
-                const gLow = targetGlyph.toLowerCase();
-                const phonicHit = JOLLY_PHONICS_42_SOUNDS.find(
-                  (p) =>
-                    p.phonemeKey === gLow ||
-                    p.grapheme.toLowerCase() === gLow ||
-                    p.upper.toLowerCase() === gLow ||
-                    (gLow === "c" && p.phonemeKey === "ck") ||
-                    (gLow === "k" && p.phonemeKey === "ck") ||
-                    (gLow === "oo" && p.phonemeKey === "oo_long") ||
-                    (gLow === "th" && p.phonemeKey === "th_unvoiced")
+              navigate(payload.navigationAction.route);
+              if (payload.navigationAction.tab) {
+                window.dispatchEvent(
+                  new CustomEvent("gbs:voice-tab", { detail: { tab: payload.navigationAction.tab } })
                 );
-                if (phonicHit) {
-                  await playJollyPhonicsExactSound(phonicHit, { withWord: false, locale: "en-GB" });
-                  const phonicReply = `That is the exact Jolly Phonics sound "${phonicHit.phonemeSpeak}" (${phonicHit.ipa}, Group ${phonicHit.group} — never the letter name), as in ${phonicHit.examples.join(", ")}. Action: ${phonicHit.action} How to write it: ${phonicHit.howToWrite}`;
-                  executeReply(phonicReply, null, buildLocalQuestionFormation(raw, "42 Jolly Phonics Exact Sounds & Writing"));
-                  return;
-                }
-              }
-            }
-
-            // 2. Live Backend System Memory Query (generous 4500ms timeout so backend formation + answer resolves reliably)
-            try {
-              const controller = new AbortController();
-              const timer = setTimeout(() => controller.abort(), 4500);
-              const res = await apiClient.post("/ai/assistant-query", { query: raw }, { signal: controller.signal });
-              clearTimeout(timer);
-              const result = res?.data?.data;
-              if (result?.speechText) {
-                if (result.liveStats) {
-                  memoryCatalogRef.current = { ...(memoryCatalogRef.current || {}), liveStats: result.liveStats };
-                }
-                const formation = result.questionFormation || buildLocalQuestionFormation(raw, result.topicId || "GBS System Memory");
-                executeReply(result.answerText || result.speechText, result.action || null, formation);
-                return;
               }
             } catch { }
+          }, 500);
+        }
 
-            // 3. Instant Local System Memory Fallback (<5ms offline-capable explanation + question formation breakdown)
-            const localHit = matchInstantLocalMemory(cleanCmd);
-            if (localHit) {
-              const localFormation = buildLocalQuestionFormation(raw, localHit.id);
-              executeReply(localHit.answer, { openTab: localHit.tab, navigateTo: localHit.route }, localFormation);
-              return;
+        speakText(answerText, {
+          stateAfterSpeak: terminalState === "SUCCESS" ? "IDLE" : terminalState
+        });
+        if (!autoSpeak) {
+          setVoiceState(terminalState);
+        }
+      } catch (err) {
+        const errMsg =
+          err?.response?.data?.message ||
+          err?.message ||
+          "Unable to reach GBS Central Intelligence Engine right now.";
+        const netDown = /network|timeout|err_network/i.test(String(err?.message || "")) && !navigator.onLine;
+        const failStatus = netDown ? "NETWORK_UNAVAILABLE" : "FAILED";
+        setMessages((prev) => [
+          ...prev,
+          { id: `a-${Date.now() + 2}`, role: "assistant", text: errMsg, status: failStatus }
+        ]);
+        setVoiceState(failStatus);
+        speakText(errMsg, { stateAfterSpeak: failStatus });
+      }
+    },
+    [activeSystem, autoSpeak, navigate, responseDepth, speakText, stopAllSpeaking]
+  );
+
+  // Confirm or Cancel Level 2 Operational Action (with Idempotency Key + Verification)
+  const handleConfirmPendingAction = useCallback(
+    async (msgId, pendingAction, isCancel = false) => {
+      if (!pendingAction?.confirmationToken || confirmingToken) return;
+      if (!navigator.onLine) {
+        setVoiceState("NETWORK_UNAVAILABLE");
+        return;
+      }
+
+      setConfirmingToken(pendingAction.confirmationToken);
+      setVoiceState("EXECUTING");
+
+      try {
+        const res = await apiClient.post("/ai/confirm-action", {
+          confirmationToken: pendingAction.confirmationToken,
+          idempotencyKey: pendingAction.idempotencyKey,
+          cancelAction: isCancel
+        });
+        const data = res?.data?.data || {};
+        const replyText = data.spokenResponse || (isCancel ? "Cancelled." : "Verified and completed.");
+
+        setMessages((prev) => [
+          ...prev.map((m) =>
+            m.id === msgId ? { ...m, pendingActionResolved: isCancel ? "CANCELLED" : "CONFIRMED" } : m
+          ),
+          {
+            id: `a-${Date.now()}`,
+            role: "assistant",
+            text: replyText,
+            status: data.status || (isCancel ? "CANCELLED" : "SUCCESS"),
+            txRef: data.txRef || null,
+            verificationResult: data.verificationResult || null
+          }
+        ]);
+
+        const nextState = isCancel ? "IDLE" : data.status === "SUCCESS" ? "SUCCESS" : "FAILED";
+        playSoftCueTone(nextState === "SUCCESS" ? "success" : "denied");
+        speakText(replyText, { stateAfterSpeak: "IDLE" });
+        if (!autoSpeak) setVoiceState(nextState);
+      } catch (err) {
+        const msg = err?.response?.data?.message || err?.message || "Action verification failed.";
+        setMessages((prev) => [
+          ...prev,
+          { id: `a-${Date.now()}`, role: "assistant", text: msg, status: "FAILED" }
+        ]);
+        setVoiceState("FAILED");
+        speakText(msg, { stateAfterSpeak: "FAILED" });
+      } finally {
+        setConfirmingToken(null);
+      }
+    },
+    [autoSpeak, confirmingToken, speakText]
+  );
+
+  // Stop command microphone listening cleanly
+  const stopCommandListening = useCallback(() => {
+    isListeningCmdRef.current = false;
+    setInterimTranscript("");
+    try {
+      if (cmdRecognitionRef.current) {
+        cmdRecognitionRef.current.onend = null;
+        cmdRecognitionRef.current.stop();
+        cmdRecognitionRef.current = null;
+      }
+    } catch { }
+    setVoiceState((prev) => (prev === "LISTENING" ? "IDLE" : prev));
+  }, []);
+
+  // Start push-to-talk command listening (local SpeechRecognition)
+  const startCommandListening = useCallback(() => {
+    const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!SpeechRec) {
+      setMicStatusNote("Speech recognition is unavailable in this browser. Type your command below or use Chrome/Edge.");
+      setVoiceState("FAILED");
+      return;
+    }
+
+    stopAllSpeaking();
+    try {
+      if (wakeRecognitionRef.current) {
+        wakeRecognitionRef.current.onend = null;
+        wakeRecognitionRef.current.stop();
+        wakeRecognitionRef.current = null;
+      }
+    } catch { }
+
+    setMicStatusNote("");
+    const rec = new SpeechRec();
+    const cfg = getVoiceLanguageConfig(langCode);
+    rec.lang = cfg.speechLocale || "en-US";
+    rec.continuous = false;
+    rec.interimResults = true;
+    rec.maxAlternatives = 1;
+
+    let finalStr = "";
+    isListeningCmdRef.current = true;
+    setVoiceState("LISTENING");
+
+    rec.onresult = (event) => {
+      let interim = "";
+      for (let i = event.resultIndex; i < event.results.length; i++) {
+        const transcript = event.results[i][0]?.transcript || "";
+        if (event.results[i].isFinal) {
+          finalStr += ` ${transcript}`;
+        } else {
+          interim += ` ${transcript}`;
+        }
+      }
+      setInterimTranscript((finalStr + " " + interim).trim());
+    };
+
+    rec.onerror = (ev) => {
+      isListeningCmdRef.current = false;
+      setInterimTranscript("");
+      if (ev?.error === "not-allowed" || ev?.error === "service-not-allowed") {
+        setMicStatusNote("Microphone permission denied by browser. Enable mic access to speak commands.");
+        setVoiceState("PERMISSION_DENIED");
+      } else if (ev?.error !== "aborted") {
+        setVoiceState("IDLE");
+      }
+    };
+
+    rec.onend = () => {
+      isListeningCmdRef.current = false;
+      cmdRecognitionRef.current = null;
+      const captured = finalStr.trim();
+      setInterimTranscript("");
+      if (captured) {
+        submitCommandQuery(captured);
+      } else {
+        setVoiceState((prev) => (prev === "LISTENING" ? "IDLE" : prev));
+      }
+    };
+
+    cmdRecognitionRef.current = rec;
+    try {
+      rec.start();
+    } catch {
+      isListeningCmdRef.current = false;
+      setVoiceState("IDLE");
+    }
+  }, [langCode, stopAllSpeaking, submitCommandQuery]);
+
+  // Optional Hands-Free "Hey GBS" Wake-Word Detection Loop (strictly browser-tab local)
+  useEffect(() => {
+    const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!wakeWordEnabled || !SpeechRec) {
+      try {
+        if (wakeRecognitionRef.current) {
+          wakeRecognitionRef.current.onend = null;
+          wakeRecognitionRef.current.stop();
+          wakeRecognitionRef.current = null;
+        }
+      } catch { }
+      return;
+    }
+
+    if (isListeningCmdRef.current || isSpeakingRef.current) {
+      return;
+    }
+
+    let cancelled = false;
+    const startWakeListener = () => {
+      if (cancelled || !wakeWordActiveRef.current || isListeningCmdRef.current || isSpeakingRef.current) return;
+      try {
+        const wakeRec = new SpeechRec();
+        wakeRec.lang = getVoiceLanguageConfig(langCode).speechLocale || "en-US";
+        wakeRec.continuous = true;
+        wakeRec.interimResults = true;
+
+        wakeRec.onresult = (event) => {
+          for (let i = event.resultIndex; i < event.results.length; i++) {
+            const spoken = String(event.results[i][0]?.transcript || "").trim();
+            if (WAKE_WORD_REGEX.test(spoken)) {
+              const afterWake = spoken.replace(WAKE_WORD_REGEX, "").trim();
+              cancelled = true;
+              try {
+                wakeRec.onend = null;
+                wakeRec.stop();
+              } catch { }
+              wakeRecognitionRef.current = null;
+
+              playSoftCueTone("wake");
+              setIsOpen(true);
+              setVoiceState("WAKE_DETECTED");
+
+              if (afterWake.length > 3 && event.results[i].isFinal) {
+                submitCommandQuery(afterWake);
+              } else {
+                const greet = "Hello! I'm GBS. How may I assist you today?";
+                setMessages((prev) => [
+                  ...prev,
+                  { id: `w-${Date.now()}`, role: "assistant", text: greet, status: "SUCCESS" }
+                ]);
+                speakText(greet, {
+                  force: true,
+                  nextStateWhileSpeaking: "WAKE_DETECTED",
+                  stateAfterSpeak: "IDLE",
+                  onEnd: () => {
+                    startCommandListening();
+                  }
+                });
+              }
+              break;
             }
+          }
+        };
 
-            const stats = memoryCatalogRef.current?.liveStats;
-            const statsNote = stats
-              ? ` Live workspace summary: ${stats.clinicProfilesCount} medical registrations, ${stats.clinicVisitsCount} clinic visits (${stats.activeSickbayCount} active in Sickbay), and ${stats.pendingStaffApprovalsCount} pending staff approvals.`
-              : "";
-            const generalFormation = buildLocalQuestionFormation(raw, "GBS Unified System Overview");
-            executeReply(
-              `On GBS SYSTEM (v${memorySyncedVersion}), 10 institutional portals operate as one linked system across Nursery–JHS, SHS, TVET, and University: Headmasters approve users, hold exclusive authority to add and edit official School Stationery prices, vet NaCCA lesson plans and exams, inspect Staff Clock-In logs, and configure system language; School Doctors and Nurses exclusively operate the separate School Clinic Dashboard for medical dossiers, consultations, sickbay admissions, and pharmacy stock while all other staff only view their own read-only health status; Teachers/Lecturers deliver coursework, Topic Videos, 1.0x AI-proctored exams, unlimited script scanning, and live class calls while viewing listed stationery prices read-only; School Secretaries handle front-office visitor logs, official letters, and appointments; Students access timetables, proctored exams, self-payments, and 42 Jolly Phonics plus 17-country alphabets; Parents monitor wards and pay fees; Accountants reconcile finances; Non-Teaching Staff manage logistics; HR manages contracts and leave; and Alumni access cumulative transcripts.${statsNote}`,
-              null,
-              generalFormation
-            );
-          };
+        wakeRec.onerror = (ev) => {
+          if (ev?.error === "not-allowed" || ev?.error === "service-not-allowed") {
+            setMicStatusNote("Microphone permission denied — 'Hey GBS' wake listener disabled.");
+            setWakeWordEnabled(false);
+          }
+        };
 
-            processCommandRef.current = processVoiceCommand;
+        wakeRec.onend = () => {
+          wakeRecognitionRef.current = null;
+          if (!cancelled && wakeWordActiveRef.current && !isListeningCmdRef.current && !isSpeakingRef.current) {
+            setTimeout(startWakeListener, 650);
+          }
+        };
 
-            const handleTypedSubmit = (e) => {
-              e.preventDefault();
-              if (!typedInput.trim()) return;
-              const msg = typedInput.trim();
-              setTypedInput("");
-              processVoiceCommand(msg);
-            };
+        wakeRecognitionRef.current = wakeRec;
+        wakeRec.start();
+      } catch { }
+    };
 
-            return (
-              <>
-                {/* Live Incoming Call Voice Alert Pill above Assistant Orb */}
-                {incomingCallAlert && (
-                  <div
-                    role="status"
-                    style={{
-                      position: "fixed",
-                      bottom: `${assistantPos.bottom + 62}px`,
-                      right: `${assistantPos.right}px`,
-                      zIndex: 100000,
-                      maxWidth: "330px",
-                      background: "linear-gradient(135deg, #4a0404 0%, #290202 100%)",
-                      color: "#ffffff",
-                      border: "2px solid #d4af37",
-                      borderRadius: "14px",
-                      padding: "10px 14px",
-                      boxShadow: "0 12px 30px rgba(41, 2, 2, 0.55)",
-                      fontSize: "0.82rem",
-                      fontWeight: 700,
-                      lineHeight: 1.35
-                    }}
-                  >
-                    <div style={{ color: "#f8d26e", fontSize: "0.72rem", fontWeight: 800, marginBottom: "3px" }}>
-                      🔊 AI VOICE CALL ALERT ({incomingCallAlert.mediaMode})
-                    </div>
-                    <div>{incomingCallAlert.phrase || `Incoming call from ${incomingCallAlert.callerName}`}</div>
-                  </div>
-                )}
+    startWakeListener();
 
-                {/* Brain-Only Movable Assistant Symbol (Maroon & Gold Blueprint) */}
+    return () => {
+      cancelled = true;
+      try {
+        if (wakeRecognitionRef.current) {
+          wakeRecognitionRef.current.onend = null;
+          wakeRecognitionRef.current.stop();
+          wakeRecognitionRef.current = null;
+        }
+      } catch { }
+    };
+  }, [wakeWordEnabled, langCode, speakText, startCommandListening, submitCommandQuery]);
+
+  // Global Integration Listeners (Phonics, Incoming Calls, Role Guides)
+  useEffect(() => {
+    const onIncomingCallAlert = (ev) => {
+      const detail = ev?.detail || {};
+      if (detail.active) {
+        setIncomingCallBanner(detail);
+      } else {
+        setIncomingCallBanner(null);
+      }
+    };
+
+    const onOpenTrigger = (ev) => {
+      const detail = ev?.detail || {};
+      setIsOpen(true);
+      if (detail.query) {
+        submitCommandQuery(detail.query);
+      } else if (detail.text) {
+        speakText(detail.text, { force: true, isPhonics: Boolean(detail.isPhonics) });
+      }
+    };
+
+    window.addEventListener("gbs_voice_ai_incoming_call", onIncomingCallAlert);
+    window.addEventListener("gbs_open_voice_assistant", onOpenTrigger);
+
+    window.gbsVoiceAssistant = {
+      open: () => setIsOpen(true),
+      close: () => setIsOpen(false),
+      speak: (text, opts = {}) => speakText(text, { force: true, ...opts }),
+      stop: stopAllSpeaking,
+      listen: startCommandListening,
+      ask: (query) => {
+        setIsOpen(true);
+        return submitCommandQuery(query);
+      }
+    };
+
+    return () => {
+      window.removeEventListener("gbs_voice_ai_incoming_call", onIncomingCallAlert);
+      window.removeEventListener("gbs_open_voice_assistant", onOpenTrigger);
+      if (window.gbsVoiceAssistant) delete window.gbsVoiceAssistant;
+    };
+  }, [speakText, startCommandListening, stopAllSpeaking, submitCommandQuery]);
+
+  // Drag handlers for floating launcher button
+  const handleLauncherMouseDown = (e) => {
+    if (e.button !== 0) return;
+    dragRef.current = {
+      active: true,
+      startX: e.clientX,
+      startY: e.clientY,
+      origX: launcherPos.x,
+      origY: launcherPos.y,
+      moved: false
+    };
+    const onMove = (mv) => {
+      if (!dragRef.current.active) return;
+      const dx = dragRef.current.startX - mv.clientX;
+      const dy = dragRef.current.startY - mv.clientY;
+      if (Math.abs(dx) > 4 || Math.abs(dy) > 4) dragRef.current.moved = true;
+      const nextX = Math.max(12, Math.min(window.innerWidth - 180, dragRef.current.origX + dx));
+      const nextY = Math.max(12, Math.min(window.innerHeight - 64, dragRef.current.origY + dy));
+      setLauncherPos({ x: nextX, y: nextY });
+    };
+    const onUp = () => {
+      dragRef.current.active = false;
+      window.removeEventListener("mousemove", onMove);
+      window.removeEventListener("mouseup", onUp);
+      try {
+        localStorage.setItem("gbs_voice_launcher_pos", JSON.stringify(launcherPos));
+      } catch { }
+    };
+    window.addEventListener("mousemove", onMove);
+    window.addEventListener("mouseup", onUp);
+  };
+
+  const quickPrompts = useMemo(
+    () => buildRoleQuickPrompts(authInfo.role, authInfo.isAuthenticated),
+    [authInfo.role, authInfo.isAuthenticated]
+  );
+
+  return (
+    <div style={{ position: "fixed", zIndex: 9950, fontFamily: "'Palatino Linotype', Palatino, Georgia, serif" }}>
+      {/* Incoming Call Live Indicator Pill */}
+      {incomingCallBanner && !isOpen && (
+        <div
+          style={{
+            position: "fixed",
+            right: `${launcherPos.x}px`,
+            bottom: `${launcherPos.y + 62}px`,
+            background: "#7f1d1d",
+            color: "#fef08a",
+            border: "2px solid #D4AF37",
+            borderRadius: "12px",
+            padding: "8px 12px",
+            fontSize: "0.8rem",
+            fontWeight: 800,
+            boxShadow: "0 10px 28px rgba(0,0,0,0.35)"
+          }}
+        >
+          📞 {incomingCallBanner.phrase || `Incoming ${incomingCallBanner.mediaMode || "VIDEO"} Call from ${incomingCallBanner.callerName}`}
+        </div>
+      )}
+
+      {/* Minimized Floating "Hey GBS" Launcher */}
+      {!isOpen && (
+        <div
+          style={{
+            position: "fixed",
+            right: `${launcherPos.x}px`,
+            bottom: `${launcherPos.y}px`,
+            display: "flex",
+            alignItems: "center",
+            gap: "6px"
+          }}
+        >
+          {voiceState === "SPEAKING" && (
+            <button
+              type="button"
+              onClick={stopAllSpeaking}
+              aria-label="Stop Hey GBS speaking"
+              style={{
+                background: "#991b1b",
+                color: "#ffffff",
+                border: "2px solid #fca5a5",
+                borderRadius: "999px",
+                padding: "8px 12px",
+                fontWeight: 800,
+                cursor: "pointer",
+                fontSize: "0.78rem",
+                boxShadow: "0 6px 18px rgba(0,0,0,0.28)"
+              }}
+            >
+              ⏹ Stop
+            </button>
+          )}
+          <button
+            id="gbs-voice-launcher-btn"
+            type="button"
+            aria-label="Open Hey GBS Voice Assistant"
+            onMouseDown={handleLauncherMouseDown}
+            onClick={() => {
+              if (!dragRef.current.moved) {
+                setIsOpen(true);
+                if (messages.length === 0) {
+                  setMessages([
+                    {
+                      id: "welcome-init",
+                      role: "assistant",
+                      status: "SUCCESS",
+                      text: authInfo.isAuthenticated
+                        ? `Hello! I'm GBS, connected to ${authInfo.role} access on your GBS School Management System. How may I assist you today?`
+                        : "Hello! I'm GBS. How may I assist you today? Ask about sign-in, institutional roles, or sign in to run live queries."
+                    }
+                  ]);
+                }
+              }
+            }}
+            style={{
+              display: "flex",
+              alignItems: "center",
+              gap: "8px",
+              background: "linear-gradient(135deg, #4A0404 0%, #7f1d1d 100%)",
+              color: "#fef08a",
+              border: "2px solid #D4AF37",
+              borderRadius: "999px",
+              padding: "10px 16px",
+              fontWeight: 800,
+              fontSize: "0.86rem",
+              fontFamily: "'Times New Roman', Times, serif",
+              letterSpacing: "0.3px",
+              cursor: "pointer",
+              boxShadow: "0 10px 28px rgba(74, 4, 4, 0.42)"
+            }}
+          >
+            <span style={{ fontSize: "1.05rem" }}>🎙️</span>
+            <span>Hey GBS</span>
+            {wakeWordEnabled && (
+              <span
+                style={{
+                  width: "8px",
+                  height: "8px",
+                  borderRadius: "999px",
+                  background: "#34d399",
+                  boxShadow: "0 0 8px #34d399"
+                }}
+              />
+            )}
+          </button>
+        </div>
+      )}
+
+      {/* Expanded "Hey GBS" Assistant Command Center */}
+      {isOpen && (
+        <section
+          aria-label="Hey GBS Voice Assistant"
+          style={{
+            position: "fixed",
+            right: "14px",
+            bottom: "14px",
+            width: "min(440px, calc(100vw - 24px))",
+            maxHeight: "min(650px, calc(100vh - 28px))",
+            display: "flex",
+            flexDirection: "column",
+            background: "#fffcf7",
+            border: "2px solid #D4AF37",
+            borderRadius: "18px",
+            boxShadow: "0 20px 55px rgba(34, 2, 2, 0.42)",
+            overflow: "hidden"
+          }}
+        >
+          {/* Royal Maroon Header */}
+          <header
+            style={{
+              background: "linear-gradient(135deg, #3a0303 0%, #5e0808 100%)",
+              color: "#fef3c7",
+              padding: "0.8rem 0.95rem",
+              borderBottom: "2px solid #D4AF37"
+            }}
+          >
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "8px" }}>
+              <div style={{ minWidth: 0 }}>
                 <div
-                  className="gbs-voice-assistant-launcher"
-                  onMouseDown={handleDragStart}
-                  onTouchStart={handleDragStart}
                   style={{
-                    position: "fixed",
-                    bottom: `${assistantPos.bottom}px`,
-                    right: `${assistantPos.right}px`,
-                    zIndex: 99999,
+                    fontFamily: "'Times New Roman', Times, serif",
+                    fontWeight: 900,
+                    fontSize: "1.05rem",
+                    color: "#fef08a",
                     display: "flex",
                     alignItems: "center",
-                    userSelect: "none",
-                    cursor: "grab"
+                    gap: "6px"
                   }}
                 >
+                  <span>🎙️ &ldquo;Hey GBS&rdquo; Intelligence</span>
+                  <span
+                    style={{
+                      fontSize: "0.66rem",
+                      background: "rgba(212, 175, 55, 0.2)",
+                      border: "1px solid #D4AF37",
+                      color: "#fde68a",
+                      borderRadius: "999px",
+                      padding: "1px 7px"
+                    }}
+                  >
+                    {authInfo.role}
+                  </span>
+                </div>
+                <div style={{ fontSize: "0.72rem", color: "#fed7aa", marginTop: "2px" }}>
+                  Central AI Engine (Option A) • {activeSystem.replace("_", " ")} • {!isOnline ? "OFFLINE" : "LIVE"}
+                </div>
+              </div>
+
+              <div style={{ display: "flex", alignItems: "center", gap: "4px", flexShrink: 0 }}>
+                {voiceState === "SPEAKING" && (
                   <button
                     type="button"
-                    aria-label="GBS Brain Assistant"
-                    data-testid="gbs-brain-assistant-btn"
-                    onClick={toggleAssistant}
+                    aria-label="Stop speaking"
+                    onClick={stopAllSpeaking}
                     style={{
-                      width: "52px",
-                      height: "52px",
-                      borderRadius: "50%",
-                      border: isOpen && !isSleeping ? "2.5px solid #f8d26e" : "2px solid #d4af37",
-                      background: isOpen && !isSleeping
-                        ? "radial-gradient(circle at 35% 35%, #edb944 0%, #5e0a0a 58%, #290202 100%)"
-                        : "radial-gradient(circle at 35% 35%, #5e0a0a 0%, #4a0404 75%, #290202 100%)",
-                      boxShadow: isOpen && !isSleeping
-                        ? "0 0 22px rgba(212, 175, 55, 0.72), 0 6px 18px rgba(41, 2, 2, 0.45)"
-                        : "0 4px 16px rgba(41, 2, 2, 0.48), 0 0 10px rgba(212, 175, 55, 0.35)",
-                      display: "flex",
-                      alignItems: "center",
-                      justifyContent: "center",
-                      cursor: "pointer",
-                      outline: "none"
+                      background: "#b91c1c",
+                      color: "#ffffff",
+                      border: "1px solid #fecaca",
+                      borderRadius: "7px",
+                      padding: "4px 8px",
+                      fontSize: "0.72rem",
+                      fontWeight: 800,
+                      cursor: "pointer"
                     }}
                   >
-                    <span style={{ fontSize: "23px", lineHeight: 1 }} aria-hidden="true">🧠</span>
+                    ⏹ Stop
                   </button>
-                </div>
+                )}
+                <button
+                  type="button"
+                  aria-label="Repeat last response"
+                  onClick={() => {
+                    if (lastSpokenTextRef.current) speakText(lastSpokenTextRef.current, { force: true });
+                  }}
+                  style={{
+                    background: "rgba(255,255,255,0.12)",
+                    color: "#fef3c7",
+                    border: "1px solid rgba(212,175,55,0.5)",
+                    borderRadius: "7px",
+                    padding: "4px 7px",
+                    fontSize: "0.74rem",
+                    fontWeight: 700,
+                    cursor: "pointer"
+                  }}
+                >
+                  🔁
+                </button>
+                <button
+                  type="button"
+                  aria-label="Toggle voice settings"
+                  onClick={() => setShowSettings((v) => !v)}
+                  style={{
+                    background: showSettings ? "#D4AF37" : "rgba(255,255,255,0.12)",
+                    color: showSettings ? "#3a0303" : "#fef3c7",
+                    border: "1px solid rgba(212,175,55,0.5)",
+                    borderRadius: "7px",
+                    padding: "4px 7px",
+                    fontSize: "0.74rem",
+                    fontWeight: 800,
+                    cursor: "pointer"
+                  }}
+                >
+                  ⚙
+                </button>
+                <button
+                  type="button"
+                  aria-label="Minimize assistant"
+                  onClick={() => {
+                    stopAllSpeaking();
+                    stopCommandListening();
+                    setIsOpen(false);
+                  }}
+                  style={{
+                    background: "rgba(255,255,255,0.12)",
+                    color: "#fef3c7",
+                    border: "1px solid rgba(212,175,55,0.5)",
+                    borderRadius: "7px",
+                    padding: "4px 8px",
+                    fontSize: "0.78rem",
+                    fontWeight: 800,
+                    cursor: "pointer"
+                  }}
+                >
+                  ✕
+                </button>
+              </div>
+            </div>
 
-                {/* Continuous Movable & Minimizable Conversation Window */}
-                {isOpen && (
-                  <div
-                    style={{
-                      position: "fixed",
-                      bottom: `${Math.min(
-                        Math.max(12, (typeof window !== "undefined" ? window.innerHeight : 800) - (isMinimized ? 80 : 520)),
-                        assistantPos.bottom + 66
-                      )}px`,
-                      right: `${Math.min(
-                        Math.max(12, (typeof window !== "undefined" ? window.innerWidth : 1200) - (isMinimized ? 350 : 420)),
-                        assistantPos.right
-                      )}px`,
-                      width: isMinimized ? "340px" : "410px",
-                      maxWidth: "calc(100vw - 24px)",
-                      maxHeight: isMinimized ? "62px" : "80vh",
-                      background: "linear-gradient(155deg, rgba(61, 4, 4, 0.98) 0%, rgba(41, 2, 2, 0.99) 100%)",
-                      border: "2px solid #d4af37",
-                      borderRadius: "20px",
-                      boxShadow: "0 25px 60px rgba(41, 2, 2, 0.65), 0 0 28px rgba(212, 175, 55, 0.32)",
-                      zIndex: 99998,
-                      overflow: "hidden",
-                      display: "flex",
-                      flexDirection: "column",
-                      color: "#ffffff"
-                    }}
-                  >
-                    {/* Draggable Header with Minimize & Sleep Controls */}
-                    <div
-                      onMouseDown={handleDragStart}
-                      onTouchStart={handleDragStart}
+            {/* Waveform + Wake-Word / Depth Bar */}
+            <div style={{ marginTop: "0.55rem", display: "flex", flexDirection: "column", gap: "6px" }}>
+              <VoiceWaveformVisualizer voiceState={voiceState} compact={true} />
+              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "6px", flexWrap: "wrap" }}>
+                <button
+                  type="button"
+                  aria-label="Toggle Hey GBS wake word detection"
+                  onClick={() => setWakeWordEnabled((v) => !v)}
+                  style={{
+                    background: wakeWordEnabled ? "#065f46" : "rgba(255,255,255,0.1)",
+                    color: wakeWordEnabled ? "#d1fae5" : "#fde68a",
+                    border: `1px solid ${wakeWordEnabled ? "#34d399" : "#D4AF3755"}`,
+                    borderRadius: "999px",
+                    padding: "2px 9px",
+                    fontSize: "0.71rem",
+                    fontWeight: 800,
+                    cursor: "pointer"
+                  }}
+                >
+                  {wakeWordEnabled ? "🟢 'Hey GBS' Wake: ON" : "⚪ 'Hey GBS' Wake: OFF"}
+                </button>
+
+                <button
+                  type="button"
+                  aria-label="Switch short or detailed reply mode"
+                  onClick={() => setResponseDepth((d) => (d === "SHORT" ? "DETAILED" : "SHORT"))}
+                  style={{
+                    background: "rgba(255,255,255,0.12)",
+                    color: "#fef3c7",
+                    border: "1px solid rgba(212,175,55,0.45)",
+                    borderRadius: "999px",
+                    padding: "2px 9px",
+                    fontSize: "0.71rem",
+                    fontWeight: 700,
+                    cursor: "pointer"
+                  }}
+                >
+                  Mode: {responseDepth === "SHORT" ? "Short Summary" : "Detailed"}
+                </button>
+              </div>
+            </div>
+          </header>
+
+          {/* Voice & Connected System Settings Panel */}
+          {showSettings && (
+            <div
+              style={{
+                background: "#fff7ed",
+                borderBottom: "1px solid #fed7aa",
+                padding: "0.75rem 0.9rem",
+                fontSize: "0.78rem",
+                color: "#1e293b",
+                display: "flex",
+                flexDirection: "column",
+                gap: "0.55rem",
+                maxHeight: "235px",
+                overflowY: "auto"
+              }}
+            >
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                <strong style={{ color: "#4A0404", fontFamily: "'Times New Roman', serif" }}>Voice &amp; Engine Controls</strong>
+                <button
+                  type="button"
+                  onClick={() => {
+                    sessionIdRef.current = createSessionId();
+                    setMessages([]);
+                  }}
+                  style={{
+                    background: "#ffffff",
+                    border: "1px solid #cbd5e1",
+                    borderRadius: "6px",
+                    padding: "2px 8px",
+                    fontSize: "0.72rem",
+                    fontWeight: 700,
+                    cursor: "pointer"
+                  }}
+                >
+                  Clear Session
+                </button>
+              </div>
+
+              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px" }}>
+                <span style={{ fontWeight: 700 }}>Speed:</span>
+                <div style={{ display: "flex", gap: "4px" }}>
+                  {[
+                    { label: "0.85x", val: 0.85 },
+                    { label: "0.98x", val: 0.98 },
+                    { label: "1.15x", val: 1.15 }
+                  ].map((spd) => (
+                    <button
+                      key={spd.label}
+                      type="button"
+                      onClick={() => setSpeechRate(spd.val)}
                       style={{
-                        padding: "12px 14px",
-                        background: "linear-gradient(135deg, #290202 0%, #4a0404 100%)",
-                        borderBottom: isMinimized ? "none" : "1px solid rgba(212, 175, 55, 0.45)",
-                        display: "flex",
-                        justifyContent: "space-between",
-                        alignItems: "center",
-                        cursor: "grab",
-                        gap: "8px"
+                        background: Math.abs(speechRate - spd.val) < 0.03 ? "#4A0404" : "#ffffff",
+                        color: Math.abs(speechRate - spd.val) < 0.03 ? "#fef08a" : "#334155",
+                        border: "1px solid #cbd5e1",
+                        borderRadius: "6px",
+                        padding: "2px 8px",
+                        fontWeight: 700,
+                        cursor: "pointer"
                       }}
                     >
-                      <div style={{ display: "flex", alignItems: "center", gap: "8px", minWidth: 0 }}>
-                        <span style={{ color: "#d4af37", fontSize: "14px" }}>⠿</span>
-                        <span style={{ fontSize: "17px" }}>🧠</span>
-                        <div style={{ minWidth: 0 }}>
-                          <strong style={{ fontSize: "12px", color: "#f6dd84", display: "block", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
-                            GBS SYSTEM ASSISTANT
-                          </strong>
-                          <span style={{ fontSize: "10px", color: isSleeping ? "#94a3b8" : "#34d399", fontWeight: 700, display: "block" }}>
-                            {isMinimized
-                              ? "Minimized • Click Expand to view chat"
-                              : isSleeping
-                                ? "Sleeping • Click brain icon to wake"
-                                : isSpeaking
-                                  ? "🔊 Answering live from System Memory..."
-                                  : isListening
-                                    ? `● Listening Active • Memory v${memorySyncedVersion}`
-                                    : `● Ready • Memory v${memorySyncedVersion} Linked`}
-                          </span>
-                        </div>
-                      </div>
+                      {spd.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
 
-                      <div style={{ display: "flex", alignItems: "center", gap: "5px", flexShrink: 0 }}>
+              <label style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px" }}>
+                <span style={{ fontWeight: 700 }}>Volume ({Math.round(speechVolume * 100)}%):</span>
+                <input
+                  type="range"
+                  min="0.2"
+                  max="1"
+                  step="0.05"
+                  value={speechVolume}
+                  onChange={(e) => setSpeechVolume(Number(e.target.value))}
+                  style={{ width: "55%" }}
+                />
+              </label>
+
+              <label style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px" }}>
+                <span style={{ fontWeight: 700 }}>Auto-Speak Replies:</span>
+                <input
+                  type="checkbox"
+                  checked={autoSpeak}
+                  onChange={(e) => setAutoSpeak(e.target.checked)}
+                />
+              </label>
+
+              {availableVoices.length > 0 && (
+                <label style={{ display: "flex", flexDirection: "column", gap: "3px" }}>
+                  <span style={{ fontWeight: 700 }}>Voice / Accent Profile:</span>
+                  <select
+                    value={selectedVoiceURI}
+                    onChange={(e) => setSelectedVoiceURI(e.target.value)}
+                    style={{ padding: "4px 6px", borderRadius: "6px", border: "1px solid #cbd5e1", fontSize: "0.76rem" }}
+                  >
+                    <option value="">Auto Best Natural Voice ({langCode.toUpperCase()})</option>
+                    {availableVoices.slice(0, 25).map((v) => (
+                      <option key={v.voiceURI} value={v.voiceURI}>
+                        {v.name} ({v.lang})
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
+
+              {systemsRegistry.length > 0 && (
+                <label style={{ display: "flex", flexDirection: "column", gap: "3px" }}>
+                  <span style={{ fontWeight: 700 }}>Connected System Adapter (Option A):</span>
+                  <select
+                    value={activeSystem}
+                    onChange={(e) => setActiveSystem(e.target.value)}
+                    style={{ padding: "4px 6px", borderRadius: "6px", border: "1px solid #cbd5e1", fontSize: "0.76rem" }}
+                  >
+                    {systemsRegistry.map((sys) => (
+                      <option key={sys.systemCode} value={sys.systemCode}>
+                        {sys.systemName} [{sys.status}]
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
+            </div>
+          )}
+
+          {micStatusNote && (
+            <div style={{ background: "#fef2f2", color: "#991b1b", fontSize: "0.75rem", padding: "6px 10px", fontWeight: 700, borderBottom: "1px solid #fecaca" }}>
+              {micStatusNote}
+            </div>
+          )}
+
+          {/* Scrollable Message Thread */}
+          <div style={{ flex: 1, overflowY: "auto", padding: "0.75rem 0.85rem", display: "flex", flexDirection: "column", gap: "0.65rem" }}>
+            {/* Quick Role Prompts */}
+            <div style={{ display: "flex", gap: "5px", flexWrap: "wrap", paddingBottom: "4px" }}>
+              {quickPrompts.slice(0, 4).map((prompt) => (
+                <button
+                  key={prompt}
+                  type="button"
+                  onClick={() => submitCommandQuery(prompt)}
+                  style={{
+                    background: "#fef3c7",
+                    color: "#4A0404",
+                    border: "1px solid #f59e0b",
+                    borderRadius: "999px",
+                    padding: "3px 9px",
+                    fontSize: "0.72rem",
+                    fontWeight: 700,
+                    cursor: "pointer"
+                  }}
+                >
+                  {prompt}
+                </button>
+              ))}
+            </div>
+
+            {messages.map((msg) => {
+              const isUser = msg.role === "user";
+              const isDenied = msg.status === "PERMISSION_DENIED";
+              const isConfirm = msg.status === "REQUIRES_CONFIRMATION" && msg.pendingAction && !msg.pendingActionResolved;
+              return (
+                <div
+                  key={msg.id}
+                  style={{
+                    alignSelf: isUser ? "flex-end" : "flex-start",
+                    maxWidth: "90%",
+                    background: isUser
+                      ? "linear-gradient(135deg, #4A0404 0%, #7f1d1d 100%)"
+                      : isDenied
+                        ? "#fef2f2"
+                        : "#ffffff",
+                    color: isUser ? "#fef3c7" : isDenied ? "#7f1d1d" : "#1e293b",
+                    border: isUser ? "1px solid #D4AF37" : isDenied ? "1px solid #ef4444" : "1px solid #e2e8f0",
+                    borderRadius: isUser ? "14px 14px 4px 14px" : "14px 14px 14px 4px",
+                    padding: "0.65rem 0.8rem",
+                    fontSize: "0.84rem",
+                    lineHeight: 1.45,
+                    boxShadow: "0 2px 8px rgba(0,0,0,0.05)"
+                  }}
+                >
+                  {!isUser && msg.status && (
+                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "0.3rem", fontSize: "0.69rem", fontWeight: 800 }}>
+                      <span style={{ color: isDenied ? "#b91c1c" : msg.status === "REQUIRES_CONFIRMATION" ? "#b45309" : "#047857" }}>
+                        {msg.status === "PERMISSION_DENIED" ? "🔒 ACCESS DENIED" : msg.status === "REQUIRES_CONFIRMATION" ? "⏳ CONFIRMATION REQUIRED" : "✅ VERIFIED"}
+                      </span>
+                      {msg.txRef && <span style={{ color: "#64748b" }}>Ref: {msg.txRef}</span>}
+                    </div>
+                  )}
+
+                  <div>{msg.text}</div>
+
+                  {msg.dataSummary && renderDataSummaryCard(msg.dataSummary)}
+
+                  {msg.navigationAction?.route && (
+                    <button
+                      type="button"
+                      onClick={() => navigate(msg.navigationAction.route)}
+                      style={{
+                        marginTop: "0.5rem",
+                        background: "#4A0404",
+                        color: "#fef08a",
+                        border: "1px solid #D4AF37",
+                        borderRadius: "8px",
+                        padding: "4px 10px",
+                        fontSize: "0.76rem",
+                        fontWeight: 800,
+                        cursor: "pointer"
+                      }}
+                    >
+                      Open {msg.navigationAction.label || "Target Page"} →
+                    </button>
+                  )}
+
+                  {isConfirm && (
+                    <div
+                      style={{
+                        marginTop: "0.6rem",
+                        background: "#fffbeb",
+                        border: "1px solid #f59e0b",
+                        borderRadius: "10px",
+                        padding: "0.6rem"
+                      }}
+                    >
+                      <div style={{ fontSize: "0.76rem", fontWeight: 800, color: "#92400e", marginBottom: "0.35rem" }}>
+                        {msg.pendingAction.summary}
+                      </div>
+                      <div style={{ display: "flex", gap: "6px" }}>
                         <button
                           type="button"
-                          data-no-drag="true"
-                          onClick={() => setIsMinimized((m) => !m)}
+                          disabled={Boolean(confirmingToken)}
+                          onClick={() => handleConfirmPendingAction(msg.id, msg.pendingAction, false)}
                           style={{
-                            background: "rgba(212, 175, 55, 0.18)",
-                            border: "1px solid rgba(212, 175, 55, 0.6)",
-                            color: "#f6dd84",
-                            fontSize: "11px",
+                            flex: 1,
+                            background: "#047857",
+                            color: "#ffffff",
+                            border: "none",
+                            borderRadius: "7px",
+                            padding: "6px 10px",
                             fontWeight: 800,
-                            cursor: "pointer",
-                            padding: "4px 9px",
-                            borderRadius: "999px"
+                            fontSize: "0.76rem",
+                            cursor: confirmingToken ? "wait" : "pointer"
                           }}
                         >
-                          {isMinimized ? "🗖 Expand" : "🗕 Minimize"}
+                          {confirmingToken === msg.pendingAction.confirmationToken ? "Executing..." : "Confirm & Execute"}
                         </button>
                         <button
                           type="button"
-                          data-no-drag="true"
-                          onClick={() => enterSleepMode()}
+                          disabled={Boolean(confirmingToken)}
+                          onClick={() => handleConfirmPendingAction(msg.id, msg.pendingAction, true)}
                           style={{
-                            background: "rgba(239, 68, 68, 0.18)",
-                            border: "1px solid rgba(239, 68, 68, 0.5)",
-                            color: "#fca5a5",
-                            fontSize: "11px",
-                            fontWeight: 800,
-                            cursor: "pointer",
-                            padding: "4px 9px",
-                            borderRadius: "999px"
+                            background: "#ffffff",
+                            color: "#991b1b",
+                            border: "1px solid #ef4444",
+                            borderRadius: "7px",
+                            padding: "6px 10px",
+                            fontWeight: 700,
+                            fontSize: "0.76rem",
+                            cursor: "pointer"
                           }}
-                          aria-label="Finish conversation and put assistant to sleep"
                         >
-                          😴 Done / Sleep
+                          Cancel
                         </button>
                       </div>
                     </div>
+                  )}
+                </div>
+              );
+            })}
+            <div ref={messagesEndRef} />
+          </div>
 
-                    {!isMinimized && (
-                      <>
+          {/* Live Transcript Banner + Input Bar */}
+          <div style={{ borderTop: "1px solid #e2e8f0", background: "#ffffff", padding: "0.65rem 0.75rem" }}>
+            {interimTranscript && (
+              <div style={{ fontSize: "0.76rem", color: "#065f46", fontWeight: 700, marginBottom: "5px" }}>
+                🎙 Hearing: &ldquo;{interimTranscript}&rdquo;
+              </div>
+            )}
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (!inputText.trim()) return;
+                const cmd = inputText;
+                setInputText("");
+                submitCommandQuery(cmd);
+              }}
+              style={{ display: "flex", gap: "6px", alignItems: "center" }}
+            >
+              <button
+                type="button"
+                aria-label={voiceState === "LISTENING" ? "Stop listening" : "Speak voice command"}
+                onClick={() => {
+                  if (voiceState === "LISTENING") {
+                    stopCommandListening();
+                  } else {
+                    startCommandListening();
+                  }
+                }}
+                style={{
+                  background: voiceState === "LISTENING" ? "#059669" : "#4A0404",
+                  color: "#fef08a",
+                  border: "1px solid #D4AF37",
+                  borderRadius: "10px",
+                  padding: "8px 11px",
+                  fontWeight: 800,
+                  cursor: "pointer",
+                  fontSize: "0.85rem",
+                  flexShrink: 0
+                }}
+              >
+                {voiceState === "LISTENING" ? "⏹" : "🎙️"}
+              </button>
 
-                        {/* Multi-Turn Thread */}
-                        <div style={{ padding: "14px 16px", flex: 1, overflowY: "auto", display: "flex", flexDirection: "column", gap: "10px" }}>
-                          {conversationMessages.map((m, idx) => (
-                            <div
-                              key={idx}
-                              style={{
-                                alignSelf: m.sender === "user" ? "flex-end" : "flex-start",
-                                maxWidth: "88%",
-                                background: m.sender === "user" ? "rgba(37, 99, 235, 0.35)" : "rgba(8, 20, 40, 0.92)",
-                                border: m.sender === "user" ? "1px solid rgba(56, 189, 248, 0.55)" : "1px solid rgba(212, 175, 55, 0.42)",
-                                borderRadius: "12px",
-                                padding: "9px 12px",
-                                fontSize: "12.5px",
-                                lineHeight: 1.45,
-                                color: m.sender === "user" ? "#e0f2fe" : "#f8fafc"
-                              }}
-                            >
-                              <div style={{ fontSize: "10px", color: m.sender === "user" ? "#7dd3fc" : "#f5d061", fontWeight: 800, marginBottom: "3px" }}>
-                                {m.sender === "user" ? "You" : "GBS System Memory AI"} • {m.time}
-                              </div>
-                              {m.formation ? (
-                                <div style={{ display: "flex", flexDirection: "column", gap: "6px" }}>
-                                  <div>{m.answerOnly || m.text}</div>
-                                  <div
-                                    style={{
-                                      background: "rgba(212, 175, 55, 0.14)",
-                                      borderLeft: "3px solid #f6dd84",
-                                      borderRadius: "6px",
-                                      padding: "6px 8px",
-                                      fontSize: "11px",
-                                      color: "#fef08a"
-                                    }}
-                                  >
-                                    <strong style={{ color: "#f6dd84" }}>🧩 Question Formation Explained:</strong>{" "}
-                                    {(m.formation.explanationText || m.formation.interpretation || "").replace(/^How your question was formed:\s*/i, "")}
-                                  </div>
-                                  <div style={{ fontSize: "10.8px", color: "#cbd5e1", fontStyle: "italic" }}>
-                                    {FOLLOWUP_PROMPT}
-                                  </div>
-                                </div>
-                              ) : (
-                                <div>{m.text}</div>
-                              )}
-                            </div>
-                          ))}
+              <input
+                type="text"
+                aria-label="Ask or command Hey GBS"
+                value={inputText}
+                onChange={(e) => setInputText(e.target.value)}
+                placeholder="Ask or command Hey GBS..."
+                style={{
+                  flex: 1,
+                  border: "1px solid #cbd5e1",
+                  borderRadius: "10px",
+                  padding: "8px 10px",
+                  fontSize: "0.84rem",
+                  color: "#0f172a",
+                  outline: "none"
+                }}
+              />
 
-                          {transcript && (
-                            <div style={{ fontSize: "12px", color: "#7dd3fc", fontStyle: "italic", padding: "4px 8px" }}>
-                              🎙️ Hearing live: "{transcript}"
-                            </div>
-                          )}
-                          <div ref={chatEndRef} />
-                        </div>
-
-                        {/* Quick Memory Queries + Continuous Reply Bar */}
-                        <div style={{ padding: "10px 14px", borderTop: "1px solid rgba(212, 175, 55, 0.25)", background: "rgba(4, 10, 22, 0.95)" }}>
-                          <div style={{ display: "flex", gap: "5px", flexWrap: "wrap", marginBottom: "8px" }}>
-                            {[
-                              { label: "👥 All Portal Roles", cmd: "Explain all institutional user roles and end to end performance on each dashboard" },
-                              { label: "🏥 School Clinic", cmd: "Explain the separate School Clinic dashboard for doctors and nurses and staff health status privacy" },
-                              { label: "🔊 42 Phonics & Alphabets", cmd: "Explain the 42 Jolly Phonics sounds and country language alphabets in the translator" },
-                              { label: "✅ Done (Sleep)", cmd: "We are done" }
-                            ].map((chip) => (
-                              <button
-                                key={chip.label}
-                                type="button"
-                                onClick={() => processVoiceCommand(chip.cmd)}
-                                style={{
-                                  background: chip.label.includes("Done") ? "rgba(245, 158, 11, 0.18)" : "rgba(15, 35, 71, 0.9)",
-                                  border: chip.label.includes("Done") ? "1px solid #f59e0b" : "1px solid rgba(212, 175, 55, 0.45)",
-                                  color: chip.label.includes("Done") ? "#fde68a" : "#f5d061",
-                                  borderRadius: "999px",
-                                  padding: "4px 9px",
-                                  fontSize: "10.8px",
-                                  fontWeight: 700,
-                                  cursor: "pointer"
-                                }}
-                              >
-                                {chip.label}
-                              </button>
-                            ))}
-                          </div>
-
-                          <form onSubmit={handleTypedSubmit} style={{ display: "flex", gap: "6px" }}>
-                            <input
-                              type="text"
-                              placeholder="Ask anything about GBS SYSTEM or say command..."
-                              value={typedInput}
-                              onChange={(e) => setTypedInput(e.target.value)}
-                              style={{
-                                flex: 1,
-                                background: "#081428",
-                                color: "#f8fafc",
-                                border: "1px solid rgba(212, 175, 55, 0.45)",
-                                borderRadius: "8px",
-                                padding: "8px 10px",
-                                fontSize: "12.5px",
-                                outline: "none"
-                              }}
-                            />
-                            <button
-                              type="submit"
-                              style={{
-                                background: "linear-gradient(135deg, #0f2347, #d4af37)",
-                                color: "#ffffff",
-                                border: "1px solid #f5d061",
-                                borderRadius: "8px",
-                                padding: "8px 14px",
-                                fontSize: "12px",
-                                fontWeight: 800,
-                                cursor: "pointer"
-                              }}
-                            >
-                              Ask
-                            </button>
-                          </form>
-
-                          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "6px", marginTop: "8px" }}>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                if (!speechSupported) return;
-                                if (isListening && recognitionRef.current) {
-                                  continuousRef.current = false;
-                                  setContinuousListening(false);
-                                  try { recognitionRef.current.stop(); } catch { }
-                                } else {
-                                  continuousRef.current = true;
-                                  setContinuousListening(true);
-                                  safelyStartRecognition();
-                                }
-                              }}
-                              style={{
-                                background: isListening ? "#b91c1c" : "#1d4ed8",
-                                color: "#ffffff",
-                                border: "none",
-                                borderRadius: "8px",
-                                padding: "6px 12px",
-                                fontSize: "11.5px",
-                                fontWeight: 700,
-                                cursor: speechSupported ? "pointer" : "not-allowed",
-                                opacity: speechSupported ? 1 : 0.6
-                              }}
-                            >
-                              {isListening ? "⏹️ Pause Mic" : "🎙️ Keep Listening"}
-                            </button>
-
-                            <div style={{ display: "inline-flex", alignItems: "center", gap: "4px", fontSize: "10.5px", color: "#cbd5e1" }}>
-                              <span style={{ color: "#7dd3fc", fontWeight: 700 }}>🎙️ Tone:</span>
-                              {[
-                                { label: "Measured", val: 0.94 },
-                                { label: "Active", val: 1.02 },
-                                { label: "Brisk", val: 1.08 }
-                              ].map((opt) => (
-                                <button
-                                  key={opt.label}
-                                  type="button"
-                                  onClick={() => {
-                                    setVoiceRate(opt.val);
-                                    try { localStorage.setItem("gbs_voice_rate_v2", String(opt.val)); } catch { }
-                                  }}
-                                  style={{
-                                    background: Math.abs(voiceRate - opt.val) < 0.02 ? "#d4af37" : "#0f2347",
-                                    color: Math.abs(voiceRate - opt.val) < 0.02 ? "#081833" : "#f5d061",
-                                    border: "1px solid rgba(212, 175, 55, 0.5)",
-                                    borderRadius: "6px",
-                                    padding: "3px 6px",
-                                    fontSize: "10px",
-                                    fontWeight: 800,
-                                    cursor: "pointer"
-                                  }}
-                                >
-                                  {opt.label}
-                                </button>
-                              ))}
-                            </div>
-
-                            <button
-                              type="button"
-                              onClick={() => speakAloud(assistantResponse)}
-                              style={{
-                                background: "#0f2347",
-                                color: "#f5d061",
-                                border: "1px solid rgba(212, 175, 55, 0.45)",
-                                borderRadius: "8px",
-                                padding: "6px 12px",
-                                fontSize: "11.5px",
-                                fontWeight: 700,
-                                cursor: "pointer"
-                              }}
-                            >
-                              🔊 Replay
-                            </button>
-                          </div>
-                          <div style={{ marginTop: "4px", fontSize: "10px", color: "#94a3b8", textAlign: "right" }}>
-                            Voice: <strong style={{ color: "#f6dd84" }}>{activeVoiceLabel}</strong> • Speed {voiceRate.toFixed(2)}x
-                          </div>
-                        </div>
-                      </>
-                    )}
-                  </div>
-                )}
-              </>
-            );
-          }
+              <button
+                type="submit"
+                disabled={!inputText.trim() || voiceState === "PROCESSING"}
+                style={{
+                  background: "linear-gradient(135deg, #4A0404 0%, #7f1d1d 100%)",
+                  color: "#fef08a",
+                  border: "1px solid #D4AF37",
+                  borderRadius: "10px",
+                  padding: "8px 13px",
+                  fontWeight: 800,
+                  fontSize: "0.82rem",
+                  cursor: !inputText.trim() ? "not-allowed" : "pointer",
+                  flexShrink: 0
+                }}
+              >
+                Send
+              </button>
+            </form>
+            <div style={{ fontSize: "0.66rem", color: "#64748b", marginTop: "4px", textAlign: "center" }}>
+              Active Lang: {GLOBAL_LANGUAGES.find((l) => l.code === langCode)?.label || langCode.toUpperCase()} • Mic runs locally only when enabled • Verified RBAC Active
+            </div>
+          </div>
+        </section>
+      )}
+    </div>
+  );
+}

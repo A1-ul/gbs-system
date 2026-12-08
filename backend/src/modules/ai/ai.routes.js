@@ -8,10 +8,12 @@ const { restrictTo } = require("../../middleware/rbac.middleware");
 const { tenantStatusGuard, tenantIsolationGuard } = require("../../middleware/tenant.middleware");
 const { optionalProtect } = require("../../utils/resolveTenantId");
 
-// 1. Status & Real-Time System Memory Voice Assistant Link (Works cleanly across Login, Onboarding & All Portals)
+// 1. Status & Real-Time Central AI Voice Engine ("Hey GBS" - Option A)
 router.get("/status", controller.getStatus);
 router.get("/system-memory", optionalProtect, controller.getSystemMemory);
+router.get("/systems-registry", optionalProtect, controller.getSystemsRegistry);
 router.post("/assistant-query", optionalProtect, controller.queryVoiceAssistant);
+router.post("/command", optionalProtect, controller.queryVoiceAssistant);
 
 // All subsequent routes require authentication and tenant guard
 router.use(protect);
@@ -36,7 +38,9 @@ router.post("/interventions", restrictTo("SUPER_ADMIN", "ADMIN", "TEACHER", "DEV
 router.get("/interventions", restrictTo("SUPER_ADMIN", "ADMIN", "TEACHER", "DEVELOPER"), controller.getInterventions);
 router.patch("/interventions/:id", restrictTo("SUPER_ADMIN", "ADMIN", "TEACHER", "DEVELOPER"), controller.updateInterventionStatus);
 
-// 6. AI Developer Assistant & Architecture Sentinel (Blueprint Box 10)
+// 6. AI Developer Assistant, Architecture Sentinel & Hey GBS Telemetry Monitor
+router.post("/confirm-action", controller.confirmVoiceAction);
+router.get("/voice-monitor", restrictTo("DEVELOPER"), controller.getVoiceMonitor);
 router.post("/developer/diagnostics", restrictTo("SUPER_ADMIN", "ADMIN", "DEVELOPER"), controller.runSystemDiagnostics);
 router.get("/developer/diagnostics", restrictTo("SUPER_ADMIN", "ADMIN", "DEVELOPER"), controller.getSystemDiagnosticsHistory);
 

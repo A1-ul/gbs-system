@@ -2,6 +2,7 @@
 
 const service = require("./ai.service");
 const systemMemoryAssistant = require("./systemMemoryAssistant.service");
+const centralIntelligenceEngine = require("./centralIntelligenceEngine.service");
 const logger = require("../../utils/logger") || console;
 
 /**
@@ -232,11 +233,50 @@ async function getSystemMemory(req, res, next) {
     }
 }
 
+async function getSystemsRegistry(req, res, next) {
+    try {
+        const registry = centralIntelligenceEngine.getUniversalSystemsRegistry();
+        return res.status(200).json({ status: "success", data: registry });
+    } catch (error) {
+        return next(error);
+    }
+}
+
 async function queryVoiceAssistant(req, res, next) {
     try {
         const query = req.body?.query || req.body?.question || req.body?.prompt || req.query?.q || "";
-        const result = systemMemoryAssistant.answerUserQuery(req, query);
+        const result = await centralIntelligenceEngine.processVoiceCommand(req, {
+            ...(req.body || {}),
+            query
+        });
         return res.status(200).json({ status: "success", data: result });
+    } catch (error) {
+        return next(error);
+    }
+}
+
+async function confirmVoiceAction(req, res, next) {
+    try {
+        const result = await centralIntelligenceEngine.confirmVoiceAction(req, req.body || {});
+        if (result.status === "VALIDATION_ERROR") {
+            return res.status(400).json({ status: "fail", message: result.spokenResponse, data: result });
+        }
+        if (result.status === "PERMISSION_DENIED") {
+            return res.status(403).json({ status: "fail", message: result.spokenResponse, data: result });
+        }
+        if (result.status === "FAILED") {
+            return res.status(404).json({ status: "fail", message: result.spokenResponse, data: result });
+        }
+        return res.status(200).json({ status: "success", data: result });
+    } catch (error) {
+        return next(error);
+    }
+}
+
+async function getVoiceMonitor(req, res, next) {
+    try {
+        const data = await centralIntelligenceEngine.getDeveloperVoiceMonitor();
+        return res.status(200).json({ status: "success", data });
     } catch (error) {
         return next(error);
     }
@@ -245,7 +285,10 @@ async function queryVoiceAssistant(req, res, next) {
 module.exports = {
     getStatus,
     getSystemMemory,
+    getSystemsRegistry,
     queryVoiceAssistant,
+    confirmVoiceAction,
+    getVoiceMonitor,
     diagnoseStudent,
     diagnoseCohort,
     generateStudyPlan,

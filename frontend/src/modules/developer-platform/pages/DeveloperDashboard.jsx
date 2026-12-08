@@ -24,6 +24,7 @@ import { acquireCameraStream, attachStreamToVideo, stopMediaStream, describeCame
 import "./DeveloperPlatform.css";
 
 const RcceControlHub = lazy(() => import("../components/RcceControlHub"));
+const VoiceAiMonitorPanel = lazy(() => import("../components/VoiceAiMonitorPanel"));
 const CentralEngineHealthPanel = lazy(() => import("../components/CentralEngineHealthPanel"));
 const PaymentGatewayAdminPanel = lazy(() => import("../../../components/common/PaymentGatewayAdminPanel"));
 const FinancialReportsPanel = lazy(() => import("../../../components/common/FinancialReportsPanel"));
@@ -5689,6 +5690,7 @@ export default function DeveloperDashboard() {
 
     { id: "telemetry", label: "Server Health & Subscriptions", icon: "📊", group: "Infrastructure & Platform Engine", description: "Live Render runtime telemetry, CPU, memory & PostgreSQL pool" },
     { id: "rcce", label: "GBS-RCCE Engine Control", icon: "⚡", group: "Infrastructure & Platform Engine", description: "Central control engine, feature toggles & live cluster switches" },
+    { id: "voice_ai_monitor", label: "Hey GBS AI Engine & Monitor", icon: "🎙️", group: "Infrastructure & Platform Engine", description: "Option A Central AI Intelligence telemetry, security/RBAC blocks & multi-system adapter registry" },
     { id: "backups", label: "Database Backups & Recovery", icon: "💾", group: "Infrastructure & Platform Engine", badge: backups.length || null, description: "Encrypted PostgreSQL snapshots & recovery verification" },
     { id: "alerts", label: "System Alerts & Telemetry", icon: "🔔", group: "Infrastructure & Platform Engine", badge: unresolvedAlertsCount || null, description: "Active infrastructure warnings & incident resolution" },
     { id: "deployments", label: "App Releases & Deployments", icon: "🚀", group: "Infrastructure & Platform Engine", badge: deployments.length || null, description: "Production release history & Render build tracking" },
@@ -9307,6 +9309,15 @@ export default function DeveloperDashboard() {
           <div className="tab-pane-content">
             <Suspense fallback={<div style={{ padding: "1.5rem", fontWeight: 700 }}>Loading GBS-RCCE Engine...</div>}>
               <RcceControlHub />
+            </Suspense>
+          </div>
+        )}
+
+        {/* TAB HEY GBS CENTRAL AI VOICE ENGINE & SECURITY MONITOR (DEVELOPER-ONLY) */}
+        {activeTab === "voice_ai_monitor" && (
+          <div className="tab-pane-content">
+            <Suspense fallback={<div style={{ padding: "1.5rem", fontWeight: 700 }}>Loading Hey GBS AI Monitor...</div>}>
+              <VoiceAiMonitorPanel />
             </Suspense>
           </div>
         )}
