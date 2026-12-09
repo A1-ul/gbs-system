@@ -319,7 +319,7 @@ function resolveNavigationTarget(queryLower, role) {
 
   const baseDashboard = routesByRole[role] || '/login';
 
-  if (/\b(developer\s+portal|developer\s+control|control\s+center)\b/i.test(queryLower)) {
+  if (/\b(developer\s+portal|developer\s+control|control\s+center|developer\s+dashboard|developer\s+tab|rcce)\b/i.test(queryLower)) {
     if (role !== 'DEVELOPER') {
       return {
         denied: true,
@@ -327,57 +327,228 @@ function resolveNavigationTarget(queryLower, role) {
       };
     }
     return {
-      route: '/developer-control-center/dashboard',
-      label: 'Developer Control Center'
+      excludeAutoOperate: true,
+      autoOpenTab: false,
+      label: 'Developer Control Center (Manual Mode Only)'
     };
   }
 
-  if (/\b(fee|fees|finance|payment|invoice|receipt|bursar|accountant)\b/i.test(queryLower)) {
-    if (role === 'ACCOUNTANT') return { route: '/portal/accountant/dashboard', tab: 'overview', label: 'Accountant Finance Desk' };
-    if (role === 'STUDENT' || role === 'PARENT' || role === 'GUARDIAN') return { route: baseDashboard, tab: 'fees', label: 'Fee Bills & Payments' };
-    if (isFinanceExecutiveRole(role)) return { route: '/modules/finance', label: 'Institutional Finance Hub' };
+  // Strictly exclude Developer Dashboard from automated tab operation
+  if (role === 'DEVELOPER') {
+    return {
+      excludeAutoOperate: true,
+      autoOpenTab: false,
+      label: 'Developer Control Center (Manual Operation Preserved)'
+    };
+  }
+
+  if (!role) {
+    return { denied: true, reason: 'Please sign in to your institutional account first before opening dashboard tabs.' };
+  }
+
+  if (/\b(overview|home|main\s+dashboard|main\s+page)\b/i.test(queryLower)) {
+    return {
+      route: baseDashboard,
+      tab: 'overview',
+      tabKeywords: ['overview', 'home'],
+      queryText: queryLower,
+      autoOpenTab: true,
+      label: 'Dashboard Overview'
+    };
+  }
+
+  if (/\b(fee|fees|finance|payment|invoice|receipt|bursar|accountant|debtor|arrears|ledger|expense|endowment)\b/i.test(queryLower)) {
+    if (role === 'STUDENT' || role === 'PARENT' || role === 'GUARDIAN' || isFinanceExecutiveRole(role)) {
+      return {
+        route: baseDashboard,
+        tab: role === 'STUDENT' || role === 'PARENT' ? 'fees' : 'feeApprovals',
+        tabKeywords: ['fees', 'finance', 'feeApprovals', 'invoices', 'payments', 'overview', 'debtors', 'bursar'],
+        queryText: queryLower,
+        autoOpenTab: true,
+        label: 'Fees & Financial Operations Tab'
+      };
+    }
     return {
       denied: true,
-      reason: `Your current role (${role || 'Visitor'}) is not authorized to open institutional finance ledgers.`
+      reason: `Your current role (${role}) is not authorized to open institutional finance ledgers.`
+    };
+  }
+
+  if (/\b(staff\s+attendance|clock[\s-]?in|duty\s+desk|staff\s+duty)\b/i.test(queryLower)) {
+    return {
+      route: baseDashboard,
+      tab: 'staffAttendance',
+      tabKeywords: ['staffAttendance', 'clock', 'duty', 'staff'],
+      queryText: queryLower,
+      autoOpenTab: true,
+      label: 'Staff Attendance & Duty Tab'
     };
   }
 
   if (/\b(attendance|register|absent|roll\s*call|defaulter)\b/i.test(queryLower)) {
-    if (!role) return { denied: true, reason: 'Please sign in first to open attendance records.' };
-    if (role === 'STUDENT' || role === 'PARENT') return { route: baseDashboard, tab: 'attendance', label: 'My Attendance View' };
-    if (role === 'TEACHER') return { route: '/portal/teacher/dashboard', tab: 'attendance', label: 'Teacher Attendance Register' };
-    if (isAttendanceViewerRole(role)) return { route: '/modules/attendance', label: 'School Attendance Monitor' };
-    return { route: baseDashboard, label: 'Role Duty Desk' };
+    return {
+      route: baseDashboard,
+      tab: 'attendance',
+      tabKeywords: ['attendance', 'attendanceCrossCheck', 'register', 'absent', 'defaulters'],
+      queryText: queryLower,
+      autoOpenTab: true,
+      label: 'Attendance Register Tab'
+    };
   }
 
-  if (/\b(clinic|sickbay|medical|pharmacy|health|infirmary)\b/i.test(queryLower)) {
-    if (!role) return { denied: true, reason: 'Please sign in first.' };
-    if (isClinicStaffRole(role)) return { route: '/portal/clinic/dashboard', label: 'School Clinic Dashboard' };
-    return { route: baseDashboard, tab: 'clinic_status', label: 'Personal Health Status (Read-Only)' };
+  if (/\b(clinic|sickbay|medical|pharmacy|health|infirmary|vitals|patient)\b/i.test(queryLower)) {
+    return {
+      route: baseDashboard,
+      tab: isClinicStaffRole(role) ? 'consultations' : 'clinic_status',
+      tabKeywords: isClinicStaffRole(role) ? ['consultations', 'sickbay', 'clinic', 'medical', 'pharmacy'] : ['clinic', 'medical', 'health', 'status'],
+      queryText: queryLower,
+      autoOpenTab: true,
+      label: isClinicStaffRole(role) ? 'School Clinic Consultations & Registry' : 'Personal Health Status (Read-Only)'
+    };
   }
 
   if (/\b(admission|admissions|applicant|enroll)\b/i.test(queryLower)) {
     if (!isApprovalReviewerRole(role) && role !== 'STAFF') {
       return { denied: true, reason: 'Admissions pipeline management is restricted to authorized school administration officers.' };
     }
-    return { route: '/modules/admission', label: 'Admissions Workflow Desk' };
+    return {
+      route: baseDashboard,
+      tab: 'admissions',
+      tabKeywords: ['admissions', 'enrollment', 'applicants', 'intake'],
+      queryText: queryLower,
+      autoOpenTab: true,
+      label: 'Admissions Intake Tab'
+    };
   }
 
-  if (/\b(report|reports|analytics)\b/i.test(queryLower)) {
-    if (!role) return { denied: true, reason: 'Please sign in first to view system reports.' };
-    return { route: '/modules/reporting', label: 'Reporting & Analytics Center' };
+  if (/\b(lesson|lessons|nacca|scheme\s+of\s+work|lesson\s+vetting|lesson\s+plan)\b/i.test(queryLower)) {
+    return {
+      route: baseDashboard,
+      tab: 'lessonVetting',
+      tabKeywords: ['lessonVetting', 'lessons', 'lesson', 'nacca', 'planning'],
+      queryText: queryLower,
+      autoOpenTab: true,
+      label: 'Lesson Plans & Vetting Tab'
+    };
   }
 
-  if (/\b(notification|announcements?|circular|message)\b/i.test(queryLower)) {
-    if (!role) return { denied: true, reason: 'Please sign in first to open school communications.' };
-    return { route: '/modules/communication', label: 'School Communication & Announcements' };
+  if (/\b(exam|exams|vetting|proctor|scanner|quiz|assessment)\b/i.test(queryLower)) {
+    return {
+      route: baseDashboard,
+      tab: 'examVetting',
+      tabKeywords: ['examVetting', 'exams', 'exam', 'scanner', 'proctor', 'assessments'],
+      queryText: queryLower,
+      autoOpenTab: true,
+      label: 'Examinations & Vetting Tab'
+    };
   }
 
-  if (/\b(dashboard|home|portal|main\s+page)\b/i.test(queryLower)) {
-    return { route: baseDashboard, label: 'Your Authorized Dashboard' };
+  if (/\b(stationery|bookshop|exercise\s+book)\b/i.test(queryLower)) {
+    return {
+      route: baseDashboard,
+      tab: 'stationery',
+      tabKeywords: ['stationery', 'supplies', 'catalog'],
+      queryText: queryLower,
+      autoOpenTab: true,
+      label: 'School Stationery Tab'
+    };
+  }
+
+  if (/\b(library|textbook|books|borrow)\b/i.test(queryLower)) {
+    return {
+      route: baseDashboard,
+      tab: 'library',
+      tabKeywords: ['library', 'books', 'textbooks'],
+      queryText: queryLower,
+      autoOpenTab: true,
+      label: 'School Library Tab'
+    };
+  }
+
+  if (/\b(timetable|schedule|calendar|class\s+time)\b/i.test(queryLower)) {
+    return {
+      route: baseDashboard,
+      tab: 'timetable',
+      tabKeywords: ['timetable', 'schedule', 'calendar', 'classes'],
+      queryText: queryLower,
+      autoOpenTab: true,
+      label: 'Timetable & Schedule Tab'
+    };
+  }
+
+  if (/\b(transport|bus|pickup|gps|tracking)\b/i.test(queryLower)) {
+    return {
+      route: baseDashboard,
+      tab: 'transport',
+      tabKeywords: ['transport', 'bus', 'tracking', 'gps'],
+      queryText: queryLower,
+      autoOpenTab: true,
+      label: 'School Transport & Bus Routes Tab'
+    };
+  }
+
+  if (/\b(payroll|salary|salaries|leave|hr|human\s+resources|recruitment)\b/i.test(queryLower)) {
+    return {
+      route: baseDashboard,
+      tab: 'payroll',
+      tabKeywords: ['payroll', 'salary', 'leave', 'hr', 'staff', 'directory'],
+      queryText: queryLower,
+      autoOpenTab: true,
+      label: 'HR, Leave & Payroll Tab'
+    };
+  }
+
+  if (/\b(transcript|report\s+card|grades|gpa|cgpa|results|report|analytics|audit)\b/i.test(queryLower)) {
+    return {
+      route: baseDashboard,
+      tab: 'reports',
+      tabKeywords: ['reports', 'transcript', 'grades', 'results', 'audits', 'analytics'],
+      queryText: queryLower,
+      autoOpenTab: true,
+      label: 'Reports & Academic Records Tab'
+    };
+  }
+
+  if (/\b(notification|announcements?|circular|message|visitor|appointment|minutes|communication|chat)\b/i.test(queryLower)) {
+    return {
+      route: baseDashboard,
+      tab: 'communications',
+      tabKeywords: ['communications', 'messages', 'announcements', 'visitors', 'circulars', 'appointments'],
+      queryText: queryLower,
+      autoOpenTab: true,
+      label: 'Communications & Front-Office Tab'
+    };
+  }
+
+  // Fallback for any custom/specific tab label mentioned directly by user ("open maintenance", "visit positions", "open homework", etc.)
+  const cleanTokens = queryLower
+    .replace(/\b(open|visit|go\s+to|take\s+me\s+to|switch\s+to|navigate\s+to|launch|show\s+me|tab|section|module|page|the|my)\b/g, ' ')
+    .replace(/[^a-z0-9\s-]/g, ' ')
+    .split(/\s+/)
+    .filter((w) => w.length >= 3);
+
+  if (cleanTokens.length > 0) {
+    return {
+      route: baseDashboard,
+      tabKeywords: cleanTokens.slice(0, 6),
+      queryText: queryLower,
+      autoOpenTab: true,
+      label: `${cleanTokens[0].charAt(0).toUpperCase() + cleanTokens[0].slice(1)} Workspace Tab`
+    };
   }
 
   return null;
+}
+
+function attachTopicAutoTab(queryLower, role, intent) {
+  if (!role || role === 'DEVELOPER') return null;
+  if (['WAKE_GREETING', 'LIVE_ONLINE_PRESENCE', 'CONCEPTUAL_HOW_TO', 'SECURITY_BOUNDARY_BLOCK'].includes(intent)) {
+    // Only attach for CONCEPTUAL_HOW_TO if user explicitly mentions a domain/tab word
+    if (intent !== 'CONCEPTUAL_HOW_TO') return null;
+  }
+  const nav = resolveNavigationTarget(queryLower, role);
+  if (!nav || nav.denied || nav.excludeAutoOperate) return null;
+  return nav;
 }
 
 /**
@@ -432,8 +603,8 @@ function classifyIntent(rawQuery, sessionCtx = null) {
     return { intent: 'ACTION_GENERATE_REPORT', isFollowUp: false, mode: 'OPERATIONAL_ACTION', raw: query, lower: q };
   }
 
-  // Navigation
-  if (/^(take\s+me\s+to|go\s+to|open|navigate\s+to|launch)\b/i.test(q)) {
+  // Navigation (Direct tab or workspace visits)
+  if (/^(take\s+me\s+to|go\s+to|open|visit|switch\s+to|navigate\s+to|launch)\b/i.test(q) || /\b(open|visit|switch\s+to)\s+(the\s+)?[a-z\s]{2,30}\s+tab\b/i.test(q)) {
     return { intent: 'NAVIGATION', isFollowUp: false, mode: 'NAVIGATION', raw: query, lower: q };
   }
 
@@ -1482,9 +1653,7 @@ async function processVoiceCommand(req, payload = {}) {
   }
 
   if (!query || /^(hey\s+gbs|ok\s+gbs|hi\s+gbs|hello\s+gbs)[.!?,]*$/i.test(query)) {
-    const greeting = user
-      ? `Hello! I'm GBS. How may I assist you today on your ${role} workspace?`
-      : "Hello! I'm GBS. How may I assist you today?";
+    const greeting = 'Hi, I am GBS Assistant. Where do we start our conversation?';
     recordTelemetryEvent({
       role: role || 'ANONYMOUS',
       tenantId: user ? tid : null,
@@ -1498,12 +1667,14 @@ async function processVoiceCommand(req, payload = {}) {
     });
     return {
       status: 'SUCCESS',
+      intent: 'WAKE_GREETING',
       commandLevel: 'LEVEL_0_GREETING',
       authDecision: 'ALLOW',
       activeSystem: 'GBS_SCHOOL',
       sessionId,
       spokenResponse: greeting,
       answer: greeting,
+      answerText: greeting,
       voiceState: 'SPEAKING'
     };
   }
@@ -1841,6 +2012,14 @@ async function processVoiceCommand(req, payload = {}) {
         : engineResult.status === 'FAILED' || engineResult.status === 'VALIDATION_ERROR'
           ? 'FAILED'
           : 'SPEAKING';
+
+  // Auto-attach matching dashboard tab when discussing institutional topics (strictly excluding Developer Dashboard)
+  if (!engineResult.navigationAction && engineResult.status !== 'PERMISSION_DENIED' && role && role !== 'DEVELOPER') {
+    const autoTab = attachTopicAutoTab(classified.lower, role, classified.intent);
+    if (autoTab) {
+      engineResult.navigationAction = autoTab;
+    }
+  }
 
   const defaultAgentCycle = Array.isArray(engineResult.agentCycle)
     ? engineResult.agentCycle

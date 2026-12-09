@@ -8,9 +8,40 @@ import {
   GLOBAL_LANGUAGES
 } from "../../utils/i18nCountryEngine";
 import { speakPhonicsOrLetter } from "../../utils/phonicsAndAlphabetsData";
+import { isDeveloperRoute } from "../../utils/globalNavigationScrollManager";
 import VoiceWaveformVisualizer from "./VoiceWaveformVisualizer";
 
 const WAKE_WORD_REGEX = /\b(hey|hi|ok|okay)\s+(g[\s.-]?b[\s.-]?s|gbs|genius)\b/i;
+const EXACT_WAKE_GREETING = "Hi, I am GBS Assistant. Where do we start our conversation?";
+const PANEL_DEFAULT_W = 440;
+const PANEL_DEFAULT_H = 620;
+const LAUNCHER_W = 166;
+const LAUNCHER_H = 48;
+
+function clampViewportPos(x, y, width, height) {
+  if (typeof window === "undefined") {
+    return { x: Math.max(12, Number(x) || 24), y: Math.max(12, Number(y) || 24), v: 2 };
+  }
+  const maxX = Math.max(12, window.innerWidth - width - 10);
+  const maxY = Math.max(12, window.innerHeight - height - 10);
+  return {
+    x: Math.round(Math.max(10, Math.min(maxX, Number(x) || 0))),
+    y: Math.round(Math.max(10, Math.min(maxY, Number(y) || 0))),
+    v: 2
+  };
+}
+
+function getDefaultLauncherPos() {
+  if (typeof window === "undefined") return { x: 1080, y: 660, v: 2 };
+  return clampViewportPos(window.innerWidth - LAUNCHER_W - 22, window.innerHeight - LAUNCHER_H - 22, LAUNCHER_W, LAUNCHER_H);
+}
+
+function getDefaultPanelPos() {
+  if (typeof window === "undefined") return { x: 800, y: 90, v: 2 };
+  const w = Math.min(PANEL_DEFAULT_W, Math.max(296, window.innerWidth - 24));
+  const h = Math.min(PANEL_DEFAULT_H, Math.max(360, window.innerHeight - 28));
+  return clampViewportPos(window.innerWidth - w - 22, window.innerHeight - h - 18, w, h);
+}
 
 function createSessionId() {
   return `sess_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
@@ -350,15 +381,44 @@ export default function GBSVoiceAssistant() {
   const [micStatusNote, setMicStatusNote] = useState("");
   const [confirmingToken, setConfirmingToken] = useState(null);
 
-  // Draggable launcher position
+  // Draggable launcher & expanded panel positions (freely movable to ANY viewport coordinate)
   const [launcherPos, setLauncherPos] = useState(() => {
     try {
       const saved = JSON.parse(localStorage.getItem("gbs_voice_launcher_pos") || "null");
-      if (saved && typeof saved.x === "number" && typeof saved.y === "number") return saved;
+      if (saved && saved.v === 2 && typeof saved.x === "number" && typeof saved.y === "number") {
+        return clampViewportPos(saved.x, saved.y, LAUNCHER_W, LAUNCHER_H);
+      }
     } catch { }
-    return { x: 76, y: 62 };
+    return getDefaultLauncherPos();
   });
-  const dragRef = useRef({ active: false, startX: 0, startY: 0, origX: 76, origY: 62, moved: false });
+  const [panelPos, setPanelPos] = useState(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem("gbs_voice_panel_pos") || "null");
+      if (saved && saved.v === 2 && typeof saved.x === "number" && typeof saved.y === "number") {
+        const w = typeof window !== "undefined" ? Math.min(PANEL_DEFAULT_W, Math.max(296, window.innerWidth - 24)) : PANEL_DEFAULT_W;
+        const h = typeof window !== "undefined" ? Math.min(PANEL_DEFAULT_H, Math.max(360, window.innerHeight - 28)) : PANEL_DEFAULT_H;
+        return clampViewportPos(saved.x, saved.y, w, h);
+      }
+    } catch { }
+    return getDefaultPanelPos();
+  });
+  const dragRef = useRef({ active: false, target: "launcher", startX: 0, startY: 0, origX: 0, origY: 0, moved: false });
+  const latestPosRef = useRef({ launcher: launcherPos, panel: panelPos });
+  useEffect(() => {
+    latestPosRef.current = { launcher: launcherPos, panel: panelPos };
+  }, [launcherPos, panelPos]);
+
+  // Keep launcher and expanded panel cleanly inside viewport on browser resize
+  useEffect(() => {
+    const onResize = () => {
+      setLauncherPos((prev) => clampViewportPos(prev.x, prev.y, LAUNCHER_W, LAUNCHER_H));
+      const w = Math.min(PANEL_DEFAULT_W, Math.max(296, window.innerWidth - 24));
+      const h = Math.min(PANEL_DEFAULT_H, Math.max(360, window.innerHeight - 28));
+      setPanelPos((prev) => clampViewportPos(prev.x, prev.y, w, h));
+    };
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, []);
 
   const sessionIdRef = useRef(createSessionId());
   const lastSpokenTextRef = useRef("");
@@ -464,15 +524,32 @@ export default function GBSVoiceAssistant() {
     }
   }, [messages, isOpen]);
 
+  const speechSafetyTimerRef = useRef(null);
+
   // Stop Speech Synthesis cleanly
   const stopAllSpeaking = useCallback(() => {
     try {
+      if (speechSafetyTimerRef.current) {
+        clearTimeout(speechSafetyTimerRef.current);
+        speechSafetyTimerRef.current = null;
+      }
       if ("speechSynthesis" in window) {
         window.speechSynthesis.cancel();
       }
     } catch { }
     isSpeakingRef.current = false;
     setVoiceState((prev) => (prev === "SPEAKING" ? "IDLE" : prev));
+  }, []);
+
+  // Unlock paused Chrome speechSynthesis directly inside user click / submit gesture
+  const unlockAndPrimeSpeech = useCallback(() => {
+    try {
+      if (typeof window !== "undefined" && "speechSynthesis" in window) {
+        if (window.speechSynthesis.paused) {
+          window.speechSynthesis.resume();
+        }
+      }
+    } catch { }
   }, []);
 
   // Chunked resilient Speech Synthesis (respects selected speed, volume, accent voice & language)
@@ -503,6 +580,13 @@ export default function GBSVoiceAssistant() {
 
       try {
         window.speechSynthesis.cancel();
+        window.speechSynthesis.resume();
+      } catch { }
+
+      try {
+        const log = Array.isArray(window.__gbsVoiceSpeechLog) ? window.__gbsVoiceSpeechLog : [];
+        log.push({ text, at: Date.now(), lang: langCode, rate: Number(speechRate) || 0.98 });
+        window.__gbsVoiceSpeechLog = log.slice(-25);
       } catch { }
 
       const voiceCfg = getVoiceLanguageConfig(langCode);
@@ -535,41 +619,118 @@ export default function GBSVoiceAssistant() {
       setVoiceState(options.nextStateWhileSpeaking || "SPEAKING");
 
       let idx = 0;
+      const finishSpeaking = () => {
+        if (speechSafetyTimerRef.current) {
+          clearTimeout(speechSafetyTimerRef.current);
+          speechSafetyTimerRef.current = null;
+        }
+        isSpeakingRef.current = false;
+        setVoiceState(options.stateAfterSpeak || "IDLE");
+        if (typeof options.onEnd === "function") {
+          options.onEnd();
+        }
+      };
+
       const speakNextChunk = () => {
+        if (speechSafetyTimerRef.current) {
+          clearTimeout(speechSafetyTimerRef.current);
+          speechSafetyTimerRef.current = null;
+        }
         if (!isSpeakingRef.current || idx >= chunks.length) {
-          isSpeakingRef.current = false;
-          setVoiceState(options.stateAfterSpeak || "IDLE");
-          if (typeof options.onEnd === "function") {
-            options.onEnd();
-          }
+          finishSpeaking();
           return;
         }
-        const utt = new SpeechSynthesisUtterance(chunks[idx]);
+        const chunkText = chunks[idx];
+        const utt = new SpeechSynthesisUtterance(chunkText);
         utt.lang = chosenVoice?.lang || voiceCfg.speechLocale || "en-US";
         if (chosenVoice) utt.voice = chosenVoice;
         utt.rate = Math.min(1.25, Math.max(0.8, Number(speechRate) || 0.98));
         utt.pitch = 1.03;
         utt.volume = Math.min(1, Math.max(0.1, Number(speechVolume) || 0.95));
 
-        utt.onend = () => {
+        const estMs = Math.max(1800, Math.min(12000, chunkText.length * 75));
+        let advanced = false;
+        const advanceOnce = () => {
+          if (advanced) return;
+          advanced = true;
           idx += 1;
           speakNextChunk();
         };
+
+        speechSafetyTimerRef.current = setTimeout(() => {
+          if (isSpeakingRef.current) {
+            advanceOnce();
+          }
+        }, estMs);
+
+        utt.onend = advanceOnce;
         utt.onerror = () => {
+          if (speechSafetyTimerRef.current) {
+            clearTimeout(speechSafetyTimerRef.current);
+            speechSafetyTimerRef.current = null;
+          }
           isSpeakingRef.current = false;
-          setVoiceState("IDLE");
+          setVoiceState(options.stateAfterSpeak || "IDLE");
         };
         try {
+          window.speechSynthesis.resume();
           window.speechSynthesis.speak(utt);
         } catch {
-          isSpeakingRef.current = false;
-          setVoiceState("IDLE");
+          finishSpeaking();
         }
       };
 
       speakNextChunk();
     },
     [autoSpeak, availableVoices, langCode, selectedVoiceURI, speechRate, speechVolume]
+  );
+
+  // Dispatch automatic tab switch across ALL 10 institutional portals (STRICTLY EXCLUDING Developer Portal)
+  const dispatchVoiceNavigation = useCallback(
+    (navAction, resultStatus = "SUCCESS", rawQuery = "") => {
+      if (!navAction) return;
+      const currentPath =
+        (typeof window !== "undefined" ? window.location.pathname : "") || location.pathname || "";
+      const currentIdentity = getAuthenticatedSessionIdentity();
+      const onDevPortal =
+        isDeveloperRoute(currentPath) ||
+        currentIdentity.role === "DEVELOPER" ||
+        Boolean(navAction.excludeAutoOperate) ||
+        isDeveloperRoute(navAction.route || "");
+
+      if (onDevPortal || resultStatus === "PERMISSION_DENIED" || navAction.autoOpenTab === false) {
+        return;
+      }
+
+      const normalizedCurrent = String(currentPath || "").replace(/\/+$/, "");
+      const normalizedTarget = String(navAction.route || "").replace(/\/+$/, "");
+      const tabPayload = {
+        tab: navAction.tab || "",
+        tabKeywords: Array.isArray(navAction.tabKeywords) ? navAction.tabKeywords : [],
+        queryText: navAction.queryText || rawQuery,
+        label: navAction.label || "",
+        createdAt: Date.now()
+      };
+
+      if (normalizedTarget && normalizedCurrent !== normalizedTarget) {
+        try {
+          sessionStorage.setItem("gbs_pending_voice_tab", JSON.stringify(tabPayload));
+        } catch { }
+        setTimeout(() => {
+          try {
+            navigate(navAction.route);
+            window.dispatchEvent(new CustomEvent("gbs_voice_auto_open_tab", { detail: tabPayload }));
+          } catch { }
+        }, 280);
+      } else {
+        setTimeout(() => {
+          try {
+            window.dispatchEvent(new CustomEvent("gbs_voice_auto_open_tab", { detail: tabPayload }));
+          } catch { }
+        }, 160);
+      }
+    },
+    [location.pathname, navigate]
   );
 
   // Send query through Option A Central Intelligence Engine
@@ -639,17 +800,8 @@ export default function GBSVoiceAssistant() {
                 ? "FAILED"
                 : "SUCCESS";
 
-        if (payload.navigationAction?.route && resultStatus === "SUCCESS") {
-          setTimeout(() => {
-            try {
-              navigate(payload.navigationAction.route);
-              if (payload.navigationAction.tab) {
-                window.dispatchEvent(
-                  new CustomEvent("gbs:voice-tab", { detail: { tab: payload.navigationAction.tab } })
-                );
-              }
-            } catch { }
-          }, 500);
+        if (payload.navigationAction) {
+          dispatchVoiceNavigation(payload.navigationAction, resultStatus, q);
         }
 
         speakText(answerText, {
@@ -673,7 +825,7 @@ export default function GBSVoiceAssistant() {
         speakText(errMsg, { stateAfterSpeak: failStatus });
       }
     },
-    [activeSystem, autoSpeak, navigate, responseDepth, speakText, stopAllSpeaking]
+    [activeSystem, autoSpeak, dispatchVoiceNavigation, responseDepth, speakText, stopAllSpeaking]
   );
 
   // Confirm or Cancel Level 2 Operational Action (with Idempotency Key + Verification)
@@ -866,7 +1018,7 @@ export default function GBSVoiceAssistant() {
               if (afterWake.length > 3 && event.results[i].isFinal) {
                 submitCommandQuery(afterWake);
               } else {
-                const greet = "Hello! I'm GBS. How may I assist you today?";
+                const greet = EXACT_WAKE_GREETING;
                 setMessages((prev) => [
                   ...prev,
                   { id: `w-${Date.now()}`, role: "assistant", text: greet, status: "SUCCESS" }
@@ -961,36 +1113,88 @@ export default function GBSVoiceAssistant() {
     };
   }, [speakText, startCommandListening, stopAllSpeaking, submitCommandQuery]);
 
-  // Drag handlers for floating launcher button
-  const handleLauncherMouseDown = (e) => {
-    if (e.button !== 0) return;
+  // Unified Mouse + Touch Drag Handlers for BOTH Floating Launcher AND Expanded Assistant Panel
+  const startViewportDrag = (targetType, e) => {
+    const isTouch = e.type === "touchstart";
+    if (!isTouch && e.button !== 0) return;
+    if (targetType === "panel" && e.target?.closest?.("button, input, select, textarea, a")) {
+      return;
+    }
+    const point = isTouch ? e.touches?.[0] : e;
+    if (!point) return;
+
+    const currentOrigin = targetType === "panel" ? panelPos : launcherPos;
+    const boxW =
+      targetType === "panel"
+        ? Math.min(PANEL_DEFAULT_W, Math.max(296, window.innerWidth - 24))
+        : LAUNCHER_W;
+    const boxH =
+      targetType === "panel"
+        ? Math.min(PANEL_DEFAULT_H, Math.max(360, window.innerHeight - 28))
+        : LAUNCHER_H;
+
     dragRef.current = {
       active: true,
-      startX: e.clientX,
-      startY: e.clientY,
-      origX: launcherPos.x,
-      origY: launcherPos.y,
+      target: targetType,
+      startX: point.clientX,
+      startY: point.clientY,
+      origX: currentOrigin.x,
+      origY: currentOrigin.y,
       moved: false
     };
+
+    const getClientPoint = (mv) => (mv.touches && mv.touches[0] ? mv.touches[0] : mv);
+
     const onMove = (mv) => {
       if (!dragRef.current.active) return;
-      const dx = dragRef.current.startX - mv.clientX;
-      const dy = dragRef.current.startY - mv.clientY;
-      if (Math.abs(dx) > 4 || Math.abs(dy) > 4) dragRef.current.moved = true;
-      const nextX = Math.max(12, Math.min(window.innerWidth - 180, dragRef.current.origX + dx));
-      const nextY = Math.max(12, Math.min(window.innerHeight - 64, dragRef.current.origY + dy));
-      setLauncherPos({ x: nextX, y: nextY });
+      const pt = getClientPoint(mv);
+      if (!pt) return;
+      if (mv.cancelable) mv.preventDefault();
+      const dx = pt.clientX - dragRef.current.startX;
+      const dy = pt.clientY - dragRef.current.startY;
+      if (Math.hypot(dx, dy) > 5) dragRef.current.moved = true;
+      const next = clampViewportPos(dragRef.current.origX + dx, dragRef.current.origY + dy, boxW, boxH);
+      if (dragRef.current.target === "panel") {
+        setPanelPos(next);
+      } else {
+        setLauncherPos(next);
+      }
     };
+
     const onUp = () => {
+      const wasTarget = dragRef.current.target;
       dragRef.current.active = false;
+      setTimeout(() => {
+        dragRef.current.moved = false;
+      }, 60);
       window.removeEventListener("mousemove", onMove);
       window.removeEventListener("mouseup", onUp);
+      window.removeEventListener("touchmove", onMove);
+      window.removeEventListener("touchend", onUp);
       try {
-        localStorage.setItem("gbs_voice_launcher_pos", JSON.stringify(launcherPos));
+        if (wasTarget === "panel") {
+          localStorage.setItem("gbs_voice_panel_pos", JSON.stringify(latestPosRef.current.panel));
+        } else {
+          localStorage.setItem("gbs_voice_launcher_pos", JSON.stringify(latestPosRef.current.launcher));
+        }
       } catch { }
     };
+
     window.addEventListener("mousemove", onMove);
     window.addEventListener("mouseup", onUp);
+    window.addEventListener("touchmove", onMove, { passive: false });
+    window.addEventListener("touchend", onUp);
+  };
+
+  const resetAssistantPosition = () => {
+    const defLauncher = getDefaultLauncherPos();
+    const defPanel = getDefaultPanelPos();
+    setLauncherPos(defLauncher);
+    setPanelPos(defPanel);
+    try {
+      localStorage.setItem("gbs_voice_launcher_pos", JSON.stringify(defLauncher));
+      localStorage.setItem("gbs_voice_panel_pos", JSON.stringify(defPanel));
+    } catch { }
   };
 
   const quickPrompts = useMemo(
@@ -1005,8 +1209,8 @@ export default function GBSVoiceAssistant() {
         <div
           style={{
             position: "fixed",
-            right: `${launcherPos.x}px`,
-            bottom: `${launcherPos.y + 62}px`,
+            left: `${Math.max(10, Math.min(typeof window !== "undefined" ? window.innerWidth - 280 : launcherPos.x, launcherPos.x - 60))}px`,
+            top: `${Math.max(10, launcherPos.y - 54)}px`,
             background: "#7f1d1d",
             color: "#fef08a",
             border: "2px solid #D4AF37",
@@ -1021,13 +1225,13 @@ export default function GBSVoiceAssistant() {
         </div>
       )}
 
-      {/* Minimized Floating "Hey GBS" Launcher */}
+      {/* Minimized Floating "Hey GBS" Launcher (Freely Movable Anywhere via Mouse or Touch) */}
       {!isOpen && (
         <div
           style={{
             position: "fixed",
-            right: `${launcherPos.x}px`,
-            bottom: `${launcherPos.y}px`,
+            left: `${launcherPos.x}px`,
+            top: `${launcherPos.y}px`,
             display: "flex",
             alignItems: "center",
             gap: "6px"
@@ -1056,22 +1260,24 @@ export default function GBSVoiceAssistant() {
           <button
             id="gbs-voice-launcher-btn"
             type="button"
-            aria-label="Open Hey GBS Voice Assistant"
-            onMouseDown={handleLauncherMouseDown}
+            aria-label="Open Hey GBS Voice Assistant (Drag to move anywhere)"
+            onMouseDown={(e) => startViewportDrag("launcher", e)}
+            onTouchStart={(e) => startViewportDrag("launcher", e)}
             onClick={() => {
               if (!dragRef.current.moved) {
+                unlockAndPrimeSpeech();
                 setIsOpen(true);
                 if (messages.length === 0) {
+                  const welcomeText = EXACT_WAKE_GREETING;
                   setMessages([
                     {
                       id: "welcome-init",
                       role: "assistant",
                       status: "SUCCESS",
-                      text: authInfo.isAuthenticated
-                        ? `Hello! I'm GBS, connected to ${authInfo.role} access on your GBS School Management System. How may I assist you today?`
-                        : "Hello! I'm GBS. How may I assist you today? Ask about sign-in, institutional roles, or sign in to run live queries."
+                      text: welcomeText
                     }
                   ]);
+                  speakText(welcomeText);
                 }
               }
             }}
@@ -1088,7 +1294,9 @@ export default function GBSVoiceAssistant() {
               fontSize: "0.86rem",
               fontFamily: "'Times New Roman', Times, serif",
               letterSpacing: "0.3px",
-              cursor: "pointer",
+              cursor: "grab",
+              touchAction: "none",
+              userSelect: "none",
               boxShadow: "0 10px 28px rgba(74, 4, 4, 0.42)"
             }}
           >
@@ -1109,16 +1317,17 @@ export default function GBSVoiceAssistant() {
         </div>
       )}
 
-      {/* Expanded "Hey GBS" Assistant Command Center */}
+      {/* Expanded "Hey GBS" Assistant Command Center (Freely Movable via Header Drag & Minimizable) */}
       {isOpen && (
         <section
+          data-testid="gbs-voice-panel"
           aria-label="Hey GBS Voice Assistant"
           style={{
             position: "fixed",
-            right: typeof window !== "undefined" && window.innerWidth >= 560 ? "72px" : "12px",
-            bottom: "16px",
+            left: `${panelPos.x}px`,
+            top: `${panelPos.y}px`,
             width: "min(440px, calc(100vw - 24px))",
-            maxHeight: "min(650px, calc(100vh - 28px))",
+            maxHeight: "min(620px, calc(100vh - 28px))",
             display: "flex",
             flexDirection: "column",
             background: "#fffcf7",
@@ -1128,13 +1337,19 @@ export default function GBSVoiceAssistant() {
             overflow: "hidden"
           }}
         >
-          {/* Royal Maroon Header */}
+          {/* Royal Maroon Movable Header Handle */}
           <header
+            data-testid="gbs-voice-drag-handle"
+            onMouseDown={(e) => startViewportDrag("panel", e)}
+            onTouchStart={(e) => startViewportDrag("panel", e)}
             style={{
               background: "linear-gradient(135deg, #3a0303 0%, #5e0808 100%)",
               color: "#fef3c7",
               padding: "0.8rem 0.95rem",
-              borderBottom: "2px solid #D4AF37"
+              borderBottom: "2px solid #D4AF37",
+              cursor: "grab",
+              touchAction: "none",
+              userSelect: "none"
             }}
           >
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "8px" }}>
@@ -1150,7 +1365,8 @@ export default function GBSVoiceAssistant() {
                     gap: "6px"
                   }}
                 >
-                  <span>🎙️ &ldquo;Hey GBS&rdquo; Intelligence</span>
+                  <span aria-hidden="true" style={{ opacity: 0.78, letterSpacing: "-1px", fontSize: "0.9rem" }}>⋮⋮</span>
+                  <span>🎙️ &ldquo;Hey GBS&rdquo; Assistant</span>
                   <span
                     style={{
                       fontSize: "0.66rem",
@@ -1165,7 +1381,7 @@ export default function GBSVoiceAssistant() {
                   </span>
                 </div>
                 <div style={{ fontSize: "0.72rem", color: "#fed7aa", marginTop: "2px" }}>
-                  Central AI Engine (Option A) • {activeSystem.replace("_", " ")} • {!isOnline ? "OFFLINE" : "LIVE"}
+                  Central AI Agent • {activeSystem.replace("_", " ")} • {!isOnline ? "OFFLINE" : "LIVE"} • Drag header to move
                 </div>
               </div>
 
@@ -1227,6 +1443,7 @@ export default function GBSVoiceAssistant() {
                 </button>
                 <button
                   type="button"
+                  data-testid="gbs-voice-minimize-btn"
                   aria-label="Minimize assistant"
                   onClick={() => {
                     stopAllSpeaking();
@@ -1234,17 +1451,17 @@ export default function GBSVoiceAssistant() {
                     setIsOpen(false);
                   }}
                   style={{
-                    background: "rgba(255,255,255,0.12)",
-                    color: "#fef3c7",
-                    border: "1px solid rgba(212,175,55,0.5)",
+                    background: "rgba(255,255,255,0.14)",
+                    color: "#fef08a",
+                    border: "1px solid rgba(212,175,55,0.6)",
                     borderRadius: "7px",
-                    padding: "4px 8px",
-                    fontSize: "0.78rem",
+                    padding: "4px 9px",
+                    fontSize: "0.76rem",
                     fontWeight: 800,
                     cursor: "pointer"
                   }}
                 >
-                  ✕
+                  —
                 </button>
               </div>
             </div>
@@ -1308,26 +1525,44 @@ export default function GBSVoiceAssistant() {
                 overflowY: "auto"
               }}
             >
-              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "6px", flexWrap: "wrap" }}>
                 <strong style={{ color: "#4A0404", fontFamily: "'Times New Roman', serif" }}>Voice &amp; Engine Controls</strong>
-                <button
-                  type="button"
-                  onClick={() => {
-                    sessionIdRef.current = createSessionId();
-                    setMessages([]);
-                  }}
-                  style={{
-                    background: "#ffffff",
-                    border: "1px solid #cbd5e1",
-                    borderRadius: "6px",
-                    padding: "2px 8px",
-                    fontSize: "0.72rem",
-                    fontWeight: 700,
-                    cursor: "pointer"
-                  }}
-                >
-                  Clear Session
-                </button>
+                <div style={{ display: "flex", gap: "4px" }}>
+                  <button
+                    type="button"
+                    data-testid="gbs-voice-reset-pos-btn"
+                    onClick={resetAssistantPosition}
+                    style={{
+                      background: "#ffffff",
+                      border: "1px solid #cbd5e1",
+                      borderRadius: "6px",
+                      padding: "2px 8px",
+                      fontSize: "0.72rem",
+                      fontWeight: 700,
+                      cursor: "pointer"
+                    }}
+                  >
+                    Reset Position
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      sessionIdRef.current = createSessionId();
+                      setMessages([]);
+                    }}
+                    style={{
+                      background: "#ffffff",
+                      border: "1px solid #cbd5e1",
+                      borderRadius: "6px",
+                      padding: "2px 8px",
+                      fontSize: "0.72rem",
+                      fontWeight: 700,
+                      cursor: "pointer"
+                    }}
+                  >
+                    Clear Session
+                  </button>
+                </div>
               </div>
 
               <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px" }}>
@@ -1520,10 +1755,13 @@ export default function GBSVoiceAssistant() {
                     </details>
                   )}
 
-                  {msg.navigationAction?.route && (
+                  {msg.navigationAction?.route && !msg.navigationAction?.excludeAutoOperate && !isDeveloperRoute(location.pathname) && (
                     <button
                       type="button"
-                      onClick={() => navigate(msg.navigationAction.route)}
+                      onClick={() => {
+                        unlockAndPrimeSpeech();
+                        dispatchVoiceNavigation(msg.navigationAction, msg.status || "SUCCESS", "");
+                      }}
                       style={{
                         marginTop: "0.5rem",
                         background: "#4A0404",
@@ -1536,7 +1774,7 @@ export default function GBSVoiceAssistant() {
                         cursor: "pointer"
                       }}
                     >
-                      Open {msg.navigationAction.label || "Target Page"} →
+                      Open {msg.navigationAction.label || "Target Tab"} →
                     </button>
                   )}
 
@@ -1609,6 +1847,7 @@ export default function GBSVoiceAssistant() {
               onSubmit={(e) => {
                 e.preventDefault();
                 if (!inputText.trim()) return;
+                unlockAndPrimeSpeech();
                 const cmd = inputText;
                 setInputText("");
                 submitCommandQuery(cmd);

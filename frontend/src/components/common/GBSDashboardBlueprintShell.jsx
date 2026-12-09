@@ -7,7 +7,8 @@ import {
   parsePortalDashboardRoute,
   resolveModuleTitle,
   getInstitutionalPortalLabel,
-  saveActiveScrollSnapshot
+  saveActiveScrollSnapshot,
+  isDeveloperRoute
 } from "../../utils/globalNavigationScrollManager";
 import { setDashboardTheme } from "../../utils/dashboardTheme";
 import apiClient from "../../api/client/apiClient";
@@ -108,6 +109,84 @@ function RouterPositionOfficeInner({ activePosition }) {
       <span>Office: {activePosition.title}</span>
     </button>
   );
+}
+
+const VOICE_TAB_SYNONYM_MAP = {
+  fees: ["fee", "fees", "tuition", "billing", "invoice", "invoices", "debtor", "debtors", "payment", "payments", "arrears", "bursar", "finance", "ledger"],
+  attendance: ["attendance", "present", "absent", "roll call", "roll-call", "mark attendance"],
+  "staff-attendance": ["staff attendance", "teacher attendance", "clock in", "clock-in", "staff roll"],
+  "exam-vetting": ["exam vetting", "vetting", "vet exam", "examination", "exams", "cbt", "assessment", "assessments", "test", "tests"],
+  "lesson-plans": ["lesson plan", "lesson plans", "lesson note", "lesson notes", "syllabus", "curriculum", "scheme"],
+  stationery: ["stationery", "requisition", "requisitions", "supplies", "chalk", "books"],
+  library: ["library", "book", "books", "borrow", "reading"],
+  clinic: ["clinic", "health", "medical", "sick", "nurse", "doctor", "infirmary", "dispensary", "triage", "consultation"],
+  admissions: ["admission", "admissions", "enroll", "enrol", "enrolment", "applicant", "applicants", "intake", "new student"],
+  timetable: ["timetable", "schedule", "calendar", "periods", "roster"],
+  transport: ["transport", "bus", "buses", "route", "routes", "shuttle", "pickup", "drop off"],
+  payroll: ["payroll", "salary", "salaries", "wages", "payslip", "compensation", "hr", "human resource", "leave"],
+  grades: ["grade", "grades", "report card", "report cards", "transcript", "transcripts", "result", "results", "score", "scores"],
+  visitors: ["visitor", "visitors", "front desk", "front-office", "front office", "circular", "circulars", "communication", "communications", "message", "messages", "announcement", "announcements"],
+  users: ["user", "users", "account", "accounts", "directory", "staff directory", "student", "students", "parent", "parents"]
+};
+
+function resolveVoiceAutoTabMatch(menuItems, detail = {}) {
+  if (!Array.isArray(menuItems) || menuItems.length === 0) return null;
+  const targetTab = String(detail.tab || "").trim().toLowerCase();
+  const keywords = Array.isArray(detail.tabKeywords)
+    ? detail.tabKeywords.map((k) => String(k || "").trim().toLowerCase()).filter(Boolean)
+    : [];
+  const queryText = String(detail.queryText || "").trim().toLowerCase();
+  const queryWords = queryText
+    .replace(/[^a-z0-9\s-]/g, " ")
+    .split(/\s+/)
+    .filter((w) => w.length >= 3);
+
+  const canonicalKeyList = [
+    ...keywords,
+    ...(VOICE_TAB_SYNONYM_MAP[targetTab] || []),
+    ...queryWords
+  ];
+
+  let bestItem = null;
+  let bestScore = 0;
+
+  for (const item of menuItems) {
+    const idNorm = String(item.id || "").toLowerCase();
+    const idCompact = idNorm.replace(/[^a-z0-9]/g, "");
+    const targetCompact = targetTab.replace(/[^a-z0-9]/g, "");
+    const labelNorm = String(item.label || "").toLowerCase();
+    const descNorm = String(item.description || "").toLowerCase();
+    const groupNorm = String(item.group || "").toLowerCase();
+    const combined = `${idNorm} ${labelNorm} ${descNorm} ${groupNorm}`;
+
+    let score = 0;
+    if (targetTab && idNorm === targetTab) score += 120;
+    else if (targetCompact && idCompact === targetCompact) score += 110;
+    else if (targetTab && labelNorm === targetTab) score += 100;
+    else if (targetTab && (idNorm.includes(targetTab) || labelNorm.includes(targetTab))) score += 65;
+
+    for (const kw of keywords) {
+      const kwCompact = kw.replace(/[^a-z0-9]/g, "");
+      if (idNorm === kw || (kwCompact && idCompact === kwCompact)) score += 55;
+      else if (idNorm.includes(kw)) score += 32;
+      if (labelNorm.includes(kw)) score += 26;
+      if (descNorm.includes(kw) || groupNorm.includes(kw)) score += 12;
+    }
+
+    for (const word of canonicalKeyList) {
+      if (!word || word.length < 3) continue;
+      if (idNorm.includes(word)) score += 14;
+      if (labelNorm.includes(word)) score += 12;
+      if (combined.includes(word)) score += 5;
+    }
+
+    if (score > bestScore) {
+      bestScore = score;
+      bestItem = item;
+    }
+  }
+
+  return bestScore >= 18 ? bestItem : null;
 }
 
 /**
@@ -407,6 +486,95 @@ function GBSDashboardBlueprintShellCore({
     window.addEventListener("gbs_guide_switch_tab", handleGuideTabSwitch);
     return () => window.removeEventListener("gbs_guide_switch_tab", handleGuideTabSwitch);
   }, [menuItems, onSelectTab]);
+
+  // Allow "Hey GBS" AI Voice Assistant to automatically open matching institutional tabs (STRICTLY EXCLUDING Developer Portal)
+  const applyVoiceAutoTabSelection = useMemo(() => {
+    return (detail) => {
+      if (!detail) return false;
+      const currentPath =
+        routerLocation?.pathname ||
+        (typeof window !== "undefined" ? window.location.pathname : "");
+      if (isDeveloper || isDeveloperRoute(currentPath)) {
+        return false;
+      }
+
+      const targetTab = String(detail.tab || "").trim().toLowerCase();
+      if (targetTab === "overview" || targetTab === "dashboard-overview") {
+        const overviewItem = menuItems.find(
+          (m) => String(m.id || "").toLowerCase() === "overview" || String(m.label || "").toLowerCase() === "overview"
+        );
+        if (overviewItem && typeof onSelectTab === "function") {
+          onSelectTab(overviewItem.id);
+        } else if (typeof onOverviewClick === "function") {
+          onOverviewClick();
+        } else if (routerNavigate && routeInfo?.baseDashboardPath) {
+          routerNavigate(routeInfo.baseDashboardPath);
+        }
+        setMobileDrawerOpen(false);
+        setSwitchMenuOpen(false);
+        try {
+          window.__gbsLastVoiceOpenedTab = "overview";
+          window.scrollTo({ top: 0, behavior: "smooth" });
+          window.dispatchEvent(new CustomEvent("gbs_voice_tab_opened", { detail: { tabId: "overview", label: "Overview" } }));
+        } catch { }
+        return true;
+      }
+
+      const match = resolveVoiceAutoTabMatch(menuItems, detail);
+      if (match && typeof onSelectTab === "function") {
+        onSelectTab(match.id);
+        setMobileDrawerOpen(false);
+        setSwitchMenuOpen(false);
+        try {
+          window.__gbsLastVoiceOpenedTab = match.id;
+          window.scrollTo({ top: 0, behavior: "smooth" });
+          window.dispatchEvent(
+            new CustomEvent("gbs_voice_tab_opened", {
+              detail: { tabId: match.id, label: match.label, queryText: detail.queryText || "" }
+            })
+          );
+        } catch { }
+        return true;
+      }
+      return false;
+    };
+  }, [isDeveloper, menuItems, onOverviewClick, onSelectTab, routeInfo?.baseDashboardPath, routerLocation?.pathname, routerNavigate]);
+
+  useEffect(() => {
+    const onVoiceAutoTab = (ev) => {
+      applyVoiceAutoTabSelection(ev?.detail);
+    };
+    window.addEventListener("gbs_voice_auto_open_tab", onVoiceAutoTab);
+    return () => window.removeEventListener("gbs_voice_auto_open_tab", onVoiceAutoTab);
+  }, [applyVoiceAutoTabSelection]);
+
+  useEffect(() => {
+    const currentPath =
+      routerLocation?.pathname ||
+      (typeof window !== "undefined" ? window.location.pathname : "");
+    if (isDeveloper || isDeveloperRoute(currentPath)) return undefined;
+    try {
+      const rawPending = sessionStorage.getItem("gbs_pending_voice_tab");
+      if (!rawPending) return undefined;
+      const pending = JSON.parse(rawPending);
+      if (!pending || Date.now() - Number(pending.createdAt || 0) > 25000) {
+        sessionStorage.removeItem("gbs_pending_voice_tab");
+        return undefined;
+      }
+      if (Array.isArray(menuItems) && menuItems.length > 0) {
+        const timer = setTimeout(() => {
+          const opened = applyVoiceAutoTabSelection(pending);
+          if (opened) {
+            try {
+              sessionStorage.removeItem("gbs_pending_voice_tab");
+            } catch { }
+          }
+        }, 120);
+        return () => clearTimeout(timer);
+      }
+    } catch { }
+    return undefined;
+  }, [isDeveloper, menuItems, routerLocation?.pathname, applyVoiceAutoTabSelection]);
 
   useEffect(() => {
     if (typeof searchValue === "string" && searchValue !== localSearch) {
