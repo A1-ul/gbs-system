@@ -31,6 +31,7 @@ const FinancialReportsPanel = lazy(() => import("../../../components/common/Fina
 const GBSLiveMapMobileTracker = lazy(() => import("../../../components/common/GBSLiveMapMobileTracker"));
 const DeveloperCurrencyExchangePanel = lazy(() => import("../components/DeveloperCurrencyExchangePanel"));
 const DeveloperTenantBillingAndPolicyPanel = lazy(() => import("../components/DeveloperTenantBillingAndPolicyPanel"));
+const MigrationOverviewMonitorPanel = lazy(() => import("../../migration/components/MigrationOverviewMonitorPanel"));
 
 const BASE_URL = `${getApiBaseUrl()}/dev-control`;
 
@@ -5676,6 +5677,7 @@ export default function DeveloperDashboard() {
   const devMenuItems = [
     { id: "billing_policy", label: "Tenants Student Billing & Policy", icon: "📈", group: "Schools & Governance", badge: onboardedTenants.length || null, description: "Live student population growth per school, exact payable amounts & policy increment broadcast to all Tenant Admins" },
     { id: "onboarding", label: "School Signups & Approvals", icon: "🏫", group: "Schools & Governance", badge: pendingAppsCount || onboardedTenants.length || null, description: "Review new school signups, approve, lock or restore tenants" },
+    { id: "data_migration_centre", label: "Data Migration Centre", icon: "📦", group: "Schools & Governance", description: "Enterprise 18-Phase Institutional Legacy Migration Monitor, Reconciliation & Continuity Oversight" },
     { id: "headmaster_verifications", label: "Headmaster Picture Verification", icon: "👑", group: "Schools & Governance", badge: pendingHmVerifyCount || null, description: "Verify Headmaster identity portraits & leadership handovers" },
     { id: "licenses", label: "School Licenses & Billing", icon: "🔑", group: "Schools & Governance", badge: licenses.length || null, description: "Subscription cycles, grace countdowns & automated lockouts" },
     { id: "locations", label: "School Locations & Map", icon: "🗺️", group: "Schools & Governance", badge: tenantPins.length || null, description: "Live geographic school coordinates & global footprint" },
@@ -9318,6 +9320,15 @@ export default function DeveloperDashboard() {
           <div className="tab-pane-content">
             <Suspense fallback={<div style={{ padding: "1.5rem", fontWeight: 700 }}>Loading Hey GBS AI Monitor...</div>}>
               <VoiceAiMonitorPanel />
+            </Suspense>
+          </div>
+        )}
+
+        {/* TAB ENTERPRISE DATA MIGRATION CENTRE MONITOR (PHASE 1-18 CROSS-TENANT OVERSIGHT) */}
+        {activeTab === "data_migration_centre" && (
+          <div className="tab-pane-content">
+            <Suspense fallback={<div style={{ padding: "1.5rem", fontWeight: 700 }}>Loading Enterprise Migration Oversight...</div>}>
+              <MigrationOverviewMonitorPanel isDeveloper={true} />
             </Suspense>
           </div>
         )}

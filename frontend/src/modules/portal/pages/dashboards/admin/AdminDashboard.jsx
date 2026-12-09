@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef, useCallback } from "react";
+import React, { useState, useEffect, useRef, useCallback, lazy, Suspense } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { io } from "socket.io-client";
 import apiClient from "../../../../../api/client/apiClient";
@@ -43,6 +43,8 @@ import CCTVFootageDecisionModal from "../../../../../components/common/CCTVFoota
 import CCTVRecordedVaultSection from "../../../../../components/common/CCTVRecordedVaultSection";
 import { startCctvAutoRecording, formatRecordingDuration } from "../../../../../utils/cctvAutoRecorder";
 import "./AdminDashboard.css";
+
+const MigrationOverviewMonitorPanel = lazy(() => import("../../../../migration/components/MigrationOverviewMonitorPanel"));
 
 export function AdminDashboard({ initialTab } = {}) {
   const navigate = useNavigate();
@@ -6450,6 +6452,7 @@ export function AdminDashboard({ initialTab } = {}) {
     { id: "admissions", label: "Admissions Intake", icon: "📂", group: "Executive Governance", badge: applications.length || null, description: "Review student applications, approve admissions & issue official letters" },
     { id: "positions", label: "Institutional Positions", icon: "🏛️", group: "Executive Governance", badge: institutionalPositionsCount || null, description: "Create Assistant Headmaster, Vice Chancellor, HOD, Head of Academics & delegated offices" },
     { id: "leadership", label: "Leadership & Succession", icon: "👑", group: "Executive Governance", description: "School leadership registry & succession governance dossier" },
+    { id: "dataMigration", label: "Data Migration Centre", icon: "📦", group: "Executive Governance", description: "Enterprise 18-Phase Legacy System Migration, Reconciliation & Historical Continuity" },
     { id: "devDirectives", label: "Developer Directives", icon: "🛡️", group: "Executive Governance", badge: developerMessages.length || null, description: "Official system directives & compliance notices from Developer Control" },
 
     { id: "academics", label: "Classes & Live Lessons", icon: "📚", group: "Academics & Vetting", badge: classes.length || null, description: "Class rosters, curriculum setup & live ongoing online class supervision" },
@@ -12253,6 +12256,15 @@ export function AdminDashboard({ initialTab } = {}) {
                   </tbody>
                 </table>
               </div>
+            </div>
+          )}
+
+          {/* TAB: INSTITUTIONAL DATA MIGRATION CENTRE (PHASES 1-18) */}
+          {activeTab === "dataMigration" && (
+            <div className="role-workspace-card">
+              <Suspense fallback={<div style={{ padding: "1.5rem", fontWeight: 700 }}>Loading Institutional Data Migration Centre...</div>}>
+                <MigrationOverviewMonitorPanel isDeveloper={false} />
+              </Suspense>
             </div>
           )}
 

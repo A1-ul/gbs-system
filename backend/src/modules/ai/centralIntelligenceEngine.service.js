@@ -487,6 +487,17 @@ function resolveNavigationTarget(queryLower, role) {
     };
   }
 
+  if (/\b(data\s+migration|migration|migrate|legacy\s+import)\b/i.test(queryLower)) {
+    return {
+      route: baseDashboard,
+      tab: 'dataMigration',
+      tabKeywords: ['dataMigration', 'migration', 'migrate', 'legacy'],
+      queryText: queryLower,
+      autoOpenTab: true,
+      label: 'Data Migration Centre Tab'
+    };
+  }
+
   if (/\b(payroll|salary|salaries|leave|hr|human\s+resources|recruitment)\b/i.test(queryLower)) {
     return {
       route: baseDashboard,
