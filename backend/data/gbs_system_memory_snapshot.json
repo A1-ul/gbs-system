@@ -1,7 +1,7 @@
 {
   "systemName": "GBS SCHOOL MANAGEMENT SYSTEM — INTELLIGENCE TALKS TO WISDOM",
-  "version": "3.2.28-GOAL-DIRECTED-RATIONAL-AI-AGENT",
-  "savedAt": "2026-12-09T00:02:00Z",
+  "version": "3.2.29-HEY-GBS-MOVABLE-TALKBACK-AUTO-TAB-OPERATIONS",
+  "savedAt": "2026-12-09T17:26:00Z",
   "status": "PRODUCTION_READY_VERIFIED",
   "dashboardDeepHardeningTracker": {
     "campaignTitle": "GBS 11-Dashboard 100% Deeper-Deepest Final Cross-Check & Production Hardening",
@@ -950,24 +950,32 @@
       "rootCause": "centralIntelligenceEngine.service.js lacked a multi-step DAG goal planner, matched '\\bhey\\s+gbs\\b' inside asksHowTo before stripping conversational lead-ins, and evaluated presence patterns against raw unstripped query text; notifications dispatch had no post-write per-recipient verification separating delivered vs unlinked-skipped vs failed rows; and GBSVoiceAssistant.jsx overlapped bottom-right scroll arrows when expanded.",
       "resolution": "1) Built backend/src/modules/ai/rationalAgentPlanner.service.js implementing the 6-stage Goal-Directed Rational AI Agent cycle (01 PERCEIVE -> 02 REASON -> 03 PLAN -> 04 ACT -> 05 VERIFY -> 06 RESPOND): natural polite lead-in stripping (stripPoliteLeadIn), multi-step goal classification (GOAL_FEE_DEFAULTERS_AND_NOTIFY_PARENTS, GOAL_ABSENT_STUDENTS_AND_NOTIFY_PARENTS, GOAL_FEE_DEFAULTERS_REPORT, GOAL_FEE_DEFAULTERS_LOOKUP, GOAL_EXECUTIVE_BRIEFING), strict pre-execution RBAC across retrieval + notification modules, real PostgreSQL StudentInvoice + AttendanceRecord + ParentStudentLink correlation distinguishing matched parents from unlinked students BEFORE confirmation, approved notificationsService.queueNotification dispatch + IN_APP delivery + PostgreSQL NotificationQueueItem re-read verification reporting exact delivered vs unlinked-skipped vs failed counts (never claiming undelivered notifications were sent). 2) Wired rationalAgentPlanner cleanly into centralIntelligenceEngine.service.js (with polite-prefix stripping before Developer presence & conceptual Q&A gates plus automatic 6-stage agentCycle emission). 3) Upgraded GBSVoiceAssistant.jsx with Rational Agent Debtors/Briefing/Verification cards, collapsible 01 Perceive -> 06 Respond trace, updated role prompts, and fixed expanded panel spacing (right: 72px, zIndex: 10020) clear of bottom-right scroll arrows. Bumped SW & /api/v1/app-version to gbs-cache-v2026.39. Verified 47/47 local E2E + Chrome CDP checks (8/8 Rational Agent + 12/12 Secrecy/Presence + 27/27 Hey GBS) and 7/7 live Render HTTPS checks on commit eb86add.",
       "status": "PERMANENTLY_GUARDED"
+    },
+    {
+      "issueCode": "DIAG-V3229-HEY-GBS-MOVABLE-MINIMIZE-TALKBACK-GREETING-AND-AUTO-TAB",
+      "symptom": "1) Only the collapsed 'Hey GBS' launcher pill was draggable (using bottom/right coordinates), whereas the expanded voice panel remained pinned to a fixed corner with no drag handle or touch support. 2) Expanded close button rendered '✕' rather than an explicit minimize control. 3) Browser speechSynthesis could remain paused silently mid-session and emitted 'Hello! I'm GBS. How may I assist you today?' on bare 'Hey GBS' instead of the exact mandated greeting. 4) GBSVoiceAssistant emitted gbs:voice-tab (only handled on DeveloperDashboard) instead of operating the active sidebar tabs across all 10 institutional portals inside GBSDashboardBlueprintShell, and did not auto-open tabs for conceptual Q&A or goal plans while excluding Developer Control Center.",
+      "rootCause": "GBSVoiceAssistant.jsx fixed the expanded section with right/bottom CSS, reused dragRef.current.moved without clearing it asynchronously after panel drags, lacked unlockAndPrimeSpeech() / window.speechSynthesis.resume() and safety end timers, used old wake greeting wording, and lacked isDeveloperRoute() guards + gbs_voice_auto_open_tab / sessionStorage gbs_pending_voice_tab routing into GBSDashboardBlueprintShell.jsx; meanwhile centralIntelligenceEngine.service.js used the older wake greeting and lacked topic-level attachTopicAutoTab metadata + Developer exclusion.",
+      "resolution": "1) Freely Movable Launcher & Expanded Panel + Explicit Minimize (GBSVoiceAssistant.jsx): Converted both launcher and expanded panel to viewport-clamped left/top coordinates (v2 keys gbs_voice_launcher_pos & gbs_voice_panel_pos with window resize clamping and Settings Reset Position), added unified mouse + touch dragging (startViewportDrag) on both the minimized launcher pill and expanded header handle (dragRef.current.moved asynchronously cleared 60ms after release so panel drags never suppress future clicks), and replaced close glyph with explicit Minimize '—' (gbs-voice-minimize-btn) preserving thread/session state. 2) Audible Talk-Back & Exact Greeting (GBSVoiceAssistant.jsx, centralIntelligenceEngine.service.js): Enforced default autoSpeak=true, added unlockAndPrimeSpeech() on click/submit gestures + window.speechSynthesis.resume() and stuck-state safety timers inside chunked speakText, and standardized bare 'Hey GBS' / initial greeting to exact 'Hi, I am GBS Assistant. Where do we start our conversation?' (with intent: 'WAKE_GREETING' on backend). 3) Automatic Institutional Tab Operation Excluding Developer Dashboard: Added attachTopicAutoTab + expanded resolveNavigationTarget across centralIntelligenceEngine.service.js returning exact route + tab + tabKeywords + autoOpenTab for all 10 institutional dashboards while returning excludeAutoOperate:true for DEVELOPER and PERMISSION_DENIED for non-developers probing Developer portals; wired dispatchVoiceNavigation + gbs_voice_auto_open_tab + sessionStorage gbs_pending_voice_tab into GBSDashboardBlueprintShell.jsx via resolveVoiceAutoTabMatch (compact camelCase/kebab-case + synonym scoring across menuItems & overview reset) with strict isDeveloper || isDeveloperRoute exclusion. Bumped SW & /api/v1/app-version to gbs-cache-v2026.40. Verified 68/68 local checks (21/21 v3.2.29 incl. Real Chrome drag/minimize/speech/auto-tab/Dev exclusion + 47/47 v3.2.28/v3.2.27/v3.2.26 regressions) and 7/7 live Render HTTPS checks on commit 0e5f4aa2.",
+      "status": "PERMANENTLY_GUARDED"
     }
   ],
   "verificationSummary": {
-    "latestVerifiedCommit": "eb86add",
+    "latestVerifiedCommit": "0e5f4aa2",
+    "latestRationalAgentCommit": "eb86add",
     "latestSecrecyPresenceCommit": "e84f6ed",
     "latestHeyGbsCommit": "735456a",
     "latestLoginShowcaseCommit": "a7f508e",
     "latestDevPuritySpeedCommit": "1bebe61",
     "latestStage3Commit": "37100f6",
     "latestStage2FeatureCommit": "3604ce3",
-    "latestLiveBundleHash": "index-BUOFEhyv.js",
+    "latestLiveBundleHash": "index-BeICd6qP.js",
     "latestLiveCssHash": "index-BYOL52EX.css",
-    "latestSwVersion": "gbs-cache-v2026.39",
+    "latestSwVersion": "gbs-cache-v2026.40",
     "liveProductionUrl": "https://gbs-system.onrender.com",
     "autoMemoryRuleFile": "AGENTS.md",
-    "backendTestSuitesPassed": "v3.2.28 Rational AI Agent (7/7 backend multi-step debtor-identify+parent-notify, NotificationQueueItem DB verify, role-adaptive briefing & polite NLU checks) + v3.2.27 Secrecy/Presence (10/10) + v3.2.26 Hey GBS (24/24) ALL PASSED (0 failures).",
-    "chromeE2EDashboardsVerified": "v3.2.28 + v3.2.27 + v3.2.26 Real Headless Google Chrome CDP (1440x960 desktop + 390x844 mobile, bundle index-BUOFEhyv.js): 47 / 47 combined checks PASSED (0 failed) — verified 01 Perceive -> 06 Respond trace, Rational Debtors & Verification cards, clean bottom-right panel spacing, Headmaster zero Developer activity leaks, OnlinePresencePillModal, and 11-state Hey GBS UI (0 tooltips, 0 JS errors, 0 >=400 HTTP responses, screenshots visually inspected).",
-    "liveRenderHttpAuditPassed": "7 / 7 v3.2.28 Live Render HTTPS checks PASSED (0 failed) on https://gbs-system.onrender.com (commit eb86add): /api/v1/app-version 200 (index-BUOFEhyv.js + gbs-cache-v2026.39), /login no-store HTML, bundle contains Rational Reasoning Cycle UI & cards, Teacher blocked BEFORE fee-debtor read (PERMISSION_DENIED + 6-stage agentCycle), Headmaster multi-step outstanding-fee+parent goal evaluates real Render DB debtors/linked parents cleanly, and live Executive Briefing, polite Developer Presence & strict activity refusal all pass cleanly.",
+    "backendTestSuitesPassed": "v3.2.29 Hey GBS Movable/Talk-Back/Auto-Tab/Dev-Exclusion API checks + v3.2.28 Rational AI Agent (7/7) + v3.2.27 Secrecy/Presence (10/10) + v3.2.26 Hey GBS (24/24) ALL PASSED (0 failures).",
+    "chromeE2EDashboardsVerified": "68 / 68 Local API + PostgreSQL + Real Headless Google Chrome CDP checks PASSED (0 failed) on bundle index-BeICd6qP.js (21/21 v3.2.29 movable launcher/panel drag, minimize/restore thread preservation, exact wake greeting, speech talk-back, Admin feeApprovals & examVetting auto-tab, Teacher lessonPlans URL auto-navigation, and Developer Control Center strict exclusion + 47/47 v3.2.28/v3.2.27/v3.2.26 regressions; 0 tooltips, 0 JS errors, 0 HTTP errors).",
+    "liveRenderHttpAuditPassed": "7 / 7 v3.2.29 Live Render HTTPS checks PASSED (0 failed) on https://gbs-system.onrender.com (commit 0e5f4aa2): /api/v1/app-version 200 (index-BeICd6qP.js + gbs-cache-v2026.40), bare 'Hey GBS' returns exact greeting 'Hi, I am GBS Assistant. Where do we start our conversation?', Admin examVetting & Teacher lessonVetting auto-tab metadata verified, Developer Portal excludeAutoOperate=true & non-developer PERMISSION_DENIED verified, and live SPA chunks verified.",
     "institutionSeparationUniversityClinicVoiceVerified": "2026-11-20 Tier-Tailored School Portals (JHS/SHS/TVET/University), Separated Internships/Attachments, Clinic Privacy & Non-Disclosure Verified",
     "multiMillionSchoolDatabaseMandate": {
       "enforced": true,
