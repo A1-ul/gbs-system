@@ -24,7 +24,10 @@ const rcceRoutes = require('./rcceRoutes');
 
 const SUPPORTED_GBS_PRODUCTS = Object.freeze([
   { id: 'GBS_SCHOOL', name: 'GBS School Management System', defaultMount: '/api/v1/rcce' },
+  { id: 'GBS_HOSPITAL', name: 'GBS Hospital Management System', defaultMount: '/api/v1/rcce' },
+  { id: 'GBS_POLICE', name: 'GBS Police Management System', defaultMount: '/api/v1/rcce' },
   { id: 'GBS_EXAM', name: 'GBS Examination System', defaultMount: '/api/v1/rcce' },
+  { id: 'GBS_NETWORK_SECURITY', name: 'GBS Network Security Monitoring System', defaultMount: '/api/v1/rcce' },
   { id: 'GBS_REAL_ESTATE', name: 'GBS Real Estate Management System', defaultMount: '/api/v1/rcce' },
   { id: 'GBS_COMPANY', name: 'GBS Company Management System', defaultMount: '/api/v1/rcce' }
 ]);

@@ -4,6 +4,7 @@ import { login } from "../api/auth.api";
 import { getServerBaseUrl } from "../../../api/client/apiConfig";
 import { syncSystemModeFlags, clearWorkspaceMutableKeys } from "../../../utils/tokenStorage";
 import { copyTextSafely } from "../../../utils/safeWindow";
+import { useDynamicLoginBackground } from "../../../hooks/useDynamicLoginBackground";
 import GlobalLocaleSelector from "../../../components/common/GlobalLocaleSelector";
 import CartoonRoleVideoHubModal from "../../../components/common/CartoonRoleVideoHubModal";
 import MobileAppPushHubModal from "../../../components/common/MobileAppPushHubModal";
@@ -208,6 +209,7 @@ export default function MainLoginPage() {
   });
   const [publicInstitutions, setPublicInstitutions] = useState([]);
   const [selectedTenantId, setSelectedTenantId] = useState("");
+  const [disambigTenantCode, setDisambigTenantCode] = useState("");
   const [mobileLanUrl, setMobileLanUrl] = useState("");
   const [copiedLanUrl, setCopiedLanUrl] = useState(false);
 
@@ -240,6 +242,22 @@ export default function MainLoginPage() {
   const activeRoleMeta = useMemo(() => {
     return ROLES.find((r) => r.id === selectedRole) || ROLES[0];
   }, [selectedRole]);
+
+  const {
+    backgroundSrc: dynamicBgSrc,
+    fallbackImage: mainFallbackBg,
+    isPersonalised: isMainBgPersonalised,
+    isResolving: isMainBgResolving,
+    requiresTenantContext: mainBgNeedsTenant,
+    imageMeta: mainBgMeta,
+    clearPersonalisedBackground: resetMainLoginBg,
+    resolveNow: resolveMainBgNow
+  } = useDynamicLoginBackground({
+    identifier: email,
+    fallbackImage: "/assets/gbs-login-hero-campus.jpg",
+    productId: "GBS_SCHOOL",
+    tenantCode: disambigTenantCode || null
+  });
 
   // Scope body class while Main Login Page is active so floating bottom-corner widgets never obstruct the footer
   useEffect(() => {
@@ -363,6 +381,8 @@ export default function MainLoginPage() {
     setLoginMode(mode);
     syncSystemModeFlags(mode);
     clearWorkspaceMutableKeys({ clearBranding: true });
+    setDisambigTenantCode("");
+    resetMainLoginBg();
     setError(null);
     if (mode === "DEMO_SANDBOX") {
       handleFillCredentials(selectedRole);
@@ -557,8 +577,32 @@ export default function MainLoginPage() {
   return (
     <div className="gbs-main-login-page">
       {/* UPPER EXECUTIVE ARCHITECTURAL SHOWCASE CANVAS */}
-      <div className="gbs-ml-canvas">
-        <div className="gbs-ml-bg-photo" aria-hidden="true" />
+      <div
+        className={`gbs-ml-canvas ${isMainBgPersonalised ? "gbs-ml-canvas--personalised" : ""}`}
+        data-bg-mode={isMainBgPersonalised ? "PERSONALISED" : "STANDARD"}
+      >
+        <div className="gbs-ml-bg-photo" aria-hidden="true">
+          <img
+            src={mainFallbackBg}
+            alt=""
+            className={`gbs-ml-bg-photo-img gbs-ml-bg-photo-img--base ${isMainBgPersonalised ? "is-dimmed" : ""}`}
+            loading="eager"
+            decoding="async"
+            fetchPriority="high"
+          />
+          {isMainBgPersonalised && dynamicBgSrc && dynamicBgSrc !== mainFallbackBg && (
+            <img
+              src={dynamicBgSrc}
+              alt=""
+              data-testid="main-login-personalised-hd-img"
+              className="gbs-ml-bg-photo-img gbs-ml-bg-photo-img--personalised"
+              loading="eager"
+              decoding="async"
+              fetchPriority="high"
+              onError={resetMainLoginBg}
+            />
+          )}
+        </div>
         <div className="gbs-ml-bg-scrim" aria-hidden="true" />
 
         {/* Sweeping Maroon, Metallic Gold & Pearl-Silver Curved Ribbons (Blueprint Backdrop) */}
@@ -746,6 +790,16 @@ export default function MainLoginPage() {
 
             {/* Welcome Hero Statement */}
             <div className="gbs-ml-welcome-block">
+              {(isMainBgPersonalised || isMainBgResolving) && (
+                <div className="gbs-ml-hd-indicator" data-testid="main-login-bg-status">
+                  <span className="gbs-ml-hd-indicator-dot" aria-hidden="true" />
+                  <span>
+                    {isMainBgResolving
+                      ? "Resolving Account Backdrop..."
+                      : `HD Personalised Backdrop${mainBgMeta?.width && mainBgMeta?.height ? ` • ${mainBgMeta.width}×${mainBgMeta.height}` : ""}`}
+                  </span>
+                </div>
+              )}
               <p className="gbs-ml-welcome-kicker">Welcome to</p>
               <h1 className="gbs-ml-welcome-heading">GBS SCHOOL MANAGEMENT SYSTEM</h1>
 
@@ -950,11 +1004,49 @@ export default function MainLoginPage() {
                     autoComplete="username"
                     required
                     aria-label="Username or Email"
-                    placeholder="Username or Email"
+                    placeholder="Username, Email, or Staff ID"
                     value={email}
-                    onChange={(e) => setEmail(e.target.value)}
+                    onChange={(e) => {
+                      const nextVal = e.target.value;
+                      setEmail(nextVal);
+                      if (!nextVal.trim()) {
+                        setDisambigTenantCode("");
+                        resetMainLoginBg();
+                      }
+                    }}
+                    onBlur={resolveMainBgNow}
                   />
                 </div>
+
+                {(mainBgNeedsTenant || Boolean(disambigTenantCode)) && (
+                  <div className="gbs-ml-tenant-disambig" data-testid="main-login-tenant-disambig">
+                    <label htmlFor="main-login-tenant-code">
+                      Select or enter your Institution Code to confirm your account backdrop:
+                    </label>
+                    <input
+                      id="main-login-tenant-code"
+                      name="institutionCode"
+                      type="text"
+                      list="gbs-main-tenant-codes"
+                      autoComplete="organization"
+                      placeholder="e.g. GBS-MAIN, SCH-01, QA-SCH-ONE"
+                      value={disambigTenantCode}
+                      onChange={(e) => setDisambigTenantCode(e.target.value)}
+                    />
+                    {publicInstitutions.length > 0 && (
+                      <datalist id="gbs-main-tenant-codes">
+                        {publicInstitutions.map((inst) => {
+                          const code = inst.code || inst.tenantCode || String(inst.id);
+                          return (
+                            <option key={inst.id || code} value={code}>
+                              {inst.name || inst.institutionName} ({code})
+                            </option>
+                          );
+                        })}
+                      </datalist>
+                    )}
+                  </div>
+                )}
 
                 {/* Password Input with Visibility Toggle */}
                 <div className="gbs-ml-input-group">

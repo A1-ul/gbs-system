@@ -67,11 +67,12 @@ model Tenant {
   domain      String?             @unique
   isActive    Boolean             @default(true)
   status      SubscriptionStatus  @default(ACTIVE)
-  createdBy   Int?
-  isDeleted   Boolean             @default(false)
-  deletedAt   DateTime?
-  createdAt   DateTime            @default(now())
-  updatedAt   DateTime            @updatedAt
+  createdBy                         Int?
+  allowPersonalisedLoginBackgrounds Boolean             @default(true)
+  isDeleted                         Boolean             @default(false)
+  deletedAt                         DateTime?
+  createdAt                         DateTime            @default(now())
+  updatedAt                         DateTime            @updatedAt
 
   users               User[]
   subscriptions       Subscription[]
@@ -85,6 +86,7 @@ model Tenant {
   stationeryItems     StationeryItem[]
   stationeryTxns      StationeryTransaction[]
   secretaryRecords    SecretaryRecord[]
+  profileImages       UserProfileImage[]
 
   @@index([code])
   @@index([domain])
@@ -151,9 +153,13 @@ model User {
   failedLoginAttempts   Int        @default(0)
   isLocked              Boolean    @default(false)
   lastLoginAt           DateTime?
-  passwordChangedAt     DateTime?
-  isDeleted             Boolean    @default(false)
-  deletedAt             DateTime?
+  passwordChangedAt                  DateTime?
+  profileImageId                     String?
+  imageVersion                       Int        @default(1)
+  personalisedLoginBackgroundEnabled Boolean    @default(true)
+  profileImageUpdatedAt              DateTime?
+  isDeleted                          Boolean    @default(false)
+  deletedAt                          DateTime?
   createdAt             DateTime   @default(now())
   updatedAt             DateTime   @updatedAt
 
@@ -2205,4 +2211,60 @@ model SecretaryRecord {
   @@index([tenantId, recordType, status])
   @@index([tenantId, createdAt])
   @@map("secretary_records")
+}
+
+// ==================================================
+// UNIVERSAL DYNAMIC PERSONALISED LOGIN BACKGROUND IMAGES
+// ==================================================
+
+model UserProfileImage {
+  id              String   @id
+  productId       String   @default("GBS_SCHOOL")
+  tenantId        Int
+  tenant          Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  ownerAccountKey String
+  userId          Int?
+  imageVersion    Int      @default(1)
+  mimeType        String
+  width           Int      @default(0)
+  height          Int      @default(0)
+  byteSize        Int      @default(0)
+  sha256          String
+  isApproved      Boolean  @default(true)
+  hdImageData     Bytes?
+  thumbnailData   Bytes?
+  storageRef      String?
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  @@unique([productId, tenantId, ownerAccountKey])
+  @@index([productId, tenantId, userId])
+  @@index([productId, tenantId])
+  @@index([sha256])
+  @@map("user_profile_images")
+}
+
+model ProductExternalAccount {
+  id                                 String   @id
+  productId                          String
+  tenantId                           Int
+  tenantCode                         String
+  accountId                          String
+  ownerAccountKey                    String   @unique
+  email                              String?
+  username                           String?
+  staffId                            String?
+  role                               String   @default("STAFF")
+  isActive                           Boolean  @default(true)
+  isLocked                           Boolean  @default(false)
+  personalisedLoginBackgroundEnabled Boolean  @default(true)
+  createdAt                          DateTime @default(now())
+  updatedAt                          DateTime @updatedAt
+
+  @@index([productId, tenantId])
+  @@index([productId, tenantCode])
+  @@index([productId, email])
+  @@index([productId, username])
+  @@index([productId, staffId])
+  @@map("product_external_accounts")
 }

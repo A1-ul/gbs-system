@@ -12,9 +12,11 @@ import {
 } from "../../utils/globalNavigationScrollManager";
 import { setDashboardTheme } from "../../utils/dashboardTheme";
 import apiClient from "../../api/client/apiClient";
+import { getServerBaseUrl } from "../../api/client/apiConfig";
 import GlobalLocaleSelector from "./GlobalLocaleSelector";
 import BlueprintExecutiveOverviewDeck from "./BlueprintExecutiveOverviewDeck";
 import OnlinePresencePillModal from "./OnlinePresencePillModal";
+import PersonalisedLoginBackgroundModal from "./PersonalisedLoginBackgroundModal";
 
 const BP_THEME_STORAGE_KEY = "gbs_bp_theme_mode";
 
@@ -317,6 +319,7 @@ function GBSDashboardBlueprintShellCore({
       : (schoolLogoOverride || getActiveSchoolLogo({ isDeveloperContext: false }) || "/assets/gbs_crest_badge.jpg")
   );
   const [avatarSrc, setAvatarSrc] = useState(() => getUserProfilePhoto(currentUser, role));
+  const [showLoginBgStudio, setShowLoginBgStudio] = useState(false);
   const [liveAssignedPosition, setLiveAssignedPosition] = useState(() => {
     if (isDeveloper) return null;
     if (currentUser?.activePosition) return currentUser.activePosition;
@@ -415,6 +418,32 @@ function GBSDashboardBlueprintShellCore({
     const timer = setInterval(() => setNowDate(new Date()), 1000);
     return () => clearInterval(timer);
   }, []);
+
+  // Sync live authenticated user's HD profile photo across devices from backend
+  useEffect(() => {
+    if (typeof window === "undefined") return undefined;
+    const token = isDeveloper
+      ? (localStorage.getItem("gbs_dev_token") || localStorage.getItem("gbs_token"))
+      : (localStorage.getItem("gbs_token") || localStorage.getItem("gbs_access_token"));
+    if (!token) return undefined;
+    let active = true;
+    apiClient
+      .get("/profile/login-background")
+      .then((res) => {
+        if (!active) return;
+        const preview = res?.data?.data?.previewUrl;
+        if (preview) {
+          const absUrl = preview.startsWith("http") || preview.startsWith("data:")
+            ? preview
+            : `${getServerBaseUrl()}${preview}`;
+          setAvatarSrc(absUrl);
+        }
+      })
+      .catch(() => { });
+    return () => {
+      active = false;
+    };
+  }, [isDeveloper, currentUser?.email, currentUser?.tenantId]);
 
   // Sync live institutional school branding from backend so Headmaster/Chancellor school name updates appear everywhere automatically
   useEffect(() => {
@@ -1225,6 +1254,17 @@ function GBSDashboardBlueprintShellCore({
               </button>
             )}
 
+            <button
+              type="button"
+              className="gbs-bp-util-btn"
+              data-testid="gbs-open-login-bg-studio-btn"
+              onClick={() => setShowLoginBgStudio(true)}
+              aria-label="Manage Personalised HD Login Background and Profile Photograph"
+            >
+              <span aria-hidden="true">🖼️</span>
+              <span>Login Photo</span>
+            </button>
+
             {typeof onOpenOperatingGuide === "function" && (
               <button
                 type="button"
@@ -1276,6 +1316,7 @@ function GBSDashboardBlueprintShellCore({
               className="gbs-bp-profile-chip"
               onClick={() => {
                 if (typeof onProfileClick === "function") onProfileClick();
+                else setShowLoginBgStudio(true);
               }}
               aria-label={`Signed in as ${resolvedUserName}, ${roleLabel}`}
             >
@@ -1485,6 +1526,14 @@ function GBSDashboardBlueprintShellCore({
           </div>
         </footer>
       </div>
+
+      <PersonalisedLoginBackgroundModal
+        isOpen={showLoginBgStudio}
+        onClose={() => setShowLoginBgStudio(false)}
+        currentUser={currentUser}
+        role={role}
+        isDeveloper={isDeveloper}
+      />
     </div>
   );
 }

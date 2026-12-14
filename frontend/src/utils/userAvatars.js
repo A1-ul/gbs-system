@@ -175,18 +175,38 @@ export function getLocalFallbackAvatar(role = "ADMIN") {
   return LOCAL_FALLBACK_AVATARS[normRole] || LOCAL_FALLBACK_AVATARS.ADMIN;
 }
 
+function getCurrentStoredUser() {
+  try {
+    const raw = localStorage.getItem("gbs_user");
+    return raw ? JSON.parse(raw) : null;
+  } catch {
+    return null;
+  }
+}
+
+export function buildUserPhotoStorageKey(user = null) {
+  const u = user || getCurrentStoredUser();
+  if (!u || typeof u !== "object") return null;
+  const tid = String(u.tenantId || u.tenant?.id || "1").trim();
+  const ident = String(u.email || u.id || u.username || "").trim().toLowerCase();
+  if (!ident) return null;
+  return `gbs_user_photo_${tid}_${ident}`;
+}
+
 /**
  * Get the current active real-life avatar for a given role.
- * Prefers a user's saved custom photo for that role if present, otherwise returns
- * the verified local real-life role photo.
+ * Strictly scopes custom photos to the signed-in individual account (never leaking across users of the same role).
  */
-export function getUserAvatar(role = "ADMIN") {
+export function getUserAvatar(role = "ADMIN", user = null) {
   const normRole = normalizeRoleKey(role);
   const gallery = REAL_LIFE_AVATARS[normRole] || REAL_LIFE_AVATARS.ADMIN;
   try {
-    const customPhoto = localStorage.getItem(`gbs_custom_avatar_${normRole}`);
-    if (customPhoto && (customPhoto.startsWith("data:image/") || customPhoto.startsWith("/") || customPhoto.startsWith("http"))) {
-      return customPhoto;
+    const userKey = buildUserPhotoStorageKey(user);
+    if (userKey) {
+      const userPhoto = localStorage.getItem(userKey);
+      if (userPhoto && (userPhoto.startsWith("data:image/") || userPhoto.startsWith("/") || userPhoto.startsWith("http"))) {
+        return userPhoto;
+      }
     }
     const savedIndex = parseInt(localStorage.getItem(`gbs_avatar_idx_${normRole}`) || "0", 10);
     const validIndex = Number.isNaN(savedIndex) ? 0 : Math.abs(savedIndex) % gallery.length;
@@ -201,13 +221,14 @@ export function getUserAvatar(role = "ADMIN") {
  * falling back cleanly to their verified local real-life role photograph.
  */
 export function getUserProfilePhoto(user = null, roleOverride = null) {
-  const role = normalizeRoleKey(roleOverride || user?.role || "ADMIN");
+  const resolvedUser = user || getCurrentStoredUser();
+  const role = normalizeRoleKey(roleOverride || resolvedUser?.role || "ADMIN");
   const candidate =
-    user?.avatarUrl ||
-    user?.profilePhoto ||
-    user?.photoUrl ||
-    user?.avatar ||
-    user?.passportPhoto ||
+    resolvedUser?.avatarUrl ||
+    resolvedUser?.profilePhoto ||
+    resolvedUser?.photoUrl ||
+    resolvedUser?.avatar ||
+    resolvedUser?.passportPhoto ||
     "";
   if (
     typeof candidate === "string" &&
@@ -216,26 +237,33 @@ export function getUserProfilePhoto(user = null, roleOverride = null) {
   ) {
     return candidate.trim();
   }
-  return getUserAvatar(role);
+  return getUserAvatar(role, resolvedUser);
 }
 
 /**
- * Save a user's uploaded real passport/profile photo and broadcast update across dashboards & ID cards.
+ * Save or clear an individual user's uploaded real HD profile photograph and broadcast update.
+ * Uses account-scoped storage (`tenantId + email/id`) so users sharing a role never overwrite each other.
  */
-export function saveUserCustomPhoto(role = "ADMIN", photoDataUrl = "") {
+export function saveUserCustomPhoto(role = "ADMIN", photoDataUrl = "", user = null) {
   const normRole = normalizeRoleKey(role);
+  const resolvedUser = user || getCurrentStoredUser();
+  const userKey = buildUserPhotoStorageKey(resolvedUser);
   try {
-    if (!photoDataUrl) {
-      localStorage.removeItem(`gbs_custom_avatar_${normRole}`);
-    } else {
-      localStorage.setItem(`gbs_custom_avatar_${normRole}`, photoDataUrl);
+    // Purge legacy role-shared key so it never leaks to another user
+    localStorage.removeItem(`gbs_custom_avatar_${normRole}`);
+    if (userKey) {
+      if (!photoDataUrl) {
+        localStorage.removeItem(userKey);
+      } else {
+        localStorage.setItem(userKey, photoDataUrl);
+      }
     }
-    const nextAvatar = getUserAvatar(normRole);
+    const nextAvatar = photoDataUrl || getUserAvatar(normRole, resolvedUser);
     window.dispatchEvent(
-      new CustomEvent("gbs_user_avatar_changed", { detail: { role: normRole, avatar: nextAvatar } })
+      new CustomEvent("gbs_user_avatar_changed", { detail: { role: normRole, userKey, avatar: nextAvatar } })
     );
     window.dispatchEvent(
-      new CustomEvent("gbs_avatar_rotated", { detail: { role: normRole, newAvatar: nextAvatar } })
+      new CustomEvent("gbs_avatar_rotated", { detail: { role: normRole, userKey, newAvatar: nextAvatar } })
     );
     return nextAvatar;
   } catch {

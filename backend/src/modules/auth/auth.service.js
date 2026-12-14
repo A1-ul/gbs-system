@@ -372,9 +372,13 @@ const login = async ({ email, username, identifier, password, portalRole }) => {
     }
   }
 
-  // 2. Check dynamically registered users
+  // 2. Check dynamically registered users (email, username, or staff/employee ID)
   const dynUser = DYNAMIC_REGISTERED_USERS.find(
-    (u) => (u.email && u.email.toLowerCase() === cleanId) || (u.username && u.username.toLowerCase() === cleanId)
+    (u) =>
+      (u.email && u.email.toLowerCase() === cleanId) ||
+      (u.username && u.username.toLowerCase() === cleanId) ||
+      (u.staffId && String(u.staffId).toLowerCase() === cleanId) ||
+      (u.employeeId && String(u.employeeId).toLowerCase() === cleanId)
   );
   if (dynUser) {
     const isDynDev = String(dynUser.role || '').toUpperCase() === 'DEVELOPER' || String(dynUser.email || '').toLowerCase() === 'gabosei48@gmail.com';
@@ -513,7 +517,9 @@ const login = async ({ email, username, identifier, password, portalRole }) => {
           where: {
             OR: [
               { email: cleanId },
-              { username: cleanId }
+              { username: cleanId },
+              { registrationProfile: { is: { employeeId: { equals: cleanId, mode: 'insensitive' } } } },
+              { registrationProfile: { is: { linkedStudentId: { equals: cleanId, mode: 'insensitive' } } } }
             ]
           },
           include: {

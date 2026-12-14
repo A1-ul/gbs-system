@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import apiClient from "../../api/client/apiClient";
 import { getActiveSchoolName, getActiveSchoolLogo } from "../../utils/schoolBranding";
 import { getUserProfilePhoto, saveUserCustomPhoto, getLocalFallbackAvatar } from "../../utils/userAvatars";
+import { encodeHdProfilePhotoFromFile, encodeHdProfilePhotoFromVideo } from "../../utils/hdProfileImage";
 import {
   acquireCameraStream,
   attachStreamToVideo,
@@ -231,55 +232,46 @@ export default function UniversalDigitalIDCardModal({
     getUserProfilePhoto(currentUser, idCard?.role || resolvedRole) ||
     getLocalFallbackAvatar(idCard?.role || resolvedRole);
 
-  const persistPhotoDataUrl = async (dataUrl) => {
+  const persistPhotoDataUrl = async (dataUrl, meta = null) => {
     setSavingPhoto(true);
     setFeedback(null);
     try {
-      saveUserCustomPhoto(idCard?.role || resolvedRole || "STUDENT", dataUrl);
       const res = await apiClient.put("/users/me/id-card/photo", { photoDataUrl: dataUrl });
       const updated = res?.data?.data?.idCard;
+      saveUserCustomPhoto(idCard?.role || resolvedRole || "STUDENT", dataUrl, currentUser);
       if (updated) {
         setIdCard(updated);
       } else {
         setIdCard((prev) => (prev ? { ...prev, photoUrl: dataUrl } : prev));
       }
-      setFeedback({ type: "success", text: "Passport photo updated and saved to your Official ID Card." });
-    } catch (err) {
-      setIdCard((prev) => (prev ? { ...prev, photoUrl: dataUrl } : prev));
+      const resTag = meta?.width && meta?.height ? ` (${meta.width}×${meta.height} HD)` : "";
       setFeedback({
-        type: "warning",
-        text: err?.response?.data?.message || "Photo preview updated locally. Please check your connection to sync."
+        type: "success",
+        text: `HD photograph saved${resTag} and automatically synchronized with your Official ID Card and Personalised Login Background.`
+      });
+    } catch (err) {
+      setFeedback({
+        type: "error",
+        text: err?.response?.data?.message || "Could not save photograph to server. Please ensure you uploaded a valid JPEG, PNG, or WebP image under 4 MB."
       });
     } finally {
       setSavingPhoto(false);
     }
   };
 
-  const handleUploadPhoto = (e) => {
+  const handleUploadPhoto = async (e) => {
     const file = e.target.files?.[0];
-    if (!file) return;
-    const reader = new FileReader();
-    reader.onload = () => {
-      if (typeof reader.result === "string") {
-        // Resize cleanly to a crisp 400x400 passport JPEG under 150KB
-        const img = new Image();
-        img.onload = () => {
-          const canvas = document.createElement("canvas");
-          const size = 400;
-          canvas.width = size;
-          canvas.height = size;
-          const ctx = canvas.getContext("2d");
-          const minSide = Math.min(img.width, img.height);
-          const sx = (img.width - minSide) / 2;
-          const sy = (img.height - minSide) / 2;
-          ctx.drawImage(img, sx, sy, minSide, minSide, 0, 0, size, size);
-          persistPhotoDataUrl(canvas.toDataURL("image/jpeg", 0.88));
-        };
-        img.src = reader.result;
-      }
-    };
-    reader.readAsDataURL(file);
     e.target.value = "";
+    if (!file) return;
+    setSavingPhoto(true);
+    setFeedback(null);
+    try {
+      const encoded = await encodeHdProfilePhotoFromFile(file);
+      await persistPhotoDataUrl(encoded.dataUrl, encoded);
+    } catch (err) {
+      setSavingPhoto(false);
+      setFeedback({ type: "error", text: err?.message || "Invalid or unreadable image file." });
+    }
   };
 
   const handleStartPassportCamera = async (facingOverride = cameraFacing) => {
@@ -290,8 +282,8 @@ export default function UniversalDigitalIDCardModal({
       const { stream } = await acquireCameraStream({
         facingMode: facingOverride,
         audio: false,
-        width: 960,
-        height: 720
+        width: 1920,
+        height: 1080
       });
       streamRef.current = stream;
       setCameraFacing(facingOverride);
@@ -318,18 +310,34 @@ export default function UniversalDigitalIDCardModal({
       setFeedback({ type: "error", text: "Camera is still warming up — please tap Capture Passport Photo again in a moment." });
       return;
     }
-    const canvas = document.createElement("canvas");
-    const size = 400;
-    canvas.width = size;
-    canvas.height = size;
-    const ctx = canvas.getContext("2d");
-    const minSide = Math.min(v.videoWidth, v.videoHeight);
-    const sx = (v.videoWidth - minSide) / 2;
-    const sy = (v.videoHeight - minSide) / 2;
-    ctx.drawImage(v, sx, sy, minSide, minSide, 0, 0, size, size);
-    const dataUrl = canvas.toDataURL("image/jpeg", 0.88);
-    stopCamera();
-    persistPhotoDataUrl(dataUrl);
+    try {
+      const encoded = encodeHdProfilePhotoFromVideo(v);
+      stopCamera();
+      await persistPhotoDataUrl(encoded.dataUrl, encoded);
+    } catch (err) {
+      setFeedback({ type: "error", text: err?.message || "Failed to capture HD photo." });
+    }
+  };
+
+  const handleRemovePassportPhoto = async () => {
+    setSavingPhoto(true);
+    setFeedback(null);
+    try {
+      await apiClient.delete("/profile/login-background/photo?productId=GBS_SCHOOL");
+      saveUserCustomPhoto(idCard?.role || resolvedRole || "STUDENT", "", currentUser);
+      setIdCard((prev) => (prev ? { ...prev, photoUrl: null } : prev));
+      setFeedback({
+        type: "success",
+        text: "Uploaded photograph removed from your Official ID Card and Personalised Login Background."
+      });
+    } catch (err) {
+      setFeedback({
+        type: "error",
+        text: err?.response?.data?.message || "Failed to remove photograph."
+      });
+    } finally {
+      setSavingPhoto(false);
+    }
   };
 
   const handlePrintIdCard = () => {
@@ -705,8 +713,19 @@ export default function UniversalDigitalIDCardModal({
                         className="gbs-bp-btn-outline"
                         onClick={() => handleStartPassportCamera(cameraFacing)}
                       >
-                        📷 Snap Live Photo
+                        📷 Snap Live HD Photo
                       </button>
+                      {idCard?.photoUrl && (
+                        <button
+                          type="button"
+                          className="gbs-bp-btn-outline"
+                          disabled={savingPhoto}
+                          onClick={handleRemovePassportPhoto}
+                          style={{ color: "#991b1b", borderColor: "#fca5a5" }}
+                        >
+                          🗑️ Remove Photo
+                        </button>
+                      )}
                     </>
                   )}
                 </div>

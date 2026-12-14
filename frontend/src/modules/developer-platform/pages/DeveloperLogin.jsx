@@ -8,6 +8,7 @@ import {
   stopMediaStream
 } from "../../../utils/universalCameraEngine";
 import "../../auth/pages/RoleLoginPage.css";
+import { useDynamicLoginBackground } from "../../../hooks/useDynamicLoginBackground";
 import RoleLoginPhotoShowcase from "../../auth/components/RoleLoginPhotoShowcase";
 import "./DeveloperPlatform.css";
 
@@ -51,6 +52,20 @@ export default function DeveloperLogin() {
   const [showReEnablePassword, setShowReEnablePassword] = useState(false);
   const [reEnableLoading, setReEnableLoading] = useState(false);
   const [reEnableError, setReEnableError] = useState(null);
+
+  const devFallbackBg = "/assets/real/developer_engineer.jpg";
+  const {
+    backgroundSrc: devBgSrc,
+    isPersonalised: isDevBgPersonalised,
+    isResolving: isDevBgResolving,
+    imageMeta: devBgMeta,
+    resolveNow: resolveDevBgNow
+  } = useDynamicLoginBackground({
+    identifier: email,
+    fallbackImage: devFallbackBg,
+    productId: "GBS_SCHOOL",
+    enabled: !loginLocked
+  });
 
   // Facial Scan Access & Intruder Capture State
   const [showFacialCaptureModal, setShowFacialCaptureModal] = useState(false);
@@ -911,7 +926,11 @@ export default function DeveloperLogin() {
   return (
     <div className="role-login-container role-login-split" data-gbs-developer-portal="true" data-gbs-no-translate="true">
       <RoleLoginPhotoShowcase
-        imageSrc="/assets/real/developer_engineer.jpg"
+        imageSrc={devBgSrc}
+        fallbackImageSrc={devFallbackBg}
+        isPersonalised={isDevBgPersonalised}
+        isResolving={isDevBgResolving}
+        imageMeta={devBgMeta}
         imageAlt="Lead Systems Engineer at the multi-monitor Developer Command Center"
         badgeText="🛡️ Authorized Developer Control Center"
         roleHeading="Platform Engineering & Mission Control"
@@ -1264,6 +1283,7 @@ export default function DeveloperLogin() {
                 placeholder="Enter authorized Developer Gmail"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
+                onBlur={resolveDevBgNow}
                 style={{
                   width: "100%",
                   padding: "12px 16px",

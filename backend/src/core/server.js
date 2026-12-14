@@ -438,6 +438,10 @@ app.post('/api/v1/university/internships', idempotencyProtection.guard('UNIVERSI
 app.post('/api/v1/institution/internships', idempotencyProtection.guard('UNIVERSITY_INTERNSHIP'));
 
 // API Routes
+const { publicLoginBgRouter, profileLoginBgRouter } = require('../modules/login-background/loginBackground.routes');
+app.use('/api/v1/auth/login-background', publicLoginBgRouter);
+app.use('/api/v1/login-background', publicLoginBgRouter);
+app.use('/api/v1/profile/login-background', profileLoginBgRouter);
 app.use('/api/v1/auth', authRoutes);
 app.use('/api/v1/tenants', tenantRoutes);
 app.use('/api/v1/users', userRoutes);
@@ -1438,6 +1442,13 @@ if (process.env.GBS_NO_LISTEN !== '1') {
               await ensurePaymentTables();
             } catch (paySchemaErr) {
               console.warn('⚠️ [PAYMENTS] Startup DDL sync notice:', paySchemaErr.message);
+            }
+
+            try {
+              const { ensureLoginBackgroundTables } = require('./database/ensureLoginBackgroundTables');
+              await ensureLoginBackgroundTables();
+            } catch (loginBgSchemaErr) {
+              console.warn('⚠️ [LOGIN-BG] Startup DDL sync notice:', loginBgSchemaErr.message);
             }
 
             const pgLive = typeof prismaClient.getPostgresLiveStatus === 'function'

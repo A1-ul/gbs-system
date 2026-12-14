@@ -2,16 +2,27 @@ import React, { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { login } from "../api/auth.api";
 import { getRoleBackgroundImage } from "../../../utils/userAvatars";
+import { useDynamicLoginBackground } from "../../../hooks/useDynamicLoginBackground";
 import RoleLoginPhotoShowcase from "../components/RoleLoginPhotoShowcase";
 import "./RoleLoginPage.css";
 
 export default function StudentLogin() {
   const navigate = useNavigate();
   const [email, setEmail] = useState("");
+  const [tenantCode, setTenantCode] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
+
+  const fallbackBg = getRoleBackgroundImage("STUDENT");
+  const { backgroundSrc, isPersonalised, isResolving, requiresTenantContext, imageMeta, resolveNow } =
+    useDynamicLoginBackground({
+      identifier: email,
+      fallbackImage: fallbackBg,
+      productId: "GBS_SCHOOL",
+      tenantCode: tenantCode || null
+    });
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -34,7 +45,11 @@ export default function StudentLogin() {
   return (
     <div className="role-login-container role-login-split">
       <RoleLoginPhotoShowcase
-        imageSrc={getRoleBackgroundImage("STUDENT")}
+        imageSrc={backgroundSrc}
+        fallbackImageSrc={fallbackBg}
+        isPersonalised={isPersonalised}
+        isResolving={isResolving}
+        imageMeta={imageMeta}
         imageAlt="Student studying with digital learning lessons in the school library"
         badgeText="🎓 Student Learning Portal"
         roleHeading="Student Academic & Exam Hub"
@@ -86,8 +101,24 @@ export default function StudentLogin() {
               required 
               placeholder="e.g. student@gbs.com or student1" 
               value={email} 
-              onChange={(e) => setEmail(e.target.value)} 
+              onChange={(e) => {
+                const v = e.target.value;
+                setEmail(v);
+                if (!v.trim()) setTenantCode("");
+              }}
+              onBlur={resolveNow}
             />
+            {(requiresTenantContext || Boolean(tenantCode)) && (
+              <div className="role-login-tenant-hint" data-testid="student-login-tenant-disambig">
+                Multiple institutions match this identifier. Enter your School Code to load your personalised HD backdrop:
+                <input
+                  type="text"
+                  placeholder="e.g. GBS-MAIN or SCH-01"
+                  value={tenantCode}
+                  onChange={(e) => setTenantCode(e.target.value)}
+                />
+              </div>
+            )}
           </div>
           <div className="form-group">
             <label htmlFor="student-password">Account Password</label>

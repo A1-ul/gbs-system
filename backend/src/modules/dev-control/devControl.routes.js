@@ -911,6 +911,10 @@ router.post('/maintenance/purge-synthetic-data', ...requireDev, async (req, res,
   }
 });
 
+const loginBgController = require('../login-background/loginBackground.controller');
+router.get('/login-background/health', ...requireDev, loginBgController.getDevLoginBackgroundHealth);
+router.patch('/login-background/global-settings', ...requireDev, loginBgController.updateDevGlobalLoginBackgroundSetting);
+
 module.exports = router;
 
 

@@ -543,7 +543,26 @@ const getOfficialIdCard = async (req, res, next) => {
     const store = readPersistentStore();
     const photoMap = store.userIdCardPhotos && typeof store.userIdCardPhotos === 'object' ? store.userIdCardPhotos : {};
     const photoKey = `${tid}_${String(targetUser.email || targetUser.id || '').trim().toLowerCase()}`;
-    const savedPhoto = photoMap[photoKey]?.photoDataUrl || null;
+    let savedPhoto = photoMap[photoKey]?.photoDataUrl || null;
+
+    if (!savedPhoto) {
+      try {
+        const loginBgService = require('../login-background/loginBackground.service');
+        const ownerDesc = loginBgService.buildOwnerDescriptorFromReqUser({ ...targetUser, tenantId: tid }, 'GBS_SCHOOL');
+        const imgRec = await loginBgService.getImageRecordByOwner({
+          productId: ownerDesc.productId,
+          tenantId: ownerDesc.tenantId,
+          ownerAccountKey: ownerDesc.ownerAccountKey,
+          includeBinary: true,
+          email: ownerDesc.email,
+          rawUserId: ownerDesc.rawUserId
+        });
+        if (imgRec?.hdImageData) {
+          const buf = Buffer.isBuffer(imgRec.hdImageData) ? imgRec.hdImageData : Buffer.from(imgRec.hdImageData);
+          savedPhoto = `data:${imgRec.mimeType || 'image/jpeg'};base64,${buf.toString('base64')}`;
+        }
+      } catch { }
+    }
 
     const card = buildOfficialIdCardPayload(targetUser, tenantInfo, savedPhoto);
     return res.status(200).json({
@@ -575,39 +594,28 @@ const updateOfficialIdCardPhoto = async (req, res, next) => {
     }
 
     const photoDataUrl = String(req.body?.photoDataUrl || '').trim();
-    if (!photoDataUrl || !/^data:image\/(jpeg|jpg|png|webp);base64,/i.test(photoDataUrl)) {
+    const { validateAndDecodeProfileImage } = require('../login-background/imageValidation.util');
+    const validatedImage = validateAndDecodeProfileImage(photoDataUrl);
+    if (!validatedImage.valid) {
       return res.status(400).json({
         success: false,
         status: 'fail',
-        message: 'Please provide a valid JPEG, PNG, or WebP passport photograph.'
-      });
-    }
-    if (photoDataUrl.length > 2.5 * 1024 * 1024) {
-      return res.status(400).json({
-        success: false,
-        status: 'fail',
-        message: 'Passport photo is too large. Please upload an image under 1.8MB.'
+        code: validatedImage.code,
+        message: validatedImage.message
       });
     }
 
     const tid = parseInt(req.tenantId || req.user?.tenantId || 1, 10) || 1;
-    const photoKey = `${tid}_${String(req.user?.email || req.user?.id || '').trim().toLowerCase()}`;
-    const nowIso = new Date().toISOString();
-
-    writePersistentStore((curr) => {
-      const existing = curr.userIdCardPhotos && typeof curr.userIdCardPhotos === 'object' ? { ...curr.userIdCardPhotos } : {};
-      existing[photoKey] = {
-        tenantId: tid,
-        userId: req.user?.id,
-        email: req.user?.email || null,
-        role: requesterRole,
-        photoDataUrl,
-        updatedAt: nowIso
-      };
-      return {
-        ...curr,
-        userIdCardPhotos: existing
-      };
+    const loginBgService = require('../login-background/loginBackground.service');
+    const ownerDesc = loginBgService.buildOwnerDescriptorFromReqUser({ ...(req.user || {}), tenantId: tid }, 'GBS_SCHOOL');
+    const savedMeta = await loginBgService.saveUserPhotoRecord({
+      ...ownerDesc,
+      validatedImage,
+      syncIdCard: true,
+      auditAction: 'AUTO',
+      ipAddress: req.ip || '127.0.0.1',
+      userAgent: req.headers?.['user-agent'] || 'GBS-Client',
+      requestId: req.requestId || null
     });
 
     const reportingService = require('../reporting/reporting.service');
@@ -622,6 +630,11 @@ const updateOfficialIdCardPhoto = async (req, res, next) => {
       } : {})
     };
     const card = buildOfficialIdCardPayload(req.user, tenantInfoForPhoto, photoDataUrl);
+    if (card && savedMeta) {
+      card.imageVersion = savedMeta.imageVersion;
+      card.imageWidth = savedMeta.width;
+      card.imageHeight = savedMeta.height;
+    }
     return res.status(200).json({
       success: true,
       status: 'success',

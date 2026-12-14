@@ -353,7 +353,15 @@ export function clearAuthStorage({ includeDeveloper = false } = {}) {
     localStorage.removeItem("gbs_developer");
     localStorage.removeItem("gbs_dev_console_locked");
   }
+  try {
+    Object.keys(localStorage).forEach((k) => {
+      if (k.startsWith("gbs_custom_avatar_")) {
+        localStorage.removeItem(k);
+      }
+    });
+  } catch { }
   if (typeof window !== "undefined") {
     window.dispatchEvent(new CustomEvent("gbs_auth_session_cleared"));
+    window.dispatchEvent(new CustomEvent("gbs_login_background_reset"));
   }
 }

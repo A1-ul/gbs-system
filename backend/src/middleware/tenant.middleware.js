@@ -16,7 +16,10 @@ const RENEWAL_RECOVERY_PATH_PREFIXES = [
   '/api/v1/translate',
   '/api/v1/reporting/school-branding',
   '/api/v1/tenants/me/branding',
+  '/api/v1/tenants/me/login-background-policy',
   '/api/v1/users/me/id-card',
+  '/api/v1/profile/login-background',
+  '/api/v1/login-background',
   '/api/v1/video/calls/incoming',
   '/api/v1/sms/inbox'
 ];

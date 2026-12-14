@@ -3,7 +3,8 @@ import { createPortal } from "react-dom";
 import { useNavigate, useLocation } from "react-router-dom";
 import apiClient from "../../../../../api/client/apiClient";
 import TopCenterSystemBanner from "../../../../../components/common/TopCenterSystemBanner";
-import { getUserAvatar } from "../../../../../utils/userAvatars";
+import { getUserAvatar, saveUserCustomPhoto } from "../../../../../utils/userAvatars";
+import { encodeHdProfilePhotoFromFile } from "../../../../../utils/hdProfileImage";
 import UniversalRoleGuideModal from "../../../../../components/common/UniversalRoleGuideModal";
 import ClassTopicVideoPlatform from "../../../../../components/common/ClassTopicVideoPlatform";
 import LiveCallLauncherAndReceiver from "../../../../../components/common/LiveCallLauncherAndReceiver";
@@ -2468,26 +2469,28 @@ export function StudentDashboard({ initialTab } = {}) {
     return `https://zoom.us/wc/${cleanId}/join?prefer=1&pwd=${encodeURIComponent(cleanPass)}&uname=${encodeURIComponent(userName)}`;
   };
 
-  const handlePhotoUpload = (e) => {
+  const handlePhotoUpload = async (e) => {
     const file = e.target.files?.[0];
+    e.target.value = "";
     if (!file) return;
-    if (file.size > 1.8 * 1024 * 1024) {
-      setFeedback({ type: "error", message: "Passport photo is too large. Please upload an image under 1.8 MB." });
-      return;
+    try {
+      const encoded = await encodeHdProfilePhotoFromFile(file);
+      await apiClient.put("/profile/login-background/photo", {
+        photoDataUrl: encoded.dataUrl,
+        productId: "GBS_SCHOOL"
+      });
+      setStudentPhoto(encoded.dataUrl);
+      saveUserCustomPhoto("STUDENT", encoded.dataUrl, currentUser);
+      setFeedback({
+        type: "success",
+        message: `HD student photograph saved (${encoded.width}×${encoded.height}) and synced across your Digital ID Card and Personalised Login Background!`
+      });
+    } catch (err) {
+      setFeedback({
+        type: "error",
+        message: err?.response?.data?.message || err?.message || "Failed to save passport photo to server."
+      });
     }
-    const reader = new FileReader();
-    reader.onload = async () => {
-      const result = String(reader.result || "");
-      try {
-        await apiClient.put("/users/me/id-card/photo", { photoDataUrl: result });
-        setStudentPhoto(result);
-        try { localStorage.setItem("gbs_student_avatar", result); } catch { }
-        setFeedback({ type: "success", message: "Student passport photograph saved across all devices and synced to your Digital ID Card!" });
-      } catch (err) {
-        setFeedback({ type: "error", message: err?.response?.data?.message || "Failed to save passport photo to server." });
-      }
-    };
-    reader.readAsDataURL(file);
   };
 
   const handleSaveMeetingReference = async (meeting) => {

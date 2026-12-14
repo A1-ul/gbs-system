@@ -38,6 +38,18 @@ router.put(
   }
 );
 
+const loginBgController = require('../login-background/loginBackground.controller');
+router.get(
+  '/me/login-background-policy',
+  restrictTo('SUPER_ADMIN', 'ADMIN', 'HEADMASTER', 'PRINCIPAL', 'CHANCELLOR', 'DEVELOPER'),
+  loginBgController.getTenantLoginBackgroundPolicy
+);
+router.patch(
+  '/me/login-background-policy',
+  restrictTo('SUPER_ADMIN', 'ADMIN', 'HEADMASTER', 'PRINCIPAL', 'CHANCELLOR', 'DEVELOPER'),
+  loginBgController.updateTenantLoginBackgroundPolicy
+);
+
 router.get('/stats', restrictTo('SUPER_ADMIN', 'DEVELOPER'), async (req, res, next) => {
   try {
     const devControlService = require('../dev-control/devControl.service');

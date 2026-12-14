@@ -121,7 +121,9 @@ const STRING_ID_MODELS = new Set([
   'LiveCallSession',
   'StationeryItem',
   'StationeryTransaction',
-  'SecretaryRecord'
+  'SecretaryRecord',
+  'UserProfileImage',
+  'ProductExternalAccount'
 ]);
 
 const sanitizeIdsForPrisma = (obj, modelName = null, parentKey = null) => {
