@@ -1,0 +1,1208 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("CENTRAL_DATABASE_URL")
+}
+
+enum DeveloperRole {
+  DEVELOPER_OWNER
+  SECURITY_ADMIN
+  SYSTEM_ADMIN
+  BILLING_ADMIN
+  AUDITOR
+}
+
+enum DeveloperStatus {
+  ACTIVE
+  LOCKED
+  SUSPENDED
+  REVOKED
+}
+
+model DeveloperUser {
+  id                 String                   @id @default(uuid()) @db.Uuid
+  email              String                   @unique
+  fullName           String
+  role               DeveloperRole            @default(AUDITOR)
+  passwordHash       String
+  status             DeveloperStatus          @default(ACTIVE)
+  failedLoginCount   Int                      @default(0)
+  lockedUntil        DateTime?
+  googleSub          String?                  @unique
+  allowedGoogleEmail String?
+  mfaRequired        Boolean                  @default(true)
+  passkeyRequired    Boolean                  @default(true)
+  cameraRequired     Boolean                  @default(true)
+  enrolledPasskeys   Int                      @default(0)
+  enrolledMfa        Boolean                  @default(false)
+  lastLoginAt        DateTime?
+  passwordChangedAt  DateTime                 @default(now())
+  createdById        String?                  @db.Uuid
+  createdAt          DateTime                 @default(now())
+  updatedAt          DateTime                 @updatedAt
+
+  sessions           DeveloperSession[]
+  recoveryCodes      DeveloperRecoveryCode[]
+  preAuthChallenges  PreAuthChallenge[]
+  securityEvents     AuthSecurityEvent[]
+  passkeys           DeveloperPasskey[]
+  webauthnChallenges WebAuthnCeremonyChallenge[]
+  mfaMethods         DeveloperMfaMethod[]
+  cameraAttestations   CameraQualityAttestation[]
+  oauthConnections     DeveloperOAuthConnection[]
+  approvalsRequested   ApprovalRequest[]          @relation("ApprovalRequester")
+  approvalsDecided     ApprovalRequest[]          @relation("ApprovalApprover")
+  commandExecutions    CommandExecution[]
+  hostedConferences    ConferenceRoom[]
+  issuedPolicies       PolicyDocument[]
+
+  @@index([role, status])
+  @@map("developer_users")
+}
+
+model PreAuthChallenge {
+  id                    String        @id @default(uuid()) @db.Uuid
+  developerId           String        @db.Uuid
+  challengeTokenHash    String        @unique
+  ipAddress             String
+  userAgent             String
+  deviceFingerprintHash String
+  passwordVerifiedAt    DateTime?
+  cameraVerifiedAt      DateTime?
+  passkeyVerifiedAt     DateTime?
+  mfaVerifiedAt         DateTime?
+  oidcVerifiedAt        DateTime?
+  consumedAt            DateTime?
+  expiresAt             DateTime
+  createdAt             DateTime      @default(now())
+
+  developer             DeveloperUser @relation(fields: [developerId], references: [id], onDelete: Cascade)
+
+  @@index([developerId, expiresAt])
+  @@map("pre_auth_challenges")
+}
+
+model DeveloperSession {
+  id                    String        @id @default(uuid()) @db.Uuid
+  developerId           String        @db.Uuid
+  tokenFamilyId         String        @db.Uuid
+  refreshTokenHash      String        @unique
+  rotatedToSessionId    String?       @db.Uuid
+  deviceFingerprintHash String
+  ipAddress             String
+  userAgent             String
+  riskScore             Int           @default(0)
+  sessionScope          String        @default("FULL_CONTROL") // FULL_CONTROL | ENROLLMENT_ONLY
+  cameraVerifiedAt      DateTime?
+  passkeyVerifiedAt     DateTime?
+  mfaVerifiedAt         DateTime?
+  lastReauthAt          DateTime      @default(now())
+  expiresAt             DateTime
+  revokedAt             DateTime?
+  revokedReason         String?
+  createdAt             DateTime      @default(now())
+
+  developer             DeveloperUser @relation(fields: [developerId], references: [id], onDelete: Cascade)
+
+  @@index([developerId, revokedAt, expiresAt])
+  @@index([tokenFamilyId])
+  @@map("developer_sessions")
+}
+
+model DeveloperRecoveryCode {
+  id          String        @id @default(uuid()) @db.Uuid
+  developerId String        @db.Uuid
+  codeHash    String
+  usedAt      DateTime?
+  createdAt   DateTime      @default(now())
+
+  developer   DeveloperUser @relation(fields: [developerId], references: [id], onDelete: Cascade)
+
+  @@index([developerId, usedAt])
+  @@map("developer_recovery_codes")
+}
+
+model AuthSecurityEvent {
+  id             String         @id @default(uuid()) @db.Uuid
+  developerId    String?        @db.Uuid
+  attemptedEmail String
+  eventType      String
+  severity       String         @default("MEDIUM")
+  riskScore      Int            @default(0)
+  ipAddress      String
+  userAgent      String
+  detailsJson    Json?
+  createdAt      DateTime       @default(now())
+
+  developer      DeveloperUser? @relation(fields: [developerId], references: [id], onDelete: SetNull)
+
+  @@index([eventType, createdAt])
+  @@index([attemptedEmail, createdAt])
+  @@index([developerId, createdAt])
+  @@map("auth_security_events")
+}
+
+model DeveloperPasskey {
+  id           String        @id @default(uuid()) @db.Uuid
+  developerId  String        @db.Uuid
+  credentialId String        @unique
+  publicKey    Bytes
+  counter      BigInt        @default(0)
+  transports   String[]
+  aaguid       String?
+  deviceLabel  String        @default("Registered Passkey / Security Key")
+  deviceType   String        @default("singleDevice")
+  backedUp     Boolean       @default(false)
+  lastUsedAt   DateTime?
+  revokedAt    DateTime?
+  createdAt    DateTime      @default(now())
+
+  developer    DeveloperUser @relation(fields: [developerId], references: [id], onDelete: Cascade)
+
+  @@index([developerId, revokedAt])
+  @@map("developer_passkeys")
+}
+
+model WebAuthnCeremonyChallenge {
+  id                 String        @id @default(uuid()) @db.Uuid
+  developerId        String        @db.Uuid
+  preAuthChallengeId String?       @db.Uuid
+  ceremonyType       String        // REGISTRATION | AUTHENTICATION | REAUTH
+  challenge          String        @unique
+  expiresAt          DateTime
+  consumedAt         DateTime?
+  createdAt          DateTime      @default(now())
+
+  developer          DeveloperUser @relation(fields: [developerId], references: [id], onDelete: Cascade)
+
+  @@index([developerId, ceremonyType, expiresAt])
+  @@map("webauthn_ceremony_challenges")
+}
+
+model DeveloperMfaMethod {
+  id              String        @id @default(uuid()) @db.Uuid
+  developerId     String        @db.Uuid
+  type            String        @default("TOTP")
+  encryptedSecret String
+  iv              String
+  authTag         String
+  verifiedAt      DateTime?
+  lastUsedCounter BigInt?
+  lastUsedAt      DateTime?
+  revokedAt       DateTime?
+  createdAt       DateTime      @default(now())
+
+  developer       DeveloperUser @relation(fields: [developerId], references: [id], onDelete: Cascade)
+
+  @@index([developerId, type, revokedAt])
+  @@map("developer_mfa_methods")
+}
+
+model CameraQualityAttestation {
+  id                  String        @id @default(uuid()) @db.Uuid
+  developerId         String        @db.Uuid
+  preAuthChallengeId  String?       @db.Uuid
+  challengeNonce      String        @unique
+  width               Int
+  height              Int
+  focusScore          Float
+  lightingScore       Float
+  clarityScore        Float
+  framingScore        Float
+  completenessScore   Float
+  obstructionDetected Boolean       @default(false)
+  verdict             String        // IMAGE_QUALITY_ACCEPTED | IMAGE_UNCLEAR_PLEASE_RETAKE
+  rejectionReasons    String[]
+  livenessProvider    String        @default("LOCAL_QUALITY_PLUS_DEVICE_WEBAUTHN")
+  consentRecordedAt   DateTime
+  expiresAt           DateTime
+  createdAt           DateTime      @default(now())
+
+  developer           DeveloperUser @relation(fields: [developerId], references: [id], onDelete: Cascade)
+
+  @@index([developerId, createdAt])
+  @@map("camera_quality_attestations")
+}
+
+model DeveloperOAuthConnection {
+  id                    String        @id @default(uuid()) @db.Uuid
+  developerId           String        @db.Uuid
+  provider              String        // GOOGLE_OIDC | GMAIL_API
+  providerSub           String?
+  providerAccountEmail  String
+  scopes                String[]
+  encryptedAccessToken  String?
+  accessIv              String?
+  accessAuthTag         String?
+  encryptedRefreshToken String?
+  refreshIv             String?
+  refreshAuthTag        String?
+  tokenExpiresAt        DateTime?
+  revokedAt             DateTime?
+  createdAt             DateTime      @default(now())
+  updatedAt             DateTime      @updatedAt
+
+  developer             DeveloperUser @relation(fields: [developerId], references: [id], onDelete: Cascade)
+
+  @@unique([developerId, provider])
+  @@index([provider, providerAccountEmail])
+  @@map("developer_oauth_connections")
+}
+
+model OAuthStateNonce {
+  id                    String    @id @default(uuid()) @db.Uuid
+  stateHash             String    @unique
+  pkceVerifierEncrypted String
+  pkceIv                String
+  pkceAuthTag           String
+  nonce                 String
+  purpose               String    // GOOGLE_SIGN_IN | GMAIL_LINK
+  developerId           String?   @db.Uuid
+  expiresAt             DateTime
+  consumedAt            DateTime?
+  createdAt             DateTime  @default(now())
+
+  @@index([purpose, expiresAt])
+  @@map("oauth_state_nonces")
+}
+
+model ApprovalRequest {
+  id               String         @id @default(uuid()) @db.Uuid
+  actionType       String
+  targetEntityType String
+  targetEntityId   String
+  targetSystemId   String?        @db.Uuid
+  targetTenantId   String?        @db.Uuid
+  payloadJson      Json
+  payloadHash      String
+  justification    String
+  requesterId      String         @db.Uuid
+  approverId       String?        @db.Uuid
+  status           String         @default("PENDING") // PENDING | APPROVED | REJECTED | EXPIRED | EXECUTED
+  decisionNotes    String?
+  expiresAt        DateTime
+  decidedAt        DateTime?
+  executedAt       DateTime?
+  createdAt        DateTime       @default(now())
+
+  requester        DeveloperUser      @relation("ApprovalRequester", fields: [requesterId], references: [id], onDelete: Cascade)
+  approver         DeveloperUser?     @relation("ApprovalApprover", fields: [approverId], references: [id], onDelete: SetNull)
+  commandExecutions CommandExecution[]
+
+  @@index([status, expiresAt])
+  @@index([actionType, status])
+  @@index([requesterId, createdAt])
+  @@map("approval_requests")
+}
+
+model ManagedSecret {
+  id                String                     @id @default(uuid()) @db.Uuid
+  secretKey         String                     @unique
+  scope             String                     // GLOBAL | SYSTEM | PAYMENT | BACKUP | MAPS | COMMS | OAUTH
+  description       String                     @default("")
+  version           Int                        @default(1)
+  encryptedValue    String
+  iv                String
+  authTag           String
+  fingerprintSha256 String
+  createdById       String                     @db.Uuid
+  rotatedById       String?                    @db.Uuid
+  rotatedAt         DateTime?
+  expiresAt         DateTime?
+  revokedAt         DateTime?
+  createdAt         DateTime                   @default(now())
+  updatedAt         DateTime                   @updatedAt
+
+  rotations         ManagedSecretRotationLog[]
+
+  @@index([scope, revokedAt])
+  @@map("managed_secrets")
+}
+
+model ManagedSecretRotationLog {
+  id                String        @id @default(uuid()) @db.Uuid
+  secretId          String        @db.Uuid
+  secretKey         String
+  previousVersion   Int
+  newVersion        Int
+  action            String        // CREATED | ROTATED | REVOKED
+  actorId           String        @db.Uuid
+  approvalRequestId String?       @db.Uuid
+  fingerprintSha256 String
+  createdAt         DateTime      @default(now())
+
+  secret            ManagedSecret @relation(fields: [secretId], references: [id], onDelete: Cascade)
+
+  @@index([secretKey, createdAt])
+  @@map("managed_secret_rotation_logs")
+}
+
+model RegisteredSystem {
+  id                     String             @id @default(uuid()) @db.Uuid
+  systemCode             String             @unique
+  displayName            String
+  productCategory        String
+  serviceIdentity        String             @unique
+  apiBaseUrl             String
+  apiVersion             String             @default("v1")
+  healthEndpoint         String
+  commandEndpoint        String
+  tenantMappingSchema    Json
+  supportedCommands      String[]
+  capabilitiesJson       Json
+  adapterPublicKeyPem    String?
+  verificationStatus     String             @default("PENDING_VERIFICATION") // PENDING_VERIFICATION | VERIFIED | SUSPENDED | REVOKED
+  technicalCheckPassed   Boolean            @default(false)
+  securityCheckPassed    Boolean            @default(false)
+  verificationReportJson Json?
+  registeredById         String             @db.Uuid
+  approvedById           String?            @db.Uuid
+  approvedAt             DateTime?
+  suspendedAt            DateTime?
+  createdAt              DateTime           @default(now())
+  updatedAt              DateTime           @updatedAt
+
+  credentials            SystemCredential[]
+  tenants                GlobalTenant[]
+  onboardingApplications TenantOnboardingApplication[]
+  commandExecutions      CommandExecution[]
+  securityIncidents      SecurityIncident[]
+  subscriptions          TenantSubscription[]
+  licenses               TenantLicense[]
+  brandingSubmissions    TenantBrandingSubmission[]
+  policyDeliveries       PolicyDelivery[]
+  healthChecks           SystemHealthCheck[]
+
+  @@index([verificationStatus])
+  @@map("registered_systems")
+}
+
+model SystemCredential {
+  id              String           @id @default(uuid()) @db.Uuid
+  systemId        String           @db.Uuid
+  keyId           String           @unique
+  encryptedSecret String
+  iv              String
+  authTag         String
+  fingerprint     String
+  scopes          String[]
+  status          String           @default("ACTIVE") // ACTIVE | ROTATING | REVOKED
+  expiresAt       DateTime?
+  lastUsedAt      DateTime?
+  createdById     String           @db.Uuid
+  revokedAt       DateTime?
+  createdAt       DateTime         @default(now())
+
+  system          RegisteredSystem @relation(fields: [systemId], references: [id], onDelete: Cascade)
+
+  @@index([systemId, status])
+  @@map("system_credentials")
+}
+
+model SystemSignedRequestNonce {
+  id        String   @id @default(uuid()) @db.Uuid
+  systemId  String   @db.Uuid
+  nonceHash String   @unique
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+
+  @@index([expiresAt])
+  @@map("system_signed_request_nonces")
+}
+
+model GlobalTenant {
+  id                     String                        @id @default(uuid()) @db.Uuid
+  tenantUid              String                        @unique
+  systemId               String                        @db.Uuid
+  externalTenantId       String?
+  tenantCode             String
+  officialName           String
+  organizationType       String
+  registrationNumber     String?
+  countryCode            String
+  region                 String
+  city                   String
+  registeredAddress      String
+  latitude               Decimal?                      @db.Decimal(10, 7)
+  longitude              Decimal?                      @db.Decimal(10, 7)
+  locationSource         String                        @default("MANUAL_ADDRESS")
+  locationConsentGranted Boolean                       @default(false)
+  currencyCode           String                        @default("GHS")
+  languageCode           String                        @default("en")
+  lifecycleStatus        String                        @default("PENDING_APPROVAL")
+  adminName              String
+  adminEmail             String
+  adminPhone             String
+  adminTitle             String?
+  activeUserCount        Int                           @default(0)
+  productMetadataJson    Json                          @default("{}")
+  approvedById           String?                       @db.Uuid
+  approvedAt             DateTime?
+  activatedAt            DateTime?
+  createdAt              DateTime                      @default(now())
+  updatedAt              DateTime                      @updatedAt
+
+  system                 RegisteredSystem              @relation(fields: [systemId], references: [id], onDelete: Restrict)
+  onboardingApplications TenantOnboardingApplication[]
+  commandExecutions      CommandExecution[]
+  securityIncidents      SecurityIncident[]
+  subscriptions          TenantSubscription[]
+  invoices               BillingInvoice[]
+  paymentVerifications   PaymentVerification[]
+  licenses               TenantLicense[]
+  brandingSubmissions    TenantBrandingSubmission[]
+  registeredLocation     TenantLocation?
+  conferenceInvites      ConferenceParticipant[]
+  policyDeliveries       PolicyDelivery[]
+
+  @@unique([systemId, tenantCode])
+  @@unique([systemId, externalTenantId])
+  @@index([systemId, lifecycleStatus])
+  @@index([countryCode, region])
+  @@index([adminEmail])
+  @@map("global_tenants")
+}
+
+model TenantOnboardingApplication {
+  id                     String           @id @default(uuid()) @db.Uuid
+  applicationRef         String           @unique
+  tenantId               String           @db.Uuid
+  systemId               String           @db.Uuid
+  applicantTokenHash     String           @unique
+  submissionVersion      Int              @default(1)
+  submittedOrgPayload    Json
+  documentRefsJson       Json
+  locationConsentGranted Boolean          @default(false)
+  locationSource         String           @default("MANUAL_ADDRESS")
+  status                 String           @default("PENDING_APPROVAL")
+  correctionFields       String[]         @default([])
+  reviewerId             String?          @db.Uuid
+  reviewNotes            String?
+  reviewHistoryJson      Json             @default("[]")
+  decidedAt              DateTime?
+  createdAt              DateTime         @default(now())
+  updatedAt              DateTime         @updatedAt
+
+  tenant                 GlobalTenant     @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  system                 RegisteredSystem @relation(fields: [systemId], references: [id], onDelete: Restrict)
+
+  @@index([systemId, status])
+  @@index([tenantId, createdAt])
+  @@map("tenant_onboarding_applications")
+}
+
+model ControlPlaneSigningKey {
+  id                  String    @id @default(uuid()) @db.Uuid
+  keyId               String    @unique
+  purpose             String    // COMMAND_SIGNING | LICENSE_SIGNING
+  algorithm           String    @default("Ed25519")
+  publicKeyPem        String
+  encryptedPrivateKey String
+  iv                  String
+  authTag             String
+  fingerprintSha256   String
+  status              String    @default("ACTIVE") // ACTIVE | ROTATING | REVOKED
+  createdById         String?   @db.Uuid
+  rotatedAt           DateTime?
+  revokedAt           DateTime?
+  createdAt           DateTime  @default(now())
+
+  @@index([purpose, status])
+  @@map("control_plane_signing_keys")
+}
+
+model CommandExecution {
+  id                String           @id @default(uuid()) @db.Uuid
+  commandId         String           @unique
+  idempotencyKey    String           @unique
+  nonce             String           @unique
+  developerId       String           @db.Uuid
+  systemId          String           @db.Uuid
+  tenantId          String           @db.Uuid
+  operation         String
+  permissionScope   String
+  signingKeyId      String
+  payloadJson       Json
+  payloadSha256     String
+  signatureEd25519  String
+  approvalRequestId String?          @db.Uuid
+  reason            String
+  issuedAt          DateTime
+  expiresAt         DateTime
+  previousState     String
+  newState          String
+  executionResult   String           @default("DISPATCHED") // DISPATCHED | SUCCEEDED | REJECTED | FAILED | EXPIRED
+  remoteHttpStatus  Int?
+  remoteReceiptJson Json?
+  errorDetails      String?
+  completedAt       DateTime?
+  createdAt         DateTime         @default(now())
+
+  developer         DeveloperUser    @relation(fields: [developerId], references: [id], onDelete: Restrict)
+  system            RegisteredSystem @relation(fields: [systemId], references: [id], onDelete: Restrict)
+  tenant            GlobalTenant     @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  approvalRequest   ApprovalRequest? @relation(fields: [approvalRequestId], references: [id], onDelete: SetNull)
+
+  @@index([systemId, tenantId, createdAt])
+  @@index([developerId, createdAt])
+  @@index([executionResult, createdAt])
+  @@map("command_executions")
+}
+
+model SecurityRiskRule {
+  id              String   @id @default(uuid()) @db.Uuid
+  ruleCode        String   @unique
+  displayName     String
+  description     String
+  thresholdCount  Int      @default(1)
+  windowSeconds   Int      @default(900)
+  baseRiskPoints  Int      @default(30)
+  severity        String   @default("MEDIUM") // LOW | MEDIUM | HIGH | CRITICAL
+  automatedAction String   @default("ALERT_ONLY") // ALERT_ONLY | EARLY_MONITORING_NOTIFICATION | CHALLENGE_MFA | REVOKE_SESSION | LOCK_ACCOUNT | TEMP_BLOCK_IP | EMERGENCY_REVIEW
+  enabled         Boolean  @default(true)
+  updatedById     String?  @db.Uuid
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  @@index([enabled, ruleCode])
+  @@map("security_risk_rules")
+}
+
+model SecurityIncident {
+  id                    String            @id @default(uuid()) @db.Uuid
+  incidentCode          String            @unique
+  systemId              String?           @db.Uuid
+  tenantId              String?           @db.Uuid
+  protectedAccountRef   String
+  eventType             String
+  severity              String            @default("MEDIUM") // LOW | MEDIUM | HIGH | CRITICAL
+  riskScore             Int               @default(0)
+  ipAddress             String
+  deviceSummary         String            @default("Unknown device")
+  approxNetworkLocation String?
+  detectionReason       String
+  securityAction        String
+  investigationStatus   String            @default("OPEN") // OPEN | INVESTIGATING | CONTAINED | RESOLVED | FALSE_POSITIVE
+  resolutionNotes       String?
+  resolvedById          String?           @db.Uuid
+  acknowledgedAt        DateTime?
+  acknowledgedById      String?           @db.Uuid
+  notifiedRoles         String[]          @default(["DEVELOPER_OWNER", "SECURITY_ADMIN"])
+  metadataJson          Json              @default("{}")
+  occurredAt            DateTime          @default(now())
+  resolvedAt            DateTime?
+  updatedAt             DateTime          @updatedAt
+
+  system                RegisteredSystem? @relation(fields: [systemId], references: [id], onDelete: SetNull)
+  tenant                GlobalTenant?     @relation(fields: [tenantId], references: [id], onDelete: SetNull)
+
+  @@index([investigationStatus, severity, occurredAt])
+  @@index([eventType, occurredAt])
+  @@index([ipAddress, occurredAt])
+  @@index([protectedAccountRef, occurredAt])
+  @@index([systemId, tenantId, occurredAt])
+  @@map("security_incidents")
+}
+
+model SecurityIpBlock {
+  id          String    @id @default(uuid()) @db.Uuid
+  ipAddress   String    @unique
+  reason      String
+  incidentId  String?   @db.Uuid
+  blockedById String?   @db.Uuid
+  expiresAt   DateTime
+  revokedAt   DateTime?
+  revokedById String?   @db.Uuid
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  @@index([ipAddress, expiresAt, revokedAt])
+  @@map("security_ip_blocks")
+}
+
+model EmergencyLockdown {
+  id                String    @id @default(uuid()) @db.Uuid
+  scope             String    // CONTROL_PLANE | SYSTEM | TENANT
+  targetSystemId    String?   @db.Uuid
+  targetTenantId    String?   @db.Uuid
+  reason            String
+  status            String    @default("ACTIVE") // ACTIVE | LIFTED
+  initiatedById     String    @db.Uuid
+  approvalRequestId String?   @db.Uuid
+  liftedById        String?   @db.Uuid
+  liftedReason      String?
+  liftedAt          DateTime?
+  createdAt         DateTime  @default(now())
+
+  @@index([status, scope])
+  @@map("emergency_lockdowns")
+}
+
+model PricingPlan {
+  id               String           @id @default(uuid()) @db.Uuid
+  planCode         String           @unique
+  systemCode       String
+  displayName      String
+  organizationType String
+  pricingModel     String           // PER_STUDENT | PER_PATIENT | PER_FACILITY | PER_EMPLOYEE | PER_MEMBER | PER_TRANSACTION | PER_INSTITUTION | FIXED_MONTHLY | ANNUAL | USAGE_BASED | HYBRID | ENTERPRISE_CUSTOM
+  description      String           @default("")
+  active           Boolean          @default(true)
+  createdById      String?          @db.Uuid
+  createdAt        DateTime         @default(now())
+  updatedAt        DateTime         @updatedAt
+
+  versions         PricingVersion[]
+
+  @@index([systemCode, organizationType, active])
+  @@map("pricing_plans")
+}
+
+model PricingVersion {
+  id                String               @id @default(uuid()) @db.Uuid
+  planId            String               @db.Uuid
+  versionNumber     Int
+  currencyCode      String               @default("GHS")
+  unitPrice         Decimal              @db.Decimal(14, 4)
+  baseFixedFee      Decimal              @default(0) @db.Decimal(14, 4)
+  billingCycle      String               @default("MONTHLY") // MONTHLY | ANNUAL | CUSTOM
+  taxRatePct        Decimal              @default(0) @db.Decimal(5, 2)
+  discountRulesJson Json                 @default("{}")
+  gracePeriodDays   Int                  @default(7)
+  status            String               @default("ACTIVE") // DRAFT | ACTIVE | SUPERSEDED | RETIRED
+  effectiveFrom     DateTime             @default(now())
+  effectiveTo       DateTime?
+  approvalRequestId String?              @db.Uuid
+  approvedById      String?              @db.Uuid
+  createdById       String?              @db.Uuid
+  createdAt         DateTime             @default(now())
+
+  plan              PricingPlan          @relation(fields: [planId], references: [id], onDelete: Restrict)
+  subscriptions     TenantSubscription[]
+
+  @@unique([planId, versionNumber])
+  @@index([planId, status, effectiveFrom])
+  @@map("pricing_versions")
+}
+
+model TenantSubscription {
+  id                  String           @id @default(uuid()) @db.Uuid
+  subscriptionRef     String           @unique
+  tenantId            String           @db.Uuid
+  systemId            String           @db.Uuid
+  pricingVersionId    String           @db.Uuid
+  billingCycle        String           @default("MONTHLY") // MONTHLY | ANNUAL | CUSTOM
+  currencyCode        String           @default("GHS")
+  unitCount           Int
+  agreedUnitPrice     Decimal          @db.Decimal(14, 4)
+  agreedBaseFixedFee  Decimal          @default(0) @db.Decimal(14, 4)
+  agreedTaxRatePct    Decimal          @default(0) @db.Decimal(5, 2)
+  agreedDiscountPct   Decimal          @default(0) @db.Decimal(5, 2)
+  gracePeriodDays     Int              @default(7)
+  status              String           @default("PENDING_PAYMENT") // PENDING_PAYMENT | ACTIVE | GRACE_PERIOD | PAST_DUE | SUSPENDED | EXPIRED | CANCELLED
+  currentPeriodStart  DateTime
+  currentPeriodEnd    DateTime
+  graceEndsAt         DateTime
+  renewalNoticeSentAt DateTime?
+  createdById         String?          @db.Uuid
+  createdAt           DateTime         @default(now())
+  updatedAt           DateTime         @updatedAt
+
+  tenant              GlobalTenant     @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  system              RegisteredSystem @relation(fields: [systemId], references: [id], onDelete: Restrict)
+  pricingVersion      PricingVersion   @relation(fields: [pricingVersionId], references: [id], onDelete: Restrict)
+  invoices            BillingInvoice[]
+  licenses            TenantLicense[]
+
+  @@index([tenantId, status])
+  @@index([systemId, status])
+  @@index([currentPeriodEnd, status])
+  @@map("tenant_subscriptions")
+}
+
+model BillingInvoice {
+  id                 String                @id @default(uuid()) @db.Uuid
+  invoiceNumber      String                @unique
+  tenantId           String                @db.Uuid
+  subscriptionId     String                @db.Uuid
+  currencyCode       String                @default("GHS")
+  unitCount          Int
+  unitPrice          Decimal               @db.Decimal(14, 4)
+  baseFixedFee       Decimal               @default(0) @db.Decimal(14, 4)
+  subtotalAmount     Decimal               @db.Decimal(14, 2)
+  discountAmount     Decimal               @default(0) @db.Decimal(14, 2)
+  taxAmount          Decimal               @default(0) @db.Decimal(14, 2)
+  totalAmount        Decimal               @db.Decimal(14, 2)
+  amountPaid         Decimal               @default(0) @db.Decimal(14, 2)
+  outstandingBalance Decimal               @db.Decimal(14, 2)
+  status             String                @default("ISSUED") // ISSUED | PARTIALLY_PAID | PAID | OVERDUE | VOIDED
+  receiptNumber      String?               @unique
+  dueAt              DateTime
+  paidAt             DateTime?
+  lineItemsJson      Json                  @default("[]")
+  createdAt          DateTime              @default(now())
+  updatedAt          DateTime              @updatedAt
+
+  tenant             GlobalTenant          @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  subscription       TenantSubscription    @relation(fields: [subscriptionId], references: [id], onDelete: Restrict)
+  payments           PaymentVerification[]
+
+  @@index([tenantId, status])
+  @@index([subscriptionId, createdAt])
+  @@map("billing_invoices")
+}
+
+model PaymentVerification {
+  id                     String         @id @default(uuid()) @db.Uuid
+  paymentRef             String         @unique
+  idempotencyKey         String         @unique
+  providerCode           String         // PAYSTACK | HUBTEL_MOMO | MTN_MOMO_GH | BANK_TRANSFER_GH | STRIPE_INTL | CUSTOM_REGIONAL
+  merchantAccountId      String
+  tenantId               String         @db.Uuid
+  invoiceId              String         @db.Uuid
+  expectedAmount         Decimal        @db.Decimal(14, 2)
+  expectedCurrency       String
+  verifiedAmount         Decimal?       @db.Decimal(14, 2)
+  verifiedCurrency       String?
+  providerTransactionRef String?        @unique
+  webhookSignatureValid  Boolean        @default(false)
+  settlementStage        String         @default("INITIATED") // INITIATED | PROVIDER_CONFIRMED | INVOICE_SETTLED | SUBSCRIPTION_ACTIVATED | REJECTED
+  rejectionReason        String?
+  providerPayloadJson    Json?
+  initiatedAt            DateTime       @default(now())
+  providerConfirmedAt    DateTime?
+  settledAt              DateTime?
+  activatedAt            DateTime?
+  updatedAt              DateTime       @updatedAt
+
+  tenant                 GlobalTenant   @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  invoice                BillingInvoice @relation(fields: [invoiceId], references: [id], onDelete: Restrict)
+
+  @@index([tenantId, settlementStage])
+  @@index([invoiceId, settlementStage])
+  @@map("payment_verifications")
+}
+
+model TenantLicense {
+  id                   String             @id @default(uuid()) @db.Uuid
+  licenseUid           String             @unique
+  licenseSerial        String             @unique
+  systemId             String             @db.Uuid
+  tenantId             String             @db.Uuid
+  subscriptionId       String             @db.Uuid
+  officialOrgName      String
+  approvedLogoUrl      String?
+  countryCode          String
+  licenseType          String             @default("STANDARD") // STANDARD | PREMIUM | ENTERPRISE | SOVEREIGN | TRIAL
+  tierCode             String
+  permittedFeatures    String[]
+  maxUsers             Int?
+  maxStudents          Int?
+  subscriptionRef      String
+  currencyCode         String             @default("GHS")
+  status               String             @default("ACTIVE") // ACTIVE | GRACE_PERIOD | SUSPENDED | REVOKED | EXPIRED
+  signingKeyId         String
+  signedEnvelopeJson   Json
+  signatureEd25519     String
+  issuedById           String             @db.Uuid
+  issuedAt             DateTime           @default(now())
+  validFrom            DateTime
+  expiresAt            DateTime
+  graceEndsAt          DateTime?
+  revokedById          String?            @db.Uuid
+  revokedAt            DateTime?
+  revocationReason     String?
+  revocationApprovalId String?            @db.Uuid
+  createdAt            DateTime           @default(now())
+  updatedAt            DateTime           @updatedAt
+
+  system               RegisteredSystem   @relation(fields: [systemId], references: [id], onDelete: Restrict)
+  tenant               GlobalTenant       @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  subscription         TenantSubscription @relation(fields: [subscriptionId], references: [id], onDelete: Restrict)
+
+  @@index([systemId, tenantId, status])
+  @@index([status, expiresAt])
+  @@map("tenant_licenses")
+}
+
+model TenantBrandingSubmission {
+  id                         String           @id @default(uuid()) @db.Uuid
+  submissionRef              String           @unique
+  tenantId                   String           @db.Uuid
+  systemId                   String           @db.Uuid
+  proposedInstitutionName    String
+  normalizedOrgName          String
+  proposedLogoUrl            String?
+  logoSha256                 String?
+  brandColorsJson            Json             @default("{}")
+  documentBrandingJson       Json             @default("{}")
+  loginPageBrandingJson      Json             @default("{}")
+  officialReportBrandingJson Json             @default("{}")
+  gbsAttributionText         String           @default("Powered by GBS Company of Management System")
+  gbsAttributionLocked       Boolean          @default(true)
+  status                     String           @default("PENDING_REVIEW") // PENDING_REVIEW | APPROVED | REJECTED | SUPERSEDED
+  submittedBy                String
+  reviewerId                 String?          @db.Uuid
+  reviewNotes                String?
+  decidedAt                  DateTime?
+  createdAt                  DateTime         @default(now())
+  updatedAt                  DateTime         @updatedAt
+
+  tenant                     GlobalTenant     @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  system                     RegisteredSystem @relation(fields: [systemId], references: [id], onDelete: Restrict)
+
+  @@index([tenantId, status])
+  @@index([normalizedOrgName, status])
+  @@map("tenant_branding_submissions")
+}
+
+model ExchangeRateSnapshot {
+  id             String   @id @default(uuid()) @db.Uuid
+  baseCurrency   String
+  quoteCurrency  String
+  rate           Decimal  @db.Decimal(18, 8)
+  providerSource String
+  retrievedAt    DateTime @default(now())
+  validUntil     DateTime
+  recordedById   String?  @db.Uuid
+  createdAt      DateTime @default(now())
+
+  @@index([baseCurrency, quoteCurrency, retrievedAt])
+  @@index([baseCurrency, quoteCurrency, validUntil])
+  @@map("exchange_rate_snapshots")
+}
+
+model LanguagePack {
+  id                   String             @id @default(uuid()) @db.Uuid
+  languageCode         String             @unique
+  displayName          String
+  nativeName           String
+  fallbackLanguageCode String             @default("en")
+  localeTag            String
+  direction            String             @default("LTR") // LTR | RTL
+  dateFormat           String             @default("YYYY-MM-DD")
+  approved             Boolean            @default(false)
+  approvedById         String?            @db.Uuid
+  createdAt            DateTime           @default(now())
+  updatedAt            DateTime           @updatedAt
+
+  translations         TranslationEntry[]
+
+  @@index([approved, languageCode])
+  @@map("language_packs")
+}
+
+model TranslationEntry {
+  id                          String       @id @default(uuid()) @db.Uuid
+  languagePackId              String       @db.Uuid
+  translationKey              String
+  category                    String       @default("UI") // UI | NOTIFICATION | LEGAL | FINANCIAL
+  translatedText              String
+  source                      String       @default("HUMAN_VERIFIED") // HUMAN_VERIFIED | AUTOMATIC_MACHINE
+  isProtectedLegalOrFinancial Boolean      @default(false)
+  verifiedById                String?      @db.Uuid
+  verifiedAt                  DateTime?
+  createdAt                   DateTime     @default(now())
+  updatedAt                   DateTime     @updatedAt
+
+  languagePack                LanguagePack @relation(fields: [languagePackId], references: [id], onDelete: Cascade)
+
+  @@unique([languagePackId, translationKey])
+  @@index([translationKey, category])
+  @@map("translation_entries")
+}
+
+model TenantLocation {
+  id                    String       @id @default(uuid()) @db.Uuid
+  tenantId              String       @unique @db.Uuid
+  registeredAddress     String
+  city                  String
+  region                String
+  countryCode           String
+  postalCode            String?
+  latitude              Decimal?     @db.Decimal(10, 7)
+  longitude             Decimal?     @db.Decimal(10, 7)
+  source                String       @default("MANUAL_ADDRESS") // EXPLICIT_GEOLOCATION | MANUAL_ADDRESS | GOOGLE_PLACES_VERIFIED
+  consentGranted        Boolean      @default(false)
+  consentNoticeText     String?
+  googlePlaceId         String?
+  formattedPlaceAddress String?
+  verificationStatus    String       @default("UNVERIFIED") // UNVERIFIED | VERIFIED | DISPUTED
+  verifiedById          String?      @db.Uuid
+  verifiedAt            DateTime?
+  verificationNotes     String?
+  lastUpdatedById       String?      @db.Uuid
+  locationHistoryJson   Json         @default("[]")
+  createdAt             DateTime     @default(now())
+  updatedAt             DateTime     @updatedAt
+
+  tenant                GlobalTenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@index([countryCode, region, verificationStatus])
+  @@index([latitude, longitude])
+  @@map("tenant_locations")
+}
+
+model ConferenceRoom {
+  id                             String                  @id @default(uuid()) @db.Uuid
+  roomCode                       String                  @unique
+  title                          String
+  callType                       String                  // VIDEO_CALL | VOICE_CALL | MULTI_TENANT_CONFERENCE
+  sfuProvider                    String                  @default("LIVEKIT") // LIVEKIT | MEDIASOUP | TWILIO_VIDEO | CUSTOM_SFU
+  hostDeveloperId                String                  @db.Uuid
+  scheduledStartAt               DateTime
+  scheduledEndAt                 DateTime?
+  startedAt                      DateTime?
+  endedAt                        DateTime?
+  status                         String                  @default("SCHEDULED") // SCHEDULED | LIVE | ENDED | CANCELLED
+  waitingRoomEnabled             Boolean                 @default(true)
+  recordingEnabled               Boolean                 @default(false)
+  recordingLegalConsentDisclosed Boolean                 @default(false)
+  recordingAuthorizedById        String?                 @db.Uuid
+  recordingLegalBasis            String?
+  maxParticipants                Int                     @default(50)
+  qualityMetricsJson             Json                    @default("[]")
+  auditLogJson                   Json                    @default("[]")
+  createdAt                      DateTime                @default(now())
+  updatedAt                      DateTime                @updatedAt
+
+  hostDeveloper                  DeveloperUser           @relation(fields: [hostDeveloperId], references: [id], onDelete: Restrict)
+  participants                   ConferenceParticipant[]
+
+  @@index([hostDeveloperId, status])
+  @@index([scheduledStartAt, status])
+  @@map("conference_rooms")
+}
+
+model ConferenceParticipant {
+  id                  String         @id @default(uuid()) @db.Uuid
+  roomId              String         @db.Uuid
+  participantType     String         // DEVELOPER | TENANT_ADMIN
+  developerId         String?        @db.Uuid
+  tenantId            String?        @db.Uuid
+  displayName         String
+  contactEmail        String
+  inviteCodeHash      String         @unique
+  admissionStatus     String         @default("INVITED") // INVITED | WAITING_ADMISSION | ADMITTED | REMOVED | LEFT
+  isHost              Boolean        @default(false)
+  cameraEnabled       Boolean        @default(false)
+  micEnabled          Boolean        @default(true)
+  screenShareAllowed  Boolean        @default(false)
+  screenSharingActive Boolean        @default(false)
+  joinedAt            DateTime?
+  leftAt              DateTime?
+  removedById         String?        @db.Uuid
+  removalReason       String?
+  tokenVersion        Int            @default(1)
+  createdAt           DateTime       @default(now())
+  updatedAt           DateTime       @updatedAt
+
+  room                ConferenceRoom @relation(fields: [roomId], references: [id], onDelete: Cascade)
+  tenant              GlobalTenant?  @relation(fields: [tenantId], references: [id], onDelete: SetNull)
+
+  @@index([roomId, admissionStatus])
+  @@index([tenantId, createdAt])
+  @@map("conference_participants")
+}
+
+model PolicyDocument {
+  id                      String           @id @default(uuid()) @db.Uuid
+  policyCode              String
+  versionNumber           Int              @default(1)
+  category                String           // SUBSCRIPTION_POLICY | PAYMENT_REMINDER | OVERDUE_NOTICE | SUSPENSION_NOTICE | LICENSE_EXPIRATION | MAINTENANCE | SECURITY_ANNOUNCEMENT | NEW_FEATURES | REGULATORY_NOTICE
+  title                   String
+  summary                 String
+  bodyMarkdown            String
+  targetScope             String           // SINGLE_TENANT | SELECTED_TENANTS | SINGLE_SYSTEM | MULTIPLE_SYSTEMS | ALL_AUTHORIZED_TENANTS
+  targetSystemCodes       String[]         @default([])
+  targetTenantIds         String[]         @default([])
+  deliveryChannels        String[]         @default(["IN_APP"])
+  requiresAcknowledgement Boolean          @default(true)
+  issuingDeveloperId      String           @db.Uuid
+  effectiveDate           DateTime
+  reviewDate              DateTime?
+  status                  String           @default("DRAFT") // DRAFT | PUBLISHED | SUPERSEDED | ARCHIVED
+  publishedAt             DateTime?
+  createdAt               DateTime         @default(now())
+  updatedAt               DateTime         @updatedAt
+
+  issuingDeveloper        DeveloperUser    @relation(fields: [issuingDeveloperId], references: [id], onDelete: Restrict)
+  deliveries              PolicyDelivery[]
+
+  @@unique([policyCode, versionNumber])
+  @@index([category, status, effectiveDate])
+  @@map("policy_documents")
+}
+
+model PolicyDelivery {
+  id                  String           @id @default(uuid()) @db.Uuid
+  deliveryRef         String           @unique
+  policyId            String           @db.Uuid
+  tenantId            String           @db.Uuid
+  systemId            String           @db.Uuid
+  recipientEmail      String
+  channel             String           // IN_APP | GMAIL_OAUTH
+  deliveryStatus      String           @default("QUEUED") // QUEUED | DELIVERED | FAILED | SKIPPED_NOT_CONFIGURED
+  externalMessageId   String?
+  failureReason       String?
+  ackTokenHash        String           @unique
+  acknowledgedAt      DateTime?
+  acknowledgedByName  String?
+  acknowledgedByEmail String?
+  acknowledgementIp   String?
+  deliveredAt         DateTime?
+  createdAt           DateTime         @default(now())
+  updatedAt           DateTime         @updatedAt
+
+  policy              PolicyDocument   @relation(fields: [policyId], references: [id], onDelete: Cascade)
+  tenant              GlobalTenant     @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  system              RegisteredSystem @relation(fields: [systemId], references: [id], onDelete: Restrict)
+
+  @@unique([policyId, tenantId, channel])
+  @@index([tenantId, acknowledgedAt])
+  @@index([policyId, deliveryStatus])
+  @@map("policy_deliveries")
+}
+
+model ImmutableAuditLog {
+  seq                 BigInt   @unique @default(autoincrement())
+  id                  String   @id @default(uuid()) @db.Uuid
+  actorType           String   // DEVELOPER | SYSTEM | TENANT | AUTOMATION
+  actorId             String
+  actorIdentity       String
+  systemId            String?  @db.Uuid
+  tenantId            String?  @db.Uuid
+  operation           String
+  previousStateJson   Json?
+  newStateJson        Json?
+  commandId           String?
+  approvalId          String?
+  result              String   // SUCCESS | FAILURE | REJECTED | DENIED
+  securityContextJson Json     @default("{}")
+  prevHash            String   @db.Char(64)
+  entryHash           String   @unique @db.Char(64)
+  createdAt           DateTime @default(now())
+
+  @@index([operation, createdAt])
+  @@index([actorId, createdAt])
+  @@index([systemId, tenantId, createdAt])
+  @@map("immutable_audit_logs")
+}
+
+model SystemHealthCheck {
+  id                   String            @id @default(uuid()) @db.Uuid
+  systemId             String?           @db.Uuid
+  systemCode           String
+  source               String            // ACTIVE_PROBE | PUSH_TELEMETRY | SELF_CHECK
+  overallStatus        String            // HEALTHY | DEGRADED | UNHEALTHY | UNKNOWN
+  apiStatus            String
+  serverStatus         String
+  databaseStatus       String
+  responseTimeMs       Int?
+  errorRatePct         Decimal?          @db.Decimal(5, 2)
+  cpuPct               Decimal?          @db.Decimal(5, 2)
+  memoryPct            Decimal?          @db.Decimal(5, 2)
+  storagePct           Decimal?          @db.Decimal(5, 2)
+  queueDepth           Int?
+  backgroundJobsStatus String?
+  sslExpiresAt         DateTime?
+  backupStatus         String?
+  deploymentVersion    String?
+  integrationStatus    String?
+  alertsTriggered      String[]          @default([])
+  detailsJson          Json              @default("{}")
+  checkedAt            DateTime          @default(now())
+
+  system               RegisteredSystem? @relation(fields: [systemId], references: [id], onDelete: Cascade)
+
+  @@index([systemCode, checkedAt])
+  @@index([overallStatus, checkedAt])
+  @@map("system_health_checks")
+}
+
+model OperationalIncident {
+  id                   String    @id @default(uuid()) @db.Uuid
+  incidentRef          String    @unique
+  systemId             String?   @db.Uuid
+  systemCode           String
+  title                String
+  severity             String    // SEV1 | SEV2 | SEV3 | SEV4
+  status               String    @default("OPEN") // OPEN | ACKNOWLEDGED | MITIGATING | RESOLVED | POSTMORTEM_COMPLETE
+  triggerHealthCheckId String?   @db.Uuid
+  runbookRef           String?
+  ownerDeveloperId     String?   @db.Uuid
+  timelineJson         Json      @default("[]")
+  evidenceSnapshotJson Json      @default("{}")
+  rootCauseSummary     String?
+  resolutionSummary    String?
+  detectedAt           DateTime  @default(now())
+  acknowledgedAt       DateTime?
+  resolvedAt           DateTime?
+  updatedAt            DateTime  @updatedAt
+
+  @@index([status, severity, detectedAt])
+  @@index([systemCode, status])
+  @@map("operational_incidents")
+}
+
+model EncryptedBackup {
+  id                    String            @id @default(uuid()) @db.Uuid
+  backupRef             String            @unique
+  backupType            String            // FULL | INCREMENTAL
+  parentBackupId        String?           @db.Uuid
+  status                String            @default("CREATED_UNVERIFIED") // CREATED_UNVERIFIED | OFFSITE_REPLICATED | VERIFIED_SUCCESS | RESTORE_TEST_FAILED | EXPIRED
+  encryptionAlgorithm   String            @default("AES-256-GCM")
+  backupKeyRef          String
+  localStagingPath      String?
+  offsiteProvider       String?
+  offsiteUri            String?
+  offsiteReplicated     Boolean           @default(false)
+  offsiteReplicatedAt   DateTime?
+  plaintextSizeBytes    Int
+  ciphertextSizeBytes   Int
+  sha256Plaintext       String            @db.Char(64)
+  sha256Ciphertext      String            @db.Char(64)
+  ivHex                 String
+  authTagHex            String
+  tableCountsJson       Json              @default("{}")
+  restoreVerified       Boolean           @default(false)
+  restoreVerifiedAt     DateTime?
+  restoreTestDurationMs Int?
+  restoreTestReportJson Json?
+  rpoTargetMinutes      Int               @default(60)
+  rtoTargetMinutes      Int               @default(30)
+  initiatedById         String            @db.Uuid
+  createdAt             DateTime          @default(now())
+  updatedAt             DateTime          @updatedAt
+
+  parentBackup          EncryptedBackup?  @relation("BackupChain", fields: [parentBackupId], references: [id], onDelete: SetNull)
+  childBackups          EncryptedBackup[] @relation("BackupChain")
+
+  @@index([status, createdAt])
+  @@index([backupType, restoreVerified])
+  @@map("encrypted_backups")
+}
+
+model DeploymentRelease {
+  id                      String    @id @default(uuid()) @db.Uuid
+  releaseTag              String    @unique
+  systemCode              String
+  environment             String    // DEVELOPMENT | STAGING | PRODUCTION
+  gitCommitSha            String
+  migrationCount          Int       @default(0)
+  status                  String    @default("PLANNED") // PLANNED | VERIFIED_STAGING | DEPLOYED | ROLLED_BACK | FAILED
+  preDeployBackupRef      String?
+  rolledBackFromId        String?   @db.Uuid
+  deployedById            String    @db.Uuid
+  releaseNotes            String
+  verificationSummaryJson Json      @default("{}")
+  deployedAt              DateTime?
+  createdAt               DateTime  @default(now())
+  updatedAt               DateTime  @updatedAt
+
+  @@index([systemCode, environment, createdAt])
+  @@index([status, environment])
+  @@map("deployment_releases")
+}

@@ -1,0 +1,12 @@
+{
+  "name": "@gbs/central-control-sdk",
+  "version": "1.0.0",
+  "description": "Reusable Zero-Trust Integration SDK for GBS Operational Products (School, Hospital, Exam, Loan, Police, Security, Real Estate & Future Systems)",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "private": true,
+  "scripts": {
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "build": "tsc -p tsconfig.json"
+  }
+}

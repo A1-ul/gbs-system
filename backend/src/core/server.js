@@ -90,7 +90,7 @@ const limiter = rateLimit({
   legacyHeaders: false,
   skip: (req) => {
     const p = String(req.path || '');
-    return p === '/v1/health' || p === '/v1/rcce/health' || p === '/v1/app-version' || p === '/v1/translate/batch';
+    return p === '/v1/health' || p === '/v1/rcce/health' || p === '/v1/app-version' || p === '/v1/translate/batch' || p === '/v1/central-adapter/health';
   },
   handler: (req, res) => {
     const retryAfterSec = Math.max(1, Math.ceil((Number(envConfig.rateLimit.windowMs) || 60000) / 1000));
@@ -518,6 +518,7 @@ app.use('/api/v1/teacher-ops', teacherOpsRoutes);
 app.use('/api/v1/student-ops', studentOpsRoutes);
 app.use('/api/v1/alumni', require('../modules/alumni/alumni.routes'));
 app.use('/api/v1/presence', require('../modules/presence/presence.routes'));
+app.use('/api/v1/central-adapter', require('../modules/central-adapter/centralAdapter.routes'));
 
 // Procedure 3: Enterprise Advanced Modules
 app.use('/api/v1/facility', facilityRoutes);

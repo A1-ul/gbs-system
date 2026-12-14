@@ -1,0 +1,72 @@
+# GBS Central Developer Ecosystem — Layer A Global Control Plane
+# Render Infrastructure-as-Code Blueprint (100% Independent of Layer B gbs-system.onrender.com)
+# ZERO hardcoded secrets: every sensitive variable uses sync: false or generateValue: true.
+
+services:
+  - type: web
+    name: gbs-central-control-plane
+    runtime: node
+    plan: starter
+    rootDir: central-developer-ecosystem
+    healthCheckPath: /api/v1/health
+    autoDeploy: true
+    buildCommand: >-
+      npm ci --prefix backend &&
+      ./backend/node_modules/.bin/tsc -p sdk/tsconfig.json &&
+      npm ci --prefix frontend &&
+      npm run build --prefix frontend &&
+      ./backend/node_modules/.bin/prisma generate --schema=backend/prisma/schema.prisma &&
+      npm run build --prefix backend
+    startCommand: >-
+      ./backend/node_modules/.bin/prisma migrate deploy --schema=backend/prisma/schema.prisma &&
+      node backend/dist/server.js
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: CENTRAL_HOST
+        value: 0.0.0.0
+      - key: COOKIE_SECURE
+        value: "true"
+      - key: COOKIE_SAME_SITE
+        value: strict
+      - key: CENTRAL_DATABASE_URL
+        fromDatabase:
+          name: gbs-central-control-plane-db
+          property: connectionString
+      - key: SESSION_JWT_SECRET
+        generateValue: true
+      - key: REFRESH_TOKEN_PEPPER
+        generateValue: true
+      - key: RECOVERY_CODE_PEPPER
+        generateValue: true
+      - key: SECRETS_MASTER_KEK_HEX
+        sync: false # Provide a 64-character hex string (32-byte AES-256 key) via Render Dashboard
+      - key: INITIAL_BOOTSTRAP_TOKEN
+        sync: false # Set once for initial DEVELOPER_OWNER bootstrap, then delete from Render env
+      - key: CENTRAL_CORS_ORIGINS
+        sync: false # e.g. https://gbs-central-control-plane.onrender.com
+      - key: WEBAUTHN_RP_ID
+        sync: false # e.g. gbs-central-control-plane.onrender.com
+      - key: WEBAUTHN_RP_NAME
+        value: GBS Central Developer Ecosystem
+      - key: WEBAUTHN_ORIGIN
+        sync: false # e.g. https://gbs-central-control-plane.onrender.com
+      # Optional Official External Integrations (honest 503 until provided)
+      - key: GOOGLE_OAUTH_CLIENT_ID
+        sync: false
+      - key: GOOGLE_OAUTH_CLIENT_SECRET
+        sync: false
+      - key: GOOGLE_OAUTH_REDIRECT_URI
+        sync: false
+      - key: GMAIL_OAUTH_CLIENT_ID
+        sync: false
+      - key: GMAIL_OAUTH_CLIENT_SECRET
+        sync: false
+      - key: GMAIL_OAUTH_REDIRECT_URI
+        sync: false
+
+databases:
+  - name: gbs-central-control-plane-db
+    databaseName: gbs_central_control_plane
+    user: gbs_central_owner
+    plan: starter

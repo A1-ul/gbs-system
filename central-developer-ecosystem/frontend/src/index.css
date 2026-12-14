@@ -1,0 +1,51 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html {
+    font-size: 16px;
+    scroll-behavior: smooth;
+  }
+
+  body {
+    font-family: "Palatino Linotype", "Book Antiqua", Palatino, serif;
+    color: #1c1513;
+    background-color: #f8f6f1;
+  }
+
+  h1, h2, h3, h4, h5, h6 {
+    font-family: "Times New Roman", Georgia, serif;
+    font-weight: 700;
+    letter-spacing: 0.01em;
+    color: #1c1513;
+  }
+}
+
+.gbs-card {
+  @apply bg-white border border-stone-200/90 rounded-xl shadow-sm;
+}
+
+.gbs-btn-primary {
+  @apply inline-flex items-center justify-center gap-2 min-h-[44px] px-4 py-2 rounded-lg bg-gbs-maroon text-white font-display font-bold tracking-wide text-sm hover:bg-gbs-crimson focus:outline-none focus:ring-2 focus:ring-gbs-gold disabled:opacity-50 disabled:cursor-not-allowed transition-colors;
+}
+
+.gbs-btn-gold {
+  @apply inline-flex items-center justify-center gap-2 min-h-[44px] px-4 py-2 rounded-lg bg-gbs-gold text-gbs-dark font-display font-bold tracking-wide text-sm hover:bg-gbs-goldBright focus:outline-none focus:ring-2 focus:ring-gbs-maroon disabled:opacity-50 disabled:cursor-not-allowed transition-colors;
+}
+
+.gbs-btn-secondary {
+  @apply inline-flex items-center justify-center gap-2 min-h-[40px] px-3.5 py-2 rounded-lg bg-white border border-stone-300 text-gbs-ink font-display font-bold text-sm hover:bg-stone-50 focus:outline-none focus:ring-2 focus:ring-gbs-gold disabled:opacity-50 disabled:cursor-not-allowed transition-colors;
+}
+
+.gbs-btn-danger {
+  @apply inline-flex items-center justify-center gap-2 min-h-[44px] px-3.5 py-2 rounded-lg bg-red-700 text-white font-display font-bold text-sm hover:bg-red-800 focus:outline-none focus:ring-2 focus:ring-red-400 disabled:opacity-50 disabled:cursor-not-allowed transition-colors;
+}
+
+.gbs-input {
+  @apply w-full min-h-[44px] rounded-lg border border-stone-300 bg-white px-3.5 py-2 text-base sm:text-sm text-gbs-ink placeholder:text-stone-500 focus:border-gbs-maroon focus:outline-none focus:ring-2 focus:ring-gbs-gold/40;
+}
+
+.gbs-label {
+  @apply block text-xs font-display font-bold uppercase tracking-wider text-gbs-muted mb-1;
+}
