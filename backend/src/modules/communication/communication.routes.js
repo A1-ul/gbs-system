@@ -236,6 +236,23 @@ router.get('/voice-notes', (req, res) => {
     (v) => String(v.tenantId || '1') === tid
   );
 
+  // Strict clinical medical confidentiality: voice notes created by School Clinic Doctors/Nurses
+  // are visible ONLY to Clinic operators, explicitly addressed recipients, or Headmaster when addressed to Leadership
+  const CLINIC_ROLES = new Set(['CLINIC_DOCTOR', 'CLINIC_NURSE', 'DOCTOR', 'NURSE', 'CLINIC']);
+  const LEADERSHIP_ROLES = new Set(['ADMIN', 'SUPER_ADMIN', 'HEADMASTER', 'PRINCIPAL', 'CHANCELLOR']);
+  const callerIsClinic = CLINIC_ROLES.has(role);
+  notes = notes.filter((v) => {
+    const senderIsClinic = CLINIC_ROLES.has(String(v.senderRole || '').trim().toUpperCase()) || Boolean(v.isMedicalConfidential);
+    if (!senderIsClinic || callerIsClinic) return true;
+    const isDirectRecipient =
+      (uid && String(v.recipientId || '') === uid) ||
+      (uEmail && String(v.recipientEmail || '').trim().toLowerCase() === uEmail);
+    if (isDirectRecipient) return true;
+    const rType = String(v.recipientType || '').trim().toUpperCase();
+    if (LEADERSHIP_ROLES.has(role) && ['ADMIN', 'HEADMASTER', 'LEADERSHIP'].includes(rType)) return true;
+    return false;
+  });
+
   // Strict privacy scoping: Families/Students/Alumni cannot listen to private voice notes between other families and teachers
   if (role === 'PARENT' || role === 'STUDENT' || role === 'ALUMNI') {
     notes = notes.filter((v) => {
@@ -295,6 +312,9 @@ router.post('/voice-notes', (req, res) => {
     senderEmail: req.user?.email || null,
     senderName: `${req.user?.firstName || ''} ${req.user?.lastName || ''}`.trim() || req.user?.name || body.senderName || req.user?.role || 'Portal User',
     senderRole: isDev ? (body.senderRole || vn.senderRole || callerRole || 'DEVELOPER') : (callerRole || 'USER'),
+    isMedicalConfidential:
+      Boolean(body.isMedicalConfidential) ||
+      ['CLINIC_DOCTOR', 'CLINIC_NURSE', 'DOCTOR', 'NURSE', 'CLINIC'].includes(callerRole),
     recipientType: body.recipientType || (body.recipientTeacher ? 'TEACHER' : 'ALL'),
     recipientId: body.recipientId || null,
     recipientEmail: body.recipientEmail || null,

@@ -10,9 +10,10 @@ import SchoolStationeryHubPanel from "../../../../../components/common/SchoolSta
 import LiveCallLauncherAndReceiver from "../../../../../components/common/LiveCallLauncherAndReceiver";
 import DirectSMSInboxPanel from "../../../../../components/common/DirectSMSInboxPanel";
 import VoiceNoteRecorder from "../../../../../components/common/VoiceNoteRecorder";
+import VoiceNotePlayer from "../../../../../components/common/VoiceNotePlayer";
 import { useDashboardTabSync } from "../../../../../hooks/useDashboardTabSync";
 import { getActiveSchoolName, getActiveSchoolLogo } from "../../../../../utils/schoolBranding";
-import { clearAuthStorage } from "../../../../../utils/tokenStorage";
+import { clearAuthStorage, getUser } from "../../../../../utils/tokenStorage";
 import "../teacher/TeacherDashboard.css";
 
 const CLINIC_TAB_TO_SECTION = {
@@ -30,10 +31,8 @@ export default function ClinicDashboard() {
   const [showMyIdCardModal, setShowMyIdCardModal] = useState(false);
 
   const currentUser = useMemo(() => {
-    try {
-      const saved = JSON.parse(localStorage.getItem("gbs_user") || "null");
-      if (saved && typeof saved === "object") return saved;
-    } catch { }
+    const saved = getUser();
+    if (saved && typeof saved === "object") return saved;
     return {
       id: null,
       firstName: "Clinic",
@@ -54,6 +53,9 @@ export default function ClinicDashboard() {
   const [clinicSearch, setClinicSearch] = useState("");
   const [feedback, setFeedback] = useState(null);
   const [loadError, setLoadError] = useState(null);
+  const [clinicVoiceNotes, setClinicVoiceNotes] = useState([]);
+  const [voiceNoteAudience, setVoiceNoteAudience] = useState("CLINIC_HANDOVER");
+  const [voiceNoteRecipientEmail, setVoiceNoteRecipientEmail] = useState("");
   const [clinicKpis, setClinicKpis] = useState({
     totalRegisteredProfiles: 0,
     studentMedicalProfiles: 0,
@@ -71,27 +73,97 @@ export default function ClinicDashboard() {
       setSchoolLogo(getActiveSchoolLogo({ isDeveloperContext: false }));
     };
     const tabHandler = (e) => {
-      if (e?.detail?.tab) setActiveTab(e.detail.tab);
+      const nextTab = e?.detail?.tab || e?.detail?.tabId;
+      if (nextTab) setActiveTab(nextTab);
     };
     window.addEventListener("gbs_school_branding_updated", syncBranding);
     window.addEventListener("gbs_school_name_updated", syncBranding);
     window.addEventListener("gbs_school_logo_updated", syncBranding);
+    window.addEventListener("gbs_custom_logo_updated", syncBranding);
+    window.addEventListener("storage", syncBranding);
     window.addEventListener("gbs_open_dashboard_tab", tabHandler);
+    window.addEventListener("gbs_guide_switch_tab", tabHandler);
     return () => {
       window.removeEventListener("gbs_school_branding_updated", syncBranding);
       window.removeEventListener("gbs_school_name_updated", syncBranding);
       window.removeEventListener("gbs_school_logo_updated", syncBranding);
+      window.removeEventListener("gbs_custom_logo_updated", syncBranding);
+      window.removeEventListener("storage", syncBranding);
       window.removeEventListener("gbs_open_dashboard_tab", tabHandler);
+      window.removeEventListener("gbs_guide_switch_tab", tabHandler);
     };
   }, [setActiveTab]);
+
+  const handleChildFeedback = useCallback((msgOrObj, isErr = false) => {
+    if (!msgOrObj) return;
+    if (typeof msgOrObj === "object") {
+      setFeedback({
+        type: msgOrObj.type === "error" || isErr ? "error" : "success",
+        message: msgOrObj.message || msgOrObj.text || "Clinical operation completed."
+      });
+      return;
+    }
+    const text = String(msgOrObj);
+    const looksLikeError = Boolean(isErr) || /\b(error|failed|denied|forbidden|unable|invalid|unauthorized|blocked)\b/i.test(text);
+    setFeedback({ type: looksLikeError ? "error" : "success", message: text });
+  }, []);
 
   const handleUnauthorizedClinic = useCallback(() => {
     try {
       clearAuthStorage();
       sessionStorage.clear();
     } catch { }
-    navigate("/login/clinic");
+    navigate("/login/clinic", { replace: true });
   }, [navigate]);
+
+  const loadClinicVoiceNotes = useCallback(async () => {
+    try {
+      const res = await apiClient.get("/communication/voice-notes");
+      const list = res?.data?.data?.voiceNotes || [];
+      setClinicVoiceNotes(Array.isArray(list) ? list : []);
+    } catch (err) {
+      if (err?.response?.status === 401) handleUnauthorizedClinic();
+    }
+  }, [handleUnauthorizedClinic]);
+
+  const handleSendClinicVoiceNote = async (voiceNoteObj) => {
+    if (!voiceNoteObj?.audioUrl) return;
+    const recipientType =
+      voiceNoteAudience === "HEADMASTER"
+        ? "HEADMASTER"
+        : voiceNoteAudience === "PARENT"
+          ? "PARENT"
+          : "CLINIC_SHIFT";
+    const recipientLabel =
+      voiceNoteAudience === "HEADMASTER"
+        ? "Headmaster / School Leadership"
+        : voiceNoteAudience === "PARENT"
+          ? (voiceNoteRecipientEmail.trim() || "Parent / Guardian")
+          : "School Clinic Shift Handover (Doctors & Nurses Only)";
+    try {
+      const res = await apiClient.post("/communication/voice-notes", {
+        voiceNote: voiceNoteObj,
+        recipientType,
+        recipientEmail: voiceNoteRecipientEmail.trim() || null,
+        recipient: recipientLabel,
+        subject: `Confidential Clinical Voice Note (${clinicianTitle})`,
+        isMedicalConfidential: true
+      });
+      if (res?.data?.success !== false) {
+        setFeedback({ type: "success", message: `🎙️ Confidential clinical voice note saved & dispatched to ${recipientLabel}.` });
+        setVoiceNoteRecipientEmail("");
+        await loadClinicVoiceNotes();
+      } else {
+        setFeedback({ type: "error", message: res?.data?.message || "Failed to save clinical voice note." });
+      }
+    } catch (err) {
+      if (err?.response?.status === 401) {
+        handleUnauthorizedClinic();
+        return;
+      }
+      setFeedback({ type: "error", message: err?.response?.data?.message || "Server rejected clinical voice note." });
+    }
+  };
 
   const loadClinicOverview = useCallback(async () => {
     setLoadError(null);
@@ -138,14 +210,20 @@ export default function ClinicDashboard() {
 
   useEffect(() => {
     loadClinicOverview();
-  }, [loadClinicOverview]);
+    loadClinicVoiceNotes();
+  }, [loadClinicOverview, loadClinicVoiceNotes]);
 
-  const handleLogout = () => {
+  const handleLogout = async () => {
+    try {
+      await apiClient.post("/auth/logout");
+    } catch {
+      // Clear local session even if server cookie already expired
+    }
     try {
       clearAuthStorage();
       sessionStorage.clear();
     } catch { }
-    navigate("/login/clinic");
+    navigate("/login/clinic", { replace: true });
   };
 
   const activeClinicSection = CLINIC_TAB_TO_SECTION[activeTab] || "DIRECTORY_PROFILES";
@@ -250,7 +328,7 @@ export default function ClinicDashboard() {
         activeTab={activeTab}
         onSelectTab={(id) => setActiveTab(id)}
         searchPlaceholder="Search patients, hospital transfers, visits, medicines..."
-        searchValue={clinicSearch}
+        searchQuery={clinicSearch}
         onSearchChange={setClinicSearch}
         notificationCount={clinicKpis.activeReferrals + clinicKpis.activeSickbayCount}
         onNotificationsClick={() => setActiveTab("referrals")}
@@ -284,8 +362,52 @@ export default function ClinicDashboard() {
               variant="GLOBAL_RECEIVER"
               userRole={clinicianRole}
               currentUser={currentUser}
-              onFeedback={(msg, isErr) => setFeedback({ type: isErr ? "error" : "success", message: msg })}
+              onFeedback={handleChildFeedback}
             />
+            {clinicSearch.trim() && (
+              <div
+                role="region"
+                aria-label="Global School Clinic Search Quick-Jump"
+                style={{
+                  padding: "11px 16px",
+                  borderRadius: "10px",
+                  background: "#FFFBEB",
+                  border: "1.5px solid #D97706",
+                  color: "#78350F",
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  flexWrap: "wrap",
+                  gap: "8px",
+                  fontSize: "0.86rem",
+                  fontWeight: 800
+                }}
+              >
+                <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+                  <span>🔎 Filtering Clinic for &ldquo;{clinicSearch.trim()}&rdquo;:</span>
+                  <button type="button" className="gbs-bp-btn-outline" style={{ padding: "4px 10px", minHeight: "30px" }} onClick={() => setActiveTab("directory")}>
+                    👥 Profiles
+                  </button>
+                  <button type="button" className="gbs-bp-btn-outline" style={{ padding: "4px 10px", minHeight: "30px" }} onClick={() => setActiveTab("visits")}>
+                    🏥 Visits &amp; Sickbay
+                  </button>
+                  <button type="button" className="gbs-bp-btn-outline" style={{ padding: "4px 10px", minHeight: "30px" }} onClick={() => setActiveTab("referrals")}>
+                    🚑 Transfers
+                  </button>
+                  <button type="button" className="gbs-bp-btn-outline" style={{ padding: "4px 10px", minHeight: "30px" }} onClick={() => setActiveTab("pharmacy")}>
+                    💊 Pharmacy
+                  </button>
+                </div>
+                <button
+                  type="button"
+                  className="gbs-bp-btn-outline"
+                  style={{ padding: "4px 10px", minHeight: "30px" }}
+                  onClick={() => setClinicSearch("")}
+                >
+                  ✕ Clear Search
+                </button>
+              </div>
+            )}
             {loadError && (
               <div
                 style={{
@@ -314,6 +436,7 @@ export default function ClinicDashboard() {
             )}
             {feedback && (
               <div
+                role={feedback.type === "error" ? "alert" : "status"}
                 style={{
                   padding: "12px 16px",
                   borderRadius: "10px",
@@ -321,11 +444,25 @@ export default function ClinicDashboard() {
                   fontWeight: 800,
                   backgroundColor: feedback.type === "error" ? "#FEF2F2" : "#ECFDF5",
                   border: `1.5px solid ${feedback.type === "error" ? "#DC2626" : "#059669"}`,
-                  color: feedback.type === "error" ? "#991B1B" : "#065F46"
+                  color: feedback.type === "error" ? "#991B1B" : "#065F46",
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  gap: "10px"
                 }}
               >
-                {feedback.type === "error" ? "⚠️ " : "✅ "}
-                {feedback.message}
+                <span>
+                  {feedback.type === "error" ? "⚠️ " : "✅ "}
+                  {feedback.message}
+                </span>
+                <button
+                  type="button"
+                  aria-label="Dismiss clinic notice"
+                  onClick={() => setFeedback(null)}
+                  style={{ background: "transparent", border: "none", color: "inherit", fontWeight: 900, cursor: "pointer", fontSize: "1rem" }}
+                >
+                  ✕
+                </button>
               </div>
             )}
           </div>
@@ -337,7 +474,7 @@ export default function ClinicDashboard() {
             isClinicDesk={true}
             roleOverride={clinicianRole}
             currentUser={currentUser}
-            onFeedback={(msg, isErr) => setFeedback({ type: isErr ? "error" : "success", message: msg })}
+            onFeedback={handleChildFeedback}
           />
         </div>
 
@@ -361,24 +498,75 @@ export default function ClinicDashboard() {
               };
               if (mapBack[nextSub]) setActiveTab(mapBack[nextSub]);
             }}
-            onFeedback={(msg) => {
-              setFeedback({ type: "success", message: msg });
-              loadClinicOverview();
+            onFeedback={(msg, isErr) => {
+              handleChildFeedback(msg, isErr);
+              if (!isErr) loadClinicOverview();
             }}
           />
         )}
 
-        {/* Clinic Emergency Voice/Video Calls & SMS */}
+        {/* Clinic Emergency Voice/Video Calls, SMS & Confidential Voice Notes */}
         {activeTab === "calls" && (
           <div className="role-workspace-card" style={{ display: "flex", flexDirection: "column", gap: "18px" }}>
             <LiveCallLauncherAndReceiver
               variant="FULL_STUDIO"
               userRole={clinicianRole}
               currentUser={currentUser}
-              onFeedback={(msg, isErr) => setFeedback({ type: isErr ? "error" : "success", message: msg })}
+              onFeedback={handleChildFeedback}
             />
             <DirectSMSInboxPanel currentUser={currentUser} />
-            <VoiceNoteRecorder currentUser={currentUser} />
+            <div style={{ padding: "16px", borderRadius: "12px", border: "1.5px solid #D4AF37", background: "#FAF6F0" }}>
+              <h3 style={{ margin: "0 0 6px", color: "#4A0404" }}>🎙️ Confidential Clinical Voice Notes (Doctors, Nurses, Guardians &amp; Headmaster)</h3>
+              <p style={{ margin: "0 0 12px", fontSize: "0.85rem", color: "#334155" }}>
+                Record confidential medical shift handovers or urgent guardian/leadership updates. Restricted from general campus staff.
+              </p>
+              <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: "10px", marginBottom: "12px" }}>
+                <select
+                  aria-label="Clinical voice note recipient"
+                  value={voiceNoteAudience}
+                  onChange={(e) => setVoiceNoteAudience(e.target.value)}
+                  style={{ padding: "8px 10px", borderRadius: "8px", border: "1px solid #CBD5E1" }}
+                >
+                  <option value="CLINIC_HANDOVER">🔒 Clinic Shift Handover (Doctors &amp; Nurses Only)</option>
+                  <option value="HEADMASTER">👑 Headmaster / School Leadership Alert</option>
+                  <option value="PARENT">👪 Direct Parent / Guardian Update</option>
+                </select>
+                {voiceNoteAudience === "PARENT" && (
+                  <input
+                    type="email"
+                    placeholder="Guardian Email (for confidential inbox routing)"
+                    value={voiceNoteRecipientEmail}
+                    onChange={(e) => setVoiceNoteRecipientEmail(e.target.value)}
+                    style={{ padding: "8px 10px", borderRadius: "8px", border: "1px solid #CBD5E1" }}
+                  />
+                )}
+              </div>
+              <VoiceNoteRecorder
+                role={clinicianRole}
+                currentUser={currentUser}
+                onSendVoiceNote={handleSendClinicVoiceNote}
+              />
+              {clinicVoiceNotes.length > 0 && (
+                <div style={{ marginTop: "14px", display: "grid", gap: "10px" }}>
+                  <strong style={{ color: "#4A0404", fontSize: "0.9rem" }}>
+                    🎧 Recorded Clinical Voice Notes ({clinicVoiceNotes.length})
+                  </strong>
+                  {clinicVoiceNotes.slice(0, 8).map((vn) => (
+                    <div key={vn.id} style={{ padding: "10px 12px", borderRadius: "10px", background: "#FFFFFF", border: "1px solid #E2E8F0" }}>
+                      <div style={{ fontSize: "0.8rem", fontWeight: 800, color: "#4A0404", marginBottom: "6px" }}>
+                        {vn.senderName} ({vn.senderRole}) → {vn.recipient || "Clinic"} • {vn.timestamp || String(vn.sentAt || "").slice(0, 16).replace("T", " ")}
+                      </div>
+                      <VoiceNotePlayer
+                        voiceNote={vn.voiceNote || vn}
+                        isSender={String(vn.senderEmail || "").toLowerCase() === String(currentUser?.email || "").toLowerCase()}
+                        senderName={vn.senderName || clinicianTitle}
+                        senderRole={vn.senderRole || clinicianRole}
+                      />
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
           </div>
         )}
 
@@ -388,6 +576,7 @@ export default function ClinicDashboard() {
             <SchoolStationeryHubPanel
               currentUser={currentUser}
               mode={clinicianRole}
+              externalSearchQuery={clinicSearch}
               isDark={false}
             />
           </div>

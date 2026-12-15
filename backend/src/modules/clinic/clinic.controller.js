@@ -2,6 +2,7 @@
 
 const logger = require('../../utils/logger') || console;
 const service = require('./clinic.service');
+const { AppError } = require('../../middleware/error.middleware');
 
 async function getStatus(req, res, next) {
   try {
@@ -26,8 +27,26 @@ function rejectNonClinicOperator(res) {
   });
 }
 
+function assertClinicTenantScope(req) {
+  const role = String(req.user?.role || '').trim().toUpperCase();
+  const userTid = parseInt(req.user?.tenantId, 10);
+  if (role !== 'DEVELOPER' && Number.isInteger(userTid) && userTid > 0) {
+    const rawReqTid = req.query?.tenantId ?? req.body?.tenantId ?? '';
+    if (String(rawReqTid).trim() !== '') {
+      const requestedTid = parseInt(rawReqTid, 10);
+      if (Number.isNaN(requestedTid) || requestedTid !== userTid) {
+        throw new AppError('Cross-tenant medical record access is forbidden.', 403);
+      }
+    }
+    req.tenantId = userTid;
+    return userTid;
+  }
+  return parseInt(req.tenantId || req.user?.tenantId || '1', 10) || 1;
+}
+
 async function listProfiles(req, res, next) {
   try {
+    assertClinicTenantScope(req);
     const profiles = await service.listClinicProfiles(req);
     const isClinicOperator = isClinicOperatorRole(req.user?.role);
     return res.status(200).json({
@@ -48,15 +67,11 @@ async function listProfiles(req, res, next) {
 
 async function upsertProfile(req, res, next) {
   try {
-    const tid = req.tenantId || req.user?.tenantId || 1;
+    assertClinicTenantScope(req);
     if (!isClinicOperatorRole(req.user?.role)) {
       return rejectNonClinicOperator(res);
     }
-    const rawBody = { ...(req.body || {}) };
-    const profile = service.syncAdmissionMedicalProfile(tid, rawBody);
-    if (!profile) {
-      return res.status(400).json({ status: 'error', message: 'Full Name or Email is required to save a medical registration profile.' });
-    }
+    const profile = await service.upsertClinicProfile(req);
     return res.status(201).json({
       status: 'success',
       message: `School Clinic medical record saved for ${profile.fullName}.`,
@@ -69,6 +84,7 @@ async function upsertProfile(req, res, next) {
 
 async function listVisits(req, res, next) {
   try {
+    assertClinicTenantScope(req);
     const data = await service.listClinicVisits(req);
     return res.status(200).json({ status: 'success', results: data.visits.length, data });
   } catch (err) {
@@ -78,6 +94,7 @@ async function listVisits(req, res, next) {
 
 async function admitOrTreatPatient(req, res, next) {
   try {
+    assertClinicTenantScope(req);
     if (!isClinicOperatorRole(req.user?.role)) {
       return rejectNonClinicOperator(res);
     }
@@ -94,6 +111,7 @@ async function admitOrTreatPatient(req, res, next) {
 
 async function updateVisit(req, res, next) {
   try {
+    assertClinicTenantScope(req);
     if (!isClinicOperatorRole(req.user?.role)) {
       return rejectNonClinicOperator(res);
     }
@@ -110,6 +128,7 @@ async function updateVisit(req, res, next) {
 
 async function pullMedicalDossier(req, res, next) {
   try {
+    assertClinicTenantScope(req);
     if (!isClinicOperatorRole(req.user?.role)) {
       return rejectNonClinicOperator(res);
     }
@@ -122,6 +141,7 @@ async function pullMedicalDossier(req, res, next) {
 
 async function listInventory(req, res, next) {
   try {
+    assertClinicTenantScope(req);
     if (!isClinicOperatorRole(req.user?.role)) {
       return rejectNonClinicOperator(res);
     }
@@ -134,6 +154,7 @@ async function listInventory(req, res, next) {
 
 async function upsertInventory(req, res, next) {
   try {
+    assertClinicTenantScope(req);
     if (!isClinicOperatorRole(req.user?.role)) {
       return rejectNonClinicOperator(res);
     }
@@ -150,6 +171,7 @@ async function upsertInventory(req, res, next) {
 
 async function listReferrals(req, res, next) {
   try {
+    assertClinicTenantScope(req);
     const data = await service.listHospitalReferrals(req);
     return res.status(200).json({
       status: 'success',
@@ -163,6 +185,7 @@ async function listReferrals(req, res, next) {
 
 async function createReferral(req, res, next) {
   try {
+    assertClinicTenantScope(req);
     if (!isClinicOperatorRole(req.user?.role)) {
       return rejectNonClinicOperator(res);
     }
@@ -179,6 +202,7 @@ async function createReferral(req, res, next) {
 
 async function updateReferral(req, res, next) {
   try {
+    assertClinicTenantScope(req);
     if (!isClinicOperatorRole(req.user?.role)) {
       return rejectNonClinicOperator(res);
     }

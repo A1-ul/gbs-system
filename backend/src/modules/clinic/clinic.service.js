@@ -29,14 +29,50 @@ function isClinicOperatorRole(role) {
   return CLINIC_OPERATOR_ROLES.has(String(role || '').trim().toUpperCase());
 }
 
-function matchesCallerIdentity(profileRecord, user) {
+async function resolveCallerIdentity(tidNum, user) {
+  const ids = new Set();
+  const emails = new Set();
+  const names = new Set();
+  if (!user) return { ids, emails, names };
+
+  const rawId = String(user.id || '').trim();
+  if (rawId) ids.add(rawId);
+  const email = normalizeEmail(user.email);
+  if (email) emails.add(email);
+  const fullName = `${user.firstName || ''} ${user.lastName || ''}`.trim().toLowerCase();
+  if (fullName) names.add(fullName);
+
+  if (email) {
+    try {
+      const dbUser = await prisma.user.findFirst({
+        where: { tenantId: tidNum, email, isDeleted: false },
+        select: { id: true, firstName: true, lastName: true }
+      });
+      if (dbUser) {
+        ids.add(String(dbUser.id));
+        const dbFull = `${dbUser.firstName || ''} ${dbUser.lastName || ''}`.trim().toLowerCase();
+        if (dbFull) names.add(dbFull);
+      }
+    } catch { }
+  }
+  return { ids, emails, names };
+}
+
+function matchesCallerIdentity(profileRecord, user, resolvedSelf = null) {
   if (!profileRecord || !user) return false;
-  const callerEmail = normalizeEmail(user.email);
-  const callerId = String(user.id || '').trim();
-  const callerName = `${user.firstName || ''} ${user.lastName || ''}`.trim().toLowerCase();
   const recEmail = normalizeEmail(profileRecord.email);
   const recId = String(profileRecord.personId || '').trim();
   const recName = String(profileRecord.fullName || '').trim().toLowerCase();
+
+  if (resolvedSelf) {
+    if (recEmail && resolvedSelf.emails.has(recEmail)) return true;
+    if (recId && resolvedSelf.ids.has(recId)) return true;
+    if (recName && resolvedSelf.names.has(recName)) return true;
+  }
+
+  const callerEmail = normalizeEmail(user.email);
+  const callerId = String(user.id || '').trim();
+  const callerName = `${user.firstName || ''} ${user.lastName || ''}`.trim().toLowerCase();
 
   if (callerEmail && recEmail && recEmail === callerEmail) return true;
   if (callerId && recId && recId === callerId) return true;
@@ -48,11 +84,25 @@ async function resolveParentLinkedWards(tidNum, user) {
   const ids = new Set();
   const emails = new Set();
   const names = new Set();
+  const parentIds = new Set();
   const pid = parseInt(user?.id, 10);
-  if (!Number.isInteger(pid) || pid <= 0) return { ids, emails, names };
+  if (Number.isInteger(pid) && pid > 0) parentIds.add(pid);
+
+  const callerEmail = normalizeEmail(user?.email);
+  if (callerEmail) {
+    try {
+      const dbParent = await prisma.user.findFirst({
+        where: { tenantId: tidNum, email: callerEmail, isDeleted: false },
+        select: { id: true }
+      });
+      if (dbParent?.id) parentIds.add(dbParent.id);
+    } catch { }
+  }
+
+  if (parentIds.size === 0) return { ids, emails, names };
   try {
     const links = await prisma.parentStudentLink.findMany({
-      where: { tenantId: tidNum, parentId: pid },
+      where: { tenantId: tidNum, parentId: { in: Array.from(parentIds) } },
       include: { student: { select: { id: true, email: true, firstName: true, lastName: true } } }
     });
     for (const l of links) {
@@ -167,6 +217,65 @@ function syncAdmissionMedicalProfile(tenantId, payload = {}) {
     if (logger.warn) logger.warn(`Clinic profile sync warning: ${err.message}`);
     return null;
   }
+}
+
+const VALID_MEDICAL_CLEARANCES = new Set([
+  'CLEARED',
+  'MONITORING',
+  'UNDER_OBSERVATION',
+  'RESTRICTED',
+  'EXCUSED',
+  'REFERRED_EXTERNAL_HOSPITAL'
+]);
+
+const VALID_CLINIC_PATIENT_ROLES = new Set([
+  'STUDENT', 'TEACHER', 'LECTURER', 'STAFF',
+  'ADMIN', 'SUPER_ADMIN', 'HEADMASTER', 'PRINCIPAL', 'CHANCELLOR',
+  'HR', 'ACCOUNTANT', 'SECRETARY',
+  'CLINIC_DOCTOR', 'CLINIC_NURSE', 'DOCTOR', 'NURSE', 'ALUMNI'
+]);
+
+const VALID_TRANSPORT_MODES = new Set([
+  'SCHOOL_AMBULANCE',
+  'EXTERNAL_AMBULANCE',
+  'SCHOOL_VEHICLE',
+  'PARENT_PICKUP'
+]);
+
+async function upsertClinicProfile(req) {
+  const tidStr = resolveTidStr(req);
+  const body = { ...(req.body || {}) };
+  const fullName = String(
+    body.fullName || `${body.firstName || ''} ${body.lastName || ''}`.trim() || body.studentName || body.teacherName || ''
+  ).trim();
+  const email = normalizeEmail(body.email || body.studentEmail);
+  if (!fullName && !email) {
+    throw new AppError('Full Name or Email is required to save a medical registration profile.', 400);
+  }
+  if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    throw new AppError('Please provide a valid email address for the medical profile.', 400);
+  }
+  if (body.medicalClearanceStatus !== undefined && String(body.medicalClearanceStatus).trim() !== '') {
+    const clr = String(body.medicalClearanceStatus).trim().toUpperCase();
+    if (!VALID_MEDICAL_CLEARANCES.has(clr)) {
+      throw new AppError(`Invalid medical clearance status '${clr}'.`, 400);
+    }
+    body.medicalClearanceStatus = clr;
+  }
+  if (body.personRole !== undefined && String(body.personRole).trim() !== '') {
+    const r = String(body.personRole).trim().toUpperCase();
+    if (!VALID_CLINIC_PATIENT_ROLES.has(r)) {
+      throw new AppError(`Invalid patient campus role '${r}'.`, 400);
+    }
+    body.personRole = r;
+  }
+
+  const profile = syncAdmissionMedicalProfile(tidStr, body);
+  if (!profile) {
+    throw new AppError('Unable to save medical registration profile.', 400);
+  }
+  await logClinicAuditNonPhi(tidStr, req, 'CLINIC_PROFILE_UPSERTED', `Saved medical profile ${profile.id} (role=${profile.personRole})`);
+  return profile;
 }
 
 /**
@@ -336,7 +445,8 @@ async function listClinicProfiles(req) {
     return allProfiles.filter((p) => matchesParentWardProfile(p, req.user, linkedWards));
   }
 
-  const ownMatches = allProfiles.filter((p) => matchesCallerIdentity(p, req.user));
+  const resolvedSelf = await resolveCallerIdentity(tidNum, req.user);
+  const ownMatches = allProfiles.filter((p) => matchesCallerIdentity(p, req.user, resolvedSelf));
   if (ownMatches.length > 0) return ownMatches;
   if (req.user) {
     return [
@@ -390,10 +500,12 @@ async function listClinicVisits(req) {
         return callerPhoneDigits.length >= 6 && emDigits.includes(callerPhoneDigits.slice(-8));
       });
     } else {
+      const resolvedSelf = await resolveCallerIdentity(parseInt(tidStr, 10) || 1, req.user);
       visits = visits.filter((v) =>
         matchesCallerIdentity(
           { email: v.patientEmail, personId: v.patientId, fullName: v.patientName },
-          req.user
+          req.user,
+          resolvedSelf
         )
       );
     }
@@ -542,6 +654,15 @@ async function admitOrTreatPatient(req) {
 
   if (!patientName || !chiefComplaint) {
     throw new AppError('Patient Name and Symptoms / Chief Complaint are required to admit or treat in the School Clinic.', 400);
+  }
+  if (body.patientRole !== undefined && String(body.patientRole).trim() !== '' && !VALID_CLINIC_PATIENT_ROLES.has(patientRole)) {
+    throw new AppError(`Invalid patient role '${patientRole}'.`, 400);
+  }
+  if (body.disposition !== undefined && body.disposition !== null && String(body.disposition).trim() !== '') {
+    const chkDisp = String(body.disposition).trim().toUpperCase();
+    if (!VALID_CLINIC_DISPOSITIONS.has(chkDisp)) {
+      throw new AppError(`Invalid clinic visit disposition '${chkDisp}'.`, 400);
+    }
   }
   if (body.dosageQty !== undefined && body.dosageQty !== null && String(body.dosageQty).trim() !== '') {
     const dq = Number(body.dosageQty);
@@ -697,7 +818,42 @@ async function updateClinicVisit(req, visitId) {
       }
       return v;
     });
-    return { ...curr, schoolClinicVisits: next };
+
+    // Synchronize patient's baseline profile clearance back to CLEARED upon discharge if no other active sickbay stay or referral exists
+    let nextProfiles = Array.isArray(curr.schoolClinicProfiles) ? curr.schoolClinicProfiles : [];
+    if (updated && updated.dischargedAt) {
+      const targetEmail = normalizeEmail(updated.patientEmail);
+      const targetPid = String(updated.patientId || '').trim();
+      const targetName = String(updated.patientName || '').trim().toLowerCase();
+      const samePatient = (recEmail, recPid, recName) =>
+        (targetEmail && normalizeEmail(recEmail) === targetEmail) ||
+        (targetPid && String(recPid || '').trim() === targetPid) ||
+        (targetName && String(recName || '').trim().toLowerCase() === targetName);
+
+      const stillInSickbay = next.some(
+        (v) =>
+          String(v.tenantId || '1') === tidStr &&
+          v.disposition === 'ADMITTED_TO_SICKBAY' &&
+          !v.dischargedAt &&
+          samePatient(v.patientEmail, v.patientId, v.patientName)
+      );
+      const stillInHospital = (curr.schoolClinicReferrals || []).some(
+        (r) =>
+          String(r.tenantId || '1') === tidStr &&
+          r.status !== 'DISCHARGED_RETURNED_TO_CAMPUS' &&
+          samePatient(r.patientEmail, r.patientId, r.patientName)
+      );
+
+      if (!stillInSickbay && !stillInHospital) {
+        nextProfiles = nextProfiles.map((p) =>
+          String(p.tenantId || '1') === tidStr && samePatient(p.email, p.personId, p.fullName)
+            ? { ...p, medicalClearanceStatus: 'CLEARED', updatedAt: new Date().toISOString() }
+            : p
+        );
+      }
+    }
+
+    return { ...curr, schoolClinicVisits: next, schoolClinicProfiles: nextProfiles };
   });
 
   if (!updated) throw new AppError('Clinic consultation or sickbay record not found.', 404);
@@ -795,11 +951,12 @@ async function listHospitalReferrals(req) {
     const callerName = `${req.user?.firstName || ''} ${req.user?.lastName || ''}`.trim().toLowerCase();
     const callerPhone = String(req.user?.phone || '').replace(/\D+/g, '');
 
+    const resolvedSelf = await resolveCallerIdentity(parseInt(tidStr, 10) || 1, req.user);
     const linkedWards = role === 'PARENT' ? await resolveParentLinkedWards(parseInt(tidStr, 10) || 1, req.user) : null;
     const ownReferrals = tenantReferrals.filter((r) => {
-      if (callerEmail && normalizeEmail(r.patientEmail) === callerEmail) return true;
-      if (callerId && String(r.patientId || '').trim() === callerId) return true;
-      if (callerName && String(r.patientName || '').trim().toLowerCase() === callerName) return true;
+      if (matchesCallerIdentity({ email: r.patientEmail, personId: r.patientId, fullName: r.patientName }, req.user, resolvedSelf)) {
+        return true;
+      }
       if (role === 'PARENT') {
         if (linkedWards) {
           if (r.patientId && linkedWards.ids.has(String(r.patientId).trim())) return true;
@@ -881,6 +1038,10 @@ async function createHospitalReferral(req) {
     throw new AppError(`Invalid hospital referral status '${rawStatus}'.`, 400);
   }
   const status = VALID_REFERRAL_STATUSES.has(rawStatus) ? rawStatus : 'TRANSFERRED_EN_ROUTE';
+  const rawTransport = String(body.transportMode || 'SCHOOL_AMBULANCE').trim().toUpperCase();
+  if (body.transportMode && !VALID_TRANSPORT_MODES.has(rawTransport)) {
+    throw new AppError(`Invalid transfer transport mode '${rawTransport}'.`, 400);
+  }
 
   const clinicianName =
     `${req.user?.firstName || ''} ${req.user?.lastName || ''}`.trim() ||
@@ -934,9 +1095,23 @@ async function createHospitalReferral(req) {
         ? { ...v, disposition: 'REFERRED_TO_HOSPITAL', linkedReferralId: referralRecord.id, updatedAt: nowIso }
         : v
     );
+    const nextProfiles = (Array.isArray(curr.schoolClinicProfiles) ? curr.schoolClinicProfiles : []).map((p) => {
+      if (String(p.tenantId || '1') !== tidStr) return p;
+      const match =
+        (referralRecord.patientEmail && normalizeEmail(p.email) === referralRecord.patientEmail) ||
+        (referralRecord.patientId && String(p.personId || '').trim() === referralRecord.patientId) ||
+        String(p.fullName || '').trim().toLowerCase() === patientName.toLowerCase();
+      if (!match) return p;
+      return {
+        ...p,
+        medicalClearanceStatus: status === 'DISCHARGED_RETURNED_TO_CAMPUS' ? 'CLEARED' : 'REFERRED_EXTERNAL_HOSPITAL',
+        updatedAt: nowIso
+      };
+    });
     return {
       ...curr,
       schoolClinicVisits: nextVisits,
+      schoolClinicProfiles: nextProfiles,
       schoolClinicReferrals: [referralRecord, ...existing].slice(0, 2000)
     };
   });
@@ -1007,7 +1182,41 @@ async function updateHospitalReferral(req, referralId) {
       }
       return r;
     });
-    return { ...curr, schoolClinicReferrals: next };
+
+    let nextProfiles = Array.isArray(curr.schoolClinicProfiles) ? curr.schoolClinicProfiles : [];
+    if (updated && updated.status === 'DISCHARGED_RETURNED_TO_CAMPUS') {
+      const targetEmail = normalizeEmail(updated.patientEmail);
+      const targetPid = String(updated.patientId || '').trim();
+      const targetName = String(updated.patientName || '').trim().toLowerCase();
+      const samePatient = (recEmail, recPid, recName) =>
+        (targetEmail && normalizeEmail(recEmail) === targetEmail) ||
+        (targetPid && String(recPid || '').trim() === targetPid) ||
+        (targetName && String(recName || '').trim().toLowerCase() === targetName);
+
+      const stillActiveRef = next.some(
+        (r) =>
+          String(r.tenantId || '1') === tidStr &&
+          r.status !== 'DISCHARGED_RETURNED_TO_CAMPUS' &&
+          samePatient(r.patientEmail, r.patientId, r.patientName)
+      );
+      const stillInSickbay = (curr.schoolClinicVisits || []).some(
+        (v) =>
+          String(v.tenantId || '1') === tidStr &&
+          v.disposition === 'ADMITTED_TO_SICKBAY' &&
+          !v.dischargedAt &&
+          samePatient(v.patientEmail, v.patientId, v.patientName)
+      );
+
+      if (!stillActiveRef && !stillInSickbay) {
+        nextProfiles = nextProfiles.map((p) =>
+          String(p.tenantId || '1') === tidStr && samePatient(p.email, p.personId, p.fullName)
+            ? { ...p, medicalClearanceStatus: 'CLEARED', updatedAt: nowIso }
+            : p
+        );
+      }
+    }
+
+    return { ...curr, schoolClinicReferrals: next, schoolClinicProfiles: nextProfiles };
   });
 
   if (!updated) {
@@ -1018,18 +1227,13 @@ async function updateHospitalReferral(req, referralId) {
 }
 
 module.exports = {
-  getStatus: async () => {
-    const store = readPersistentStore();
-    return {
-      module: 'school_clinic_medical_hub',
-      status: 'OPERATIONAL',
-      totalProfiles: (store.schoolClinicProfiles || []).length,
-      totalVisits: (store.schoolClinicVisits || []).length,
-      totalReferrals: (store.schoolClinicReferrals || []).length,
-      timestamp: new Date().toISOString()
-    };
-  },
+  getStatus: async () => ({
+    module: 'school_clinic_medical_hub',
+    status: 'OPERATIONAL',
+    timestamp: new Date().toISOString()
+  }),
   syncAdmissionMedicalProfile,
+  upsertClinicProfile,
   listClinicProfiles,
   listClinicVisits,
   admitOrTreatPatient,

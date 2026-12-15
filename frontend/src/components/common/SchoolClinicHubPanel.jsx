@@ -36,6 +36,17 @@ const REFERRAL_STATUS_LABELS = {
   DISCHARGED_RETURNED_TO_CAMPUS: "✅ Discharged & Returned to Campus"
 };
 
+function formatVitalsDisplay(vitals) {
+  if (!vitals || typeof vitals !== "object") return "Not recorded";
+  const parts = [
+    vitals.temperatureC ? `${vitals.temperatureC}°C` : null,
+    vitals.bloodPressure ? `BP ${vitals.bloodPressure}` : null,
+    vitals.pulseBpm ? `${vitals.pulseBpm} bpm` : null,
+    vitals.weightKg ? `${vitals.weightKg} kg` : null
+  ].filter(Boolean);
+  return parts.length > 0 ? parts.join(" • ") : "Not recorded";
+}
+
 export default function SchoolClinicHubPanel({
   mode = "STUDENT", // Clinical operations ONLY for "CLINIC_DOCTOR" | "CLINIC_NURSE" | "DOCTOR" | "NURSE" | "CLINIC"; all other portals are strictly Read-Only Personal Health Status!
   currentUser = null,
@@ -57,6 +68,7 @@ export default function SchoolClinicHubPanel({
     if (typeof onSubTabChange === "function") onSubTabChange(next);
   };
   const [loading, setLoading] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
   const [statusMsg, setStatusMsg] = useState(null);
 
   const [profiles, setProfiles] = useState([]);
@@ -96,10 +108,12 @@ export default function SchoolClinicHubPanel({
   });
 
   const [profileForm, setProfileForm] = useState({
-    fullName: callerFullName || "",
-    personRole: normalizedMode === "TEACHER" ? "TEACHER" : normalizedMode === "STAFF" || normalizedMode === "HR" || normalizedMode === "ACCOUNTANT" ? "STAFF" : "STUDENT",
-    email: currentUser?.email || "",
-    phone: currentUser?.phone || "",
+    fullName: isClinicOperator ? "" : (callerFullName || ""),
+    personRole: isClinicOperator
+      ? "STUDENT"
+      : (normalizedMode === "TEACHER" ? "TEACHER" : normalizedMode === "STAFF" || normalizedMode === "HR" || normalizedMode === "ACCOUNTANT" ? "STAFF" : "STUDENT"),
+    email: isClinicOperator ? "" : (currentUser?.email || ""),
+    phone: isClinicOperator ? "" : (currentUser?.phone || ""),
     admissionNumber: "",
     classOrDepartment: "",
     bloodGroup: "O+",
@@ -299,12 +313,15 @@ export default function SchoolClinicHubPanel({
     if (!demoCheck.allowed) {
       return notify(demoCheck.message, true);
     }
+    setSubmitting(true);
     try {
       const res = await apiClient.post("/clinic/visits", visitForm);
       const created = res?.data?.data?.visit;
       trackDemoEntryCreated("clinic");
       await loadClinicData();
-      setTenantScopedRecord("clinic_visits", [created, ...visits]);
+      if (isDemo && created) {
+        setTenantScopedRecord("clinic_visits", [created, ...visits]);
+      }
       setVisitForm((prev) => ({ ...prev, chiefComplaint: "", diagnosis: "", treatmentGiven: "" }));
       notify(res?.data?.message || `🏥 Recorded ${created.patientRole} '${created.patientName}' in School Clinic (${created.disposition}).`);
     } catch (err) {
@@ -318,6 +335,8 @@ export default function SchoolClinicHubPanel({
         return notify(`✅ [Offline Demo] Clinic consultation queued for ${localRec.patientName}.`);
       }
       notify(err?.response?.data?.message || err.message || "Failed to record Clinic visit.", true);
+    } finally {
+      setSubmitting(false);
     }
   };
 
@@ -330,13 +349,16 @@ export default function SchoolClinicHubPanel({
   };
 
   const handleDischargeFromSickbay = async (visitId, nextDisposition = "TREATED_AND_RETURNED_TO_CLASS") => {
-    if (!isClinicOperator) return;
+    if (!isClinicOperator || submitting) return;
+    setSubmitting(true);
     try {
       const res = await apiClient.patch(`/clinic/visits/${visitId}`, { disposition: nextDisposition, discharge: true });
       await loadClinicData();
       notify(res?.data?.message || `✅ Patient cleared from Sickbay (${nextDisposition}).`);
     } catch (err) {
       handleMutationError(err, "Failed to update disposition.");
+    } finally {
+      setSubmitting(false);
     }
   };
 
@@ -352,16 +374,21 @@ export default function SchoolClinicHubPanel({
     if (!demoCheck.allowed) {
       return notify(demoCheck.message, true);
     }
+    setSubmitting(true);
     try {
       const res = await apiClient.post("/clinic/profiles", profileForm);
       const saved = res?.data?.data?.profile;
       trackDemoEntryCreated("clinic");
       await loadClinicData();
-      setTenantScopedRecord("clinic_profiles", [saved, ...profiles]);
+      if (isDemo && saved) {
+        setTenantScopedRecord("clinic_profiles", [saved, ...profiles]);
+      }
       setProfileForm((prev) => ({ ...prev, fullName: "", email: "", phone: "", admissionNumber: "", nhisNumber: "" }));
       notify(res?.data?.message || `📋 Medical dossier updated cleanly for ${saved.fullName}.`);
     } catch (err) {
       handleMutationError(err, "Failed to save Medical Dossier.");
+    } finally {
+      setSubmitting(false);
     }
   };
 
@@ -373,6 +400,7 @@ export default function SchoolClinicHubPanel({
     if (!demoCheck.allowed) {
       return notify(demoCheck.message, true);
     }
+    setSubmitting(true);
     try {
       const res = await apiClient.post("/clinic/inventory", medForm);
       trackDemoEntryCreated("clinic");
@@ -381,6 +409,8 @@ export default function SchoolClinicHubPanel({
       notify(res?.data?.message || `💊 Updated School Clinic pharmacy stock cleanly.`);
     } catch (err) {
       handleMutationError(err, "Failed to update clinic stock.");
+    } finally {
+      setSubmitting(false);
     }
   };
 
@@ -407,11 +437,12 @@ export default function SchoolClinicHubPanel({
     if (!referralForm.patientName.trim() || !referralForm.destinationHospital.trim() || !referralForm.clinicalReason.trim()) {
       return notify("Patient Name, Destination Hospital, and Clinical Reason are required.", true);
     }
+    setSubmitting(true);
     try {
       const res = await apiClient.post("/clinic/referrals", referralForm);
       const created = res?.data?.data?.referral;
       await loadClinicData();
-      if (created) {
+      if (isDemo && created) {
         setTenantScopedRecord("clinic_hospital_referrals", [created, ...referrals]);
       }
       setReferralForm((prev) => ({
@@ -430,17 +461,22 @@ export default function SchoolClinicHubPanel({
       notify(res?.data?.message || `🚑 Hospital transfer recorded cleanly for ${created?.patientName || referralForm.patientName}.`);
     } catch (err) {
       handleMutationError(err, "Failed to record hospital transfer.");
+    } finally {
+      setSubmitting(false);
     }
   };
 
   const handleUpdateReferralStatus = async (referralId, nextStatus) => {
-    if (!isClinicOperator) return;
+    if (!isClinicOperator || submitting) return;
+    setSubmitting(true);
     try {
       const res = await apiClient.patch(`/clinic/referrals/${referralId}`, { status: nextStatus });
       await loadClinicData();
       notify(res?.data?.message || `✅ Hospital transfer updated to ${REFERRAL_STATUS_LABELS[nextStatus] || nextStatus}.`);
     } catch (err) {
       handleMutationError(err, "Failed to update hospital transfer status.");
+    } finally {
+      setSubmitting(false);
     }
   };
 
@@ -457,7 +493,7 @@ export default function SchoolClinicHubPanel({
     win.document.write(`<!DOCTYPE html>
 <html><head><title>${esc(officialSchoolName)} — Hospital Referral Slip (${esc(refItem.referralCode)})</title>
 <style>
-  body { font-family: 'Segoe UI', Arial, sans-serif; color: #161925; margin: 28px; line-height: 1.5; }
+  body { font-family: 'Times New Roman', Times, Georgia, serif; color: #000000; margin: 28px; line-height: 1.5; }
   .hdr { background: #4A0404; color: #fff; padding: 18px 22px; border-bottom: 4px solid #D4AF37; border-radius: 10px 10px 0 0; display: flex; align-items: center; gap: 14px; }
   .hdr img { width: 52px; height: 52px; border-radius: 50%; border: 2px solid #D4AF37; object-fit: cover; }
   .hdr .inst { font-size: 13px; font-weight: 900; color: #FEF3C7; letter-spacing: 0.6px; text-transform: uppercase; }
@@ -510,6 +546,13 @@ export default function SchoolClinicHubPanel({
   // They ONLY see their medical health status WITHOUT editing and CANNOT see what is happening inside the School Clinic.
   if (!isClinicOperator) {
     const isParentView = normalizedMode === "PARENT";
+    const readonlyQ = String(searchQuery || "").trim().toLowerCase();
+    const visibleVisits = readonlyQ
+      ? visits.filter((v) => `${v.chiefComplaint || ""} ${v.diagnosis || ""} ${v.medicationDispensed || ""} ${v.disposition || ""}`.toLowerCase().includes(readonlyQ))
+      : visits;
+    const visibleReferrals = readonlyQ
+      ? referrals.filter((r) => `${r.referralCode || ""} ${r.destinationHospital || ""} ${r.clinicalReason || ""} ${r.status || ""}`.toLowerCase().includes(readonlyQ))
+      : referrals;
     const latestVisit = visits[0] || null;
     const primaryProfile = profiles[0] || null;
     const healthClearance = primaryProfile?.medicalClearanceStatus || (latestVisit && !latestVisit.dischargedAt && latestVisit.disposition === "ADMITTED_TO_SICKBAY" ? "UNDER_OBSERVATION" : "CLEARED");
@@ -613,7 +656,7 @@ export default function SchoolClinicHubPanel({
 
           <div>
             <h4 style={{ margin: "0 0 10px 0", color: "#7dd3fc" }}>
-              🩺 {isParentView ? "Linked Ward Medical Checkup Status" : "My Personal Medical Checkup History"} ({visits.length})
+              🩺 {isParentView ? "Linked Ward Medical Checkup Status" : "My Personal Medical Checkup History"} ({visibleVisits.length})
             </h4>
             <div style={{ overflowX: "auto" }}>
               <table style={{ width: "100%", borderCollapse: "collapse", fontSize: "0.84rem" }}>
@@ -627,12 +670,12 @@ export default function SchoolClinicHubPanel({
                   </tr>
                 </thead>
                 <tbody>
-                  {visits.length === 0 ? (
-                    <tr><td colSpan={5} style={{ padding: "14px", textAlign: "center", color: "#94a3b8" }}>No personal clinic consultations recorded yet.</td></tr>
-                  ) : visits.map((v) => (
+                  {visibleVisits.length === 0 ? (
+                    <tr><td colSpan={5} style={{ padding: "14px", textAlign: "center", color: "#94a3b8" }}>{readonlyQ ? `No medical visits match "${searchQuery}".` : "No personal clinic consultations recorded yet."}</td></tr>
+                  ) : visibleVisits.map((v) => (
                     <tr key={v.id} style={{ borderBottom: "1px solid rgba(255,255,255,0.08)" }}>
                       <td style={tdStyle}>{String(v.createdAt || "").slice(0, 10) || "Recent"}</td>
-                      <td style={tdStyle}>{v.vitals?.temperatureC || "37.0"}°C • {v.vitals?.bloodPressure || "118/76"}</td>
+                      <td style={tdStyle}>{formatVitalsDisplay(v.vitals)}</td>
                       <td style={tdStyle}>{v.chiefComplaint}<br /><strong style={{ color: "#7dd3fc" }}>{v.diagnosis || "Evaluated"}</strong></td>
                       <td style={tdStyle}>{v.medicationDispensed || "Clinical Rest"}</td>
                       <td style={tdStyle}><span style={{ color: "#6ee7b7", fontWeight: 800 }}>{v.dischargedAt ? `DISCHARGED (${v.disposition})` : v.disposition}</span></td>
@@ -643,13 +686,13 @@ export default function SchoolClinicHubPanel({
             </div>
           </div>
 
-          {referrals.length > 0 && (
+          {visibleReferrals.length > 0 && (
             <div>
               <h4 style={{ margin: "0 0 10px 0", color: "#fbbf24" }}>
-                🚑 {isParentView ? "Linked Ward External Hospital Transfer / Referral Notices" : "My External Hospital Transfer / Referral Notices"} ({referrals.length})
+                🚑 {isParentView ? "Linked Ward External Hospital Transfer / Referral Notices" : "My External Hospital Transfer / Referral Notices"} ({visibleReferrals.length})
               </h4>
               <div style={{ display: "grid", gap: "10px" }}>
-                {referrals.map((r) => (
+                {visibleReferrals.map((r) => (
                   <div
                     key={r.id}
                     style={{
@@ -1004,7 +1047,9 @@ export default function SchoolClinicHubPanel({
             <input type="checkbox" checked={visitForm.notifyEmergencyContact} onChange={(e) => setVisitForm({ ...visitForm, notifyEmergencyContact: e.target.checked })} />
             Dispatch Parent / Emergency SMS Alert
           </label>
-          <button type="submit" style={{ ...primaryBtnStyle, gridColumn: "1 / -1" }}>🏥 Record Clinic Visit &amp; Sync Across School Portals</button>
+          <button type="submit" disabled={submitting} style={{ ...primaryBtnStyle, gridColumn: "1 / -1" }}>
+            {submitting ? "⏳ Recording Consultation..." : "🏥 Record Clinic Visit & Sync Across School Portals"}
+          </button>
         </form>
       )}
 
@@ -1032,7 +1077,9 @@ export default function SchoolClinicHubPanel({
             <input placeholder="Chronic Conditions (e.g. Asthma)" value={profileForm.chronicConditions} onChange={(e) => setProfileForm({ ...profileForm, chronicConditions: e.target.value })} style={inputStyle} />
             <input placeholder="NHIS / Health Insurance ID" value={profileForm.nhisNumber} onChange={(e) => setProfileForm({ ...profileForm, nhisNumber: e.target.value })} style={inputStyle} />
             <input placeholder="Emergency Parent/Kin Phone" value={profileForm.emergencyContactPhone} onChange={(e) => setProfileForm({ ...profileForm, emergencyContactPhone: e.target.value })} style={inputStyle} />
-            <button type="submit" style={{ ...primaryBtnStyle, gridColumn: "1 / -1" }}>💾 Save Admission Medical Profile</button>
+            <button type="submit" disabled={submitting} style={{ ...primaryBtnStyle, gridColumn: "1 / -1" }}>
+              {submitting ? "⏳ Saving Profile..." : "💾 Save Admission Medical Profile"}
+            </button>
           </form>
 
           <div style={{ overflowX: "auto" }}>
@@ -1086,7 +1133,7 @@ export default function SchoolClinicHubPanel({
               ) : filteredVisits.map((v) => (
                 <tr key={v.id} style={{ borderBottom: "1px solid rgba(255,255,255,0.08)" }}>
                   <td style={tdStyle}><strong>{v.patientName}</strong> ({v.patientRole})<br /><span style={{ fontSize: "0.74rem", color: "#94a3b8" }}>{v.classOrDepartment}</span></td>
-                  <td style={tdStyle}>{v.vitals?.temperatureC}°C • {v.vitals?.bloodPressure}</td>
+                  <td style={tdStyle}>{formatVitalsDisplay(v.vitals)}</td>
                   <td style={tdStyle}>{v.chiefComplaint}<br /><strong style={{ color: "#7dd3fc" }}>{v.diagnosis}</strong></td>
                   <td style={tdStyle}>{v.medicationDispensed || "Observation"}</td>
                   <td style={tdStyle}>
@@ -1096,7 +1143,7 @@ export default function SchoolClinicHubPanel({
                   </td>
                   <td style={tdStyle}>
                     {v.disposition === "ADMITTED_TO_SICKBAY" && !v.dischargedAt ? (
-                      <button type="button" onClick={() => handleDischargeFromSickbay(v.id)} style={{ background: "#059669", color: "#fff", border: "none", borderRadius: "6px", padding: "5px 9px", fontSize: "0.75rem", fontWeight: 700, cursor: "pointer" }}>
+                      <button type="button" disabled={submitting} onClick={() => handleDischargeFromSickbay(v.id)} style={{ background: "#059669", color: "#fff", border: "none", borderRadius: "6px", padding: "5px 9px", fontSize: "0.75rem", fontWeight: 700, cursor: "pointer" }}>
                         ✅ Discharge Sickbay
                       </button>
                     ) : "Cleared"}
@@ -1115,7 +1162,9 @@ export default function SchoolClinicHubPanel({
             <input required placeholder="Medicine / First-Aid Supply Name" value={medForm.itemName} onChange={(e) => setMedForm({ ...medForm, itemName: e.target.value })} style={inputStyle} />
             <input type="number" min="1" placeholder="Quantity" value={medForm.quantity} onChange={(e) => setMedForm({ ...medForm, quantity: e.target.value })} style={inputStyle} />
             <input placeholder="Unit (tablets / bottles / kits)" value={medForm.unit} onChange={(e) => setMedForm({ ...medForm, unit: e.target.value })} style={inputStyle} />
-            <button type="submit" style={primaryBtnStyle}>💊 Add / Restock Supply</button>
+            <button type="submit" disabled={submitting} style={primaryBtnStyle}>
+              {submitting ? "⏳ Saving..." : "💊 Add / Restock Supply"}
+            </button>
           </form>
           <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: "12px" }}>
             {filteredInventoryList.map((m) => (
@@ -1285,8 +1334,8 @@ export default function SchoolClinicHubPanel({
                   />
                   Send Urgent Referral Alert to Emergency Contact / Guardian
                 </label>
-                <button type="submit" style={primaryBtnStyle}>
-                  🚑 Log Hospital Transfer &amp; Generate Referral Slip
+                <button type="submit" disabled={submitting} style={primaryBtnStyle}>
+                  {submitting ? "⏳ Recording Transfer..." : "🚑 Log Hospital Transfer & Generate Referral Slip"}
                 </button>
               </div>
             </form>
@@ -1400,6 +1449,7 @@ export default function SchoolClinicHubPanel({
                           {r.status !== "ADMITTED_AT_HOSPITAL" && r.status !== "DISCHARGED_RETURNED_TO_CAMPUS" && (
                             <button
                               type="button"
+                              disabled={submitting}
                               onClick={() => handleUpdateReferralStatus(r.id, "ADMITTED_AT_HOSPITAL")}
                               style={{ background: "#4A0404", color: "#FEF3C7", border: "1px solid #D4AF37", borderRadius: "6px", padding: "4px 8px", fontSize: "0.72rem", fontWeight: 800, cursor: "pointer" }}
                             >
@@ -1409,6 +1459,7 @@ export default function SchoolClinicHubPanel({
                           {r.status !== "DISCHARGED_RETURNED_TO_CAMPUS" && (
                             <button
                               type="button"
+                              disabled={submitting}
                               onClick={() => handleUpdateReferralStatus(r.id, "DISCHARGED_RETURNED_TO_CAMPUS")}
                               style={{ background: "#059669", color: "#fff", border: "none", borderRadius: "6px", padding: "4px 8px", fontSize: "0.72rem", fontWeight: 800, cursor: "pointer" }}
                             >

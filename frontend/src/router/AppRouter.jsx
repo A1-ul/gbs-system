@@ -266,7 +266,7 @@ export default function AppRouter() {
           <Route path="/portal/hr/dashboard/:moduleId?" element={<ProtectedPortalRoute loginPath="/login/hr" allowedRoles={["HR"]}><HRDashboard /></ProtectedPortalRoute>} />
           <Route path="/portal/alumni/dashboard/:moduleId?" element={<ProtectedPortalRoute loginPath="/login/alumni" allowedRoles={["ALUMNI"]}><AlumniDashboard /></ProtectedPortalRoute>} />
           <Route path="/portal/secretary/dashboard/:moduleId?" element={<ProtectedPortalRoute loginPath="/login/secretary" allowedRoles={["SECRETARY"]}><SecretaryDashboard /></ProtectedPortalRoute>} />
-          <Route path="/portal/clinic/dashboard/:moduleId?" element={<ProtectedPortalRoute loginPath="/login/clinic" allowedRoles={["CLINIC_DOCTOR", "CLINIC_NURSE", "DOCTOR", "NURSE"]}><ClinicDashboard /></ProtectedPortalRoute>} />
+          <Route path="/portal/clinic/dashboard/:moduleId?" element={<ProtectedPortalRoute loginPath="/login/clinic" allowedRoles={["CLINIC_DOCTOR", "CLINIC_NURSE", "DOCTOR", "NURSE", "CLINIC"]}><ClinicDashboard /></ProtectedPortalRoute>} />
           <Route path="/portal/clinic_doctor/dashboard/:moduleId?" element={<Navigate to="/portal/clinic/dashboard" replace />} />
           <Route path="/portal/clinic_nurse/dashboard/:moduleId?" element={<Navigate to="/portal/clinic/dashboard" replace />} />
           <Route path="/portal/position/dashboard/:moduleId?" element={<ProtectedPortalRoute loginPath="/login"><InstitutionalPositionDashboard /></ProtectedPortalRoute>} />
