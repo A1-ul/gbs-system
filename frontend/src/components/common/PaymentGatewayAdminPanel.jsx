@@ -13,7 +13,8 @@ export default function PaymentGatewayAdminPanel({
   tenantId = null,
   currencySymbol = "GHS",
   allowConfigEdit = true,
-  title = "Payment Gateways & Verification Control"
+  title = "Payment Gateways & Verification Control",
+  onUnauthorized = null
 }) {
   const [loading, setLoading] = useState(false);
   const [feedback, setFeedback] = useState(null);
@@ -32,6 +33,14 @@ export default function PaymentGatewayAdminPanel({
   const [editingGateway, setEditingGateway] = useState(null);
   const [configDraft, setConfigDraft] = useState({});
 
+  const check401 = (err) => {
+    if (err?.response?.status === 401 && typeof onUnauthorized === "function") {
+      onUnauthorized(err);
+      return true;
+    }
+    return false;
+  };
+
   const loadOverview = async () => {
     setLoading(true);
     try {
@@ -41,6 +50,7 @@ export default function PaymentGatewayAdminPanel({
         setOverview(res.data.data);
       }
     } catch (err) {
+      if (check401(err)) return;
       setFeedback({ type: "error", message: err.response?.data?.message || "Could not load gateway status." });
     } finally {
       setLoading(false);
@@ -67,6 +77,7 @@ export default function PaymentGatewayAdminPanel({
       });
       loadOverview();
     } catch (err) {
+      if (check401(err)) return;
       setFeedback({ type: "error", message: err.response?.data?.message || "Transaction reference was not found." });
     } finally {
       setLoading(false);
@@ -85,6 +96,7 @@ export default function PaymentGatewayAdminPanel({
       });
       loadOverview();
     } catch (err) {
+      if (check401(err)) return;
       setFeedback({ type: "error", message: err.response?.data?.message || "Reconciliation failed." });
     } finally {
       setLoading(false);
@@ -100,6 +112,7 @@ export default function PaymentGatewayAdminPanel({
       setFeedback({ type: "success", message: `Retried ${count} pending/failed webhook event(s).` });
       loadOverview();
     } catch (err) {
+      if (check401(err)) return;
       setFeedback({ type: "error", message: err.response?.data?.message || "Webhook retry failed." });
     } finally {
       setLoading(false);
@@ -124,6 +137,7 @@ export default function PaymentGatewayAdminPanel({
       window.URL.revokeObjectURL(url);
       setFeedback({ type: "success", message: `Exported ${reportType} financial report (CSV).` });
     } catch (err) {
+      if (check401(err)) return;
       setFeedback({ type: "error", message: err.response?.data?.message || "Could not export CSV report." });
     } finally {
       setLoading(false);
@@ -138,6 +152,7 @@ export default function PaymentGatewayAdminPanel({
       setFeedback({ type: "success", message: `Updated ${reference} (${action}).` });
       loadOverview();
     } catch (err) {
+      if (check401(err)) return;
       setFeedback({ type: "error", message: err.response?.data?.message || "Action could not be completed." });
     } finally {
       setLoading(false);
@@ -189,6 +204,7 @@ export default function PaymentGatewayAdminPanel({
         message: data?.message || `${gwName} connectivity check complete.`
       });
     } catch (err) {
+      if (check401(err)) return;
       setFeedback({ type: "error", message: err?.response?.data?.message || `Could not verify ${gwName} API connectivity.` });
     } finally {
       setLoading(false);
@@ -215,6 +231,7 @@ export default function PaymentGatewayAdminPanel({
       setEditingGateway(null);
       loadOverview();
     } catch (err) {
+      if (check401(err)) return;
       setFeedback({ type: "error", message: err.response?.data?.message || "Failed to save gateway config." });
     } finally {
       setLoading(false);

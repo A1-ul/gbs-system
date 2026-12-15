@@ -54,7 +54,7 @@ router.put(
   '/tenant',
   tenantStatusGuard,
   tenantIsolationGuard,
-  restrictTo('ACCOUNTANT', 'ADMIN', 'SUPER_ADMIN', 'HEADMASTER', 'PRINCIPAL', 'DEVELOPER'),
+  restrictTo('ACCOUNTANT', 'ADMIN', 'SUPER_ADMIN', 'HEADMASTER', 'PRINCIPAL', 'CHANCELLOR', 'DEVELOPER'),
   (req, res, next) => {
     try {
       const tid = parseInt(req.tenantId || req.user?.tenantId || 1, 10) || 1;

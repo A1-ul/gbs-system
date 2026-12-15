@@ -102,6 +102,7 @@ async function getFeeStructures(tenantId) {
 
   // Auto-seed standard institutional fee templates if empty
   if (structures.length === 0) {
+    const tenantCur = resolveTenantCurrencyCode(tid);
     const defaults = [
       {
         tenantId: tid,
@@ -112,6 +113,7 @@ async function getFeeStructures(tenantId) {
         term: 'Term 1',
         gradeLevel: 10,
         amount: 3500.0,
+        currency: tenantCur,
         lateFeePercentage: 5.0,
         isMandatory: true
       },
@@ -124,6 +126,7 @@ async function getFeeStructures(tenantId) {
         term: 'Term 1',
         gradeLevel: 10,
         amount: 450.0,
+        currency: tenantCur,
         lateFeePercentage: 2.5,
         isMandatory: true
       },
@@ -136,6 +139,7 @@ async function getFeeStructures(tenantId) {
         term: 'Term 1',
         gradeLevel: null,
         amount: 600.0,
+        currency: tenantCur,
         lateFeePercentage: 5.0,
         isMandatory: false
       },
@@ -148,6 +152,7 @@ async function getFeeStructures(tenantId) {
         term: 'Term 1',
         gradeLevel: null,
         amount: 250.0,
+        currency: tenantCur,
         lateFeePercentage: 2.0,
         isMandatory: true
       }
@@ -173,26 +178,55 @@ async function createFeeStructure(tenantId, data, createdById = null) {
   if (!name || Number.isNaN(amount) || amount <= 0) {
     throw new AppError('Valid fee structure name and positive amount are required.', 400);
   }
+  const lateFeePercentage = data.lateFeePercentage !== undefined && data.lateFeePercentage !== null && String(data.lateFeePercentage).trim() !== ''
+    ? parseFloat(data.lateFeePercentage)
+    : 5.0;
+  if (!Number.isFinite(lateFeePercentage) || lateFeePercentage < 0 || lateFeePercentage > 100) {
+    throw new AppError('lateFeePercentage must be between 0 and 100.', 400);
+  }
+  let parsedDueDate = null;
+  if (data.dueDate) {
+    parsedDueDate = new Date(data.dueDate);
+    if (Number.isNaN(parsedDueDate.getTime())) {
+      throw new AppError('Invalid dueDate format for fee structure.', 400);
+    }
+  }
   const code = String(data.code || `FEE_${Date.now()}`).trim().toUpperCase();
   const currency = String(data.currency || resolveTenantCurrencyCode(tid)).trim().toUpperCase();
 
-  const fee = await prisma.feeStructure.create({
-    data: {
-      tenantId: tid,
-      code,
-      name,
-      category: data.category || 'TUITION',
-      academicYear: data.academicYear || '2026-2027',
-      term: data.term || 'Term 1',
-      gradeLevel: data.gradeLevel ? parseInt(data.gradeLevel, 10) : null,
-      amount,
-      currency,
-      dueDate: data.dueDate ? new Date(data.dueDate) : null,
-      lateFeePercentage: parseFloat(data.lateFeePercentage || 5.0),
-      isMandatory: data.isMandatory !== undefined ? Boolean(data.isMandatory) : true,
-      isActive: true
-    }
+  const existingFee = await prisma.feeStructure.findFirst({
+    where: { tenantId: tid, code },
+    select: { id: true }
   });
+  if (existingFee) {
+    throw new AppError(`A fee structure with code '${code}' already exists for this institution.`, 409);
+  }
+
+  let fee;
+  try {
+    fee = await prisma.feeStructure.create({
+      data: {
+        tenantId: tid,
+        code,
+        name,
+        category: data.category || 'TUITION',
+        academicYear: data.academicYear || '2026-2027',
+        term: data.term || 'Term 1',
+        gradeLevel: data.gradeLevel ? parseInt(data.gradeLevel, 10) : null,
+        amount,
+        currency,
+        dueDate: parsedDueDate,
+        lateFeePercentage,
+        isMandatory: data.isMandatory !== undefined ? Boolean(data.isMandatory) : true,
+        isActive: true
+      }
+    });
+  } catch (err) {
+    if (err?.code === 'P2002') {
+      throw new AppError(`A fee structure with code '${code}' already exists for this institution.`, 409);
+    }
+    throw err;
+  }
 
   try {
     await prisma.auditLog.create({
@@ -316,7 +350,14 @@ async function getInvoices(tenantId, filters = {}) {
 
 async function getInvoiceById(tenantId, invoiceId) {
   const tid = parseInt(tenantId, 10);
-  const invId = parseInt(invoiceId, 10);
+  const rawId = String(invoiceId ?? '').trim();
+  if (!/^\d+$/.test(rawId)) {
+    throw new AppError('A valid positive numeric invoice ID is required.', 400);
+  }
+  const invId = parseInt(rawId, 10);
+  if (!Number.isInteger(invId) || invId <= 0) {
+    throw new AppError('A valid positive numeric invoice ID is required.', 400);
+  }
 
   const invoice = await prisma.studentInvoice.findFirst({
     where: { id: invId, tenantId: tid },
@@ -327,7 +368,7 @@ async function getInvoiceById(tenantId, invoiceId) {
   });
 
   if (!invoice) {
-    throw new Error(`Invoice ${invId} not found in tenant ${tid}.`);
+    throw new AppError(`Invoice ${invId} not found in tenant ${tid}.`, 404);
   }
 
   const student = await prisma.user.findUnique({
@@ -366,13 +407,26 @@ async function recordPayment(tenantId, data, receivedById = null, actorUser = nu
       err.code = 'RECORD_NOT_FOUND';
       throw err;
     }
+  } else if (rawInv) {
+    invoice = await prisma.studentInvoice.findFirst({
+      where: { invoiceNumber: rawInv, tenantId: tid }
+    });
+    if (invoice) {
+      numericInvoiceId = invoice.id;
+    } else if (!((data.studentName && String(data.studentName).trim()) || (data.indexNumber && String(data.indexNumber).trim()))) {
+      const err = new Error(`Invoice '${rawInv}' not found in tenant ${tid}.`);
+      err.statusCode = 404;
+      err.code = 'RECORD_NOT_FOUND';
+      throw err;
+    }
   }
 
   const receiptNumber = data.receiptNumber || `RCP-2026-${Math.floor(100000 + Math.random() * 900000)}`;
   const paymentMethod = String(data.paymentMethod || 'BANK_TRANSFER').toUpperCase();
   const transactionRef = data.transactionRef || (rawInv ? `PORTAL-${rawInv}-${Date.now()}` : `TXN-${Date.now()}`);
-  const rawCur = String(data.currency || 'GHS').trim().toUpperCase();
-  const normalizedCurrency = (rawCur === 'GH₵' || rawCur === '₵' || rawCur === 'GHC' || !/^[A-Z]{3}$/.test(rawCur)) ? 'GHS' : rawCur;
+  const tenantCurrencyCode = resolveTenantCurrencyCode(tid);
+  const rawCur = String(data.currency || tenantCurrencyCode).trim().toUpperCase();
+  const normalizedCurrency = (rawCur === 'GH₵' || rawCur === '₵' || rawCur === 'GHC' || !/^[A-Z]{3}$/.test(rawCur)) ? tenantCurrencyCode : rawCur;
   const parsedStudentId = data.studentId && /^\d+$/.test(String(data.studentId).trim())
     ? parseInt(String(data.studentId).trim(), 10)
     : (invoice?.studentId || null);
@@ -900,7 +954,7 @@ const getLoanApplications = async (tenantId, actorUser = null) => {
 const createLoanApplication = async (tenantId, data, actorUser = null) => {
   const tid = parseInt(tenantId, 10) || 1;
   const role = String(actorUser?.role || '').trim().toUpperCase();
-  const adminRoles = new Set(['SUPER_ADMIN', 'ADMIN', 'HEADMASTER', 'PRINCIPAL', 'ACCOUNTANT', 'HR', 'DEVELOPER']);
+  const adminRoles = new Set(['SUPER_ADMIN', 'ADMIN', 'HEADMASTER', 'PRINCIPAL', 'CHANCELLOR', 'ACCOUNTANT', 'HR', 'DEVELOPER']);
   const requestedBorrowerId = data.borrowerId ? parseInt(data.borrowerId, 10) : parseInt(actorUser?.id, 10);
   const borrowerId = adminRoles.has(role) ? requestedBorrowerId : parseInt(actorUser?.id, 10);
   if (!Number.isInteger(borrowerId) || borrowerId <= 0) {
@@ -917,13 +971,21 @@ const createLoanApplication = async (tenantId, data, actorUser = null) => {
   if (Number.isNaN(amountRequested) || amountRequested <= 0) {
     throw new AppError('Loan amountRequested must be a positive number.', 400);
   }
+  const termMonths = data.termMonths !== undefined ? parseInt(data.termMonths, 10) : 12;
+  if (!Number.isInteger(termMonths) || termMonths < 1 || termMonths > 360) {
+    throw new AppError('Loan termMonths must be an integer between 1 and 360.', 400);
+  }
+  const interestRate = data.interestRate !== undefined ? parseFloat(data.interestRate) : 10.5;
+  if (!Number.isFinite(interestRate) || interestRate < 0 || interestRate > 100) {
+    throw new AppError('Loan interestRate must be between 0 and 100.', 400);
+  }
   return await prisma.loanApplication.create({
     data: {
       borrowerId,
       loanType: data.loanType || 'PERSONAL',
       amountRequested,
-      termMonths: parseInt(data.termMonths || 12, 10),
-      interestRate: parseFloat(data.interestRate || 10.5),
+      termMonths,
+      interestRate,
       purpose: data.purpose || 'Education / Personal'
     }
   });
@@ -1393,7 +1455,11 @@ async function wrapFiscalYear(tenantId, actorUser, payload = {}) {
   const telemetry = await getFinancialTelemetry(tid);
   const store = readPersistentStore();
   const bucket = getAccountantOpsBucket(store, tid);
-  const yr = Number(payload.yearNumber || bucket.currentFiscalYear);
+  const rawYr = payload.yearNumber ?? payload.year ?? bucket.currentFiscalYear;
+  const yr = Number(rawYr);
+  if (!Number.isInteger(yr) || yr < 2000 || yr > 2100) {
+    throw new AppError('Fiscal year must be a valid integer between 2000 and 2100.', 400);
+  }
   const now = new Date();
   const cur = resolveTenantCurrencyCode(tid);
   const totalInvoiced = Number(telemetry.revenue?.totalInvoiced || 0);

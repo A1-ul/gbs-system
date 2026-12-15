@@ -377,7 +377,7 @@ function developerVerifyOrSetRate({ currencyCode, ratePerUsd, note = '', clearOv
         ratePerUsd: Number(numRate.toFixed(6)),
         note: String(note || 'Verified by System Developer').trim().slice(0, 200),
         updatedAt: nowIso,
-        updatedBy: actor?.email || 'gabosei48@gmail.com'
+        updatedBy: actor?.email || 'SYSTEM_DEVELOPER'
       };
       const history = Array.isArray(prevState.rateHistory) ? [...prevState.rateHistory] : [];
       history.unshift({
@@ -387,7 +387,7 @@ function developerVerifyOrSetRate({ currencyCode, ratePerUsd, note = '', clearOv
         previousRate: Number(prevRate.toFixed(6)),
         newRate: Number(numRate.toFixed(6)),
         note: overrides[normCode].note,
-        actor: actor?.email || 'gabosei48@gmail.com',
+        actor: actor?.email || 'SYSTEM_DEVELOPER',
         timestamp: nowIso
       });
       return {
@@ -398,7 +398,7 @@ function developerVerifyOrSetRate({ currencyCode, ratePerUsd, note = '', clearOv
           rates: { ...buildDefaultRatesMap(), ...(prevState.rates || {}) },
           developerOverrides: overrides,
           verifiedAt: nowIso,
-          verifiedBy: actor?.email || 'gabosei48@gmail.com',
+          verifiedBy: actor?.email || 'SYSTEM_DEVELOPER',
           rateHistory: history.slice(0, 100)
         }
       };
@@ -414,7 +414,7 @@ function developerVerifyOrSetRate({ currencyCode, ratePerUsd, note = '', clearOv
         action: 'DEVELOPER_OVERRIDE_CLEARED',
         currencyCode: normCode,
         previousRate: Number(prevRate.toFixed(6)),
-        actor: actor?.email || 'gabosei48@gmail.com',
+        actor: actor?.email || 'SYSTEM_DEVELOPER',
         timestamp: nowIso
       });
       return {
@@ -423,7 +423,7 @@ function developerVerifyOrSetRate({ currencyCode, ratePerUsd, note = '', clearOv
           ...prevState,
           developerOverrides: overrides,
           verifiedAt: nowIso,
-          verifiedBy: actor?.email || 'gabosei48@gmail.com',
+          verifiedBy: actor?.email || 'SYSTEM_DEVELOPER',
           rateHistory: history.slice(0, 100)
         }
       };

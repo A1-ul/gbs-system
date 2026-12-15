@@ -6,18 +6,25 @@ import apiClient from "../../api/client/apiClient";
  * Database-backed school financial reports (Daily, Weekly, Monthly, Termly collections,
  * outstanding balances, failed/cancelled/expired, reversed/refunded, and gateway reconciliation).
  */
-export default function FinancialReportsPanel({ currencySymbol = "GHS" }) {
+export default function FinancialReportsPanel({ currencySymbol = "GHS", onUnauthorized = null }) {
   const [period, setPeriod] = useState("MONTHLY");
   const [report, setReport] = useState(null);
   const [loading, setLoading] = useState(false);
+  const [errorMsg, setErrorMsg] = useState(null);
 
   const loadReport = async (selectedPeriod = period) => {
     setLoading(true);
+    setErrorMsg(null);
     try {
       const res = await apiClient.get(`/payments/reports/summary?period=${encodeURIComponent(selectedPeriod)}`);
       setReport(res.data?.data || null);
-    } catch {
+    } catch (err) {
+      if (err?.response?.status === 401 && typeof onUnauthorized === "function") {
+        onUnauthorized(err);
+        return;
+      }
       setReport(null);
+      setErrorMsg(err?.response?.data?.message || "Unable to load verified financial report from server.");
     } finally {
       setLoading(false);
     }
@@ -61,6 +68,17 @@ export default function FinancialReportsPanel({ currencySymbol = "GHS" }) {
 
       {loading ? (
         <div style={{ padding: "16px", color: "#94a3b8", textAlign: "center" }}>Loading verified financial report...</div>
+      ) : errorMsg ? (
+        <div style={{ padding: "12px 14px", borderRadius: "8px", background: "rgba(239,68,68,0.14)", border: "1px solid rgba(239,68,68,0.4)", color: "#fecaca", display: "flex", justifyContent: "space-between", alignItems: "center", gap: "10px", fontSize: "0.84rem" }}>
+          <span>⚠️ {errorMsg}</span>
+          <button
+            type="button"
+            onClick={() => loadReport(period)}
+            style={{ background: "transparent", border: "1px solid #f87171", color: "#fecaca", borderRadius: "6px", padding: "4px 10px", fontSize: "0.76rem", fontWeight: 700, cursor: "pointer" }}
+          >
+            ↻ Retry
+          </button>
+        </div>
       ) : !report ? (
         <div style={{ padding: "14px", color: "#94a3b8" }}>No report data available for this account yet.</div>
       ) : (

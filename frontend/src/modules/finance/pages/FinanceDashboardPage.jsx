@@ -1,14 +1,17 @@
 import React, { useState, useEffect } from 'react';
-import axios from 'axios';
-import { getApiBaseUrl } from '../../../api/client/apiConfig';
+import { useNavigate } from 'react-router-dom';
+import apiClient from '../../../api/client/apiClient';
+import { clearAuthStorage } from '../../../utils/tokenStorage';
+import { getActiveCurrency, syncTenantCurrencyFromServer } from '../../../utils/currencyEngine';
 import WindowControlsBar from '../../../components/common/WindowControlsBar';
 import TopCenterSystemBanner from '../../../components/common/TopCenterSystemBanner';
 import './FinanceDashboardPage.css';
 
-const API_BASE = getApiBaseUrl();
-
 export default function FinanceDashboardPage() {
+  const navigate = useNavigate();
   const [activeTab, setActiveTab] = useState('invoices'); // 'invoices', 'payments', 'fee-schedules', 'expenses'
+  const [activeCurrency, setActiveCurrency] = useState(() => getActiveCurrency());
+  const currencySymbol = activeCurrency?.symbol || 'GH₵';
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
   const [successMsg, setSuccessMsg] = useState(null);
@@ -68,27 +71,42 @@ export default function FinanceDashboardPage() {
     notes: ''
   });
 
-  const getAuthHeaders = () => {
-    const token = localStorage.getItem('gbs_token') || localStorage.getItem('token') || sessionStorage.getItem('token');
-    return token ? { Authorization: `Bearer ${token}` } : {};
+  const check401 = (err) => {
+    if (err?.response?.status === 401) {
+      clearAuthStorage();
+      sessionStorage.clear();
+      navigate('/login/accountant');
+      return true;
+    }
+    return false;
   };
 
   useEffect(() => {
+    syncTenantCurrencyFromServer().then((c) => {
+      if (c) setActiveCurrency({ ...c, code: c.currencyCode || c.code || 'GHS', symbol: c.currencySymbol || c.symbol || 'GH₵' });
+    }).catch(() => {});
     loadAllFinancialData();
   }, []);
 
   const loadAllFinancialData = async () => {
     setLoading(true);
+    setError(null);
     try {
-      const headers = getAuthHeaders();
       const [telRes, invRes, feesRes, payRes, expRes, stuRes] = await Promise.allSettled([
-        axios.get(`${API_BASE}/finance/telemetry`, { headers }),
-        axios.get(`${API_BASE}/finance/invoices`, { headers }),
-        axios.get(`${API_BASE}/finance/fee-structures`, { headers }),
-        axios.get(`${API_BASE}/finance/payments`, { headers }),
-        axios.get(`${API_BASE}/finance/expenses`, { headers }),
-        axios.get(`${API_BASE}/users?role=STUDENT`, { headers })
+        apiClient.get('/finance/telemetry'),
+        apiClient.get('/finance/invoices'),
+        apiClient.get('/finance/fee-structures'),
+        apiClient.get('/finance/payments'),
+        apiClient.get('/finance/expenses'),
+        apiClient.get('/users?role=STUDENT')
       ]);
+
+      const settled = [telRes, invRes, feesRes, payRes, expRes, stuRes];
+      const unauthorized = settled.find((r) => r.status === 'rejected' && r.reason?.response?.status === 401);
+      if (unauthorized) {
+        check401(unauthorized.reason);
+        return;
+      }
 
       if (telRes.status === 'fulfilled' && telRes.value.data.status === 'success') {
         setTelemetry(telRes.value.data.data);
@@ -112,8 +130,12 @@ export default function FinanceDashboardPage() {
           setNewInvoiceForm((prev) => ({ ...prev, studentId: list[0].id.toString() }));
         }
       }
+      if (settled.every((r) => r.status === 'rejected')) {
+        setError('Unable to reach live financial ledger endpoints. Please retry.');
+      }
     } catch (err) {
-      console.error('Failed to load financial data:', err);
+      if (check401(err)) return;
+      setError(err?.response?.data?.message || 'Failed to load financial data.');
     } finally {
       setLoading(false);
     }
@@ -135,7 +157,7 @@ export default function FinanceDashboardPage() {
         academicTerm: newInvoiceForm.academicTerm,
         dueDate: newInvoiceForm.dueDate || undefined
       };
-      const res = await axios.post(`${API_BASE}/finance/invoices`, payload, { headers: getAuthHeaders() });
+      const res = await apiClient.post('/finance/invoices', payload);
       if (res.data.status === 'success') {
         setInvoices([res.data.data.invoice, ...invoices]);
         setSuccessMsg(`Invoice ${res.data.data.invoice.invoiceNumber} generated successfully!`);
@@ -143,6 +165,7 @@ export default function FinanceDashboardPage() {
         refreshTelemetry();
       }
     } catch (err) {
+      if (check401(err)) return;
       setError(err.response?.data?.message || err.message || 'Invoice generation failed.');
     } finally {
       setLoading(false);
@@ -163,17 +186,18 @@ export default function FinanceDashboardPage() {
         transactionRef: paymentForm.transactionRef || undefined,
         notes: paymentForm.notes || undefined
       };
-      const res = await axios.post(`${API_BASE}/finance/payments`, payload, { headers: getAuthHeaders() });
+      const res = await apiClient.post('/finance/payments', payload);
       if (res.data.status === 'success') {
         const { payment, updatedInvoice } = res.data.data;
         setPayments([payment, ...payments]);
         setInvoices(invoices.map((inv) => (inv.id === updatedInvoice.id ? { ...inv, ...updatedInvoice } : inv)));
-        setSuccessMsg(`Payment of $${payment.amountPaid} recorded! Receipt: ${payment.receiptNumber}`);
+        setSuccessMsg(`Payment of ${currencySymbol}${payment.amountPaid} recorded! Receipt: ${payment.receiptNumber}`);
         setSelectedInvoiceForPayment(null);
         setPaymentForm({ invoiceId: '', amountPaid: '', paymentMethod: 'BANK_TRANSFER', transactionRef: '', notes: '' });
         refreshTelemetry();
       }
     } catch (err) {
+      if (check401(err)) return;
       setError(err.response?.data?.message || err.message || 'Payment recording failed.');
     } finally {
       setLoading(false);
@@ -187,13 +211,14 @@ export default function FinanceDashboardPage() {
     setError(null);
     setSuccessMsg(null);
     try {
-      const res = await axios.post(`${API_BASE}/finance/fee-structures`, newFeeForm, { headers: getAuthHeaders() });
+      const res = await apiClient.post('/finance/fee-structures', newFeeForm);
       if (res.data.status === 'success') {
         setFeeStructures([res.data.data.feeStructure, ...feeStructures]);
         setSuccessMsg(`Fee Schedule '${res.data.data.feeStructure.name}' created!`);
         setNewFeeModal(false);
       }
     } catch (err) {
+      if (check401(err)) return;
       setError(err.response?.data?.message || err.message || 'Fee schedule creation failed.');
     } finally {
       setLoading(false);
@@ -207,7 +232,7 @@ export default function FinanceDashboardPage() {
     setError(null);
     setSuccessMsg(null);
     try {
-      const res = await axios.post(`${API_BASE}/finance/expenses`, newExpenseForm, { headers: getAuthHeaders() });
+      const res = await apiClient.post('/finance/expenses', newExpenseForm);
       if (res.data.status === 'success') {
         setExpenses([res.data.data.expense, ...expenses]);
         setSuccessMsg(`Operating expense '${res.data.data.expense.title}' logged!`);
@@ -215,6 +240,7 @@ export default function FinanceDashboardPage() {
         refreshTelemetry();
       }
     } catch (err) {
+      if (check401(err)) return;
       setError(err.response?.data?.message || err.message || 'Expense logging failed.');
     } finally {
       setLoading(false);
@@ -223,10 +249,10 @@ export default function FinanceDashboardPage() {
 
   const refreshTelemetry = async () => {
     try {
-      const res = await axios.get(`${API_BASE}/finance/telemetry`, { headers: getAuthHeaders() });
+      const res = await apiClient.get('/finance/telemetry');
       if (res.data.status === 'success') setTelemetry(res.data.data);
     } catch (err) {
-      console.warn('Telemetry refresh note:', err);
+      check401(err);
     }
   };
 
@@ -259,25 +285,25 @@ export default function FinanceDashboardPage() {
               <div className="metric-pill">
                 <span className="metric-label">Total Billed</span>
                 <span className="metric-val highlight-cyan">
-                  ${telemetry?.revenue?.totalInvoiced?.toLocaleString() ?? '145,000'}
+                  {currencySymbol}{Number(telemetry?.revenue?.totalInvoiced ?? 0).toLocaleString()}
                 </span>
               </div>
               <div className="metric-pill">
                 <span className="metric-label">Total Collected</span>
                 <span className="metric-val highlight-emerald">
-                  ${telemetry?.revenue?.totalCollected?.toLocaleString() ?? '112,500'}
+                  {currencySymbol}{Number(telemetry?.revenue?.totalCollected ?? 0).toLocaleString()}
                 </span>
               </div>
               <div className="metric-pill">
                 <span className="metric-label">Outstanding Receivables</span>
                 <span className="metric-val highlight-orange">
-                  ${telemetry?.revenue?.totalOutstanding?.toLocaleString() ?? '32,500'}
+                  {currencySymbol}{Number(telemetry?.revenue?.totalOutstanding ?? 0).toLocaleString()}
                 </span>
               </div>
               <div className="metric-pill">
                 <span className="metric-label">Collection Efficiency</span>
                 <span className="metric-val highlight-gold">
-                  {telemetry?.revenue?.collectionRate ?? 77.6}%
+                  {Number(telemetry?.revenue?.collectionRate ?? 0)}%
                 </span>
               </div>
             </div>
@@ -394,9 +420,9 @@ export default function FinanceDashboardPage() {
                       <div className="sub-text">{inv.student?.email}</div>
                     </td>
                     <td>{inv.title}</td>
-                    <td><strong>${inv.netAmount.toLocaleString()}</strong></td>
-                    <td className="text-emerald">${inv.paidAmount.toLocaleString()}</td>
-                    <td className="text-orange"><strong>${inv.balanceDue.toLocaleString()}</strong></td>
+                    <td><strong>{currencySymbol}{inv.netAmount.toLocaleString()}</strong></td>
+                    <td className="text-emerald">{currencySymbol}{inv.paidAmount.toLocaleString()}</td>
+                    <td className="text-orange"><strong>{currencySymbol}{inv.balanceDue.toLocaleString()}</strong></td>
                     <td>{new Date(inv.dueDate).toLocaleDateString()}</td>
                     <td>
                       <span className={`status-badge status-${inv.status.toLowerCase()}`}>
@@ -418,7 +444,7 @@ export default function FinanceDashboardPage() {
                             });
                           }}
                         >
-                          💳 Collect ${inv.balanceDue}
+                          💳 Collect {currencySymbol}{inv.balanceDue}
                         </button>
                       ) : (
                         <span className="paid-check">✓ Settled</span>
@@ -439,7 +465,7 @@ export default function FinanceDashboardPage() {
             <span className="summary-text">
               Total Recorded Payments: <strong>{payments.length}</strong> | Reconciled Volume:{' '}
               <strong className="text-emerald">
-                ${payments.reduce((acc, p) => acc + p.amountPaid, 0).toLocaleString()}
+                {currencySymbol}{payments.reduce((acc, p) => acc + p.amountPaid, 0).toLocaleString()}
               </strong>
             </span>
           </div>
@@ -462,7 +488,7 @@ export default function FinanceDashboardPage() {
                   <tr key={p.id}>
                     <td><code>{p.receiptNumber}</code></td>
                     <td><code>{p.invoice?.invoiceNumber || `INV-${p.invoiceId}`}</code></td>
-                    <td className="text-emerald"><strong>${p.amountPaid.toLocaleString()}</strong></td>
+                    <td className="text-emerald"><strong>{currencySymbol}{p.amountPaid.toLocaleString()}</strong></td>
                     <td><span className="method-pill">{p.paymentMethod}</span></td>
                     <td><span className="txn-ref">{p.transactionRef || 'N/A'}</span></td>
                     <td><span className="status-badge status-paid">{p.gatewayStatus}</span></td>
@@ -490,7 +516,7 @@ export default function FinanceDashboardPage() {
               <div key={f.id} className="fee-card">
                 <div className="fee-card-top">
                   <span className="fee-category-badge">{f.category}</span>
-                  <span className="fee-amount">${f.amount.toLocaleString()}</span>
+                  <span className="fee-amount">{currencySymbol}{f.amount.toLocaleString()}</span>
                 </div>
                 <h3 className="fee-name">{f.name}</h3>
                 <div className="fee-code">Code: <code>{f.code}</code></div>
@@ -510,8 +536,8 @@ export default function FinanceDashboardPage() {
           <div className="control-bar-glass">
             <div className="margin-indicator">
               <span>Net Operating Cash Flow:</span>
-              <strong className={telemetry?.operatingSummary?.netOperatingMargin >= 0 ? 'text-emerald' : 'text-orange'}>
-                ${telemetry?.operatingSummary?.netOperatingMargin?.toLocaleString() ?? '75,000'}
+              <strong className={(telemetry?.operatingSummary?.netOperatingMargin ?? 0) >= 0 ? 'text-emerald' : 'text-orange'}>
+                {currencySymbol}{Number(telemetry?.operatingSummary?.netOperatingMargin ?? 0).toLocaleString()}
               </strong>
             </div>
             <button className="btn-primary" onClick={() => setNewExpenseModal(true)}>
@@ -539,7 +565,7 @@ export default function FinanceDashboardPage() {
                     <td><span className="method-pill">{exp.category}</span></td>
                     <td><strong>{exp.title}</strong></td>
                     <td>{exp.vendorName || 'School Internal'}</td>
-                    <td className="text-orange"><strong>${exp.amount.toLocaleString()}</strong></td>
+                    <td className="text-orange"><strong>{currencySymbol}{exp.amount.toLocaleString()}</strong></td>
                     <td><span className="status-badge status-paid">{exp.paymentStatus}</span></td>
                     <td>{new Date(exp.incurredAt).toLocaleDateString()}</td>
                   </tr>
@@ -593,7 +619,7 @@ export default function FinanceDashboardPage() {
                   <option value="">Custom Item</option>
                   {feeStructures.map((f) => (
                     <option key={f.id} value={f.id}>
-                      {f.name} (${f.amount})
+                      {f.name} ({currencySymbol}{f.amount})
                     </option>
                   ))}
                 </select>
@@ -610,7 +636,7 @@ export default function FinanceDashboardPage() {
                 />
               </div>
               <div className="form-group">
-                <label>Gross Amount ($):</label>
+                <label>Gross Amount ({currencySymbol}):</label>
                 <input
                   type="number"
                   step="0.01"
@@ -622,7 +648,7 @@ export default function FinanceDashboardPage() {
                 />
               </div>
               <div className="form-group">
-                <label>Scholarship / Discount ($):</label>
+                <label>Scholarship / Discount ({currencySymbol}):</label>
                 <input
                   type="number"
                   step="0.01"
@@ -656,11 +682,11 @@ export default function FinanceDashboardPage() {
             <form onSubmit={handleRecordPayment}>
               <div className="invoice-summary-box">
                 <div><strong>Student:</strong> {selectedInvoiceForPayment.student?.firstName} {selectedInvoiceForPayment.student?.lastName}</div>
-                <div><strong>Total Billed:</strong> ${selectedInvoiceForPayment.netAmount.toLocaleString()}</div>
-                <div><strong>Balance Remaining:</strong> <span className="text-orange">${selectedInvoiceForPayment.balanceDue.toLocaleString()}</span></div>
+                <div><strong>Total Billed:</strong> {currencySymbol}{selectedInvoiceForPayment.netAmount.toLocaleString()}</div>
+                <div><strong>Balance Remaining:</strong> <span className="text-orange">{currencySymbol}{selectedInvoiceForPayment.balanceDue.toLocaleString()}</span></div>
               </div>
               <div className="form-group">
-                <label>Amount to Collect ($):</label>
+                <label>Amount to Collect ({currencySymbol}):</label>
                 <input
                   type="number"
                   step="0.01"
@@ -755,7 +781,7 @@ export default function FinanceDashboardPage() {
                 </select>
               </div>
               <div className="form-group">
-                <label>Amount ($):</label>
+                <label>Amount ({currencySymbol}):</label>
                 <input
                   type="number"
                   step="0.01"
@@ -824,7 +850,7 @@ export default function FinanceDashboardPage() {
                 />
               </div>
               <div className="form-group">
-                <label>Amount ($):</label>
+                <label>Amount ({currencySymbol}):</label>
                 <input
                   type="number"
                   step="0.01"

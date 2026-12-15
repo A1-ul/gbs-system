@@ -58,11 +58,17 @@ export default function AccountantDashboard() {
       }
     };
     const onVoiceTab = (e) => { if (e?.detail?.tab) setActiveTab(e.detail.tab); };
+    const onGuideSwitchTab = (e) => {
+      const target = e?.detail?.tab || e?.detail?.tabId;
+      if (target) setActiveTab(target);
+    };
     window.addEventListener("gbs_user_avatar_changed", handleAvatarChange);
     window.addEventListener("gbs_open_dashboard_tab", onVoiceTab);
+    window.addEventListener("gbs_guide_switch_tab", onGuideSwitchTab);
     return () => {
       window.removeEventListener("gbs_user_avatar_changed", handleAvatarChange);
       window.removeEventListener("gbs_open_dashboard_tab", onVoiceTab);
+      window.removeEventListener("gbs_guide_switch_tab", onGuideSwitchTab);
     };
   }, []);
 
@@ -77,6 +83,18 @@ export default function AccountantDashboard() {
   const [salaryProfiles, setSalaryProfiles] = useState([]);
   const [primaryApproverName, setPrimaryApproverName] = useState("Institutional Headmaster");
   const [auditDigestHex, setAuditDigestHex] = useState("LIVE-SYNC-PENDING");
+
+  const handleChildFeedback = (msgOrObj, isErr = false) => {
+    if (!msgOrObj) return;
+    if (typeof msgOrObj === "object") {
+      setFeedback({
+        type: msgOrObj.type === "error" || isErr ? "error" : "success",
+        message: msgOrObj.message || msgOrObj.text || ""
+      });
+      return;
+    }
+    setFeedback({ type: isErr ? "error" : "success", message: String(msgOrObj) });
+  };
 
   useEffect(() => {
     if (feedback && typeof window !== "undefined" && typeof window.showGBSOpenNotice === "function") {
@@ -128,12 +146,14 @@ export default function AccountantDashboard() {
     };
     syncBranding();
     window.addEventListener("storage", syncBranding);
+    window.addEventListener("gbs_school_branding_updated", syncBranding);
     window.addEventListener("gbs_school_name_updated", syncBranding);
     window.addEventListener("gbs_school_logo_updated", syncBranding);
     window.addEventListener("gbs_custom_logo_updated", syncBranding);
 
     return () => {
       window.removeEventListener("storage", syncBranding);
+      window.removeEventListener("gbs_school_branding_updated", syncBranding);
       window.removeEventListener("gbs_school_name_updated", syncBranding);
       window.removeEventListener("gbs_school_logo_updated", syncBranding);
       window.removeEventListener("gbs_custom_logo_updated", syncBranding);
@@ -179,24 +199,21 @@ export default function AccountantDashboard() {
 
   const isDemoTenant = isDemoSandboxMode();
 
-  // 🎓 Alumni Pledges & Philanthropic Gifts State
+  // 🎓 Alumni Pledges & Philanthropic Gifts State (Server-Hydrated — Zero Cross-Tenant LocalStorage Leakage)
   const [alumniPledges, setAlumniPledges] = useState(() => {
-    try {
-      const stored = JSON.parse(localStorage.getItem("gbs_alumni_pledges_and_gifts") || "[]");
-      if (Array.isArray(stored) && stored.length > 0) return stored;
-    } catch { }
     if (!isDemoTenant) return [];
     return [
       {
         id: "ALM-PLG-001",
         donorName: "Dr. Kwesi Appiah",
         gradClass: "Class of 2008",
-        contact: "+233-24-490-1122",
+        contact: "On file (Demo)",
         email: "k.appiah@alumni.org",
         campaign: "Advanced STEM Robotics & AI Innovation Lab",
         pledgedAmount: 25000,
         redeemedAmount: 25000,
         fulfillmentStatus: "FULFILLED",
+        bursarVerified: true,
         paymentMethod: "Stanbic Bank Wire",
         date: "2026-10-15",
         receiptRef: "GBS-ALM-REC-1084"
@@ -205,12 +222,13 @@ export default function AccountantDashboard() {
         id: "ALM-PLG-002",
         donorName: "Hon. Patricia Mensah",
         gradClass: "Class of 2012",
-        contact: "+233-20-811-3344",
+        contact: "On file (Demo)",
         email: "p.mensah@parliament.gov.gh",
         campaign: "Institutional Digital Library & E-Books Vault",
         pledgedAmount: 15000,
         redeemedAmount: 10000,
         fulfillmentStatus: "PARTIALLY_FULFILLED",
+        bursarVerified: true,
         paymentMethod: "MTN Mobile Money",
         date: "2026-10-28",
         receiptRef: "GBS-ALM-REC-1092"
@@ -219,12 +237,13 @@ export default function AccountantDashboard() {
         id: "ALM-PLG-003",
         donorName: "Michael B. Osei",
         gradClass: "Class of 2015",
-        contact: "+233-55-772-9011",
+        contact: "On file (Demo)",
         email: "m.osei@venturecapital.io",
         campaign: "Campus Sports Complex & Gymnasium Upgrades",
         pledgedAmount: 10000,
         redeemedAmount: 0,
         fulfillmentStatus: "PLEDGED",
+        bursarVerified: true,
         paymentMethod: "Pledged (Pending Call)",
         date: "2026-11-02",
         receiptRef: "GBS-ALM-REC-1105"
@@ -233,18 +252,21 @@ export default function AccountantDashboard() {
         id: "ALM-PLG-004",
         donorName: "Nana Ama Darko",
         gradClass: "Class of 2005",
-        contact: "+233-27-665-4321",
+        contact: "On file (Demo)",
         email: "na.darko@globalhealth.org",
         campaign: "Need-Based Girls in STEM Scholarship Endowment",
         pledgedAmount: 50000,
         redeemedAmount: 50000,
         fulfillmentStatus: "FULFILLED",
+        bursarVerified: true,
         paymentMethod: "Ecobank Direct Swift",
         date: "2026-09-20",
         receiptRef: "GBS-ALM-REC-1044"
       }
     ];
   });
+  const [confirmDeleteAlumniGiftId, setConfirmDeleteAlumniGiftId] = useState(null);
+  const [alumniActionBusyId, setAlumniActionBusyId] = useState(null);
 
   useEffect(() => {
     let active = true;
@@ -315,9 +337,6 @@ export default function AccountantDashboard() {
 
       const updated = [savedRecord, ...alumniPledges.filter((x) => String(x.id) !== String(savedRecord.id))];
       setAlumniPledges(updated);
-      try {
-        localStorage.setItem("gbs_alumni_pledges_and_gifts", JSON.stringify(updated));
-      } catch { }
 
       setFeedback({
         type: "success",
@@ -343,6 +362,56 @@ export default function AccountantDashboard() {
         type: "error",
         message: err?.response?.data?.message || "Could not save this alumni gift. Please check the details and try again."
       });
+    }
+  };
+
+  const handleVerifyAlumniGift = async (gift) => {
+    if (!gift?.id) return;
+    setAlumniActionBusyId(gift.id);
+    try {
+      const pledged = Number(gift.pledgedAmount || 0);
+      const res = await apiClient.patch(`/finance/alumni-gifts/${encodeURIComponent(gift.id)}`, {
+        redeemedAmount: pledged,
+        fulfillmentStatus: "FULFILLED"
+      });
+      const updatedGift = res?.data?.data?.gift;
+      if (updatedGift) {
+        setAlumniPledges((prev) => prev.map((x) => (String(x.id) === String(gift.id) ? updatedGift : x)));
+      }
+      setFeedback({
+        type: "success",
+        message: res?.data?.message || `Alumni gift ${gift.receiptRef} verified & marked FULFILLED.`
+      });
+    } catch (err) {
+      if (checkUnauthorizedAndHandle(err)) return;
+      setFeedback({
+        type: "error",
+        message: err?.response?.data?.message || "Could not verify alumni gift on server."
+      });
+    } finally {
+      setAlumniActionBusyId(null);
+    }
+  };
+
+  const handleDeleteAlumniGift = async (gift) => {
+    if (!gift?.id) return;
+    setAlumniActionBusyId(gift.id);
+    try {
+      await apiClient.delete(`/finance/alumni-gifts/${encodeURIComponent(gift.id)}`);
+      setAlumniPledges((prev) => prev.filter((x) => String(x.id) !== String(gift.id)));
+      setConfirmDeleteAlumniGiftId(null);
+      setFeedback({
+        type: "success",
+        message: `Alumni gift record ${gift.receiptRef || gift.id} removed from ledger.`
+      });
+    } catch (err) {
+      if (checkUnauthorizedAndHandle(err)) return;
+      setFeedback({
+        type: "error",
+        message: err?.response?.data?.message || "Could not delete alumni gift record."
+      });
+    } finally {
+      setAlumniActionBusyId(null);
     }
   };
 
@@ -1333,7 +1402,10 @@ export default function AccountantDashboard() {
     }
   };
 
-  const handleLogout = () => {
+  const handleLogout = async () => {
+    try {
+      await apiClient.post("/auth/logout");
+    } catch { }
     clearAuthStorage();
     sessionStorage.clear();
     navigate("/login/accountant");
@@ -1465,7 +1537,7 @@ export default function AccountantDashboard() {
             { id: "aq_deb", label: "Debtor Ledger", icon: "⏳", targetTab: "debtors" },
             { id: "aq_exp", label: "School Expenses", icon: "📉", targetTab: "expenses" },
             { id: "aq_st", label: "Statements", icon: "📊", targetTab: "statements" },
-            { id: "aq_pr", label: "Staff Payroll", icon: "💼", targetTab: "payroll" }
+            { id: "aq_pr", label: "Staff Payroll", icon: "💼", targetTab: "expenses" }
           ],
           activitiesViewAllTab: "invoices",
           recentActivities: (invoices.length > 0
@@ -1473,7 +1545,7 @@ export default function AccountantDashboard() {
                 id: inv.id || `acc_inv_${i}`,
                 icon: String(inv.status || "").toUpperCase() === "PAID" ? "✅" : "🧾",
                 tone: String(inv.status || "").toUpperCase() === "PAID" ? "green" : "gold",
-                text: `Invoice ${inv.invoiceNumber || inv.id}: ${currencySymbol}${Number(inv.totalAmount || inv.amount || 0).toLocaleString()} (${inv.status || "OPEN"})`,
+                text: `Invoice ${inv.invoiceNumber || inv.id}: ${currencySymbol}${Number(inv.netAmount ?? inv.totalAmount ?? inv.amount ?? 0).toLocaleString()} (${inv.status || "OPEN"})`,
                 time: inv.createdAt ? new Date(inv.createdAt).toLocaleDateString() : "Active",
                 targetTab: "invoices"
               }))
@@ -1495,7 +1567,7 @@ export default function AccountantDashboard() {
         activeTab={activeTab}
         onSelectTab={(id) => setActiveTab(id)}
         searchPlaceholder="Search invoices, debtors, gateways, payroll, reports..."
-        searchValue={searchQuery}
+        searchQuery={searchQuery}
         onSearchChange={setSearchQuery}
         notificationCount={filteredDebtors.filter((d) => Number(d.totalArrears || 0) > 0).length}
         onNotificationsClick={() => setActiveTab("debtors")}
@@ -1529,7 +1601,7 @@ export default function AccountantDashboard() {
               variant="GLOBAL_RECEIVER"
               userRole="ACCOUNTANT"
               currentUser={currentUser}
-              onFeedback={(msg, isErr) => setFeedback({ type: isErr ? "error" : "success", message: msg })}
+              onFeedback={handleChildFeedback}
             />
             {showCurrencySelectorPanel && (
               <div
@@ -1668,6 +1740,76 @@ export default function AccountantDashboard() {
               <span>{feedback.message}</span>
             </div>
           )}
+
+          {/* Global Accountant Search Quick-Jump Panel */}
+          {normalizedGlobalQuery && (() => {
+            const matchedPayments = reconciledPayments.filter((p) =>
+              matchesGlobalQuery(p.receiptNumber, p.reference, p.studentName, p.indexNumber, p.studentClass, p.paidByName, p.paymentMethod)
+            );
+            const matchedMatrix = classFeeMatrix.filter((c) =>
+              matchesGlobalQuery(c.className, c.classCode, c.tier)
+            );
+            const buckets = [
+              { id: "invoices", label: "Invoices", count: filteredInvoices.length },
+              { id: "payments", label: "Payments", count: matchedPayments.length },
+              { id: "debtors", label: "Debtors", count: filteredDebtors.length },
+              { id: "fee-structures", label: "Fee Schedules", count: filteredFeeStructures.length },
+              { id: "matrix", label: "Class Matrix", count: matchedMatrix.length },
+              { id: "expenses", label: "Expenses", count: filteredExpenses.length },
+              { id: "alumni-gifts", label: "Alumni Gifts", count: filteredAlumniPledges.length },
+              { id: "headmaster-procurement", label: "Procurements", count: filteredHeadmasterPurchases.length }
+            ];
+            const totalHits = buckets.reduce((sum, b) => sum + b.count, 0);
+            return (
+              <div
+                data-testid="accountant-global-search-panel"
+                style={{
+                  background: "rgba(15, 23, 42, 0.92)",
+                  border: "1.5px solid #38bdf8",
+                  borderRadius: "12px",
+                  padding: "12px 16px",
+                  marginBottom: "1rem",
+                  display: "flex",
+                  flexDirection: "column",
+                  gap: "8px"
+                }}
+              >
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "8px" }}>
+                  <span style={{ color: "#e2e8f0", fontSize: "0.84rem", fontWeight: 700 }}>
+                    🔎 Global Bursary Search for &ldquo;{searchQuery}&rdquo; — <strong style={{ color: "#38bdf8" }}>{totalHits}</strong> match(es) across ledgers
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setSearchQuery("")}
+                    style={{ background: "transparent", border: "1px solid #475569", color: "#cbd5e1", borderRadius: "6px", padding: "3px 10px", fontSize: "0.75rem", cursor: "pointer", fontWeight: 700 }}
+                  >
+                    ✕ Clear Search
+                  </button>
+                </div>
+                <div style={{ display: "flex", flexWrap: "wrap", gap: "6px" }}>
+                  {buckets.map((b) => (
+                    <button
+                      key={b.id}
+                      type="button"
+                      onClick={() => setActiveTab(b.id)}
+                      style={{
+                        background: activeTab === b.id ? "#0284c7" : b.count > 0 ? "rgba(56, 189, 248, 0.16)" : "rgba(148, 163, 184, 0.1)",
+                        border: `1px solid ${b.count > 0 ? "#38bdf8" : "#334155"}`,
+                        color: b.count > 0 ? "#f8fafc" : "#64748b",
+                        borderRadius: "8px",
+                        padding: "4px 10px",
+                        fontSize: "0.75rem",
+                        fontWeight: 700,
+                        cursor: "pointer"
+                      }}
+                    >
+                      {b.label} ({b.count})
+                    </button>
+                  ))}
+                </div>
+              </div>
+            );
+          })()}
 
           {/* Global Staff Welcome Prompt & Duty Clock-In / Clock-Out Desk (Greets Bursar/Accountant Immediately Upon Login) */}
           <div className="gbs-overview-only">
@@ -2515,6 +2657,7 @@ export default function AccountantDashboard() {
                 currencySymbol={activeCurrency?.code || currencySymbol || "GHS"}
                 allowConfigEdit={true}
                 title="Institutional Payment Gateways & Reference Verification"
+                onUnauthorized={checkUnauthorizedAndHandle}
               />
             </div>
           )}
@@ -2530,13 +2673,16 @@ export default function AccountantDashboard() {
               if (paymentPayerFilter === "STUDENT" && pRole !== "STUDENT") return false;
               if (paymentPayerFilter === "PARENT" && pRole !== "PARENT") return false;
               if (paymentPayerFilter === "OFFICE" && (pRole === "STUDENT" || pRole === "PARENT")) return false;
+              if (!matchesGlobalQuery(p.receiptNumber, p.reference, p.studentName, p.indexNumber, p.studentClass, p.paidByName, p.paymentMethod)) {
+                return false;
+              }
               if (paymentDateFilter === "ALL") return true;
               const pDate = p.paidAt?.split(" ")[0] || "";
               if (paymentDateFilter === "TODAY") return pDate === today;
               if (paymentDateFilter === "YESTERDAY") return pDate === yesterday;
               if (paymentDateFilter === "PAST_7_DAYS") return pDate >= sevenDaysAgo && pDate <= today;
               if (paymentDateFilter === "THIS_MONTH") return pDate.startsWith(thisMonth);
-              return matchesGlobalQuery(p.receiptNumber, p.reference, p.studentName, p.indexNumber, p.studentClass, p.paidByName, p.paymentMethod);
+              return true;
             });
 
             const totalGroupedAmount = filteredReconciledPayments
@@ -3038,7 +3184,10 @@ export default function AccountantDashboard() {
               </div>
 
               {/* Live Database Multi-Gateway & Period Financial Report */}
-              <FinancialReportsPanel currencySymbol={activeCurrency?.code || currencySymbol || "GHS"} />
+              <FinancialReportsPanel
+                currencySymbol={activeCurrency?.code || currencySymbol || "GHS"}
+                onUnauthorized={checkUnauthorizedAndHandle}
+              />
 
               {/* Financial Summary Cards (Strict Live Database Figures; Demo Preview Only in Demo Sandbox) */}
               {(() => {
@@ -3142,7 +3291,10 @@ export default function AccountantDashboard() {
                 </h3>
                 <div style={{ display: "flex", gap: "6px", alignItems: "center", flexWrap: "wrap" }}>
                   <span style={{ fontSize: "0.8rem", color: "#94a3b8", fontWeight: 700 }}>Filter Year:</span>
-                  {["ALL", "2025", "2024", "2023", "2022"].map((yr) => (
+                  {["ALL", ...Array.from(new Set([
+                    ...archivedYears.map((ay) => String(ay.yearNumber || ay.archiveYear || "")).filter(Boolean),
+                    String(currentFinancialYear)
+                  ])).sort((a, b) => Number(b) - Number(a))].map((yr) => (
                     <button
                       key={yr}
                       type="button"
@@ -3318,7 +3470,7 @@ export default function AccountantDashboard() {
                         ...debtorsList.map(d => [
                           d.studentName,
                           d.studentClass,
-                          d.parentContact || "N/A",
+                          d.parentPhone || d.parentContact || "N/A",
                           d.totalArrears.toFixed(2),
                           d.status,
                           d.registrationBlocked ? "BLOCKED" : "CLEARED",
@@ -3923,6 +4075,11 @@ export default function AccountantDashboard() {
                                 <span className={`badge-status ${p.fulfillmentStatus === "FULFILLED" ? "badge-present" : p.fulfillmentStatus === "PARTIALLY_FULFILLED" ? "badge-late" : "badge-absent"}`}>
                                   {p.fulfillmentStatus === "FULFILLED" ? "✓ FULFILLED" : p.fulfillmentStatus === "PARTIALLY_FULFILLED" ? "⏳ PARTIAL" : "☐ PLEDGED"}
                                 </span>
+                                {p.bursarVerified === false && (
+                                  <div style={{ fontSize: "0.68rem", color: "#fbbf24", marginTop: "3px", fontWeight: 700 }}>
+                                    ⏳ Pending Bursar Verification
+                                  </div>
+                                )}
                               </td>
                               <td style={{ fontSize: "0.78rem", color: "#cbd5e1" }}>
                                 <div>{p.paymentMethod}</div>
@@ -3999,6 +4156,79 @@ export default function AccountantDashboard() {
                                   >
                                     🖨️ Receipt
                                   </button>
+                                  {(p.fulfillmentStatus !== "FULFILLED" || p.bursarVerified === false) && (
+                                    <button
+                                      type="button"
+                                      disabled={alumniActionBusyId === p.id}
+                                      onClick={() => handleVerifyAlumniGift(p)}
+                                      style={{
+                                        background: "rgba(245, 158, 11, 0.18)",
+                                        border: "1px solid #f59e0b",
+                                        color: "#fbbf24",
+                                        borderRadius: "6px",
+                                        padding: "4px 8px",
+                                        fontSize: "0.72rem",
+                                        fontWeight: 700,
+                                        cursor: "pointer"
+                                      }}
+                                    >
+                                      {alumniActionBusyId === p.id ? "⏳..." : "✓ Verify & Settle"}
+                                    </button>
+                                  )}
+                                  {confirmDeleteAlumniGiftId === p.id ? (
+                                    <>
+                                      <button
+                                        type="button"
+                                        disabled={alumniActionBusyId === p.id}
+                                        onClick={() => handleDeleteAlumniGift(p)}
+                                        style={{
+                                          background: "#dc2626",
+                                          border: "1px solid #ef4444",
+                                          color: "#fff",
+                                          borderRadius: "6px",
+                                          padding: "4px 8px",
+                                          fontSize: "0.72rem",
+                                          fontWeight: 700,
+                                          cursor: "pointer"
+                                        }}
+                                      >
+                                        Confirm Remove
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => setConfirmDeleteAlumniGiftId(null)}
+                                        style={{
+                                          background: "transparent",
+                                          border: "1px solid #64748b",
+                                          color: "#cbd5e1",
+                                          borderRadius: "6px",
+                                          padding: "4px 8px",
+                                          fontSize: "0.72rem",
+                                          fontWeight: 700,
+                                          cursor: "pointer"
+                                        }}
+                                      >
+                                        Cancel
+                                      </button>
+                                    </>
+                                  ) : (
+                                    <button
+                                      type="button"
+                                      onClick={() => setConfirmDeleteAlumniGiftId(p.id)}
+                                      style={{
+                                        background: "rgba(239, 68, 68, 0.14)",
+                                        border: "1px solid rgba(239, 68, 68, 0.45)",
+                                        color: "#fca5a5",
+                                        borderRadius: "6px",
+                                        padding: "4px 8px",
+                                        fontSize: "0.72rem",
+                                        fontWeight: 700,
+                                        cursor: "pointer"
+                                      }}
+                                    >
+                                      🗑️ Remove
+                                    </button>
+                                  )}
                                 </div>
                               </td>
                             </tr>
@@ -4219,7 +4449,8 @@ export default function AccountantDashboard() {
             <div className="role-workspace-card">
               <SchoolStationeryHubPanel
                 mode="ACCOUNTANT"
-                currentUser={(() => { try { return JSON.parse(localStorage.getItem("gbs_user") || "null") || { role: "ACCOUNTANT" }; } catch { return { role: "ACCOUNTANT" }; } })()}
+                currentUser={currentUser}
+                externalSearchQuery={searchQuery}
                 onExpenseRecorded={() => { fetchExpenses(); fetchTelemetry(); }}
               />
             </div>
@@ -4231,7 +4462,7 @@ export default function AccountantDashboard() {
                 variant="FULL_STUDIO"
                 userRole="ACCOUNTANT"
                 currentUser={currentUser}
-                onFeedback={(msg, isErr) => setFeedback({ type: isErr ? "error" : "success", message: msg })}
+                onFeedback={handleChildFeedback}
               />
             </div>
           )}
@@ -4240,7 +4471,9 @@ export default function AccountantDashboard() {
             <SchoolClinicHubPanel
               mode="ACCOUNTANT"
               currentUser={currentUser}
-              onFeedback={(msg) => setFeedback({ type: "success", message: msg })}
+              searchQuery={searchQuery}
+              onUnauthorized={checkUnauthorizedAndHandle}
+              onFeedback={handleChildFeedback}
             />
           )}
         </main>

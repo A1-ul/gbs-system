@@ -355,11 +355,11 @@ export default function AppRouter() {
           <Route path="/admin/ai" element={<AIDiagnosticsDashboard />} />
 
           {/* Phase 4: Enterprise Finance & Fee Management Engine (Master Blueprint Box 14 & 15) */}
-          <Route path="/finance" element={<FinanceDashboardPage />} />
-          <Route path="/finance/dashboard" element={<FinanceDashboardPage />} />
-          <Route path="/fees" element={<FinanceDashboardPage />} />
-          <Route path="/accounting" element={<FinanceDashboardPage />} />
-          <Route path="/admin/finance" element={<FinanceDashboardPage />} />
+          <Route path="/finance" element={<ProtectedPortalRoute loginPath="/login/accountant" allowedRoles={["ACCOUNTANT", "ADMIN", "SUPER_ADMIN", "HEADMASTER", "PRINCIPAL", "CHANCELLOR", "DEVELOPER"]}><FinanceDashboardPage /></ProtectedPortalRoute>} />
+          <Route path="/finance/dashboard" element={<ProtectedPortalRoute loginPath="/login/accountant" allowedRoles={["ACCOUNTANT", "ADMIN", "SUPER_ADMIN", "HEADMASTER", "PRINCIPAL", "CHANCELLOR", "DEVELOPER"]}><FinanceDashboardPage /></ProtectedPortalRoute>} />
+          <Route path="/fees" element={<ProtectedPortalRoute loginPath="/login/accountant" allowedRoles={["ACCOUNTANT", "ADMIN", "SUPER_ADMIN", "HEADMASTER", "PRINCIPAL", "CHANCELLOR", "DEVELOPER"]}><FinanceDashboardPage /></ProtectedPortalRoute>} />
+          <Route path="/accounting" element={<ProtectedPortalRoute loginPath="/login/accountant" allowedRoles={["ACCOUNTANT", "ADMIN", "SUPER_ADMIN", "HEADMASTER", "PRINCIPAL", "CHANCELLOR", "DEVELOPER"]}><FinanceDashboardPage /></ProtectedPortalRoute>} />
+          <Route path="/admin/finance" element={<ProtectedPortalRoute loginPath="/login/accountant" allowedRoles={["ACCOUNTANT", "ADMIN", "SUPER_ADMIN", "HEADMASTER", "PRINCIPAL", "CHANCELLOR", "DEVELOPER"]}><FinanceDashboardPage /></ProtectedPortalRoute>} />
           <Route path="/payment-callback" element={<PaymentCallbackPage />} />
 
           {/* Phase 4: Communication, Messaging & Live Real-Time Chat Engine (Master Blueprint Box 13) */}

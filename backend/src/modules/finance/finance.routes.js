@@ -31,7 +31,9 @@ router.post('/invoices', restrictTo(...BURSAR_OPS_ROLES), financeController.gene
 router.get('/invoices/:id', financeController.getInvoiceById);
 
 // 5. Payments & Gateway Transactions (Blueprint Box 14 & 15)
-router.post('/payments', restrictTo(...BURSAR_OPS_ROLES, 'PARENT', 'STUDENT'), financeController.recordPayment);
+// Direct Bursar settlement recording is strictly restricted to Bursar/Admin roles;
+// Students & Parents settle fees via /api/v1/payments/initiate (verified payment gateway flow).
+router.post('/payments', restrictTo(...BURSAR_OPS_ROLES), financeController.recordPayment);
 router.get('/payments', financeController.getPayments);
 
 // 6. Operating Expenses & Permanent Expense Archive
@@ -48,7 +50,7 @@ router.get('/loans', restrictTo(...BURSAR_OPS_ROLES, 'HR', 'TEACHER', 'STAFF', '
 router.post('/loans', restrictTo(...BURSAR_OPS_ROLES, 'HR', 'TEACHER', 'STAFF', 'SECRETARY', 'CLINIC_DOCTOR', 'CLINIC_NURSE'), financeController.createLoanApplication);
 
 // 8. Class Fee Collection Matrix & Increments (Requirement 8)
-router.get('/class-fee-matrix', financeController.getClassFeeMatrix);
+router.get('/class-fee-matrix', restrictTo(...BURSAR_OPS_ROLES, 'SECRETARY'), financeController.getClassFeeMatrix);
 router.post('/class-fee-increment', restrictTo(...BURSAR_OPS_ROLES), financeController.updateClassFeeIncrement);
 router.put('/class-fee-increment', restrictTo(...BURSAR_OPS_ROLES), financeController.updateClassFeeIncrement);
 router.post('/class-fee-matrix/apply-increment', restrictTo(...BURSAR_OPS_ROLES), financeController.updateClassFeeIncrement);

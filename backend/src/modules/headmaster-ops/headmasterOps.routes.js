@@ -295,7 +295,8 @@ router.patch('/account-audits/:id', restrictTo(...FINANCE_AUDIT_ROLES), (req, re
   const actorName = resolveActorName(req.user);
   const now = new Date().toISOString();
 
-  if (action === 'CERTIFY' && !HEADMASTER_ROLES.includes(role)) {
+  const requestedStatus = String(body.status || '').trim().toUpperCase();
+  if ((action === 'CERTIFY' || requestedStatus === 'CERTIFIED_BY_HEADMASTER') && !HEADMASTER_ROLES.includes(role)) {
     return next(new AppError('Only the Headmaster / Institutional Admin may certify an account audit.', 403));
   }
 
@@ -305,7 +306,7 @@ router.patch('/account-audits/:id', restrictTo(...FINANCE_AUDIT_ROLES), (req, re
     const base = idx !== -1 ? bucket.accountAudits[idx] : (body.fallbackAudit ? { ...body.fallbackAudit, id: String(id), tenantId: req.tenantId } : null);
     if (!base) return;
 
-    if (action === 'CERTIFY') {
+    if (action === 'CERTIFY' || (requestedStatus === 'CERTIFIED_BY_HEADMASTER' && HEADMASTER_ROLES.includes(role))) {
       updated = {
         ...base,
         status: 'CERTIFIED_BY_HEADMASTER',
@@ -316,9 +317,11 @@ router.patch('/account-audits/:id', restrictTo(...FINANCE_AUDIT_ROLES), (req, re
       };
     } else {
       const reportPayload = body.accountantReport || body.submittedReport || base.accountantReport || base.submittedReport || null;
+      const allowedSubmissionStatuses = new Set(['SUBMITTED_BY_ACCOUNTANT', 'SUBMITTED_TO_HEADMASTER', 'PENDING_ACCOUNTANT']);
+      const safeStatus = allowedSubmissionStatuses.has(requestedStatus) ? requestedStatus : 'SUBMITTED_BY_ACCOUNTANT';
       updated = {
         ...base,
-        status: body.status || 'SUBMITTED_BY_ACCOUNTANT',
+        status: safeStatus,
         accountantReport: reportPayload,
         submittedReport: reportPayload,
         submittedBy: actorName,

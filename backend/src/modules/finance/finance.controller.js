@@ -1,6 +1,7 @@
 'use strict';
 
 const financeService = require('./finance.service');
+const currencyService = require('../currency/currency.service');
 const prisma = require('../../core/database/prisma.client');
 const logger = require('../../utils/logger') || console;
 
@@ -605,6 +606,8 @@ const createAlumniGift = async (req, res, next) => {
     const tidNum = parseInt(req.tenantId || req.user?.tenantId || 1, 10) || 1;
     const tid = String(tidNum);
     const body = req.body || {};
+    const actorRole = String(req.user?.role || 'ALUMNI').trim().toUpperCase();
+    const isBursarActor = FINANCE_FULL_READ_ROLES.has(actorRole);
     const pledgedAmount = Number(body.pledgedAmount ?? body.amount);
     if (!Number.isFinite(pledgedAmount) || pledgedAmount <= 0) {
       return res.status(400).json({
@@ -612,13 +615,42 @@ const createAlumniGift = async (req, res, next) => {
         message: 'Please enter a valid gift or pledge amount greater than zero.'
       });
     }
-    const redeemedAmount = Math.max(0, Number(body.redeemedAmount || 0) || 0);
+    let redeemedAmount = 0;
+    if (body.redeemedAmount !== undefined && body.redeemedAmount !== null && String(body.redeemedAmount).trim() !== '') {
+      const parsedRedeemed = Number(body.redeemedAmount);
+      if (!Number.isFinite(parsedRedeemed) || parsedRedeemed < 0) {
+        return res.status(400).json({
+          status: 'fail',
+          message: 'Redeemed amount must be a valid non-negative number.'
+        });
+      }
+      if (parsedRedeemed > pledgedAmount) {
+        return res.status(400).json({
+          status: 'fail',
+          message: 'Redeemed amount cannot exceed the pledged amount.'
+        });
+      }
+      redeemedAmount = parsedRedeemed;
+    }
     const donorName = String(
       body.donorName || `${req.user?.firstName || ''} ${req.user?.lastName || ''}`.trim() || 'Alumni Contributor'
     ).trim();
-    const fulfillmentStatus =
-      body.fulfillmentStatus ||
-      (redeemedAmount >= pledgedAmount ? 'FULFILLED' : redeemedAmount > 0 ? 'PARTIALLY_FULFILLED' : 'PLEDGED');
+    const computedStatus =
+      redeemedAmount >= pledgedAmount ? 'FULFILLED' : redeemedAmount > 0 ? 'PARTIALLY_FULFILLED' : 'PLEDGED';
+    const ALLOWED_GIFT_STATUSES = ['PLEDGED', 'PARTIALLY_FULFILLED', 'FULFILLED'];
+    let fulfillmentStatus = computedStatus;
+    if (isBursarActor && body.fulfillmentStatus) {
+      const reqStatus = String(body.fulfillmentStatus).trim().toUpperCase();
+      if (!ALLOWED_GIFT_STATUSES.includes(reqStatus)) {
+        return res.status(400).json({
+          status: 'fail',
+          message: `Invalid fulfillmentStatus. Allowed: ${ALLOWED_GIFT_STATUSES.join(', ')}.`
+        });
+      }
+      fulfillmentStatus = reqStatus;
+    }
+    const tenantCur = currencyService.getTenantCurrency(tidNum)?.currencyCode || 'GHS';
+    const resolvedCurrency = String(body.currency || body.currencyCode || tenantCur).trim().toUpperCase();
 
     const record = {
       id: body.id || `ALM-PLG-${Date.now()}-${Math.floor(100 + Math.random() * 900)}`,
@@ -629,15 +661,19 @@ const createAlumniGift = async (req, res, next) => {
       contact: String(body.contact || '').trim(),
       email: String(body.email || req.user?.email || '').trim().toLowerCase(),
       campaign: String(body.campaign || body.purpose || 'General Campus Endowment').trim(),
-      currency: String(body.currency || 'GHS').trim().toUpperCase(),
+      currency: resolvedCurrency,
       pledgedAmount: Math.round(pledgedAmount * 100) / 100,
       redeemedAmount: Math.round(redeemedAmount * 100) / 100,
       fulfillmentStatus,
+      bursarVerified: isBursarActor,
+      verifiedBy: isBursarActor
+        ? (`${req.user?.firstName || ''} ${req.user?.lastName || ''}`.trim() || actorRole)
+        : null,
       paymentMethod: String(body.paymentMethod || 'Mobile Money / Bank Transfer').trim(),
       notes: String(body.notes || '').trim(),
       date: body.date || new Date().toISOString().split('T')[0],
       receiptRef: body.receiptRef || `GBS-ALM-REC-${Date.now().toString().slice(-6)}`,
-      recordedByRole: String(req.user?.role || 'ALUMNI').toUpperCase(),
+      recordedByRole: actorRole,
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString()
     };
@@ -684,25 +720,55 @@ const updateAlumniGift = async (req, res, next) => {
     const tid = String(tidNum);
     const targetId = String(req.params.id || '').trim();
     const body = req.body || {};
+    const ALLOWED_STATUSES = ['PLEDGED', 'PARTIALLY_FULFILLED', 'FULFILLED', 'CANCELLED'];
+
+    if (body.redeemedAmount !== undefined && body.redeemedAmount !== null && String(body.redeemedAmount).trim() !== '') {
+      const parsedRedeemed = Number(body.redeemedAmount);
+      if (!Number.isFinite(parsedRedeemed) || parsedRedeemed < 0) {
+        return res.status(400).json({
+          status: 'fail',
+          message: 'Redeemed amount must be a valid non-negative number.'
+        });
+      }
+    }
+    if (body.fulfillmentStatus !== undefined && body.fulfillmentStatus !== null && String(body.fulfillmentStatus).trim() !== '') {
+      const normStatus = String(body.fulfillmentStatus).trim().toUpperCase();
+      if (!ALLOWED_STATUSES.includes(normStatus)) {
+        return res.status(400).json({
+          status: 'fail',
+          message: `Invalid fulfillmentStatus. Allowed: ${ALLOWED_STATUSES.join(', ')}.`
+        });
+      }
+    }
+
     let updatedGift = null;
+    let validationErr = null;
 
     writePersistentStore((curr) => {
       const list = Array.isArray(curr.alumniEndowmentGifts?.[tid]) ? curr.alumniEndowmentGifts[tid] : [];
       const nextList = list.map((g) => {
         if (String(g.id) !== targetId) return g;
-        const nextRedeemed = body.redeemedAmount !== undefined ? Math.max(0, Number(body.redeemedAmount) || 0) : g.redeemedAmount;
+        const nextRedeemed = body.redeemedAmount !== undefined ? Number(body.redeemedAmount) : g.redeemedAmount;
+        if (nextRedeemed > Number(g.pledgedAmount || 0)) {
+          validationErr = 'Redeemed amount cannot exceed the pledged amount.';
+          return g;
+        }
         const nextStatus =
-          body.fulfillmentStatus ||
-          (nextRedeemed >= g.pledgedAmount ? 'FULFILLED' : nextRedeemed > 0 ? 'PARTIALLY_FULFILLED' : 'PLEDGED');
+          body.fulfillmentStatus
+            ? String(body.fulfillmentStatus).trim().toUpperCase()
+            : (nextRedeemed >= g.pledgedAmount ? 'FULFILLED' : nextRedeemed > 0 ? 'PARTIALLY_FULFILLED' : 'PLEDGED');
         updatedGift = {
           ...g,
           redeemedAmount: Math.round(nextRedeemed * 100) / 100,
-          fulfillmentStatus: String(nextStatus).toUpperCase(),
+          fulfillmentStatus: nextStatus,
+          bursarVerified: true,
           verifiedBy: `${req.user?.firstName || ''} ${req.user?.lastName || ''}`.trim() || req.user?.role || 'Accountant',
+          verifiedAt: new Date().toISOString(),
           updatedAt: new Date().toISOString()
         };
         return updatedGift;
       });
+      if (validationErr) return curr;
       return {
         ...curr,
         alumniEndowmentGifts: {
@@ -712,9 +778,18 @@ const updateAlumniGift = async (req, res, next) => {
       };
     });
 
+    if (validationErr) {
+      return res.status(400).json({ status: 'fail', message: validationErr });
+    }
     if (!updatedGift) {
       return res.status(404).json({ status: 'fail', message: 'Alumni gift record was not found.' });
     }
+
+    try {
+      if (socketServer && typeof socketServer.emitToTenant === 'function') {
+        socketServer.emitToTenant(tidNum, 'finance:alumni_gift_updated', { tenantId: tidNum, gift: updatedGift });
+      }
+    } catch (_) { }
 
     res.status(200).json({
       status: 'success',
