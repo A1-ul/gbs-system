@@ -1,10 +1,12 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useCallback } from "react";
 import { useNavigate } from "react-router-dom";
-import axiosInstance from "../../../api/client/axios";
+import apiClient from "../../../api/client/apiClient";
+import { clearAuthStorage } from "../../../utils/tokenStorage";
 import "./TenantManagementPage.css";
 
 export default function TenantManagementPage() {
   const navigate = useNavigate();
+  const isDeveloperSession = Boolean(localStorage.getItem("gbs_dev_token"));
 
   const [tenants, setTenants] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -26,7 +28,7 @@ export default function TenantManagementPage() {
     adminFirstName: "",
     adminLastName: "",
     adminEmail: "",
-    adminPassword: "Admin123!"
+    adminPassword: ""
   });
 
   // Status Lifecycle Modal State
@@ -38,24 +40,34 @@ export default function TenantManagementPage() {
   // Deep Inspection Modal State
   const [inspectTenant, setInspectTenant] = useState(null);
 
-  const fetchTenants = async () => {
+  const handleAuth401 = useCallback((err) => {
+    if (err?.response?.status === 401) {
+      clearAuthStorage({ includeDeveloper: isDeveloperSession });
+      navigate(isDeveloperSession ? "/developer-control-center/login" : "/login/admin", { replace: true });
+      return true;
+    }
+    return false;
+  }, [isDeveloperSession, navigate]);
+
+  const fetchTenants = useCallback(async () => {
     try {
       setLoading(true);
       setError(null);
-      const res = await axiosInstance.get("/tenants");
+      const res = await apiClient.get("/tenants");
       if (res.data?.status === "success") {
         setTenants(res.data.data.tenants || []);
       }
     } catch (err) {
+      if (handleAuth401(err)) return;
       setError(err.response?.data?.message || "Failed to load tenant organizations from PostgreSQL cluster.");
     } finally {
       setLoading(false);
     }
-  };
+  }, [handleAuth401]);
 
   useEffect(() => {
     fetchTenants();
-  }, []);
+  }, [fetchTenants]);
 
   const handleInputChange = (e) => {
     const { name, value } = e.target;
@@ -70,7 +82,7 @@ export default function TenantManagementPage() {
     try {
       setProvisioning(true);
       setError(null);
-      const res = await axiosInstance.post("/tenants", formData);
+      const res = await apiClient.post("/tenants", formData);
       if (res.data?.status === "success") {
         setProvisionSuccess(res.data.message || "Tenant provisioned successfully!");
         setFormData({
@@ -83,7 +95,7 @@ export default function TenantManagementPage() {
           adminFirstName: "",
           adminLastName: "",
           adminEmail: "",
-          adminPassword: "Admin123!"
+          adminPassword: ""
         });
         setTimeout(() => {
           setShowProvisionModal(false);
@@ -92,6 +104,7 @@ export default function TenantManagementPage() {
         await fetchTenants();
       }
     } catch (err) {
+      if (handleAuth401(err)) return;
       setError(err.response?.data?.message || "Failed to provision enterprise tenant.");
     } finally {
       setProvisioning(false);
@@ -103,7 +116,8 @@ export default function TenantManagementPage() {
     if (!statusModalTenant) return;
     try {
       setUpdatingStatus(true);
-      const res = await axiosInstance.patch(`/tenants/${statusModalTenant.id}/status`, {
+      setError(null);
+      const res = await apiClient.patch(`/tenants/${statusModalTenant.id}/status`, {
         status: newStatus,
         reason: statusReason
       });
@@ -113,7 +127,8 @@ export default function TenantManagementPage() {
         await fetchTenants();
       }
     } catch (err) {
-      alert(err.response?.data?.message || "Failed to update tenant status.");
+      if (handleAuth401(err)) return;
+      setError(err.response?.data?.message || "Failed to update tenant status.");
     } finally {
       setUpdatingStatus(false);
     }
@@ -134,19 +149,23 @@ export default function TenantManagementPage() {
   const totalUsersAcrossTenants = tenants.reduce((sum, t) => sum + (t._count?.users || 0), 0);
 
   return (
-    <div className="tenant-management-page">
+    <div className="tenant-management-page" data-gbs-developer-portal={isDeveloperSession ? "true" : undefined} data-gbs-no-translate="true" translate="no">
       {/* Top Navigation Bar */}
       <header className="tenant-header-bar">
         <div className="nav-brand-container">
           <img src="/assets/gbs_crest_badge.jpg" alt="GBS Crest" className="nav-crest-img" />
           <div>
             <h1 className="nav-brand-title">GBS MULTI-TENANT ARCHITECTURE</h1>
-            <span className="nav-sub-title">CENTRAL ENTERPRISE TENANT PROVISIONING & DATA ISOLATION</span>
+            <span className="nav-sub-title">CENTRAL ENTERPRISE TENANT PROVISIONING &amp; DATA ISOLATION</span>
           </div>
         </div>
         <div className="nav-action-links">
-          <button className="nav-back-btn" onClick={() => navigate("/portal/admin/dashboard")}>
-            ← Back to Admin Portal
+          <button
+            type="button"
+            className="nav-back-btn"
+            onClick={() => navigate(isDeveloperSession ? "/developer-control-center/dashboard" : "/portal/admin/dashboard")}
+          >
+            ← {isDeveloperSession ? "Back to Developer Mission Control" : "Back to Admin Portal"}
           </button>
         </div>
       </header>

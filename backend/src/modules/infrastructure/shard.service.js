@@ -7,8 +7,15 @@ function success(data, message = null) {
   return { success: true, message, data };
 }
 
-function failure(message) {
-  return { success: false, message, data: null };
+function failure(message, statusCode = 400) {
+  return { success: false, statusCode, message, data: null };
+}
+
+function parsePositiveIntStrict(val) {
+  const s = String(val ?? '').trim();
+  if (!/^\d+$/.test(s)) return null;
+  const n = parseInt(s, 10);
+  return Number.isSafeInteger(n) && n > 0 ? n : null;
 }
 
 /**
@@ -40,11 +47,11 @@ async function getAllShards() {
       shards
     });
   } catch (error) {
-    return failure(`Failed to query shard registry: ${error.message}`);
+    return failure(`Failed to query shard registry: ${error.message}`, 503);
   }
 }
 
-async function registerShard(payload) {
+async function registerShard(payload = {}) {
   try {
     const {
       shardKey,
@@ -55,10 +62,18 @@ async function registerShard(payload) {
       databaseName = 'gbs_system',
       storageCapacityGb = 500.0,
       isPrimary = false
-    } = payload;
+    } = payload || {};
 
     if (!shardKey || !name || !region || !host) {
-      return failure('shardKey, name, region, and host are required.');
+      return failure('shardKey, name, region, and host are required.', 400);
+    }
+    const cleanPort = parseInt(String(port), 10);
+    const cleanCap = parseFloat(String(storageCapacityGb));
+    if (Number.isNaN(cleanPort) || cleanPort < 1 || cleanPort > 65535) {
+      return failure('port must be a valid TCP port between 1 and 65535.', 400);
+    }
+    if (Number.isNaN(cleanCap) || cleanCap <= 0) {
+      return failure('storageCapacityGb must be a positive number.', 400);
     }
 
     const result = await prisma.$queryRawUnsafe(`
@@ -73,22 +88,38 @@ async function registerShard(payload) {
         3.50, 'ONLINE', $8, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP
       )
       RETURNING *;
-    `, shardKey, name, region, host, parseInt(port, 10), databaseName, parseFloat(storageCapacityGb), Boolean(isPrimary));
+    `, String(shardKey).trim(), String(name).trim(), String(region).trim(), String(host).trim(), cleanPort, String(databaseName).trim(), cleanCap, Boolean(isPrimary));
 
     return success(result[0], 'Database shard node registered successfully in PostgreSQL registry');
   } catch (error) {
-    return failure(`Failed to register shard node: ${error.message}`);
+    const msg = String(error?.message || '');
+    if (error?.code === '23505' || msg.includes('duplicate key') || msg.includes('23505')) {
+      return failure(`Shard key '${payload?.shardKey}' is already registered.`, 409);
+    }
+    return failure(`Failed to register shard node: ${error.message}`, 503);
   }
 }
 
-async function updateShardStatus(shardId, payload) {
+async function updateShardStatus(shardId, payload = {}) {
   try {
-    const id = parseInt(shardId, 10);
-    const { status, avgLatencyMs } = payload;
+    const id = parsePositiveIntStrict(shardId);
+    if (!id) {
+      return failure('Valid numeric shard ID is required.', 400);
+    }
+    const { status, avgLatencyMs } = payload || {};
+    const cleanStatus = status !== undefined && status !== null ? String(status).trim().toUpperCase() : null;
 
     const validStatuses = ['ONLINE', 'DEGRADED', 'OFFLINE', 'STANDBY', 'MAINTENANCE'];
-    if (status && !validStatuses.includes(status)) {
-      return failure(`Invalid shard status. Valid states: ${validStatuses.join(', ')}`);
+    if (cleanStatus && !validStatuses.includes(cleanStatus)) {
+      return failure(`Invalid shard status. Valid states: ${validStatuses.join(', ')}`, 400);
+    }
+    let cleanLatency = null;
+    if (avgLatencyMs !== undefined && avgLatencyMs !== null && String(avgLatencyMs).trim() !== '') {
+      const parsedLat = parseFloat(String(avgLatencyMs));
+      if (Number.isNaN(parsedLat) || parsedLat < 0) {
+        return failure('avgLatencyMs must be a non-negative number.', 400);
+      }
+      cleanLatency = parsedLat;
     }
 
     const result = await prisma.$queryRawUnsafe(`
@@ -99,15 +130,15 @@ async function updateShardStatus(shardId, payload) {
         updated_at = CURRENT_TIMESTAMP
       WHERE id = $3
       RETURNING *;
-    `, status || null, avgLatencyMs !== undefined ? parseFloat(avgLatencyMs) : null, id);
+    `, cleanStatus, cleanLatency, id);
 
     if (!result || result.length === 0) {
-      return failure('Shard node not found');
+      return failure(`Shard node #${id} not found.`, 404);
     }
 
     return success(result[0], 'Shard node status updated successfully');
   } catch (error) {
-    return failure(`Failed to update shard: ${error.message}`);
+    return failure(`Failed to update shard: ${error.message}`, 503);
   }
 }
 
@@ -131,7 +162,7 @@ async function getAllReplicas() {
       replicas
     });
   } catch (error) {
-    return failure(`Failed to query replica status: ${error.message}`);
+    return failure(`Failed to query replica status: ${error.message}`, 503);
   }
 }
 
@@ -152,7 +183,7 @@ async function checkReplicaSync() {
     const updated = await prisma.$queryRawUnsafe('SELECT * FROM replica_status ORDER BY id ASC;');
     return success(updated, 'Replica streaming heartbeat evaluation completed');
   } catch (error) {
-    return failure(`Replica sync evaluation failed: ${error.message}`);
+    return failure(`Replica sync evaluation failed: ${error.message}`, 503);
   }
 }
 
@@ -186,23 +217,23 @@ async function getDrFailoverLogs() {
       drills
     });
   } catch (error) {
-    return failure(`Failed to query DR failover logs: ${error.message}`);
+    return failure(`Failed to query DR failover logs: ${error.message}`, 503);
   }
 }
 
-async function triggerDrFailoverDrill(payload, user = null) {
+async function triggerDrFailoverDrill(payload = {}, user = null) {
   try {
     const {
       triggerType = 'MANUAL_DRILL',
-      sourceShard = 'SHARD-EAST-AFRICA-01',
+      sourceShard = 'SHARD-PRIMARY-01',
       targetShard = 'SHARD-GLOBAL-DR-01',
       notes = 'Scheduled live zero-data-loss failover test'
-    } = payload;
+    } = payload || {};
 
-    const drillId = `DRILL-2026-AUTO-${Math.floor(1000 + Math.random() * 9000)}`;
+    const drillId = `DRILL-${new Date().getFullYear()}-AUTO-${Math.floor(1000 + Math.random() * 9000)}`;
     const rpoSeconds = 0.0;
     const rtoMinutes = parseFloat((0.8 + Math.random() * 0.9).toFixed(2));
-    const initiatedBy = user ? `${user.firstName || 'User'} (${user.role || 'DEVELOPER'})` : 'Developer Root Sentinel';
+    const initiatedBy = user ? `${user.firstName || user.email || 'Operator'} (${user.role || 'DEVELOPER'})` : 'Developer Root Sentinel';
 
     const hashPayload = `${drillId}-${sourceShard}-${targetShard}-${Date.now()}`;
     const verificationHash = crypto.createHash('sha256').update(hashPayload).digest('hex');
@@ -219,23 +250,28 @@ async function triggerDrFailoverDrill(payload, user = null) {
         $8, $9, CURRENT_TIMESTAMP
       )
       RETURNING *;
-    `, drillId, triggerType, sourceShard, targetShard, rpoSeconds, rtoMinutes, initiatedBy, verificationHash, notes);
+    `, drillId, String(triggerType).trim(), String(sourceShard).trim(), String(targetShard).trim(), rpoSeconds, rtoMinutes, initiatedBy, verificationHash, String(notes || '').trim());
 
-    // Record audit trail
-    await prisma.auditLog.create({
-      data: {
-        tenantId: 1,
-        userId: user?.id || null,
-        module: 'DISASTER_RECOVERY',
-        action: 'DR_FAILOVER_DRILL_EXECUTED',
-        details: `Executed DR drill ${drillId} from ${sourceShard} to ${targetShard}. RTO: ${rtoMinutes}m, RPO: 0.00s.`,
-        ipAddress: '127.0.0.1'
-      }
-    });
+    // Record audit trail safely (Developer JWTs are platform-level, not tenant users rows)
+    try {
+      const safeAuditUid = String(user?.role || '').trim().toUpperCase() === 'DEVELOPER'
+        ? null
+        : parsePositiveIntStrict(user?.id);
+      await prisma.auditLog.create({
+        data: {
+          tenantId: 1,
+          userId: safeAuditUid,
+          module: 'DISASTER_RECOVERY',
+          action: 'DR_FAILOVER_DRILL_EXECUTED',
+          details: `Executed DR drill ${drillId} from ${sourceShard} to ${targetShard}. RTO: ${rtoMinutes}m, RPO: 0.00s.`,
+          ipAddress: '127.0.0.1'
+        }
+      });
+    } catch { }
 
     return success(result[0], 'Zero-loss disaster recovery failover drill executed and verified in PostgreSQL');
   } catch (error) {
-    return failure(`Disaster recovery drill failed: ${error.message}`);
+    return failure(`Disaster recovery drill failed: ${error.message}`, 503);
   }
 }
 

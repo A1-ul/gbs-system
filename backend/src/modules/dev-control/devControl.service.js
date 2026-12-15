@@ -2479,8 +2479,13 @@ const getSystemAlerts = async (filters = {}) => {
 };
 
 const createSystemAlert = async (data = {}) => {
-  const alertType = data.alertType || 'INFRASTRUCTURE_METRIC_WARNING';
-  const severity = (data.severity || 'MEDIUM').toUpperCase();
+  const alertType = String(data.alertType || 'INFRASTRUCTURE_METRIC_WARNING').trim();
+  const rawSeverity = String(data.severity || 'MEDIUM').trim().toUpperCase();
+  const ALLOWED_SEVERITIES = ['LOW', 'MEDIUM', 'HIGH', 'CRITICAL'];
+  if (!ALLOWED_SEVERITIES.includes(rawSeverity)) {
+    throw new AppError(`Invalid alert severity '${rawSeverity}'. Allowed: ${ALLOWED_SEVERITIES.join(', ')}.`, 400);
+  }
+  const severity = rawSeverity;
   const message = String(data.message || '').trim();
   if (!message) {
     throw new AppError('Alert message is required.', 400);

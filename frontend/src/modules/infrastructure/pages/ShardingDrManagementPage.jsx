@@ -1,10 +1,8 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
-import axios from 'axios';
-import { getApiBaseUrl } from '../../../api/client/apiConfig';
+import apiClient from '../../../api/client/apiClient';
+import { clearAuthStorage, getUser } from '../../../utils/tokenStorage';
 import './ShardingDrManagement.css';
-
-const API_BASE = getApiBaseUrl();
 
 export default function ShardingDrManagementPage() {
   const navigate = useNavigate();
@@ -16,6 +14,27 @@ export default function ShardingDrManagementPage() {
   const [loading, setLoading] = useState(true);
   const [actionLoading, setActionLoading] = useState(false);
   const [feedback, setFeedback] = useState(null);
+
+  const isInfraWriter = (() => {
+    try {
+      if (localStorage.getItem('gbs_dev_token')) return true;
+      const u = getUser();
+      const r = String(u?.role || localStorage.getItem('gbs_auth_role') || '').toUpperCase();
+      return r === 'DEVELOPER' || r === 'SUPER_ADMIN';
+    } catch {
+      return false;
+    }
+  })();
+
+  const handleAuth401 = useCallback((err) => {
+    if (err?.response?.status === 401) {
+      const isDev = Boolean(localStorage.getItem('gbs_dev_token'));
+      clearAuthStorage({ includeDeveloper: isDev });
+      navigate(isDev ? '/developer-control-center/login' : '/login/admin', { replace: true });
+      return true;
+    }
+    return false;
+  }, [navigate]);
 
   // Modal States
   const [showAddShardModal, setShowAddShardModal] = useState(false);
@@ -40,43 +59,58 @@ export default function ShardingDrManagementPage() {
     notes: 'Zero-data-loss scheduled operational recovery simulation.'
   });
 
-  useEffect(() => {
-    fetchClusterData();
-  }, []);
-
-  const fetchClusterData = async () => {
+  const fetchClusterData = useCallback(async () => {
     try {
       setLoading(true);
-      const token = localStorage.getItem('gbs_token') || localStorage.getItem('token') || localStorage.getItem('accessToken');
-      const headers = token ? { Authorization: `Bearer ${token}` } : {};
-
-      const [shardsRes, replicasRes, drillsRes, healthRes] = await Promise.all([
-        axios.get(`${API_BASE}/shards`, { headers }).catch(e => ({ data: { data: null } })),
-        axios.get(`${API_BASE}/replicas`, { headers }).catch(e => ({ data: { data: null } })),
-        axios.get(`${API_BASE}/dr-failover/drills`, { headers }).catch(e => ({ data: { data: null } })),
-        axios.get(`${API_BASE}/monitoring/health`, { headers }).catch(e => ({ data: { data: null } }))
+      const [shardsRes, replicasRes, drillsRes, healthRes] = await Promise.allSettled([
+        apiClient.get('/infrastructure/shards'),
+        apiClient.get('/infrastructure/replicas'),
+        apiClient.get('/infrastructure/dr-failover/drills'),
+        isInfraWriter ? apiClient.get('/dev-control/metrics') : apiClient.get('/infrastructure/overview')
       ]);
 
-      if (shardsRes.data?.data) setShardsData(shardsRes.data.data);
-      if (replicasRes.data?.data) setReplicasData(replicasRes.data.data);
-      if (drillsRes.data?.data) setDrillsData(drillsRes.data.data);
-      if (healthRes.data?.data) setHealthData(healthRes.data.data);
+      for (const r of [shardsRes, replicasRes, drillsRes, healthRes]) {
+        if (r.status === 'rejected' && handleAuth401(r.reason)) return;
+      }
+
+      if (shardsRes.status === 'fulfilled' && shardsRes.value?.data?.data) {
+        setShardsData(shardsRes.value.data.data);
+      }
+      if (replicasRes.status === 'fulfilled' && replicasRes.value?.data?.data) {
+        setReplicasData(replicasRes.value.data.data);
+      }
+      if (drillsRes.status === 'fulfilled' && drillsRes.value?.data?.data) {
+        setDrillsData(drillsRes.value.data.data);
+      }
+      if (healthRes.status === 'fulfilled' && healthRes.value?.data?.data) {
+        setHealthData(healthRes.value.data.data);
+      }
+
+      const failedPrimary = [shardsRes, replicasRes, drillsRes].find((r) => r.status === 'rejected');
+      if (failedPrimary) {
+        const msg =
+          failedPrimary.reason?.response?.data?.message ||
+          'Some PostgreSQL sharding/replica tables are unavailable in this environment.';
+        setFeedback({ type: 'error', text: msg });
+      }
     } catch (err) {
-      console.error('Failed to load cluster telemetry:', err);
+      if (handleAuth401(err)) return;
+      setFeedback({ type: 'error', text: err?.response?.data?.message || 'Failed to load cluster telemetry.' });
     } finally {
       setLoading(false);
     }
-  };
+  }, [handleAuth401, isInfraWriter]);
+
+  useEffect(() => {
+    fetchClusterData();
+  }, [fetchClusterData]);
 
   const handleCreateShard = async (e) => {
     e.preventDefault();
     try {
       setActionLoading(true);
-      const token = localStorage.getItem('gbs_token') || localStorage.getItem('token') || localStorage.getItem('accessToken');
-      const res = await axios.post(`${API_BASE}/shards`, newShard, {
-        headers: { Authorization: `Bearer ${token}` }
-      });
-      if (res.data.success) {
+      const res = await apiClient.post('/infrastructure/shards', newShard);
+      if (res.data?.success) {
         setFeedback({ type: 'success', text: 'New database shard successfully provisioned and linked to cluster registry.' });
         setShowAddShardModal(false);
         setNewShard({
@@ -90,9 +124,10 @@ export default function ShardingDrManagementPage() {
         });
         await fetchClusterData();
       } else {
-        setFeedback({ type: 'error', text: res.data.message || 'Failed to create shard' });
+        setFeedback({ type: 'error', text: res.data?.message || 'Failed to create shard' });
       }
     } catch (err) {
+      if (handleAuth401(err)) return;
       setFeedback({ type: 'error', text: err.response?.data?.message || err.message });
     } finally {
       setActionLoading(false);
@@ -103,16 +138,16 @@ export default function ShardingDrManagementPage() {
     try {
       setActionLoading(true);
       const nextStatus = shard.status === 'ONLINE' ? 'MAINTENANCE' : 'ONLINE';
-      const token = localStorage.getItem('gbs_token') || localStorage.getItem('token') || localStorage.getItem('accessToken');
-      const res = await axios.patch(`${API_BASE}/shards/${shard.id}/status`, { status: nextStatus }, {
-        headers: { Authorization: `Bearer ${token}` }
-      });
-      if (res.data.success) {
+      const res = await apiClient.patch(`/infrastructure/shards/${shard.id}/status`, { status: nextStatus });
+      if (res.data?.success) {
         setFeedback({ type: 'success', text: `Shard ${shard.shard_key} status switched to ${nextStatus}.` });
         await fetchClusterData();
+      } else {
+        setFeedback({ type: 'error', text: res.data?.message || 'Failed to update shard status.' });
       }
     } catch (err) {
-      setFeedback({ type: 'error', text: err.message });
+      if (handleAuth401(err)) return;
+      setFeedback({ type: 'error', text: err.response?.data?.message || err.message });
     } finally {
       setActionLoading(false);
     }
@@ -121,16 +156,16 @@ export default function ShardingDrManagementPage() {
   const handleSyncCheck = async () => {
     try {
       setActionLoading(true);
-      const token = localStorage.getItem('gbs_token') || localStorage.getItem('token') || localStorage.getItem('accessToken');
-      const res = await axios.post(`${API_BASE}/replicas/sync-check`, {}, {
-        headers: { Authorization: `Bearer ${token}` }
-      });
-      if (res.data.success) {
+      const res = await apiClient.post('/infrastructure/replicas/sync-check', {});
+      if (res.data?.success) {
         setFeedback({ type: 'success', text: 'Live heartbeat check completed across all replica streaming sockets.' });
         await fetchClusterData();
+      } else {
+        setFeedback({ type: 'error', text: res.data?.message || 'Replica sync check failed.' });
       }
     } catch (err) {
-      setFeedback({ type: 'error', text: err.message });
+      if (handleAuth401(err)) return;
+      setFeedback({ type: 'error', text: err.response?.data?.message || err.message });
     } finally {
       setActionLoading(false);
     }
@@ -140,11 +175,8 @@ export default function ShardingDrManagementPage() {
     e.preventDefault();
     try {
       setActionLoading(true);
-      const token = localStorage.getItem('gbs_token') || localStorage.getItem('token') || localStorage.getItem('accessToken');
-      const res = await axios.post(`${API_BASE}/dr-failover/trigger-drill`, drillPayload, {
-        headers: { Authorization: `Bearer ${token}` }
-      });
-      if (res.data.success) {
+      const res = await apiClient.post('/infrastructure/dr-failover/trigger-drill', drillPayload);
+      if (res.data?.success) {
         setFeedback({
           type: 'success',
           text: `DR Failover Drill (${res.data.data.drill_id}) completed! RTO: ${res.data.data.rto_minutes}m, RPO: 0.00s. SHA-256 Audit recorded.`
@@ -152,9 +184,10 @@ export default function ShardingDrManagementPage() {
         setShowDrillModal(false);
         await fetchClusterData();
       } else {
-        setFeedback({ type: 'error', text: res.data.message || 'DR failover drill failed.' });
+        setFeedback({ type: 'error', text: res.data?.message || 'DR failover drill failed.' });
       }
     } catch (err) {
+      if (handleAuth401(err)) return;
       setFeedback({ type: 'error', text: err.response?.data?.message || err.message });
     } finally {
       setActionLoading(false);
@@ -162,7 +195,7 @@ export default function ShardingDrManagementPage() {
   };
 
   return (
-    <div className="sharding-management-container">
+    <div className="sharding-management-container" data-gbs-developer-portal="true" data-gbs-no-translate="true" translate="no">
       {/* Daylight Photo Hero Banner */}
       <div
         className="sharding-hero-banner"
@@ -228,14 +261,14 @@ export default function ShardingDrManagementPage() {
         </div>
       )}
 
-      {/* Key Cluster Telemetry Cards */}
+      {/* Key Cluster Telemetry Cards (Honest Live Telemetry Only — Zero Fabricated Defaults) */}
       <div className="sharding-kpi-grid">
         <div className="sharding-kpi-card">
           <div className="kpi-icon-box">🗄️</div>
           <div className="kpi-info">
             <span className="kpi-label">Active Shards</span>
-            <span className="kpi-value">{shardsData?.totalShards || 3} Pods</span>
-            <span className="kpi-subtext">{shardsData?.clusterStats?.totalTenantsAllocated || 4} Tenants Distributed</span>
+            <span className="kpi-value">{loading ? '...' : `${shardsData?.totalShards ?? 0} Pods`}</span>
+            <span className="kpi-subtext">{shardsData?.clusterStats?.totalTenantsAllocated ?? 0} Tenants Distributed</span>
           </div>
         </div>
 
@@ -243,8 +276,8 @@ export default function ShardingDrManagementPage() {
           <div className="kpi-icon-box">💾</div>
           <div className="kpi-info">
             <span className="kpi-label">Storage Allocation</span>
-            <span className="kpi-value">{shardsData?.clusterStats?.totalUsedGb || '191.60'} GB</span>
-            <span className="kpi-subtext">of {shardsData?.clusterStats?.totalCapacityGb || '3,500.00'} GB ({shardsData?.clusterStats?.utilizationPercentage || '5.5'}%)</span>
+            <span className="kpi-value">{shardsData?.clusterStats?.totalUsedGb ?? '0.00'} GB</span>
+            <span className="kpi-subtext">of {shardsData?.clusterStats?.totalCapacityGb ?? '0.00'} GB ({shardsData?.clusterStats?.utilizationPercentage ?? '0.0'}%)</span>
           </div>
         </div>
 
@@ -252,8 +285,8 @@ export default function ShardingDrManagementPage() {
           <div className="kpi-icon-box">⚡</div>
           <div className="kpi-info">
             <span className="kpi-label">Replica Streaming</span>
-            <span className="kpi-value">{replicasData?.healthyCount || 4} / {replicasData?.totalReplicas || 4} Nodes</span>
-            <span className="kpi-subtext">Max Lag: {replicasData?.maxReplicationLagMs || 0.8}ms (Sub-millisecond)</span>
+            <span className="kpi-value">{replicasData?.healthyCount ?? 0} / {replicasData?.totalReplicas ?? 0} Nodes</span>
+            <span className="kpi-subtext">Max Lag: {replicasData?.maxReplicationLagMs ?? 0} ms</span>
           </div>
         </div>
 
@@ -261,8 +294,12 @@ export default function ShardingDrManagementPage() {
           <div className="kpi-icon-box">🛡️</div>
           <div className="kpi-info">
             <span className="kpi-label">DR SLA Verification</span>
-            <span className="kpi-value">100% Compliant</span>
-            <span className="kpi-subtext">Avg RTO: {drillsData?.metrics?.avgAchievedRtoMinutes || '1.25'} min | RPO: 0.00s</span>
+            <span className="kpi-value">
+              {drillsData?.totalDrillsRecorded > 0
+                ? (drillsData?.metrics?.rpoCompliant && drillsData?.metrics?.rtoCompliant ? 'SLA Compliant' : 'Attention Required')
+                : 'No Drills Yet'}
+            </span>
+            <span className="kpi-subtext">Avg RTO: {drillsData?.metrics?.avgAchievedRtoMinutes ?? '0.00'} min | RPO: {drillsData?.metrics?.avgAchievedRpoSeconds ?? '0.00'}s</span>
           </div>
         </div>
       </div>
@@ -505,39 +542,45 @@ export default function ShardingDrManagementPage() {
               <h3>PostgreSQL Connection Pool</h3>
               <div className="telemetry-metric-row">
                 <span>Database Engine:</span>
-                <span className="val-bold">{healthData?.database?.engine || 'PostgreSQL 16'}</span>
+                <span className="val-bold">{healthData?.database?.engine || 'PostgreSQL'}</span>
               </div>
               <div className="telemetry-metric-row">
                 <span>Connection Status:</span>
-                <span className="status-pill online">{healthData?.database?.status || 'CONNECTED'}</span>
+                <span className={`status-pill ${healthData?.database?.connected ? 'online' : 'maintenance'}`}>
+                  {healthData?.database?.connected === true ? 'CONNECTED' : (healthData?.database?.status || 'STANDBY')}
+                </span>
               </div>
               <div className="telemetry-metric-row">
                 <span>Ping Query Latency:</span>
-                <span className="val-bold">{healthData?.database?.latencyMs || 2} ms</span>
+                <span className="val-bold">{healthData?.database?.latencyMs != null ? `${healthData.database.latencyMs} ms` : 'N/A'}</span>
               </div>
               <div className="telemetry-metric-row">
                 <span>Active Pool Connections:</span>
-                <span className="val-bold">{healthData?.database?.poolActiveConnections || 5} / {healthData?.database?.poolMaxConnections || 20}</span>
+                <span className="val-bold">
+                  {healthData?.database?.poolActiveConnections != null
+                    ? `${healthData.database.poolActiveConnections} / ${healthData.database.poolMaxConnections ?? 20}`
+                    : 'Live telemetry unavailable'}
+                </span>
               </div>
             </div>
 
             <div className="telemetry-card">
-              <h3>Runtime Host & Process Memory</h3>
+              <h3>Runtime Host &amp; Process Memory</h3>
               <div className="telemetry-metric-row">
                 <span>Server Platform:</span>
-                <span className="val-bold">{healthData?.system?.platform || 'Node.js Express'} ({healthData?.system?.arch || 'x64'})</span>
+                <span className="val-bold">{healthData?.system?.platform || 'Node.js Runtime'} ({healthData?.system?.arch || 'N/A'})</span>
               </div>
               <div className="telemetry-metric-row">
                 <span>CPU Cores Available:</span>
-                <span className="val-bold">{healthData?.system?.cpus || 4} Cores</span>
+                <span className="val-bold">{healthData?.system?.cpus != null ? `${healthData.system.cpus} Cores` : 'N/A'}</span>
               </div>
               <div className="telemetry-metric-row">
                 <span>Process Heap Used:</span>
-                <span className="val-bold">{healthData?.system?.heapUsedMb || 18} MB</span>
+                <span className="val-bold">{healthData?.system?.heapUsedMb != null ? `${healthData.system.heapUsedMb} MB` : 'N/A'}</span>
               </div>
               <div className="telemetry-metric-row">
                 <span>Process Resident Memory (RSS):</span>
-                <span className="val-bold">{healthData?.system?.rssMb || 82} MB</span>
+                <span className="val-bold">{healthData?.system?.rssMb != null ? `${healthData.system.rssMb} MB` : 'N/A'}</span>
               </div>
             </div>
           </div>

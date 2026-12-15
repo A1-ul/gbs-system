@@ -201,6 +201,17 @@ function ProtectedPortalRoute({ children, loginPath = "/login", allowedRoles = n
   return children;
 }
 
+function DeveloperOnlyRoute({ children }) {
+  try {
+    const devToken = localStorage.getItem("gbs_dev_token");
+    const devProfile = JSON.parse(localStorage.getItem("gbs_developer") || "null");
+    if (devToken && devProfile && String(devProfile.role || "").toUpperCase() === "DEVELOPER") {
+      return children;
+    }
+  } catch { }
+  return <Navigate to="/developer-control-center/login" replace />;
+}
+
 export default function AppRouter() {
   return (
     <BrowserRouter>
@@ -281,15 +292,15 @@ export default function AppRouter() {
           <Route path="/developer/control-center/:moduleId?" element={<DeveloperDashboard />} />
           <Route path="/developer-control-center/login" element={<DeveloperLogin />} />
           <Route path="/developer-control-center/dashboard/:moduleId?" element={<DeveloperDashboard />} />
-          <Route path="/developer-control-center/ai-diagnostics" element={<DeveloperAIDiagnostics />} />
-          <Route path="/developer-control-center/sharding" element={<ShardingDrManagementPage />} />
-          <Route path="/developer-control-center/dr-failover" element={<ShardingDrManagementPage />} />
+          <Route path="/developer-control-center/ai-diagnostics" element={<DeveloperOnlyRoute><DeveloperAIDiagnostics /></DeveloperOnlyRoute>} />
+          <Route path="/developer-control-center/sharding" element={<DeveloperOnlyRoute><ShardingDrManagementPage /></DeveloperOnlyRoute>} />
+          <Route path="/developer-control-center/dr-failover" element={<DeveloperOnlyRoute><ShardingDrManagementPage /></DeveloperOnlyRoute>} />
 
           {/* Specialized Enterprise Subsystem Pages */}
           <Route path="/security/voice-verify" element={<VoiceAuthModal />} />
           <Route path="/location/live-tracking" element={<LiveTrackingDashboard />} />
           <Route path="/ai/exam-scanner" element={<ExamScannerDashboard />} />
-          <Route path="/migration/data-import" element={<DataMigrationDashboard />} />
+          <Route path="/migration/data-import" element={<ProtectedPortalRoute loginPath="/login/admin" allowedRoles={["ADMIN", "SUPER_ADMIN", "HEADMASTER", "PRINCIPAL", "CHANCELLOR", "DEVELOPER"]}><DataMigrationDashboard /></ProtectedPortalRoute>} />
 
           {/* Loan Management Subsystem Routes */}
           <Route path="/loans/apply" element={<ProtectedPortalRoute loginPath="/login/staff" allowedRoles={["HR", "ACCOUNTANT", "ADMIN", "SUPER_ADMIN", "HEADMASTER", "PRINCIPAL", "CHANCELLOR", "TEACHER", "STAFF", "SECRETARY", "CLINIC_DOCTOR", "CLINIC_NURSE", "DEVELOPER"]}><LoanApplicationForm /></ProtectedPortalRoute>} />
@@ -298,9 +309,9 @@ export default function AppRouter() {
           {/* HR Employee Salary Grouping Subsystem Routes */}
           <Route path="/hr/salary-grouping" element={<ProtectedPortalRoute loginPath="/login/hr" allowedRoles={["HR", "ACCOUNTANT", "ADMIN", "SUPER_ADMIN", "HEADMASTER", "PRINCIPAL", "CHANCELLOR", "DEVELOPER"]}><HRSalaryGroupingDashboard /></ProtectedPortalRoute>} />
 
-          {/* Enterprise Multi-Tenant Architecture & Provisioning */}
-          <Route path="/admin/tenants" element={<TenantManagementPage />} />
-          <Route path="/tenants" element={<TenantManagementPage />} />
+          {/* Enterprise Multi-Tenant Architecture & Provisioning (Developer Landlord Only) */}
+          <Route path="/admin/tenants" element={<DeveloperOnlyRoute><TenantManagementPage /></DeveloperOnlyRoute>} />
+          <Route path="/tenants" element={<DeveloperOnlyRoute><TenantManagementPage /></DeveloperOnlyRoute>} />
 
           {/* Phase 2: Academic Domain Core (Classes & Subjects) */}
           <Route path="/academic" element={<AcademicManagementPage />} />
@@ -405,16 +416,16 @@ export default function AppRouter() {
           <Route path="/admin/cctv" element={<CCTVSecurityHubPage />} />
           <Route path="/security/cctv" element={<CCTVSecurityHubPage />} />
 
-          <Route path="/migration" element={<DataMigrationDashboard />} />
-          <Route path="/admin/migration" element={<DataMigrationDashboard />} />
+          <Route path="/migration" element={<ProtectedPortalRoute loginPath="/login/admin" allowedRoles={["ADMIN", "SUPER_ADMIN", "HEADMASTER", "PRINCIPAL", "CHANCELLOR", "DEVELOPER"]}><DataMigrationDashboard /></ProtectedPortalRoute>} />
+          <Route path="/admin/migration" element={<ProtectedPortalRoute loginPath="/login/admin" allowedRoles={["ADMIN", "SUPER_ADMIN", "HEADMASTER", "PRINCIPAL", "CHANCELLOR", "DEVELOPER"]}><DataMigrationDashboard /></ProtectedPortalRoute>} />
 
           {/* Procedure 5: Multi-DB Architecture, Sharding Registry & Disaster Recovery */}
-          <Route path="/infrastructure" element={<ShardingDrManagementPage />} />
-          <Route path="/infrastructure/sharding" element={<ShardingDrManagementPage />} />
-          <Route path="/infrastructure/dr-failover" element={<ShardingDrManagementPage />} />
-          <Route path="/admin/infrastructure" element={<ShardingDrManagementPage />} />
-          <Route path="/admin/sharding" element={<ShardingDrManagementPage />} />
-          <Route path="/admin/dr-failover" element={<ShardingDrManagementPage />} />
+          <Route path="/infrastructure" element={<ProtectedPortalRoute loginPath="/developer-control-center/login" allowedRoles={["ADMIN", "SUPER_ADMIN", "HEADMASTER", "PRINCIPAL", "CHANCELLOR", "DEVELOPER"]}><ShardingDrManagementPage /></ProtectedPortalRoute>} />
+          <Route path="/infrastructure/sharding" element={<ProtectedPortalRoute loginPath="/developer-control-center/login" allowedRoles={["ADMIN", "SUPER_ADMIN", "HEADMASTER", "PRINCIPAL", "CHANCELLOR", "DEVELOPER"]}><ShardingDrManagementPage /></ProtectedPortalRoute>} />
+          <Route path="/infrastructure/dr-failover" element={<ProtectedPortalRoute loginPath="/developer-control-center/login" allowedRoles={["ADMIN", "SUPER_ADMIN", "HEADMASTER", "PRINCIPAL", "CHANCELLOR", "DEVELOPER"]}><ShardingDrManagementPage /></ProtectedPortalRoute>} />
+          <Route path="/admin/infrastructure" element={<ProtectedPortalRoute loginPath="/developer-control-center/login" allowedRoles={["ADMIN", "SUPER_ADMIN", "HEADMASTER", "PRINCIPAL", "CHANCELLOR", "DEVELOPER"]}><ShardingDrManagementPage /></ProtectedPortalRoute>} />
+          <Route path="/admin/sharding" element={<ProtectedPortalRoute loginPath="/developer-control-center/login" allowedRoles={["ADMIN", "SUPER_ADMIN", "HEADMASTER", "PRINCIPAL", "CHANCELLOR", "DEVELOPER"]}><ShardingDrManagementPage /></ProtectedPortalRoute>} />
+          <Route path="/admin/dr-failover" element={<ProtectedPortalRoute loginPath="/developer-control-center/login" allowedRoles={["ADMIN", "SUPER_ADMIN", "HEADMASTER", "PRINCIPAL", "CHANCELLOR", "DEVELOPER"]}><ShardingDrManagementPage /></ProtectedPortalRoute>} />
 
           {/* Universal Detail Routed View (Universal Page Navigation for all dashboards) */}
           <Route path="/details/:category/:id" element={<UniversalDetailPage />} />

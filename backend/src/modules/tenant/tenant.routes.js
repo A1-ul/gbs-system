@@ -50,7 +50,7 @@ router.patch(
   loginBgController.updateTenantLoginBackgroundPolicy
 );
 
-router.get('/stats', restrictTo('SUPER_ADMIN', 'DEVELOPER'), async (req, res, next) => {
+router.get('/stats', restrictTo('DEVELOPER'), async (req, res, next) => {
   try {
     const devControlService = require('../dev-control/devControl.service');
     const metrics = await devControlService.getSystemMetrics();
@@ -59,29 +59,51 @@ router.get('/stats', restrictTo('SUPER_ADMIN', 'DEVELOPER'), async (req, res, ne
     next(err);
   }
 });
-router.get('/', restrictTo('SUPER_ADMIN', 'DEVELOPER'), tenantController.getAllTenants);
-router.post('/', restrictTo('SUPER_ADMIN', 'DEVELOPER'), tenantController.createTenant);
-router.get('/:id', restrictTo('SUPER_ADMIN', 'DEVELOPER'), tenantController.getTenantById);
-router.put('/:id', restrictTo('SUPER_ADMIN', 'DEVELOPER'), async (req, res, next) => {
+router.get('/', restrictTo('DEVELOPER'), tenantController.getAllTenants);
+router.post('/', restrictTo('DEVELOPER'), tenantController.createTenant);
+router.get('/:id', restrictTo('DEVELOPER'), tenantController.getTenantById);
+router.put('/:id', restrictTo('DEVELOPER'), async (req, res, next) => {
   try {
     const prisma = require('../../core/database/prisma.client');
-    const id = parseInt(req.params.id, 10);
+    const rawId = String(req.params.id || '').trim();
+    if (!/^\d+$/.test(rawId) || parseInt(rawId, 10) <= 0) {
+      return res.status(400).json({ status: 'fail', message: 'Valid numeric tenant ID is required.' });
+    }
+    const id = parseInt(rawId, 10);
+    const allowedStatuses = ['ACTIVE', 'GRACE_PERIOD', 'EXPIRED', 'SUSPENDED', 'LOCKED'];
     const updates = {};
-    if (req.body?.name) updates.name = String(req.body.name).trim();
-    if (req.body?.status) updates.status = String(req.body.status).toUpperCase();
+    if (req.body?.name !== undefined) {
+      const cleanName = String(req.body.name).trim();
+      if (cleanName.length < 2) {
+        return res.status(400).json({ status: 'fail', message: 'Tenant name must be at least 2 characters.' });
+      }
+      updates.name = cleanName;
+    }
+    if (req.body?.status !== undefined) {
+      const st = String(req.body.status).trim().toUpperCase();
+      if (!allowedStatuses.includes(st)) {
+        return res.status(400).json({ status: 'fail', message: `Invalid status. Allowed: ${allowedStatuses.join(', ')}.` });
+      }
+      updates.status = st;
+      updates.isActive = st === 'ACTIVE' || st === 'GRACE_PERIOD';
+    }
     if (req.body?.isActive !== undefined) updates.isActive = Boolean(req.body.isActive);
+    const existing = await prisma.tenant.findUnique({ where: { id } });
+    if (!existing || existing.isDeleted) {
+      return res.status(404).json({ status: 'fail', message: `Tenant #${id} not found.` });
+    }
     const updated = await prisma.tenant.update({ where: { id }, data: updates });
     res.status(200).json({ status: 'success', data: { tenant: updated } });
   } catch (err) {
     next(err);
   }
 });
-router.patch('/:id/status', restrictTo('SUPER_ADMIN', 'DEVELOPER'), tenantController.updateTenantStatus);
-router.delete('/:id', restrictTo('SUPER_ADMIN', 'DEVELOPER'), async (req, res, next) => {
+router.patch('/:id/status', restrictTo('DEVELOPER'), tenantController.updateTenantStatus);
+router.delete('/:id', restrictTo('DEVELOPER'), async (req, res, next) => {
   try {
     const devControlService = require('../dev-control/devControl.service');
-    const result = await devControlService.deleteTenant(req.params.id, req.body || {});
-    res.status(200).json({ status: 'success', message: result.message, data: result });
+    const result = await devControlService.deleteTenantById(req.params.id, req.user);
+    res.status(200).json({ status: 'success', message: result?.message || `Tenant #${req.params.id} deleted successfully.`, data: result });
   } catch (err) {
     next(err);
   }

@@ -307,26 +307,57 @@ export default function DeveloperDashboard() {
     try {
       const stored = JSON.parse(localStorage.getItem("gbs_developer") || "null");
       if (stored && typeof stored === "object") {
+        const storedFullName = stored.fullName || stored.name || "Chief System Engineer";
+        const nameParts = String(storedFullName).trim().split(/\s+/);
         return {
           id: stored.id || "DEV-GBS-ROOT",
-          firstName: "Gabriel",
-          lastName: "Osei-Appiah Kubi",
-          fullName: "Gabriel Osei-Appiah Kubi",
-          name: "Gabriel Osei-Appiah Kubi",
-          email: stored.email || "gabosei48@gmail.com",
+          firstName: stored.firstName || nameParts[0] || "Developer",
+          lastName: stored.lastName || nameParts.slice(1).join(" ") || "Architect",
+          fullName: storedFullName,
+          name: storedFullName,
+          email: stored.email || "",
           role: "DEVELOPER"
         };
       }
     } catch { }
     return {
       id: "DEV-GBS-ROOT",
-      firstName: "Gabriel",
-      lastName: "Osei-Appiah Kubi",
-      fullName: "Gabriel Osei-Appiah Kubi",
-      name: "Gabriel Osei-Appiah Kubi",
-      email: "gabosei48@gmail.com",
+      firstName: "Chief",
+      lastName: "System Engineer",
+      fullName: "Chief System Engineer",
+      name: "Chief System Engineer",
+      email: "",
       role: "DEVELOPER"
     };
+  }, []);
+  const devSignatureLabel = developerIdentity.email
+    ? `${developerIdentity.fullName} (${developerIdentity.email})`
+    : developerIdentity.fullName;
+
+  // Global Mission Control Search + Non-Blocking In-App Confirm/Prompt Dialog
+  const [devGlobalSearch, setDevGlobalSearch] = useState("");
+  const [devDialog, setDevDialog] = useState(null);
+  const devDialogResolverRef = useRef(null);
+
+  const askDevConfirm = useCallback((message, title = "Confirm Developer Action") => {
+    return new Promise((resolve) => {
+      devDialogResolverRef.current = resolve;
+      setDevDialog({ mode: "confirm", title, message, inputValue: "" });
+    });
+  }, []);
+
+  const askDevPrompt = useCallback((message, defaultValue = "", title = "Developer Input Required") => {
+    return new Promise((resolve) => {
+      devDialogResolverRef.current = resolve;
+      setDevDialog({ mode: "prompt", title, message, inputValue: defaultValue || "" });
+    });
+  }, []);
+
+  const resolveDevDialog = useCallback((result) => {
+    const fn = devDialogResolverRef.current;
+    devDialogResolverRef.current = null;
+    setDevDialog(null);
+    if (typeof fn === "function") fn(result);
   }, []);
 
   // Overview Tab kept separate from Dedicated Module Route (:moduleId) so Browser/App Back restores exact Overview layout & height
@@ -417,7 +448,12 @@ export default function DeveloperDashboard() {
       devProfile = JSON.parse(localStorage.getItem("gbs_developer") || "null");
     } catch { }
 
-    const isAuthorized = devToken && devProfile && devProfile.email && devProfile.email.toLowerCase() === "gabosei48@gmail.com";
+    const isAuthorized = Boolean(
+      devToken &&
+      devProfile &&
+      String(devProfile.role || "").toUpperCase() === "DEVELOPER" &&
+      devProfile.email
+    );
     if (!isAuthorized) {
       console.warn("Unauthorized attempt to access Developer Dashboard. Redirecting to security login.");
       navigate("/developer-control-center/login", { replace: true });
@@ -720,7 +756,7 @@ export default function DeveloperDashboard() {
   }, []);
 
   const handleDeleteHeadmasterMessageThread = async (threadOrMsgId) => {
-    if (!window.confirm("Permanently delete this Headmaster directive thread and all its replies from the system?")) return;
+    if (!(await askDevConfirm("Permanently delete this Headmaster directive thread and all its replies from the system?", "Delete Directive Thread"))) return;
     try {
       const res = await devFetch(`${BASE_URL}/headmaster-messages/${encodeURIComponent(threadOrMsgId)}`, { method: "DELETE" });
       if (!res.ok) {
@@ -741,7 +777,7 @@ export default function DeveloperDashboard() {
   };
 
   const handleDeleteHeadmasterReply = async (threadOrMsgId, replyId) => {
-    if (!window.confirm("Permanently delete this Headmaster reply message from the system?")) return;
+    if (!(await askDevConfirm("Permanently delete this Headmaster reply message from the system?", "Delete Directive Reply"))) return;
     try {
       const res = await devFetch(`${BASE_URL}/headmaster-messages/${encodeURIComponent(threadOrMsgId)}/replies/${encodeURIComponent(replyId)}`, {
         method: "DELETE"
@@ -1677,7 +1713,7 @@ export default function DeveloperDashboard() {
         status: "APPROVED_AND_ARCHIVED",
         isApproved: true,
         approvedAt: new Date().toISOString(),
-        approvedBy: "GABRIEL OSEI (gabosei48@gmail.com)",
+        approvedBy: devSignatureLabel,
         assignedTenantCode,
         assignedTenantId: numericTenantId,
         dispatchedSms: acceptanceSmsContent,
@@ -1724,7 +1760,7 @@ export default function DeveloperDashboard() {
       status: "APPROVED_AND_ARCHIVED",
       isApproved: true,
       approvedAt: inst.approvedAt || new Date().toISOString(),
-      approvedBy: "GABRIEL OSEI (gabosei48@gmail.com)",
+      approvedBy: devSignatureLabel,
       archiveRef: inst.archiveRef || `ARC-${Date.now().toString(36).toUpperCase()}`
     };
 
@@ -1758,9 +1794,10 @@ export default function DeveloperDashboard() {
     const hmEmail = inst.headmasterEmail || inst.adminEmail || inst.officialEmail || inst.headmaster?.email || "";
 
     if (
-      !window.confirm(
-        `PERMANENTLY DELETE & CLEAR ALL INFORMATION for "${instName}" (${instCode || instId})?\n\nThis will permanently delete the institution and clear ALL its records, users, and credentials. They will be denied login with notice that their institution has been deleted unless they re-register for approval.`
-      )
+      !(await askDevConfirm(
+        `PERMANENTLY DELETE & CLEAR ALL INFORMATION for "${instName}" (${instCode || instId})?\n\nThis will permanently delete the institution and clear ALL its records, users, and credentials. They will be denied login with notice that their institution has been deleted unless they re-register for approval.`,
+        "Permanently Delete Institution"
+      ))
     ) {
       return;
     }
@@ -1925,7 +1962,11 @@ export default function DeveloperDashboard() {
 
   const handleRejectIncomingApplication = async (app) => {
     const defaultReason = "Required institutional documentation, GES accreditation, or verification entries incomplete.";
-    const rejectionReason = window.prompt(`Enter rejection reason to dispatch to "${app.institutionName}":`, defaultReason);
+    const rejectionReason = await askDevPrompt(
+      `Enter rejection reason to dispatch to "${app.institutionName}":`,
+      defaultReason,
+      "Reject Institutional Application"
+    );
     if (!rejectionReason) return;
 
     try {
@@ -1955,7 +1996,7 @@ export default function DeveloperDashboard() {
 
       const targetPhone = app.headmasterPhone || app.adminPhone || app.officialPhone || "";
       const targetEmail = app.headmasterEmail || app.adminEmail || app.officialEmail || "";
-      const rejectionSmsContent = `⚠️ GBS System Notice: Your institution onboarding application for '${app.institutionName}' was not approved by the Developer Control Center. Reason: ${rejectionReason}. Please contact Developer Support at gabosei48@gmail.com for assistance.`;
+      const rejectionSmsContent = `⚠️ GBS System Notice: Your institution onboarding application for '${app.institutionName}' was not approved by the Platform Onboarding Office. Reason: ${rejectionReason}. Please contact GBS Institutional Onboarding Support for assistance.`;
 
       // 1. Dispatch rejection SMS log entry
       try {
@@ -2074,7 +2115,7 @@ export default function DeveloperDashboard() {
               </div>
               <div class="meta-item">
                 <div class="meta-label">Authorized Lead Developer</div>
-                <div class="meta-value">GABRIEL OSEI (gabosei48@gmail.com)</div>
+                <div class="meta-value">${devSignatureLabel}</div>
               </div>
             </div>
             <div class="sms-box">
@@ -2141,9 +2182,9 @@ export default function DeveloperDashboard() {
     showNotification("Member registration rejected and de-provisioned.");
   };
 
-  const handleDeleteRegisteredMember = (userId) => {
+  const handleDeleteRegisteredMember = async (userId) => {
     const target = registeredMembersList.find((m) => m.id === userId);
-    if (!window.confirm(`Permanently delete member "${target?.firstName || ""} ${target?.lastName || ""}" (${target?.email || userId}) from the system?`)) return;
+    if (!(await askDevConfirm(`Permanently delete member "${target?.firstName || ""} ${target?.lastName || ""}" (${target?.email || userId}) from the system?`, "Delete Registered Member"))) return;
     recordPermanentDeletion([userId, target?.email]);
     const updated = registeredMembersList.filter((m) => m.id !== userId);
     setRegisteredMembersList(updated);
@@ -2647,8 +2688,7 @@ export default function DeveloperDashboard() {
   };
 
   // Developer Dashboard Security Gate
-  // Permanent Gmail: gabosei48@gmail.com
-  // Verified Developer Password must always be typed to unlock. The password is NEVER rendered on the dashboard.
+  // Authorized Developer credentials are verified strictly server-side; password never appears on the dashboard.
   const [isDevGateUnlocked, setIsDevGateUnlocked] = useState(() => {
     try {
       if (sessionStorage.getItem("gbs_dev_gate_unlocked") === "true") return true;
@@ -2656,7 +2696,7 @@ export default function DeveloperDashboard() {
       if (localStorage.getItem("gbs_dev_console_locked") === "true") return false;
       const devTok = localStorage.getItem("gbs_dev_token");
       const devProf = JSON.parse(localStorage.getItem("gbs_developer") || "null");
-      if (devTok && devProf?.email?.toLowerCase() === "gabosei48@gmail.com") {
+      if (devTok && String(devProf?.role || "").toUpperCase() === "DEVELOPER" && devProf?.email) {
         sessionStorage.setItem("gbs_dev_gate_unlocked", "true");
         return true;
       }
@@ -2750,7 +2790,7 @@ export default function DeveloperDashboard() {
             ...a,
             status: "APPROVED_AND_ARCHIVED",
             approvedAt: a.approvedAt || a.updatedAt || a.createdAt,
-            approvedBy: a.approvedBy || "GABRIEL OSEI (gabosei48@gmail.com)",
+            approvedBy: a.approvedBy || devSignatureLabel,
             assignedTenantCode: a.tenantCode,
             assignedTenantId: a.tenantId || a.id,
             dispatchedPhone: a.headmasterPhone,
@@ -3093,7 +3133,7 @@ export default function DeveloperDashboard() {
 
   const handleRestoreSnapshotBackup = async (fileName) => {
     if (!fileName) return;
-    if (!window.confirm(`Restore system persistent state from backup "${fileName}"? A safety pre-restore snapshot will be saved automatically.`)) return;
+    if (!(await askDevConfirm(`Restore system persistent state from backup "${fileName}"? A safety pre-restore snapshot will be saved automatically.`, "Restore Snapshot Backup"))) return;
     try {
       const res = await fetch(`${BASE_URL}/backup/restore`, {
         method: "POST",
@@ -3206,8 +3246,7 @@ export default function DeveloperDashboard() {
   }, []);
 
   // Developer Dashboard Security Gate Unlock Handler
-  // Permanent Developer Gmail: gabosei48@gmail.com
-  // Strictly requires typing the developer password to gain access.
+  // Strictly requires server-verified Developer credentials to gain access.
   const captureGateForensicSnapshot = async (attemptEmail) => {
     try {
       if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
@@ -3739,7 +3778,7 @@ export default function DeveloperDashboard() {
   };
 
   const handleDeleteSubscriptionControl = async (subOrTenantId, label = "Subscription Record") => {
-    if (!window.confirm(`Permanently delete subscription control record for "${label}" (#${subOrTenantId}) from the system?`)) return;
+    if (!(await askDevConfirm(`Permanently delete subscription control record for "${label}" (#${subOrTenantId}) from the system?`, "Delete Subscription Record"))) return;
     try {
       const res = await devFetch(`${BASE_URL}/subscriptions/${encodeURIComponent(subOrTenantId)}`, { method: "DELETE" });
       const data = await res.json().catch(() => ({}));
@@ -4323,7 +4362,7 @@ export default function DeveloperDashboard() {
   const handleDeleteTenant = async (tenantId, tenantName = null) => {
     const target = countdowns.find((c) => c.tenantId === tenantId) || onboardedTenants.find((t) => (t.id || t.tenantId) === tenantId);
     const label = tenantName || target?.tenantName || target?.name || target?.institutionName || `Tenant #${tenantId}`;
-    if (!window.confirm(`Are you sure you want to delete and archive "${label}"? The institution and its records will be safely preserved in the Deleted Archives Depot for reference or future reactivation.`)) return;
+    if (!(await askDevConfirm(`Are you sure you want to delete and archive "${label}"? The institution and its records will be safely preserved in the Deleted Archives Depot for reference or future reactivation.`, "Archive & Remove Tenant"))) return;
 
     // Build snapshot archive record for safe restoration
     const archiveRecord = {
@@ -4336,7 +4375,7 @@ export default function DeveloperDashboard() {
       headmasterEmail: target?.headmaster?.email || target?.headmasterEmail || target?.adminEmail || "",
       headmasterPhone: target?.headmaster?.phone || target?.headmasterPhone || target?.officialPhone || "",
       deletedAt: new Date().toISOString(),
-      archivedBy: "Developer Gabriel (gabosei48@gmail.com)",
+      archivedBy: devSignatureLabel,
       deletionReason: "Archived from active tenancy by Developer",
       status: "ARCHIVED",
       snapshotData: { ...target }
@@ -4502,7 +4541,7 @@ export default function DeveloperDashboard() {
 
   const handleBatchDeleteSelectedTenants = async () => {
     if (selectedTenants.length === 0) return;
-    if (!window.confirm(`Permanently DELETE ${selectedTenants.length} selected tenant(s) from the GBS System?`)) return;
+    if (!(await askDevConfirm(`Permanently DELETE ${selectedTenants.length} selected tenant(s) from the GBS System?`, "Batch Delete Tenants"))) return;
     const idsToDelete = [...selectedTenants];
     recordPermanentDeletion(idsToDelete);
     try {
@@ -4553,7 +4592,7 @@ export default function DeveloperDashboard() {
   const [selectedDeploymentIds, setSelectedDeploymentIds] = useState([]);
 
   const handleRollback = async (targetVersion) => {
-    if (!window.confirm(`Initiate emergency automated rollback to ${targetVersion}?`)) return;
+    if (!(await askDevConfirm(`Initiate emergency automated rollback to ${targetVersion}?`, "Confirm Emergency Rollback"))) return;
     try {
       const res = await devFetch(`${BASE_URL}/deployments/rollback`, {
         method: "POST",
@@ -4597,7 +4636,7 @@ export default function DeveloperDashboard() {
   };
 
   const handleDeleteDeployment = async (depId, versionLabel = "") => {
-    if (!window.confirm(`Delete deployment record ${versionLabel || `#${depId}`}?`)) return;
+    if (!(await askDevConfirm(`Delete deployment record ${versionLabel || `#${depId}`}?`, "Delete Deployment Record"))) return;
     try {
       const res = await devFetch(`${BASE_URL}/deployments/${depId}`, { method: "DELETE" });
       const data = await res.json().catch(() => ({}));
@@ -4638,7 +4677,7 @@ export default function DeveloperDashboard() {
 
   const handleBatchDeleteDeployments = async () => {
     if (selectedDeploymentIds.length === 0) return;
-    if (!window.confirm(`Delete ${selectedDeploymentIds.length} selected deployment(s)?`)) return;
+    if (!(await askDevConfirm(`Delete ${selectedDeploymentIds.length} selected deployment(s)?`, "Batch Delete Deployments"))) return;
     const ids = [...selectedDeploymentIds];
     try {
       const res = await devFetch(`${BASE_URL}/deployments/batch-delete`, {
@@ -4726,7 +4765,7 @@ export default function DeveloperDashboard() {
 
   const handleBatchDeleteAuditLogs = async () => {
     if (selectedAuditLogIds.length === 0) return;
-    if (!window.confirm(`Permanently delete ${selectedAuditLogIds.length} selected audit log(s)?`)) return;
+    if (!(await askDevConfirm(`Permanently delete ${selectedAuditLogIds.length} selected audit log(s)?`, "Batch Delete Audit Logs"))) return;
     const ids = [...selectedAuditLogIds];
     try {
       const res = await devFetch(`${BASE_URL}/audit-logs/batch-delete`, {
@@ -4771,7 +4810,7 @@ export default function DeveloperDashboard() {
   };
 
   const handleDeleteLicense = async (licId) => {
-    if (!window.confirm(`Are you sure you want to permanently revoke and delete cryptographic license #${licId}?`)) return;
+    if (!(await askDevConfirm(`Are you sure you want to permanently revoke and delete cryptographic license #${licId}?`, "Revoke & Delete License"))) return;
     const targetLic = licenses.find((l) => l.id === licId);
     recordPermanentDeletion([licId, targetLic?.licenseKey]);
     try {
@@ -4813,9 +4852,9 @@ export default function DeveloperDashboard() {
           const liveData = {
             tenantName: `Live Device GPS Position (${city})`,
             tenantCode: "GBS-GPS-LIVE",
-            headmasterName: "Gabriel Osei (Developer Live Telemetry)",
-            headmasterPhone: "+233 54 329 4615",
-            headmasterEmail: "gabosei48@gmail.com",
+            headmasterName: `${developerIdentity.fullName} (Developer Live Telemetry)`,
+            headmasterPhone: "",
+            headmasterEmail: developerIdentity.email || "",
             address: addressName,
             city,
             region,
@@ -5199,7 +5238,7 @@ export default function DeveloperDashboard() {
           status: "APPROVED_AND_ARCHIVED",
           isApproved: true,
           approvedAt: new Date().toISOString(),
-          approvedBy: "GABRIEL OSEI (gabosei48@gmail.com)",
+          approvedBy: devSignatureLabel,
           dispatchedPhone: tenantOnboardForm.headmasterPhone,
           dispatchedSms: `🎉 Congratulations ${tenantOnboardForm.institutionName}! Your onboarding is verified via OTP (${enteredOtp}). Assigned Tenant Code: ${assignedCode}.`,
           archiveRef: `ARC-${Date.now().toString(36).toUpperCase()}`
@@ -5295,7 +5334,7 @@ export default function DeveloperDashboard() {
   };
 
   const handleDeleteBackup = async (id, filename) => {
-    if (!window.confirm(`Delete backup #${id} (${filename}) permanently from database?`)) return;
+    if (!(await askDevConfirm(`Delete backup #${id} (${filename}) permanently from database?`, "Delete Database Backup"))) return;
     try {
       const res = await devFetch(`${BASE_URL}/backups/${id}`, { method: "DELETE" });
       const data = await res.json().catch(() => ({}));
@@ -5313,7 +5352,7 @@ export default function DeveloperDashboard() {
 
   const handleBatchDeleteBackups = async () => {
     if (selectedBackups.length === 0) return;
-    if (!window.confirm(`Permanently delete all ${selectedBackups.length} selected backups from database?`)) return;
+    if (!(await askDevConfirm(`Permanently delete all ${selectedBackups.length} selected backups from database?`, "Batch Delete Backups"))) return;
     try {
       const res = await devFetch(`${BASE_URL}/backups/batch-delete`, {
         method: "POST",
@@ -5347,7 +5386,7 @@ export default function DeveloperDashboard() {
   };
 
   const handleDeleteAlert = async (id) => {
-    if (!window.confirm(`Delete alert #${id} permanently?`)) return;
+    if (!(await askDevConfirm(`Delete alert #${id} permanently?`, "Delete Infrastructure Alert"))) return;
     try {
       const res = await devFetch(`${BASE_URL}/alerts/${id}`, { method: "DELETE" });
       const data = await res.json().catch(() => ({}));
@@ -5385,7 +5424,7 @@ export default function DeveloperDashboard() {
 
   const handleBatchDeleteAlerts = async () => {
     if (selectedAlerts.length === 0) return;
-    if (!window.confirm(`Permanently delete all ${selectedAlerts.length} selected alerts?`)) return;
+    if (!(await askDevConfirm(`Permanently delete all ${selectedAlerts.length} selected alerts?`, "Batch Delete Alerts"))) return;
     try {
       const res = await devFetch(`${BASE_URL}/alerts/batch-delete`, {
         method: "POST",
@@ -5432,20 +5471,24 @@ export default function DeveloperDashboard() {
     }
   };
 
-  // Universal Logout Function
-  const handleLogout = () => {
+  // Universal Logout Function (Server-Side Token Revocation + Full Developer Cleanup)
+  const handleLogout = async () => {
+    try {
+      await apiClient.post("/auth/logout");
+    } catch { }
     clearAuthStorage({ includeDeveloper: true });
-    sessionStorage.removeItem("gbs_dev_gate_unlocked");
-    sessionStorage.clear();
-    navigate("/login");
+    try {
+      sessionStorage.removeItem("gbs_dev_gate_unlocked");
+      sessionStorage.clear();
+    } catch { }
+    navigate("/developer-control-center/login", { replace: true });
   };
 
   // Top-Level Security Gate: If not unlocked, render authentic developer authentication card
-  // Permanent Gmail: gabosei48@gmail.com
-  // Verified password must always be typed to gain entry. The password NEVER appears on the dashboard.
+  // Verified password must always be typed to gain entry. Credentials NEVER appear on the dashboard.
   if (!isDevGateUnlocked) {
     return (
-      <div className="role-login-container" data-gbs-developer-portal="true" style={{ minHeight: "100vh", display: "flex", alignItems: "center", justifyContent: "center", position: "relative" }}>
+      <div className="role-login-container" data-gbs-developer-portal="true" data-gbs-no-translate="true" translate="no" style={{ minHeight: "100vh", display: "flex", alignItems: "center", justifyContent: "center", position: "relative" }}>
         <div
           className="role-login-bg"
           style={{
@@ -5736,6 +5779,8 @@ export default function DeveloperDashboard() {
     <div
       className={`dev-dashboard-layout role-theme-developer gbs-bp-light-surface ${isFullPageTab ? "dev-module-page-active" : ""}`}
       data-gbs-developer-portal="true"
+      data-gbs-no-translate="true"
+      translate="no"
     >
       <GBSDashboardBlueprintShell
         role="DEVELOPER"
@@ -5809,6 +5854,8 @@ export default function DeveloperDashboard() {
         onSelectTab={(id) => setActiveTab(id)}
         onBack={handleDevBack}
         onOverviewClick={handleDevOverview}
+        searchQuery={devGlobalSearch}
+        onSearchChange={setDevGlobalSearch}
         searchPlaceholder="Search schools, currency FX, gateways, licenses, alerts, backups, audit logs..."
         notificationCount={pendingAppsCount + unresolvedAlertsCount}
         onNotificationsClick={() => setActiveTab(pendingAppsCount > 0 ? "onboarding" : "alerts")}
@@ -5896,6 +5943,83 @@ export default function DeveloperDashboard() {
         }
       >
         <main className="dev-main" style={{ padding: 0, maxWidth: "100%" }}>
+        {devGlobalSearch.trim() && (() => {
+          const dq = devGlobalSearch.trim().toLowerCase();
+          const matchedModules = devMenuItems.filter((m) =>
+            [m.label, m.group, m.description, m.id].some((v) => String(v || "").toLowerCase().includes(dq))
+          );
+          const matchedTenants = (onboardedTenants || []).filter((t) =>
+            [t.name, t.institutionName, t.tenantName, t.code, t.tenantCode, t.headmasterName, t.headmasterEmail]
+              .some((v) => String(v || "").toLowerCase().includes(dq))
+          );
+          const matchedAlerts = (alerts || []).filter((a) =>
+            [a.title, a.message, a.severity, a.source].some((v) => String(v || "").toLowerCase().includes(dq))
+          );
+          const matchedIntrusions = (securityViolations || []).filter((s) =>
+            [s.attemptedEmail, s.staffName, s.institutionName, s.category].some((v) => String(v || "").toLowerCase().includes(dq))
+          );
+          const matchedBackups = (backups || []).filter((b) =>
+            [b.filename, b.fileName, b.backupType, b.status].some((v) => String(v || "").toLowerCase().includes(dq))
+          );
+          const matchedLogs = (auditLogs || []).filter((l) =>
+            [l.action, l.module, l.details].some((v) => String(v || "").toLowerCase().includes(dq))
+          );
+          return (
+            <div
+              role="region"
+              aria-label="Global Mission Control Search Results"
+              style={{
+                padding: "12px 16px",
+                borderRadius: "12px",
+                marginBottom: "14px",
+                background: "#0f172a",
+                border: "1.5px solid #38bdf8",
+                color: "#f8fafc",
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "space-between",
+                gap: "10px",
+                flexWrap: "wrap"
+              }}
+            >
+              <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+                <strong style={{ color: "#38bdf8" }}>🔍 Mission Control matches for &ldquo;{devGlobalSearch.trim()}&rdquo;:</strong>
+                {matchedModules.slice(0, 3).map((m) => (
+                  <button
+                    key={m.id}
+                    type="button"
+                    onClick={() => setActiveTab(m.id)}
+                    style={{ background: "rgba(56, 189, 248, 0.16)", border: "1px solid #38bdf8", color: "#e0f2fe", borderRadius: "8px", padding: "5px 10px", fontWeight: 700, cursor: "pointer" }}
+                  >
+                    {m.icon} {m.label}
+                  </button>
+                ))}
+                <button type="button" onClick={() => setActiveTab("onboarding")} style={{ background: "#1e293b", border: "1px solid #475569", color: "#f8fafc", borderRadius: "8px", padding: "5px 10px", fontWeight: 700, cursor: "pointer" }}>
+                  🏫 Schools ({matchedTenants.length})
+                </button>
+                <button type="button" onClick={() => setActiveTab("alerts")} style={{ background: "#1e293b", border: "1px solid #475569", color: "#f8fafc", borderRadius: "8px", padding: "5px 10px", fontWeight: 700, cursor: "pointer" }}>
+                  🔔 Alerts ({matchedAlerts.length})
+                </button>
+                <button type="button" onClick={() => setActiveTab("intrusion_sentinel")} style={{ background: "#1e293b", border: "1px solid #475569", color: "#f8fafc", borderRadius: "8px", padding: "5px 10px", fontWeight: 700, cursor: "pointer" }}>
+                  🚨 Intrusions ({matchedIntrusions.length})
+                </button>
+                <button type="button" onClick={() => setActiveTab("backups")} style={{ background: "#1e293b", border: "1px solid #475569", color: "#f8fafc", borderRadius: "8px", padding: "5px 10px", fontWeight: 700, cursor: "pointer" }}>
+                  💾 Backups ({matchedBackups.length})
+                </button>
+                <button type="button" onClick={() => setActiveTab("audit-logs")} style={{ background: "#1e293b", border: "1px solid #475569", color: "#f8fafc", borderRadius: "8px", padding: "5px 10px", fontWeight: 700, cursor: "pointer" }}>
+                  📜 Audit Logs ({matchedLogs.length})
+                </button>
+              </div>
+              <button
+                type="button"
+                onClick={() => setDevGlobalSearch("")}
+                style={{ background: "rgba(239, 68, 68, 0.2)", border: "1px solid #ef4444", color: "#fecaca", borderRadius: "8px", padding: "5px 10px", fontWeight: 800, cursor: "pointer" }}
+              >
+                ✕ Clear Search
+              </button>
+            </div>
+          );
+        })()}
         {actionStatus && <div className="action-notification">{actionStatus}</div>}
 
         <div className="dev-overview-only gbs-overview-only">
@@ -11695,7 +11819,7 @@ export default function DeveloperDashboard() {
                 </span>
               </div>
               <p style={{ color: "#94a3b8", fontSize: "0.82rem", margin: "0 0 1rem" }}>
-                Enter a Headmaster's mobile phone number (e.g. <code>0543294615</code>), School Name, Tenant Code, City / Street Address (e.g. <code>East Legon, Accra</code> or <code>Kumasi, Ghana</code>), or click <strong>🛰️ Locate My Real-Time GPS</strong> to pinpoint the exact real-world location on the map.
+                Enter a Headmaster&apos;s mobile phone number (e.g. <code>+233 XX XXX XXXX</code>), School Name, Tenant Code, City / Street Address (e.g. <code>East Legon, Accra</code> or <code>Kumasi, Ghana</code>), or click <strong>🛰️ Locate My Real-Time GPS</strong> to pinpoint the exact real-world location on the map.
               </p>
 
               <form onSubmit={handleLocateTenant} style={{ display: "flex", gap: "10px", flexWrap: "wrap", marginBottom: "1rem" }}>
@@ -12662,7 +12786,7 @@ export default function DeveloperDashboard() {
                     <img src="/assets/developer-dashboard-hero.jpg" alt="Developer Feed" style={{ width: "100%", height: "100%", objectFit: "cover" }} />
                   </div>
                   <strong style={{ color: "#f8fafc", fontSize: "0.95rem" }}>
-                    Engineer Gabriel Osei (gabosei48@gmail.com)
+                    {devSignatureLabel}
                   </strong>
                   <span style={{ fontSize: "0.75rem", color: "#34d399", marginTop: "2px" }}>
                     Live with {activeCallingSession.headmasterName}
@@ -13753,6 +13877,94 @@ export default function DeveloperDashboard() {
           </button>
         </div>
 
+        {devDialog && (
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label={devDialog.title}
+            style={{
+              position: "fixed",
+              inset: 0,
+              background: "rgba(2, 6, 23, 0.82)",
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "center",
+              zIndex: 99999,
+              padding: "20px"
+            }}
+            onClick={(e) => {
+              if (e.target === e.currentTarget) resolveDevDialog(devDialog.mode === "prompt" ? null : false);
+            }}
+          >
+            <div
+              style={{
+                background: "#0f172a",
+                border: "2px solid #38bdf8",
+                borderRadius: "14px",
+                padding: "22px",
+                maxWidth: "520px",
+                width: "100%",
+                color: "#f8fafc",
+                boxShadow: "0 24px 60px rgba(0,0,0,0.75)"
+              }}
+            >
+              <h3 style={{ margin: "0 0 10px", color: "#38bdf8", fontSize: "1.08rem" }}>🛡️ {devDialog.title}</h3>
+              <p style={{ margin: "0 0 14px", color: "#e2e8f0", whiteSpace: "pre-line", lineHeight: 1.5, fontSize: "0.9rem" }}>
+                {devDialog.message}
+              </p>
+              {devDialog.mode === "prompt" && (
+                <textarea
+                  rows={3}
+                  autoFocus
+                  value={devDialog.inputValue}
+                  onChange={(e) => setDevDialog((prev) => (prev ? { ...prev, inputValue: e.target.value } : null))}
+                  style={{
+                    width: "100%",
+                    padding: "10px",
+                    borderRadius: "8px",
+                    background: "#020617",
+                    border: "1.5px solid #38bdf8",
+                    color: "#f8fafc",
+                    marginBottom: "14px",
+                    boxSizing: "border-box"
+                  }}
+                />
+              )}
+              <div style={{ display: "flex", justifyContent: "flex-end", gap: "10px" }}>
+                <button
+                  type="button"
+                  onClick={() => resolveDevDialog(devDialog.mode === "prompt" ? null : false)}
+                  style={{
+                    padding: "9px 16px",
+                    borderRadius: "8px",
+                    background: "#1e293b",
+                    border: "1px solid #64748b",
+                    color: "#e2e8f0",
+                    fontWeight: 700,
+                    cursor: "pointer"
+                  }}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  onClick={() => resolveDevDialog(devDialog.mode === "prompt" ? devDialog.inputValue.trim() : true)}
+                  style={{
+                    padding: "9px 18px",
+                    borderRadius: "8px",
+                    background: "linear-gradient(135deg, #0284c7, #38bdf8)",
+                    border: "none",
+                    color: "#020617",
+                    fontWeight: 900,
+                    cursor: "pointer"
+                  }}
+                >
+                  Confirm
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
       </main>
       </GBSDashboardBlueprintShell>
 

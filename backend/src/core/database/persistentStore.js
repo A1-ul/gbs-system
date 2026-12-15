@@ -468,10 +468,18 @@ function listDatabaseBackups() {
 
 function restoreDatabaseBackup(fileName) {
   ensureDirectories();
-  const safeName = path.basename(fileName);
+  const rawName = String(fileName || '').trim();
+  if (!rawName || rawName.includes('..') || rawName.includes('/') || rawName.includes('\\') || !/\.json$/i.test(rawName)) {
+    const err = new Error('Invalid backup filename. Must be a valid .json snapshot filename.');
+    err.statusCode = 400;
+    throw err;
+  }
+  const safeName = path.basename(rawName);
   const backupPath = path.join(BACKUPS_DIR, safeName);
   if (!fs.existsSync(backupPath)) {
-    throw new Error(`Backup file '${safeName}' does not exist.`);
+    const err = new Error(`Backup file '${safeName}' does not exist.`);
+    err.statusCode = 404;
+    throw err;
   }
 
   // Pre-restore safety snapshot

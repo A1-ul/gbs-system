@@ -363,7 +363,7 @@ async function buildAllTenantsBillingLedger({ prisma, authService } = {}) {
         subscriptions: { orderBy: { createdAt: 'desc' }, take: 3 },
         institutionRegistrations: { orderBy: { createdAt: 'desc' }, take: 1 },
         users: {
-          where: { role: { in: ['ADMIN', 'SUPER_ADMIN', 'HEADMASTER', 'CHANCELLOR', 'PRINCIPAL'] }, isDeleted: false },
+          where: { role: { in: ['ADMIN', 'SUPER_ADMIN'] }, isDeleted: false },
           select: { id: true, email: true, firstName: true, lastName: true, role: true }
         }
       },
@@ -394,10 +394,11 @@ async function buildAllTenantsBillingLedger({ prisma, authService } = {}) {
     if (prisma.admissionApplication && typeof prisma.admissionApplication.findMany === 'function') {
       const enrolledApps = await prisma.admissionApplication.findMany({
         where: { stage: { in: ['ENROLLED', 'APPROVED'] } },
-        select: { id: true, tenantId: true, applicationNumber: true, studentEmail: true, studentFirstName: true, studentLastName: true }
+        select: { id: true, tenantId: true, applicationNumber: true, studentFirstName: true, studentLastName: true }
       });
       for (const a of enrolledApps || []) {
-        if (a.studentEmail) addStudentKey(a.tenantId, a.studentEmail);
+        const keyVal = a.applicationNumber || `${a.studentFirstName || ''}_${a.studentLastName || ''}_adm_${a.id}`;
+        if (keyVal) addStudentKey(a.tenantId, keyVal);
       }
     }
   } catch { }

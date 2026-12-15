@@ -1,10 +1,34 @@
 'use strict';
 
 const express = require('express');
+const fs = require('fs');
+const path = require('path');
 const rateLimit = require('express-rate-limit');
 const devControlController = require('./devControl.controller');
 const { protect } = require('../../middleware/auth.middleware');
 const { restrictTo } = require('../../middleware/rbac.middleware');
+const {
+  readPersistentStore,
+  writePersistentStore,
+  getActiveEnvironment,
+  createDatabaseBackup,
+  listDatabaseBackups,
+  restoreDatabaseBackup,
+  checkPostgresReachable,
+  getPostgresTargetInfo
+} = require('../../core/database/persistentStore');
+const prisma = require('../../core/database/prisma.client');
+
+const SYSTEM_MEMORY_FILE = path.resolve(__dirname, '../../../data/gbs_system_memory_snapshot.json');
+const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const ALLOWED_BREACH_STATUSES = [
+  'UNDER_INVESTIGATION',
+  'WARNING_ISSUED',
+  'FORMAL_SANCTION_RECORDED',
+  'SUMMONED_TO_HEADMASTER',
+  'ACCOUNT_SUSPENDED',
+  'RESOLVED'
+];
 
 const router = express.Router();
 const requireDev = [protect, restrictTo('DEVELOPER')];
@@ -50,16 +74,23 @@ router.get('/security/staff-breach-actions', ...requireDev, (req, res) => {
 router.put('/security/staff-breach-action', ...requireDev, (req, res) => {
   const body = req.body || {};
   const email = String(body.staffEmail || '').trim().toLowerCase();
-  if (!email) {
-    return res.status(400).json({ status: 'fail', message: 'staffEmail is required.' });
+  if (!email || !EMAIL_REGEX.test(email)) {
+    return res.status(400).json({ status: 'fail', message: 'A valid staffEmail address is required.' });
+  }
+  const statusVal = String(body.status || 'FORMAL_SANCTION_RECORDED').trim().toUpperCase();
+  if (!ALLOWED_BREACH_STATUSES.includes(statusVal)) {
+    return res.status(400).json({
+      status: 'fail',
+      message: `Invalid breach action status. Allowed: ${ALLOWED_BREACH_STATUSES.join(', ')}.`
+    });
   }
   const nowIso = new Date().toISOString();
   const record = {
     email,
-    tenantName: String(body.tenantName || 'Registered Institution').trim(),
-    tenantCode: String(body.tenantCode || '').trim(),
-    status: String(body.status || 'FORMAL_SANCTION_RECORDED').trim().toUpperCase(),
-    notes: String(body.notes || '').trim(),
+    tenantName: String(body.tenantName || 'Registered Institution').trim().slice(0, 140),
+    tenantCode: String(body.tenantCode || '').trim().slice(0, 60),
+    status: statusVal,
+    notes: String(body.notes || '').trim().slice(0, 500),
     updatedAt: nowIso,
     updatedBy: req.user?.email || 'DEVELOPER'
   };
@@ -226,7 +257,7 @@ router.patch('/momo-reconciliations/:id/verify', ...requireDev, async (req, res,
           status: 'VERIFIED_AND_UNLOCKED',
           subscriptionStatus: 'ACTIVE',
           verifiedAt: nowIso,
-          verifiedBy: req.user?.email || 'gabosei48@gmail.com'
+          verifiedBy: req.user?.email || 'DEVELOPER'
         };
         return updatedRec;
       })
@@ -312,7 +343,22 @@ router.get('/platform-settings', ...requireDev, (req, res) => {
 });
 
 router.put('/platform-settings', ...requireDev, (req, res) => {
-  const body = req.body || {};
+  const body = req.body && typeof req.body === 'object' ? req.body : null;
+  if (!body || (!body.subscriptionSettings && !body.onboardingRates)) {
+    return res.status(400).json({
+      status: 'fail',
+      message: 'Please supply subscriptionSettings or onboardingRates to update.'
+    });
+  }
+  if (body.subscriptionSettings?.advanceReminderDays !== undefined) {
+    const days = Number(body.subscriptionSettings.advanceReminderDays);
+    if (!Number.isFinite(days) || days < 0 || days > 180) {
+      return res.status(400).json({
+        status: 'fail',
+        message: 'advanceReminderDays must be a valid number between 0 and 180.'
+      });
+    }
+  }
   let saved = null;
   if (body.onboardingRates && typeof body.onboardingRates === 'object') {
     try {
@@ -424,20 +470,7 @@ router.post('/onboarding/:id/reject', ...requireDev, devControlController.reject
 router.post('/sms/send-headmaster', ...requireDev, devControlController.sendHeadmasterSms);
 
 // 20. AI Developer Diagnostics, System Memory & Blueprint Verification
-const fs = require('fs');
-const path = require('path');
-const SYSTEM_MEMORY_FILE = path.resolve(__dirname, '../../../data/gbs_system_memory_snapshot.json');
-const {
-  readPersistentStore,
-  writePersistentStore,
-  getActiveEnvironment,
-  createDatabaseBackup,
-  listDatabaseBackups,
-  restoreDatabaseBackup,
-  checkPostgresReachable,
-  getPostgresTargetInfo
-} = require('../../core/database/persistentStore');
-const prisma = require('../../core/database/prisma.client');
+// (persistentStore, prisma, fs, path & SYSTEM_MEMORY_FILE hoisted cleanly at module top)
 
 // 21. GBS Production & Development Environment Management & Live Provenance (Developer Only)
 router.get('/environment', ...requireDev, async (req, res, next) => {
@@ -511,7 +544,14 @@ router.get('/environment', ...requireDev, async (req, res, next) => {
 
 router.post('/environment/set', ...requireDev, (req, res) => {
   const { environment } = req.body || {};
-  const targetEnv = String(environment || 'PRODUCTION').toUpperCase() === 'DEVELOPMENT' ? 'DEVELOPMENT' : 'PRODUCTION';
+  const rawEnv = String(environment || '').trim().toUpperCase();
+  if (!['PRODUCTION', 'DEVELOPMENT'].includes(rawEnv)) {
+    return res.status(400).json({
+      status: 'fail',
+      message: 'Invalid environment. Allowed values: PRODUCTION, DEVELOPMENT.'
+    });
+  }
+  const targetEnv = rawEnv;
   writePersistentStore((curr) => ({
     ...curr,
     systemEnvironment: targetEnv
@@ -554,16 +594,19 @@ router.get('/backup/list', ...requireDev, (req, res, next) => {
 router.post('/backup/restore', ...requireDev, (req, res, next) => {
   try {
     const { fileName } = req.body || {};
-    if (!fileName) {
+    if (!fileName || typeof fileName !== 'string' || !fileName.trim()) {
       return res.status(400).json({ status: 'fail', message: 'Please specify the backup fileName to restore.' });
     }
-    const restoreResult = restoreDatabaseBackup(fileName);
+    const restoreResult = restoreDatabaseBackup(fileName.trim());
     return res.status(200).json({
       status: 'success',
-      message: `System successfully restored from backup '${fileName}'. A pre-restore safety snapshot was also preserved.`,
+      message: `System successfully restored from backup '${restoreResult.restoredFrom}'. A pre-restore safety snapshot was also preserved.`,
       data: restoreResult
     });
   } catch (err) {
+    if (err && (err.statusCode === 400 || err.statusCode === 404)) {
+      return res.status(err.statusCode).json({ status: 'fail', message: err.message });
+    }
     return next(err);
   }
 });
@@ -642,15 +685,22 @@ router.post('/system-memory', ...requireDev, (req, res) => {
 
 router.post('/ai/analyze-crash', ...requireDev, (req, res) => {
   const memory = loadSystemMemory();
-  const query = String(req.body?.errorLog || req.body?.symptom || req.body?.query || '').toLowerCase();
-  const matched = query
-    ? (memory.diagnosticCauseAndFixKnowledgeBase || []).find(
-      (item) =>
-        item.symptom.toLowerCase().includes(query) ||
-        item.rootCause.toLowerCase().includes(query) ||
-        item.issueCode.toLowerCase().includes(query)
-    )
-    : null;
+  const rawInput = String(
+    req.body?.errorLog || req.body?.stackTrace || req.body?.symptom || req.body?.query || ''
+  ).trim();
+  if (!rawInput || rawInput.length < 3) {
+    return res.status(400).json({
+      status: 'fail',
+      message: 'Please provide an error log, stack trace, or symptom (at least 3 characters) to analyze.'
+    });
+  }
+  const query = rawInput.toLowerCase();
+  const matched = (memory.diagnosticCauseAndFixKnowledgeBase || []).find(
+    (item) =>
+      String(item.symptom || '').toLowerCase().includes(query) ||
+      String(item.rootCause || '').toLowerCase().includes(query) ||
+      String(item.issueCode || '').toLowerCase().includes(query)
+  );
 
   const kbCount = (memory.diagnosticCauseAndFixKnowledgeBase || []).length;
   const dashCount = (memory.dashboardsAndRoutesMemory || []).length;

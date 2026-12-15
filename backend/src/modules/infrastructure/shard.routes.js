@@ -5,8 +5,8 @@ const controller = require('./shard.controller');
 const { protect } = require('../../middleware/auth.middleware');
 const { restrictTo } = require('../../middleware/rbac.middleware');
 
-const INFRA_READ_ROLES = ['ADMIN', 'SUPER_ADMIN', 'HEADMASTER', 'PRINCIPAL', 'DEVELOPER'];
-const INFRA_WRITE_ROLES = ['ADMIN', 'SUPER_ADMIN', 'DEVELOPER'];
+const INFRA_READ_ROLES = ['ADMIN', 'SUPER_ADMIN', 'HEADMASTER', 'PRINCIPAL', 'CHANCELLOR', 'DEVELOPER'];
+const INFRA_WRITE_ROLES = ['DEVELOPER'];
 
 // Shard Router
 const shardRouter = express.Router();

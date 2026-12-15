@@ -165,24 +165,46 @@ const handleEmitEvent = async (req, res, next) => {
   }
 };
 
-router.post('/events/emit', protect, handleEmitEvent);
-router.post('/events', protect, handleEmitEvent);
+router.post('/events/emit', protect, restrictTo(...MANAGEMENT_ROLES), handleEmitEvent);
+router.post('/events', protect, restrictTo(...MANAGEMENT_ROLES), handleEmitEvent);
 
 /**
  * 7. GET /api/v1/rcce/notifications & PATCH /api/v1/rcce/notifications/:id/read
  */
 router.get('/notifications', protect, (req, res) => {
   const actorRole = String(req.user?.role || '').toUpperCase();
-  const isDev = DEV_AND_SUPER_ROLES.includes(actorRole);
+  const isDev = actorRole === 'DEVELOPER';
   const tenantId = isDev ? (req.query.tenantId || null) : (req.user?.tenantId || 1);
   const userId = MANAGEMENT_ROLES.includes(actorRole) ? (req.query.userId || null) : req.user?.id;
   const limit = parseInt(req.query.limit, 10) || 50;
 
-  const notifications = eventNotificationEngine.getNotifications(tenantId, userId, limit);
+  let notifications = eventNotificationEngine.getNotifications(tenantId, userId, limit);
+  if (!isDev) {
+    notifications = notifications.filter(
+      (n) =>
+        String(n?.actorRole || '').toUpperCase() !== 'DEVELOPER' &&
+        String(n?.eventType || '').toUpperCase() !== 'DB_POOL_CRITICAL_95' &&
+        String(n?.eventType || '').toUpperCase() !== 'DB_POOL_WARNING_80'
+    );
+  }
   res.rcceSuccess('RECORD_FOUND_SUCCESS', { notifications }, `Retrieved ${notifications.length} notification items.`);
 });
 
 router.patch('/notifications/:id/read', protect, (req, res) => {
+  const actorRole = String(req.user?.role || '').toUpperCase();
+  const isDev = actorRole === 'DEVELOPER';
+  const callerTid = parseInt(req.tenantId || req.user?.tenantId || 1, 10) || 1;
+  if (!isDev) {
+    const visible = eventNotificationEngine.getNotifications(callerTid, null, 200);
+    const owned = visible.find((n) => String(n?.id) === String(req.params.id));
+    if (!owned) {
+      const globalCheck = eventNotificationEngine.getNotifications(null, null, 200).find((n) => String(n?.id) === String(req.params.id));
+      if (globalCheck) {
+        return res.rcceError('AUTH_FORBIDDEN', [{ message: 'Cross-tenant notification access is forbidden.' }], 'Cross-tenant notification access is forbidden.', 403);
+      }
+      return res.rcceError('RECORD_NOT_FOUND', [{ message: 'No matching notification was found.' }], 'No matching record was found.', 404);
+    }
+  }
   const item = eventNotificationEngine.markAsRead(req.params.id);
   if (!item) {
     return res.rcceError('RECORD_NOT_FOUND', [{ message: 'No matching notification was found.' }], 'No matching record was found.', 404);
@@ -397,9 +419,12 @@ router.get('/pool-status', protect, requireExactRoles('DEVELOPER'), async (req, 
  * 14. POST /api/v1/rcce/pool-simulate-threshold
  * Controlled verification of 80% warning and 95% critical connection pool alerts
  */
-router.post('/pool-simulate-threshold', protect, restrictTo(...MANAGEMENT_ROLES), async (req, res, next) => {
+router.post('/pool-simulate-threshold', protect, requireExactRoles('DEVELOPER'), async (req, res, next) => {
   try {
     const targetPct = Number(req.body?.utilizationPct ?? 85);
+    if (!Number.isFinite(targetPct) || targetPct < 0 || targetPct > 100) {
+      return res.rcceError('VALIDATION_FAILED', [{ field: 'utilizationPct', message: 'utilizationPct must be between 0 and 100.' }], 'Invalid utilization threshold percentage.', 400);
+    }
     const result = connectionPoolManager.simulateUtilizationThreshold(targetPct);
     if (result.criticalTriggered) {
       await eventNotificationEngine.emitEvent('DB_POOL_CRITICAL_95', result, {

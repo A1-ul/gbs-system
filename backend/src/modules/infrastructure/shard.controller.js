@@ -5,7 +5,7 @@ const shardService = require('./shard.service');
 async function getShards(req, res, next) {
   try {
     const result = await shardService.getAllShards();
-    return res.status(200).json(result);
+    return res.status(result.success ? 200 : (result.statusCode || 503)).json(result);
   } catch (error) {
     next(error);
   }
@@ -15,7 +15,7 @@ async function createShard(req, res, next) {
   try {
     const result = await shardService.registerShard(req.body);
     if (!result.success) {
-      return res.status(400).json(result);
+      return res.status(result.statusCode || 400).json(result);
     }
     return res.status(201).json(result);
   } catch (error) {
@@ -27,7 +27,7 @@ async function updateShard(req, res, next) {
   try {
     const result = await shardService.updateShardStatus(req.params.id, req.body);
     if (!result.success) {
-      return res.status(400).json(result);
+      return res.status(result.statusCode || 400).json(result);
     }
     return res.status(200).json(result);
   } catch (error) {
@@ -38,7 +38,7 @@ async function updateShard(req, res, next) {
 async function getReplicas(req, res, next) {
   try {
     const result = await shardService.getAllReplicas();
-    return res.status(200).json(result);
+    return res.status(result.success ? 200 : (result.statusCode || 503)).json(result);
   } catch (error) {
     next(error);
   }
@@ -47,7 +47,7 @@ async function getReplicas(req, res, next) {
 async function checkSync(req, res, next) {
   try {
     const result = await shardService.checkReplicaSync();
-    return res.status(200).json(result);
+    return res.status(result.success ? 200 : (result.statusCode || 503)).json(result);
   } catch (error) {
     next(error);
   }
@@ -56,7 +56,7 @@ async function checkSync(req, res, next) {
 async function getDrills(req, res, next) {
   try {
     const result = await shardService.getDrFailoverLogs();
-    return res.status(200).json(result);
+    return res.status(result.success ? 200 : (result.statusCode || 503)).json(result);
   } catch (error) {
     next(error);
   }
@@ -66,7 +66,7 @@ async function triggerDrill(req, res, next) {
   try {
     const result = await shardService.triggerDrFailoverDrill(req.body, req.user);
     if (!result.success) {
-      return res.status(400).json(result);
+      return res.status(result.statusCode || 400).json(result);
     }
     return res.status(201).json(result);
   } catch (error) {

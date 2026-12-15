@@ -24,8 +24,7 @@ function formatLockCountdown(totalSeconds = 0) {
 
 export default function DeveloperLogin() {
   const navigate = useNavigate();
-  // Authorized Developer Verification Target (NEVER pre-filled or displayed in text inputs)
-  const permanentEmail = "gabosei48@gmail.com";
+  // Authorized Developer email is verified exclusively server-side (NEVER hardcoded or pre-filled in client bundles)
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
@@ -314,7 +313,7 @@ export default function DeveloperLogin() {
         staffEmail: cleanEmail,
         staffRole: roleUpper,
         staffDepartment: user.department || user.specialization || "Academic & Administrative Faculty",
-        staffPhone: user.phone || "+233-24-400-0199",
+        staffPhone: user.phone || "",
         staffAvatar: user.avatar || "/assets/illustrations/staff_avatar_sample.png",
         exactRegisteredSchool: schoolName,
         schoolCode: schoolCode,
@@ -337,7 +336,7 @@ export default function DeveloperLogin() {
         staffEmail: cleanEmail,
         staffRole: "TEACHER",
         staffDepartment: "Academic Faculty",
-        staffPhone: "+233-24-555-0199",
+        staffPhone: "",
         staffAvatar: "/assets/illustrations/staff_avatar_sample.png",
         exactRegisteredSchool: localStorage.getItem("gbs_tenant_name") || "Registered GBS Institution",
         schoolCode: localStorage.getItem("gbs_tenant_code") || "GBS-MAIN",
@@ -649,8 +648,8 @@ export default function DeveloperLogin() {
       localStorage.setItem(
         "gbs_developer",
         JSON.stringify({
-          email: permanentEmail,
-          fullName: "Gabriel Osei-Appiah Kubi",
+          email: res.data?.developer?.email || cleanEmail,
+          fullName: res.data?.developer?.fullName || "Chief System Engineer",
           role: "DEVELOPER",
           title: "CHIEF_SYSTEM_ENGINEER",
           aiAssistant: "GBS System Operations Monitor"
@@ -714,8 +713,8 @@ export default function DeveloperLogin() {
         localStorage.setItem(
           "gbs_developer",
           JSON.stringify({
-            email: permanentEmail,
-            fullName: "Gabriel Osei-Appiah Kubi",
+            email: response.data?.developer?.email || cleanEmail,
+            fullName: response.data?.developer?.fullName || "Chief System Engineer",
             role: "DEVELOPER",
             title: "CHIEF_SYSTEM_ENGINEER",
             aiAssistant: "GBS System Operations Monitor"
@@ -812,8 +811,8 @@ export default function DeveloperLogin() {
         localStorage.setItem(
           "gbs_developer",
           JSON.stringify({
-            email: permanentEmail,
-            fullName: "Gabriel Osei-Appiah Kubi",
+            email: response.data?.developer?.email || cleanEmail,
+            fullName: response.data?.developer?.fullName || "Chief System Engineer",
             role: "DEVELOPER",
             title: "CHIEF_SYSTEM_ENGINEER",
             aiAssistant: "GBS System Operations Monitor"
@@ -1482,7 +1481,7 @@ export default function DeveloperLogin() {
                   ACCESS DENIED: FACIAL SIGNATURE UNRECOGNIZED
                 </h3>
                 <p style={{ color: "#94a3b8", fontSize: "0.86rem", lineHeight: "1.5", margin: "0 0 1.25rem" }}>
-                  The facial biometric scan does not match Chief Developer Gabriel Osei. An optical snapshot and security telemetry record have been transmitted to the Developer Mission Control console and Developer Login has been disabled.
+                  The facial biometric scan does not match the authorized Developer account. An optical snapshot and security telemetry record have been transmitted to the Developer Mission Control console and Developer Login has been disabled.
                 </p>
                 <div style={{ background: "rgba(15, 23, 42, 0.8)", border: "1px solid rgba(255, 255, 255, 0.1)", borderRadius: "10px", padding: "10px 14px", fontSize: "0.8rem", color: "#cbd5e1", textAlign: "left", marginBottom: "1.5rem" }}>
                   <div>Target Account: <strong style={{ color: "#f87171" }}>{lockedBannerInfo?.attemptedEmail || "Unauthorized Entry"}</strong></div>
