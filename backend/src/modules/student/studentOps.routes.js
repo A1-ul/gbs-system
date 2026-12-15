@@ -75,6 +75,79 @@ function emitTenantEvent(req, eventName, payload) {
   } catch { }
 }
 
+async function resolvePeerChatTarget(req, tid, rawPeerId, actionLabel = 'open a peer chat thread with') {
+  const peerId = String(rawPeerId || '').trim();
+  if (!peerId) {
+    return { error: new AppError('peerId is required.', 400) };
+  }
+  const callerEmail = String(req.user?.email || '').trim().toLowerCase();
+  const callerUsername = String(req.user?.username || '').trim().toLowerCase();
+  const callerRoleLower = String(req.user?.role || '').trim().toLowerCase();
+  const selfAliases = new Set(
+    [
+      String(req.user?.id || '').trim().toLowerCase(),
+      String(req.user?.rawId || '').trim().toLowerCase(),
+      String(req.user?.originalId || '').trim().toLowerCase(),
+      String(req.user?.userId || '').trim().toLowerCase(),
+      String(req.user?.studentId || '').trim().toLowerCase(),
+      callerEmail,
+      callerUsername,
+      callerRoleLower ? `usr_${callerRoleLower}_master` : ''
+    ].filter(Boolean)
+  );
+  const lowerPeer = peerId.toLowerCase();
+  if (selfAliases.has(lowerPeer)) {
+    return { error: new AppError(`Cannot ${actionLabel} yourself.`, 400) };
+  }
+
+  let numericPeerId = null;
+  if (/^\d+$/.test(peerId)) {
+    numericPeerId = parseInt(peerId, 10);
+  } else {
+    const codeMatch = peerId.match(/^GBS-STU-(\d+)-(\d+)$/i);
+    if (codeMatch) {
+      if (parseInt(codeMatch[1], 10) !== tid) {
+        return { error: new AppError(`Peer user '${peerId}' was not found in your institution.`, 404) };
+      }
+      numericPeerId = parseInt(codeMatch[2], 10);
+      if (selfAliases.has(String(numericPeerId))) {
+        return { error: new AppError(`Cannot ${actionLabel} yourself.`, 400) };
+      }
+    }
+  }
+
+  let peerUser = null;
+  if (numericPeerId !== null) {
+    peerUser = await prisma.user.findFirst({
+      where: { id: numericPeerId, tenantId: tid, isDeleted: false },
+      select: { id: true, email: true }
+    }).catch(() => null);
+  } else {
+    peerUser = await prisma.user.findFirst({
+      where: {
+        tenantId: tid,
+        isDeleted: false,
+        OR: [
+          { username: { equals: peerId, mode: 'insensitive' } },
+          { email: { equals: peerId, mode: 'insensitive' } }
+        ]
+      },
+      select: { id: true, email: true }
+    }).catch(() => null);
+  }
+
+  if (!peerUser) {
+    return { error: new AppError(`Peer user '${peerId}' was not found in your institution.`, 404) };
+  }
+  if (
+    selfAliases.has(String(peerUser.id)) ||
+    (callerEmail && String(peerUser.email || '').trim().toLowerCase() === callerEmail)
+  ) {
+    return { error: new AppError(`Cannot ${actionLabel} yourself.`, 400) };
+  }
+  return { peerId: String(peerUser.id), peerUser };
+}
+
 router.use(protect);
 router.use(tenantStatusGuard);
 router.use(tenantIsolationGuard);
@@ -86,22 +159,34 @@ router.get('/workspace', restrictTo(...STUDENT_OPS_ROLES), async (req, res, next
   try {
     const tid = parseInt(req.tenantId || req.user?.tenantId || 1, 10) || 1;
     const uid = Number(req.user?.id);
+    const callerEmail = String(req.user?.email || '').trim().toLowerCase();
     const store = readPersistentStore();
     const tenantBucket = getTenantBucket(store, tid);
     const stuBucket = getStudentBucket(tenantBucket, req.user?.id);
 
+    let effectiveDbUserId = Number.isInteger(uid) && uid > 0 ? uid : null;
+    if (callerEmail) {
+      try {
+        const dbSelf = await prisma.user.findFirst({
+          where: { tenantId: tid, email: { equals: callerEmail, mode: 'insensitive' }, isDeleted: false },
+          select: { id: true }
+        });
+        if (dbSelf?.id) effectiveDbUserId = dbSelf.id;
+      } catch { }
+    }
+
     let enrolledClassName = '';
     let enrolledClassCode = '';
     let enrolledClassId = null;
-    let studentCode = req.user?.studentId || req.user?.admissionNumber || (Number.isInteger(uid) ? `GBS-STU-${tid}-${uid}` : 'GBS-STU');
+    let studentCode = req.user?.studentId || req.user?.admissionNumber || (Number.isInteger(effectiveDbUserId) ? `GBS-STU-${tid}-${effectiveDbUserId}` : 'GBS-STU');
     let classmates = [];
     let alumniDirectory = [];
     let subjects = [];
 
-    if (Number.isInteger(uid) && uid > 0) {
+    if (Number.isInteger(effectiveDbUserId) && effectiveDbUserId > 0) {
       try {
         const enrollment = await prisma.classEnrollment.findFirst({
-          where: { tenantId: tid, studentId: uid, status: 'ACTIVE' },
+          where: { tenantId: tid, studentId: effectiveDbUserId, status: 'ACTIVE' },
           include: { class: true },
           orderBy: { id: 'desc' }
         });
@@ -118,6 +203,7 @@ router.get('/workspace', restrictTo(...STUDENT_OPS_ROLES), async (req, res, next
         where: { tenantId: tid, role: 'STUDENT', isDeleted: false },
         select: {
           id: true,
+          email: true,
           firstName: true,
           lastName: true,
           studentEnrollments: {
@@ -132,7 +218,11 @@ router.get('/workspace', restrictTo(...STUDENT_OPS_ROLES), async (req, res, next
 
       const photoMap = store.userIdCardPhotos && typeof store.userIdCardPhotos === 'object' ? store.userIdCardPhotos : {};
       classmates = dbStudents
-        .filter((s) => Number(s.id) !== uid)
+        .filter((s) => {
+          if (Number(s.id) === uid || (effectiveDbUserId && Number(s.id) === effectiveDbUserId)) return false;
+          if (callerEmail && String(s.email || '').trim().toLowerCase() === callerEmail) return false;
+          return true;
+        })
         .map((s) => {
           const activeCls = s.studentEnrollments?.[0]?.class || null;
           const idxCode = `GBS-STU-${tid}-${s.id}`;
@@ -281,23 +371,10 @@ router.put('/saved-meetings', restrictTo(...STUDENT_OPS_ROLES), (req, res, next)
 ============================================================================ */
 router.get('/peer-chats/:peerId', restrictTo(...STUDENT_OPS_ROLES), async (req, res, next) => {
   try {
-    const peerId = String(req.params.peerId || '').trim();
-    if (!peerId) {
-      return next(new AppError('peerId is required.', 400));
-    }
-    if (String(req.user?.id || '') === peerId) {
-      return next(new AppError('Cannot open a peer chat thread with yourself.', 400));
-    }
     const tid = parseInt(req.tenantId || req.user?.tenantId || 1, 10) || 1;
-    if (/^\d+$/.test(peerId)) {
-      const peerUser = await prisma.user.findFirst({
-        where: { id: parseInt(peerId, 10), tenantId: tid, isDeleted: false },
-        select: { id: true }
-      }).catch(() => null);
-      if (!peerUser) {
-        return next(new AppError(`Peer user '${peerId}' was not found in your institution.`, 404));
-      }
-    }
+    const resolved = await resolvePeerChatTarget(req, tid, req.params.peerId, 'open a peer chat thread with');
+    if (resolved.error) return next(resolved.error);
+    const peerId = resolved.peerId;
     const store = readPersistentStore();
     const bucket = getTenantBucket(store, tid);
     const key = makePeerThreadKey(req.user?.id, peerId);
@@ -314,27 +391,14 @@ router.get('/peer-chats/:peerId', restrictTo(...STUDENT_OPS_ROLES), async (req, 
 
 router.post('/peer-chats/:peerId/messages', restrictTo(...STUDENT_OPS_ROLES), async (req, res, next) => {
   try {
-    const peerId = String(req.params.peerId || '').trim();
     const text = String(req.body?.text || '').trim();
     const attachment = req.body?.attachment && typeof req.body.attachment === 'object' ? req.body.attachment : null;
-    if (!peerId) {
-      return next(new AppError('peerId is required.', 400));
-    }
-    if (String(req.user?.id || '') === peerId) {
-      return next(new AppError('Cannot send a peer message to yourself.', 400));
-    }
+    const tid = parseInt(req.tenantId || req.user?.tenantId || 1, 10) || 1;
+    const resolved = await resolvePeerChatTarget(req, tid, req.params.peerId, 'send a peer message to');
+    if (resolved.error) return next(resolved.error);
+    const peerId = resolved.peerId;
     if (!text && !attachment) {
       return next(new AppError('Message text or attachment is required.', 400));
-    }
-    const tid = parseInt(req.tenantId || req.user?.tenantId || 1, 10) || 1;
-    if (/^\d+$/.test(peerId)) {
-      const peerUser = await prisma.user.findFirst({
-        where: { id: parseInt(peerId, 10), tenantId: tid, isDeleted: false },
-        select: { id: true }
-      }).catch(() => null);
-      if (!peerUser) {
-        return next(new AppError(`Peer user '${peerId}' was not found in your institution.`, 404));
-      }
     }
 
     const now = new Date();
