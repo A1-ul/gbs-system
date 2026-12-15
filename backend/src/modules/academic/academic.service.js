@@ -1,6 +1,7 @@
 const prisma = require('../../core/database/prisma.client');
 const { AppError } = require('../../middleware/error.middleware');
 const { ensureLessonPlanTables } = require('../../core/database/ensureLessonPlanTables');
+const { readPersistentStore, writePersistentStore } = require('../../core/database/persistentStore');
 const {
   NACCA_CORE_COMPETENCIES,
   LEARNER_CENTRED_METHODS,
@@ -63,12 +64,17 @@ const createClass = async (tenantId, data, operatorUser) => {
     }
   });
 
+  const parsedGrade =
+    data.gradeLevel !== undefined && data.gradeLevel !== null && String(data.gradeLevel).trim() !== ''
+      ? parseInt(data.gradeLevel, 10)
+      : NaN;
+
   if (existingClass) {
     const updatedExisting = await prisma.class.update({
       where: { id: existingClass.id },
       data: {
         name: data.name.trim(),
-        gradeLevel: parseInt(data.gradeLevel || existingClass.gradeLevel || 1, 10)
+        gradeLevel: Number.isInteger(parsedGrade) ? parsedGrade : existingClass.gradeLevel
       },
       include: { subjects: true }
     });
@@ -80,7 +86,7 @@ const createClass = async (tenantId, data, operatorUser) => {
       tenantId: parseInt(tenantId, 10),
       name: data.name.trim(),
       code: data.code.toUpperCase().trim(),
-      gradeLevel: parseInt(data.gradeLevel || 1, 10)
+      gradeLevel: Number.isInteger(parsedGrade) ? parsedGrade : 1
     },
     include: {
       subjects: true
@@ -94,7 +100,6 @@ const createClass = async (tenantId, data, operatorUser) => {
         try {
           await prisma.subject.create({
             data: {
-              tenantId: parseInt(tenantId, 10),
               classId: newClass.id,
               name: sub.name.trim(),
               code: sub.code.toUpperCase().trim()
@@ -130,11 +135,17 @@ const createClass = async (tenantId, data, operatorUser) => {
 };
 
 const updateClass = async (tenantId, classId, data, operatorUser) => {
+  const tid = parseInt(tenantId, 10);
+  const cid = parseInt(classId, 10);
+  if (!Number.isInteger(cid) || cid <= 0) {
+    throw new AppError('Valid numeric class ID is required.', 400);
+  }
   const targetClass = await prisma.class.findFirst({
     where: {
-      id: parseInt(classId, 10),
-      tenantId: parseInt(tenantId, 10)
-    }
+      id: cid,
+      tenantId: tid
+    },
+    include: { subjects: true }
   });
 
   if (!targetClass) {
@@ -144,14 +155,75 @@ const updateClass = async (tenantId, classId, data, operatorUser) => {
   const updateData = {};
   if (data.name) updateData.name = data.name.trim();
   if (data.code) updateData.code = data.code.toUpperCase().trim();
-  if (data.gradeLevel !== undefined) updateData.gradeLevel = parseInt(data.gradeLevel, 10);
+  if (data.gradeLevel !== undefined && data.gradeLevel !== null && String(data.gradeLevel).trim() !== '') {
+    const parsedGrade = parseInt(data.gradeLevel, 10);
+    if (Number.isInteger(parsedGrade)) updateData.gradeLevel = parsedGrade;
+  }
 
-  const updatedClass = await prisma.class.update({
+  if (Object.keys(updateData).length > 0) {
+    await prisma.class.update({
+      where: { id: targetClass.id },
+      data: updateData
+    });
+  }
+
+  // Reconcile class subjects/courses if provided by Headmaster editor
+  if (Array.isArray(data.subjects)) {
+    const cleanedSubjects = [];
+    const seenCodes = new Set();
+    for (const rawSub of data.subjects) {
+      const subName = String(rawSub?.name || '').trim();
+      const subCode = String(rawSub?.code || '').trim().toUpperCase();
+      if (!subName || !subCode || seenCodes.has(subCode)) continue;
+      seenCodes.add(subCode);
+      const rawId = Number(rawSub?.id);
+      cleanedSubjects.push({
+        id: Number.isInteger(rawId) && rawId > 0 ? rawId : null,
+        name: subName,
+        code: subCode
+      });
+    }
+
+    const existingSubjects = Array.isArray(targetClass.subjects) ? targetClass.subjects : [];
+    const existingById = new Map(existingSubjects.map((s) => [s.id, s]));
+    const existingByCode = new Map(existingSubjects.map((s) => [String(s.code || '').toUpperCase(), s]));
+    const retainedIds = new Set();
+
+    for (const sub of cleanedSubjects) {
+      const match = (sub.id && existingById.get(sub.id)) || existingByCode.get(sub.code);
+      if (match) {
+        retainedIds.add(match.id);
+        if (match.name !== sub.name || String(match.code || '').toUpperCase() !== sub.code) {
+          await prisma.subject.update({
+            where: { id: match.id },
+            data: { name: sub.name, code: sub.code }
+          });
+        }
+      } else {
+        const created = await prisma.subject.create({
+          data: {
+            classId: targetClass.id,
+            name: sub.name,
+            code: sub.code
+          }
+        });
+        retainedIds.add(created.id);
+      }
+    }
+
+    const idsToRemove = existingSubjects.filter((s) => !retainedIds.has(s.id)).map((s) => s.id);
+    if (idsToRemove.length > 0) {
+      await prisma.subject.deleteMany({
+        where: { id: { in: idsToRemove }, classId: targetClass.id }
+      });
+    }
+  }
+
+  const updatedClass = await prisma.class.findUnique({
     where: { id: targetClass.id },
-    data: updateData,
     include: {
-      subjects: true,
-      exams: true
+      subjects: { orderBy: { name: 'asc' } },
+      exams: { orderBy: { examDate: 'desc' } }
     }
   });
 
@@ -159,11 +231,11 @@ const updateClass = async (tenantId, classId, data, operatorUser) => {
   if (operatorUser) {
     await prisma.auditLog.create({
       data: {
-        tenantId: parseInt(tenantId, 10),
+        tenantId: tid,
         userId: operatorUser.id,
         action: 'CLASS_UPDATED',
         module: 'ACADEMIC',
-        details: `Updated academic class ID ${targetClass.id} (${updatedClass.name} - ${updatedClass.code}).`
+        details: `Updated academic class ID ${targetClass.id} (${updatedClass.name} - ${updatedClass.code}) with ${updatedClass.subjects?.length || 0} subject(s).`
       }
     });
   }
@@ -758,27 +830,44 @@ const createExam = async (tenantId, data, operatorUser) => {
  */
 const academicPlans = new Map();
 
+const buildDefaultAcademicPlan = (tid) => ({
+  tenantId: tid,
+  academicYear: "2026-2027",
+  systemType: "TERMS", // "TERMS" (3 Terms) or "SEMESTERS" (2 Semesters)
+  currentPeriod: "Term 1",
+  activeTerm: "Term 1",
+  activeTermNumber: 1,
+  totalTerms: 3,
+  numberOfWeeksInSchool: 14,
+  vacationDate: "",
+  directivesForStaff: "",
+  zoomTopic: "",
+  zoomUrl: "",
+  zoomDate: "",
+  isPromotionalPeriod: false,
+  terms: [
+    { termNumber: 1, name: "Term 1 (Michaelmas)", startDate: "2026-09-01", endDate: "2026-12-15", isCompleted: true, isPromotional: false },
+    { termNumber: 2, name: "Term 2 (Lent)", startDate: "2027-01-08", endDate: "2027-04-10", isCompleted: true, isPromotional: false },
+    { termNumber: 3, name: "Term 3 (Trinity Promotional)", startDate: "2027-04-28", endDate: "2027-07-25", isCompleted: false, isPromotional: true }
+  ],
+  lastPromotionExecutedAt: null,
+  promotionSummary: null
+});
+
 const getAcademicPlanner = async (tenantId) => {
   const tid = parseInt(tenantId, 10);
-  let plan = academicPlans.get(tid);
+  const key = String(tid);
+  const store = readPersistentStore();
+  const persisted = store?.academicPlansByTenant && store.academicPlansByTenant[key];
+  if (persisted && typeof persisted === 'object') {
+    const merged = { ...buildDefaultAcademicPlan(tid), ...persisted, tenantId: tid };
+    academicPlans.set(tid, merged);
+    return merged;
+  }
 
+  let plan = academicPlans.get(tid);
   if (!plan) {
-    plan = {
-      tenantId: tid,
-      academicYear: "2026-2027",
-      systemType: "TERMS", // "TERMS" (3 Terms) or "SEMESTERS" (2 Semesters)
-      activeTerm: "Term 1",
-      activeTermNumber: 1,
-      totalTerms: 3,
-      isPromotionalPeriod: false,
-      terms: [
-        { termNumber: 1, name: "Term 1 (Michaelmas)", startDate: "2026-09-01", endDate: "2026-12-15", isCompleted: true, isPromotional: false },
-        { termNumber: 2, name: "Term 2 (Lent)", startDate: "2027-01-08", endDate: "2027-04-10", isCompleted: true, isPromotional: false },
-        { termNumber: 3, name: "Term 3 (Trinity Promotional)", startDate: "2027-04-28", endDate: "2027-07-25", isCompleted: false, isPromotional: true }
-      ],
-      lastPromotionExecutedAt: null,
-      promotionSummary: null
-    };
+    plan = buildDefaultAcademicPlan(tid);
     academicPlans.set(tid, plan);
   }
 
@@ -787,21 +876,42 @@ const getAcademicPlanner = async (tenantId) => {
 
 const saveAcademicPlan = async (tenantId, planData, operatorUser) => {
   const tid = parseInt(tenantId, 10);
+  const key = String(tid);
   const current = await getAcademicPlanner(tid);
+  const resolvedPeriod = String(planData.currentPeriod || planData.activeTerm || current.currentPeriod || current.activeTerm || "Term 1").trim();
+  const resolvedSystemType = String(planData.systemType || current.systemType || "TERMS").toUpperCase();
+  const parsedWeeks = planData.numberOfWeeksInSchool !== undefined ? parseInt(planData.numberOfWeeksInSchool, 10) : current.numberOfWeeksInSchool;
 
   const updatedPlan = {
     ...current,
-    academicYear: planData.academicYear || current.academicYear,
-    systemType: planData.systemType || current.systemType,
-    activeTerm: planData.activeTerm || current.activeTerm,
-    activeTermNumber: parseInt(planData.activeTermNumber || current.activeTermNumber, 10),
-    totalTerms: planData.systemType === "SEMESTERS" ? 2 : 3,
-    isPromotionalPeriod: Boolean(planData.isPromotionalPeriod),
+    academicYear: String(planData.academicYear || current.academicYear).trim(),
+    systemType: resolvedSystemType,
+    currentPeriod: resolvedPeriod,
+    activeTerm: String(planData.activeTerm || resolvedPeriod).trim(),
+    activeTermNumber: parseInt(planData.activeTermNumber || current.activeTermNumber || 1, 10) || 1,
+    totalTerms: resolvedSystemType === "SEMESTERS" ? 2 : 3,
+    numberOfWeeksInSchool: Number.isInteger(parsedWeeks) && parsedWeeks > 0 ? parsedWeeks : (current.numberOfWeeksInSchool || 14),
+    vacationDate: planData.vacationDate !== undefined ? String(planData.vacationDate).trim() : (current.vacationDate || ""),
+    directivesForStaff: planData.directivesForStaff !== undefined ? String(planData.directivesForStaff).trim() : (current.directivesForStaff || ""),
+    zoomTopic: planData.zoomTopic !== undefined ? String(planData.zoomTopic).trim() : (current.zoomTopic || ""),
+    zoomUrl: planData.zoomUrl !== undefined ? String(planData.zoomUrl).trim() : (current.zoomUrl || ""),
+    zoomDate: planData.zoomDate !== undefined ? String(planData.zoomDate).trim() : (current.zoomDate || ""),
+    isPromotionalPeriod: planData.isPromotionalPeriod !== undefined ? Boolean(planData.isPromotionalPeriod) : Boolean(current.isPromotionalPeriod),
     terms: Array.isArray(planData.terms) && planData.terms.length > 0 ? planData.terms : current.terms,
+    publishedBy: operatorUser
+      ? (`${operatorUser.firstName || ''} ${operatorUser.lastName || ''}`.trim() || operatorUser.email || 'Headmaster')
+      : current.publishedBy,
     updatedAt: new Date().toISOString()
   };
 
   academicPlans.set(tid, updatedPlan);
+  writePersistentStore((curr) => ({
+    ...curr,
+    academicPlansByTenant: {
+      ...(curr.academicPlansByTenant || {}),
+      [key]: updatedPlan
+    }
+  }));
 
   if (operatorUser) {
     await prisma.auditLog.create({
@@ -931,6 +1041,13 @@ const promoteStudents = async (tenantId, options = {}, operatorUser) => {
   planner.lastPromotionExecutedAt = summary.executedAt;
   planner.promotionSummary = summary;
   academicPlans.set(tid, planner);
+  writePersistentStore((curr) => ({
+    ...curr,
+    academicPlansByTenant: {
+      ...(curr.academicPlansByTenant || {}),
+      [String(tid)]: planner
+    }
+  }));
 
   if (operatorUser) {
     await prisma.auditLog.create({
@@ -953,20 +1070,41 @@ const promoteStudents = async (tenantId, options = {}, operatorUser) => {
 const updateStudentClass = async (tenantId, studentId, classId, operatorUser) => {
   const tid = parseInt(tenantId, 10);
   const sid = parseInt(studentId, 10);
-  const cid = parseInt(classId, 10);
+  if (!Number.isInteger(sid) || sid <= 0) {
+    throw new AppError("A valid numeric studentId is required.", 400);
+  }
+  const rawClassRef = String(classId ?? '').trim();
+  if (!rawClassRef) {
+    throw new AppError("Target class ID or code is required.", 400);
+  }
+  const cid = /^\d+$/.test(rawClassRef) ? parseInt(rawClassRef, 10) : NaN;
 
-  const targetClass = await prisma.class.findFirst({
-    where: { id: cid, tenantId: tid }
-  });
+  let targetClass = null;
+  if (Number.isInteger(cid) && cid > 0) {
+    targetClass = await prisma.class.findFirst({
+      where: { id: cid, tenantId: tid }
+    });
+  }
   if (!targetClass) {
-    throw new AppError("Class not found in this institution.", 404);
+    targetClass = await prisma.class.findFirst({
+      where: {
+        tenantId: tid,
+        OR: [
+          { code: { equals: rawClassRef, mode: 'insensitive' } },
+          { name: { equals: rawClassRef, mode: 'insensitive' } }
+        ]
+      }
+    });
+  }
+  if (!targetClass) {
+    throw new AppError(`Class '${rawClassRef}' not found in this institution.`, 404);
   }
 
   const student = await prisma.user.findFirst({
     where: { id: sid, tenantId: tid, role: 'STUDENT' }
   });
   if (!student) {
-    throw new AppError("Student record not found.", 404);
+    throw new AppError("Student record not found in this institution.", 404);
   }
 
   const existingEnrollment = await prisma.classEnrollment.findFirst({
@@ -1020,7 +1158,6 @@ const updateStudentClass = async (tenantId, studentId, classId, operatorUser) =>
 // Persistent PostgreSQL + Tenant-Isolated Fallback + Full Review History
 // =========================================================================
 
-const { readPersistentStore, writePersistentStore } = require('../../core/database/persistentStore');
 const { resolveTenantInstitutionType } = require('../../utils/institutionProfiles');
 
 const VALID_PLAN_TYPES = ['YEARLY_PLAN', 'TERMLY_PLAN', 'WEEKLY_PLAN', 'LESSON_NOTES'];

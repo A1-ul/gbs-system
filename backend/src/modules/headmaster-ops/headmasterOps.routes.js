@@ -103,7 +103,8 @@ router.post('/fee-increments', restrictTo(...FINANCE_AUDIT_ROLES), (req, res, ne
     requestedByUserId: req.user?.id || null,
     targetClassCode: String(body.targetClassCode || 'ALL').trim(),
     targetClassName: String(body.targetClassName || 'All Registered Classes').trim(),
-    incrementType: String(body.incrementType || 'FLAT_AMOUNT').trim(),
+    incrementType: String(body.incrementType || body.type || 'FLAT_AMOUNT').trim(),
+    type: String(body.incrementType || body.type || 'FLAT_AMOUNT').trim(),
     requestedValue,
     currencyCode: String(body.currencyCode || '').trim() || undefined,
     reason: String(body.reason || 'Fee schedule adjustment request').trim(),
@@ -314,10 +315,12 @@ router.patch('/account-audits/:id', restrictTo(...FINANCE_AUDIT_ROLES), (req, re
         updatedAt: now
       };
     } else {
+      const reportPayload = body.accountantReport || body.submittedReport || base.accountantReport || base.submittedReport || null;
       updated = {
         ...base,
         status: body.status || 'SUBMITTED_BY_ACCOUNTANT',
-        accountantReport: body.accountantReport || base.accountantReport,
+        accountantReport: reportPayload,
+        submittedReport: reportPayload,
         submittedBy: actorName,
         submittedAt: now,
         updatedAt: now
@@ -866,13 +869,19 @@ router.post('/cctv-mobile-devices', restrictTo(...HEADMASTER_ROLES), (req, res, 
     return next(new AppError('Mobile device name is required for CCTV pairing.', 400));
   }
   const now = new Date().toISOString();
+  const resolvedOs = String(body.osType || body.deviceOs || body.platform || 'iOS').trim();
   const device = {
     id: body.id || `CCTV-DEV-${Date.now().toString().slice(-6)}`,
     tenantId: req.tenantId,
     deviceName,
-    platform: String(body.platform || 'iOS').trim(),
-    phone: String(body.phone || '').trim(),
-    pairingCode: String(body.pairingCode || '').trim(),
+    platform: resolvedOs,
+    osType: resolvedOs,
+    deviceOs: resolvedOs,
+    phone: String(body.phone || body.mobileNumber || '').trim(),
+    mobileNumber: String(body.mobileNumber || body.phone || '').trim(),
+    pairingCode: String(body.pairingCode || body.pairingPin || '').trim(),
+    pairingPin: String(body.pairingPin || body.pairingCode || '').trim(),
+    streamUrl: String(body.streamUrl || '').trim(),
     pairedBy: resolveActorName(req.user),
     pairedAt: now,
     status: 'CONNECTED'
@@ -887,11 +896,17 @@ router.post('/cctv-mobile-devices', restrictTo(...HEADMASTER_ROLES), (req, res, 
   });
 });
 
-router.delete('/cctv-mobile-devices/:id', restrictTo(...HEADMASTER_ROLES), (req, res) => {
+router.delete('/cctv-mobile-devices/:id', restrictTo(...HEADMASTER_ROLES), (req, res, next) => {
   const { id } = req.params;
+  let removed = false;
   mutateTenantBucket(req.tenantId, (bucket) => {
+    const before = bucket.cctvPairedDevices.length;
     bucket.cctvPairedDevices = bucket.cctvPairedDevices.filter((d) => String(d.id) !== String(id));
+    removed = bucket.cctvPairedDevices.length < before;
   });
+  if (!removed) {
+    return next(new AppError(`Paired CCTV mobile device '${id}' not found for this institution.`, 404));
+  }
   return res.status(200).json({
     status: 'success',
     message: 'Paired CCTV mobile device removed.'

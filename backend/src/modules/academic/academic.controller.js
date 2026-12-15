@@ -174,7 +174,7 @@ const getAcademicPlanner = async (req, res, next) => {
     const planner = await academicService.getAcademicPlanner(req.tenantId);
     res.status(200).json({
       status: 'success',
-      data: { planner }
+      data: { planner, plan: planner }
     });
   } catch (error) {
     next(error);
@@ -187,7 +187,7 @@ const saveAcademicPlan = async (req, res, next) => {
     res.status(200).json({
       status: 'success',
       message: 'Academic Plan updated successfully.',
-      data: { planner }
+      data: { planner, plan: planner }
     });
   } catch (error) {
     next(error);

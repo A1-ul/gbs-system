@@ -16,16 +16,18 @@ router.use(protect);
 router.use(tenantStatusGuard);
 router.use(tenantIsolationGuard);
 
+const LEADERSHIP_ROLES = ['SUPER_ADMIN', 'ADMIN', 'HEADMASTER', 'PRINCIPAL', 'CHANCELLOR', 'DEVELOPER'];
+
 // 2. Telemetry & Definitions
-router.get('/telemetry', restrictTo('SUPER_ADMIN', 'ADMIN', 'DEVELOPER', 'ACCOUNTANT'), controller.getTelemetry);
+router.get('/telemetry', restrictTo(...LEADERSHIP_ROLES, 'ACCOUNTANT'), controller.getTelemetry);
 router.get('/definitions', controller.getReportDefinitions);
 router.get('/analytics/:code', controller.buildReport);
 
 // 3. Document Generation Actions
-router.post('/generate/report-card', restrictTo('SUPER_ADMIN', 'ADMIN', 'DEVELOPER', 'TEACHER'), controller.generateReportCard);
-router.post('/generate/transcript', restrictTo('SUPER_ADMIN', 'ADMIN', 'DEVELOPER'), controller.generateTranscript);
-router.post('/generate/fee-receipt', restrictTo('SUPER_ADMIN', 'ADMIN', 'DEVELOPER', 'ACCOUNTANT'), controller.generateFeeReceipt);
-router.post('/generate/enrollment-certificate', restrictTo('SUPER_ADMIN', 'ADMIN', 'DEVELOPER', 'STAFF'), controller.generateEnrollmentCertificate);
+router.post('/generate/report-card', restrictTo(...LEADERSHIP_ROLES, 'TEACHER'), controller.generateReportCard);
+router.post('/generate/transcript', restrictTo(...LEADERSHIP_ROLES), controller.generateTranscript);
+router.post('/generate/fee-receipt', restrictTo(...LEADERSHIP_ROLES, 'ACCOUNTANT'), controller.generateFeeReceipt);
+router.post('/generate/enrollment-certificate', restrictTo(...LEADERSHIP_ROLES, 'STAFF'), controller.generateEnrollmentCertificate);
 
 // 4. Document Registry
 router.get('/documents', controller.getDocuments);

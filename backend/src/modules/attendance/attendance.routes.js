@@ -15,41 +15,43 @@ router.use(protect);
 router.use(tenantStatusGuard);
 router.use(tenantIsolationGuard);
 
+const LEADERSHIP_ROLES = ['SUPER_ADMIN', 'ADMIN', 'HEADMASTER', 'PRINCIPAL', 'CHANCELLOR', 'DEVELOPER'];
+
 // 1. Analytics & Trends
 router.get(
   '/analytics',
-  restrictTo('SUPER_ADMIN', 'ADMIN', 'DEVELOPER', 'TEACHER'),
+  restrictTo(...LEADERSHIP_ROLES, 'TEACHER'),
   controller.getAttendanceAnalytics
 );
 
 // 2. Class Roster for Attendance Marking
 router.get(
   '/classes/:classId/roster',
-  restrictTo('SUPER_ADMIN', 'ADMIN', 'DEVELOPER', 'TEACHER'),
+  restrictTo(...LEADERSHIP_ROLES, 'TEACHER'),
   controller.getClassRoster
 );
 
 // 3. Mark Batch Attendance (Teachers, Admins)
 router.post(
   '/mark',
-  restrictTo('SUPER_ADMIN', 'ADMIN', 'DEVELOPER', 'TEACHER'),
+  restrictTo(...LEADERSHIP_ROLES, 'TEACHER'),
   controller.markBatchAttendance
 );
 router.post(
   '/single',
-  restrictTo('SUPER_ADMIN', 'ADMIN', 'DEVELOPER', 'TEACHER'),
+  restrictTo(...LEADERSHIP_ROLES, 'TEACHER'),
   controller.markSingleAttendance
 );
 router.post(
   '/batch',
-  restrictTo('SUPER_ADMIN', 'ADMIN', 'DEVELOPER', 'TEACHER'),
+  restrictTo(...LEADERSHIP_ROLES, 'TEACHER'),
   controller.markBatchAttendance
 );
 
 // 4. Retrieve Class Attendance Records & Metrics
 router.get(
   '/classes/:classId',
-  restrictTo('SUPER_ADMIN', 'ADMIN', 'DEVELOPER', 'TEACHER'),
+  restrictTo(...LEADERSHIP_ROLES, 'TEACHER'),
   controller.getClassAttendance
 );
 
@@ -62,19 +64,19 @@ router.get(
 // 6. Weekly Attendance Report Submission & Headmaster Cross-Checking
 router.get(
   '/weekly-reports',
-  restrictTo('SUPER_ADMIN', 'ADMIN', 'DEVELOPER', 'TEACHER'),
+  restrictTo(...LEADERSHIP_ROLES, 'TEACHER'),
   controller.getWeeklyReports
 );
 
 router.post(
   '/weekly-reports/submit',
-  restrictTo('SUPER_ADMIN', 'ADMIN', 'DEVELOPER', 'TEACHER'),
+  restrictTo(...LEADERSHIP_ROLES, 'TEACHER'),
   controller.submitWeeklyReport
 );
 
 router.patch(
   '/weekly-reports/:reportId/cross-check',
-  restrictTo('SUPER_ADMIN', 'ADMIN', 'DEVELOPER'),
+  restrictTo(...LEADERSHIP_ROLES),
   controller.crossCheckWeeklyReport
 );
 

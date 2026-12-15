@@ -378,6 +378,9 @@ async function scheduleInterview(tenantId, applicationId, payload, officerUser) 
 async function approveApplication(tenantId, applicationId, payload, adminUser) {
   const tid = parseInt(tenantId, 10);
   const aid = parseInt(applicationId, 10);
+  if (!Number.isInteger(aid) || aid <= 0) {
+    throw new AppError(`Invalid admission application ID: ${applicationId}.`, 400);
+  }
 
   const application = await prisma.admissionApplication.findFirst({
     where: { id: aid, tenantId: tid },
@@ -567,6 +570,9 @@ async function approveApplication(tenantId, applicationId, payload, adminUser) {
 async function rejectApplication(tenantId, applicationId, payload, adminUser) {
   const tid = parseInt(tenantId, 10);
   const aid = parseInt(applicationId, 10);
+  if (!Number.isInteger(aid) || aid <= 0) {
+    throw new AppError(`Invalid admission application ID: ${applicationId}.`, 400);
+  }
 
   const application = await prisma.admissionApplication.findFirst({
     where: { id: aid, tenantId: tid }
@@ -710,6 +716,9 @@ async function getAnalytics(tenantId) {
 async function updateApplication(tenantId, applicationId, payload, adminUser) {
   const tid = parseInt(tenantId, 10);
   const aid = parseInt(applicationId, 10);
+  if (!Number.isInteger(aid) || aid <= 0) {
+    throw new AppError(`Invalid admission application ID: ${applicationId}.`, 400);
+  }
 
   const existing = await prisma.admissionApplication.findFirst({
     where: { id: aid, tenantId: tid }
@@ -776,6 +785,9 @@ async function updateApplication(tenantId, applicationId, payload, adminUser) {
 async function deleteApplication(tenantId, applicationId, adminUser) {
   const tid = parseInt(tenantId, 10);
   const aid = parseInt(applicationId, 10);
+  if (!Number.isInteger(aid) || aid <= 0) {
+    throw new AppError(`Invalid admission application ID: ${applicationId}.`, 400);
+  }
 
   const application = await prisma.admissionApplication.findFirst({
     where: { id: aid, tenantId: tid }
@@ -812,15 +824,27 @@ async function deleteApplication(tenantId, applicationId, adminUser) {
  */
 async function batchDeleteApplications(tenantId, applicationIds = [], adminUser) {
   const tid = parseInt(tenantId, 10);
-  const aids = applicationIds.map(id => parseInt(id, 10)).filter(id => !isNaN(id));
-  if (aids.length === 0) return { message: 'No applications selected.', deletedCount: 0 };
+  const aids = (Array.isArray(applicationIds) ? applicationIds : [])
+    .map(id => parseInt(id, 10))
+    .filter(id => Number.isInteger(id) && id > 0);
+  if (aids.length === 0) return { message: 'No valid applications selected.', deletedCount: 0 };
+
+  // Strict tenant ownership scope BEFORE deleting any child admission documents
+  const ownedApps = await prisma.admissionApplication.findMany({
+    where: { id: { in: aids }, tenantId: tid },
+    select: { id: true }
+  });
+  const ownedIds = ownedApps.map(a => a.id);
+  if (ownedIds.length === 0) {
+    return { message: 'No matching applications found in your institution.', deletedCount: 0 };
+  }
 
   await prisma.admissionDocument.deleteMany({
-    where: { applicationId: { in: aids } }
+    where: { applicationId: { in: ownedIds } }
   });
 
   const res = await prisma.admissionApplication.deleteMany({
-    where: { id: { in: aids }, tenantId: tid }
+    where: { id: { in: ownedIds }, tenantId: tid }
   });
 
   await prisma.auditLog.create({

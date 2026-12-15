@@ -19,16 +19,16 @@ router.get('/children', controller.getMyChildren);
 router.get('/children/:studentId/overview', controller.getChildOverview);
 
 const EMERGENCY_SEARCH_ROLES = [
-  'SUPER_ADMIN', 'ADMIN', 'HEADMASTER', 'PRINCIPAL',
+  'SUPER_ADMIN', 'ADMIN', 'HEADMASTER', 'PRINCIPAL', 'CHANCELLOR',
   'TEACHER', 'SECRETARY', 'CLINIC_DOCTOR', 'CLINIC_NURSE',
   'STAFF', 'HR', 'DEVELOPER'
 ];
 
 const PARENT_SELF_OPS_ROLES = [
-  'PARENT', 'SUPER_ADMIN', 'ADMIN', 'HEADMASTER', 'PRINCIPAL', 'DEVELOPER'
+  'PARENT', 'SUPER_ADMIN', 'ADMIN', 'HEADMASTER', 'PRINCIPAL', 'CHANCELLOR', 'DEVELOPER'
 ];
 const ACADEMIC_RELEASE_ROLES = [
-  'SUPER_ADMIN', 'ADMIN', 'HEADMASTER', 'PRINCIPAL', 'TEACHER', 'SECRETARY', 'DEVELOPER'
+  'SUPER_ADMIN', 'ADMIN', 'HEADMASTER', 'PRINCIPAL', 'CHANCELLOR', 'TEACHER', 'SECRETARY', 'DEVELOPER'
 ];
 
 // 3. Authorized School Emergency Locator search by phone number (strictly blocked for Student/Alumni/Parent)
@@ -52,7 +52,7 @@ router.get('/emergency-alerts', restrictTo('PARENT', ...EMERGENCY_SEARCH_ROLES),
 router.post('/emergency-alert', restrictTo(...PARENT_SELF_OPS_ROLES), controller.dispatchEmergencyAlert);
 
 // 4. Admin managing parent-student links
-router.get('/links', restrictTo('SUPER_ADMIN', 'ADMIN', 'HEADMASTER', 'PRINCIPAL', 'SECRETARY', 'DEVELOPER'), controller.getAllParentLinks);
-router.post('/link', restrictTo('SUPER_ADMIN', 'ADMIN', 'HEADMASTER', 'PRINCIPAL', 'SECRETARY', 'DEVELOPER'), controller.linkParentStudent);
+router.get('/links', restrictTo('SUPER_ADMIN', 'ADMIN', 'HEADMASTER', 'PRINCIPAL', 'CHANCELLOR', 'SECRETARY', 'DEVELOPER'), controller.getAllParentLinks);
+router.post('/link', restrictTo('SUPER_ADMIN', 'ADMIN', 'HEADMASTER', 'PRINCIPAL', 'CHANCELLOR', 'SECRETARY', 'DEVELOPER'), controller.linkParentStudent);
 
 module.exports = router;

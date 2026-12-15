@@ -8,7 +8,7 @@ const { restrictTo } = require('../../middleware/rbac.middleware');
 const { tenantStatusGuard, tenantIsolationGuard } = require('../../middleware/tenant.middleware');
 
 const TRANSPORT_MANAGER_ROLES = [
-  'ADMIN', 'SUPER_ADMIN', 'HEADMASTER', 'PRINCIPAL',
+  'ADMIN', 'SUPER_ADMIN', 'HEADMASTER', 'PRINCIPAL', 'CHANCELLOR',
   'STAFF', 'SECRETARY', 'DEVELOPER'
 ];
 

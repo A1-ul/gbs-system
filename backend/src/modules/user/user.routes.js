@@ -18,22 +18,24 @@ router.get('/counts-by-role', userController.getUserCounts);
 // 2. Cross-check registered user list by role
 router.get('/by-role/:role', userController.getUsersByRole);
 
+const LEADERSHIP_ROLES = ['SUPER_ADMIN', 'ADMIN', 'HEADMASTER', 'PRINCIPAL', 'CHANCELLOR', 'DEVELOPER'];
+
 // 2b. Headmaster Pending Staff Applications Queue (must sit BEFORE /:id routes)
 router.get(
   '/pending-staff',
-  restrictTo('SUPER_ADMIN', 'ADMIN', 'DEVELOPER'),
+  restrictTo(...LEADERSHIP_ROLES),
   userController.getPendingStaff
 );
 
 router.get(
   '/staff-applications',
-  restrictTo('SUPER_ADMIN', 'ADMIN', 'DEVELOPER'),
+  restrictTo(...LEADERSHIP_ROLES),
   userController.getStaffApplicationsQueue
 );
 
 router.post(
   '/reinterview-staff',
-  restrictTo('SUPER_ADMIN', 'ADMIN', 'DEVELOPER'),
+  restrictTo(...LEADERSHIP_ROLES),
   userController.reinterviewStaff
 );
 
@@ -45,7 +47,7 @@ router.get('/:id/id-card', userController.getOfficialIdCard);
 // 3. User profile verification & qualification inspection
 router.get(
   '/:id/profile-verification',
-  restrictTo('SUPER_ADMIN', 'ADMIN', 'HR', 'DEVELOPER'),
+  restrictTo(...LEADERSHIP_ROLES, 'HR'),
   userController.getProfileVerification
 );
 
@@ -55,47 +57,47 @@ router.get('/', userController.getUsers);
 // 4. Admin qualification verification & approval
 router.patch(
   '/:id/verify',
-  restrictTo('SUPER_ADMIN', 'ADMIN', 'DEVELOPER'),
+  restrictTo(...LEADERSHIP_ROLES),
   userController.verifyUser
 );
 
 // 5. Account status toggle (activate / deactivate / lock)
 router.patch(
   '/:id/status',
-  restrictTo('SUPER_ADMIN', 'ADMIN', 'DEVELOPER'),
+  restrictTo(...LEADERSHIP_ROLES),
   userController.updateStatus
 );
 
 // 6. Admin delete / remove unqualified account
 router.delete(
   '/:id',
-  restrictTo('SUPER_ADMIN', 'ADMIN', 'DEVELOPER'),
+  restrictTo(...LEADERSHIP_ROLES),
   userController.removeUser
 );
 
 // 7. User creation
 router.post(
   '/',
-  restrictTo('SUPER_ADMIN', 'ADMIN', 'DEVELOPER'),
+  restrictTo(...LEADERSHIP_ROLES),
   userController.createUser
 );
 
 // 8. Staff Registration with Mobile OTP (Headmaster only registers their own school staff)
 router.post(
   '/register-staff-otp',
-  restrictTo('SUPER_ADMIN', 'ADMIN', 'DEVELOPER'),
+  restrictTo(...LEADERSHIP_ROLES),
   userController.initiateStaffRegistration
 );
 
 router.post(
   '/verify-staff-otp',
-  restrictTo('SUPER_ADMIN', 'ADMIN', 'DEVELOPER'),
+  restrictTo(...LEADERSHIP_ROLES),
   userController.verifyStaffRegistration
 );
 
 router.post(
   '/approve-staff',
-  restrictTo('SUPER_ADMIN', 'ADMIN', 'DEVELOPER'),
+  restrictTo(...LEADERSHIP_ROLES),
   async (req, res, next) => {
     try {
       const { staffId, userId, id, email, name } = req.body || {};
@@ -231,7 +233,7 @@ router.post(
 
 router.post(
   '/reject-staff',
-  restrictTo('SUPER_ADMIN', 'ADMIN', 'DEVELOPER'),
+  restrictTo(...LEADERSHIP_ROLES),
   userController.rejectStaff
 );
 

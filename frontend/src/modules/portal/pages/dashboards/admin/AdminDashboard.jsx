@@ -112,8 +112,42 @@ export function AdminDashboard({ initialTab } = {}) {
   };
   const [loading, setLoading] = useState(false);
   const [feedback, setFeedback] = useState(null);
+  const [globalSearchQuery, setGlobalSearchQuery] = useState("");
   const [institutionType, setInstitutionType] = useState(() => getActiveInstitutionType());
   const institutionProfile = getInstitutionRoleProfile(institutionType);
+
+  const formatClassGradeBadge = (gradeLevel) => {
+    const g = Number(gradeLevel);
+    if (!Number.isFinite(g)) return "Academic Class";
+    if (g <= -2) return `Nursery ${Math.max(1, g + 4)}`;
+    if (g === -1) return "Nursery 2";
+    if (g === 0) return "Kindergarten (KG)";
+    if (g <= 6) return `Primary Grade ${g}`;
+    if (g <= 9) return `JHS Grade ${g}`;
+    if (g <= 12) return `SHS Grade ${g}`;
+    if (g <= 16) return `University Lvl ${(g - 12) * 100}`;
+    if (g <= 18) return `Postgraduate Master's Yr ${g - 16}`;
+    return `Doctoral PhD Yr ${g - 18}`;
+  };
+
+  const formatAuditDetailsSummary = (rawDetails, fallbackAction = "Institutional record updated") => {
+    if (!rawDetails) return fallbackAction;
+    if (typeof rawDetails === "string") {
+      const trimmed = rawDetails.trim();
+      if (trimmed.startsWith("{") && trimmed.endsWith("}")) {
+        try {
+          const parsed = JSON.parse(trimmed);
+          const parts = Object.entries(parsed)
+            .filter(([, v]) => v !== null && v !== undefined && String(v).trim() !== "")
+            .slice(0, 4)
+            .map(([k, v]) => `${k.replace(/([A-Z])/g, " $1").replace(/^./, (c) => c.toUpperCase()).trim()}: ${typeof v === "object" ? JSON.stringify(v) : String(v)}`);
+          if (parts.length > 0) return parts.join(" • ");
+        } catch { }
+      }
+      return trimmed;
+    }
+    return String(rawDetails);
+  };
 
   useEffect(() => {
     const syncTier = () => setInstitutionType(getActiveInstitutionType());
@@ -182,7 +216,7 @@ export function AdminDashboard({ initialTab } = {}) {
   const [replyTextMap, setReplyTextMap] = useState({});
 
   // Emergency Locator State (Blueprint Box 8)
-  const [searchPhone, setSearchPhone] = useState("+1-555-0199");
+  const [searchPhone, setSearchPhone] = useState("");
   const [locatorResult, setLocatorResult] = useState(null);
 
   // Audit Logs State (Requirement: Every audit must display auditing information for reference when clicked on)
@@ -528,9 +562,9 @@ export function AdminDashboard({ initialTab } = {}) {
     email: "",
     role: "TEACHER",
     department: "Academic Instruction",
-    highestQualification: "Master of Education (M.Ed)",
-    phone: "+233-24-111-2233",
-    password: "StaffPass2026!"
+    highestQualification: "",
+    phone: "",
+    password: ""
   });
   const [staffOtpModal, setStaffOtpModal] = useState({
     step: "FORM",
@@ -589,7 +623,7 @@ export function AdminDashboard({ initialTab } = {}) {
     const t = getActiveInstitutionType();
     return t === "SENIOR_HIGH_SCHOOL" ? "SHS" : t;
   }); // NURSERY_TO_JHS (GH₵3/mo • 12/term) | SHS (GH₵5/mo • 20/term) | TECHNICAL/UNIVERSITY (GH₵10/mo • 40/semester)
-  const [subStudentCount, setSubStudentCount] = useState("300");
+  const [subStudentCount, setSubStudentCount] = useState(() => (isDemoSandboxMode() ? "300" : "0"));
   const [subTermPlan, setSubTermPlan] = useState("4_MONTHS"); // 4_MONTHS | 3_MONTHS | 6_MONTHS | 9_MONTHS | 12_MONTHS
   const [subPaymentScheduleMode, setSubPaymentScheduleMode] = useState("BULK_FULL_TERM"); // MONTHLY_SPREAD | BULK_FULL_TERM
   const [subBulkTermsAccepted, setSubBulkTermsAccepted] = useState(true);
@@ -857,7 +891,7 @@ export function AdminDashboard({ initialTab } = {}) {
       vacationDate: "2026-12-18",
       directivesForStaff: "All faculty members are required to strictly follow and comprehend the Yearly & Termly Academic Plan established by the Headmaster. Teachers must enter individual scores and feedback separately per student before committing to the database. Student promotions across Nursery, KG, Lower Primary through University levels are executed exclusively by the Headmaster upon conclusion of the promotional terms.",
       zoomTopic: "Headmaster Faculty Termly Academic Planning & Evaluation Conference",
-      zoomUrl: "https://zoom.us/j/gbs-faculty-headmaster",
+      zoomUrl: "",
       zoomDate: "2026-10-24T10:00"
     };
   });
@@ -1001,7 +1035,7 @@ export function AdminDashboard({ initialTab } = {}) {
   // Multi-Channel Communications Suite (SMS • WhatsApp • Email)
   const [commChannel, setCommChannel] = useState("WHATSAPP"); // "WHATSAPP" | "SMS" | "EMAIL"
   const [commRecipientMode, setCommRecipientMode] = useState("CUSTOM"); // "CUSTOM" | "PARENT" | "STAFF" | "ALL_PARENTS" | "ALL_STAFF"
-  const [commCustomNumber, setCommCustomNumber] = useState("+233-24-555-0199");
+  const [commCustomNumber, setCommCustomNumber] = useState("");
   const [commCustomEmail, setCommCustomEmail] = useState("");
   const [commRecipientName, setCommRecipientName] = useState("");
   const [commSubject, setCommSubject] = useState(() => `Official Headmaster Notice • ${getActiveSchoolName()}`);
@@ -1026,79 +1060,100 @@ export function AdminDashboard({ initialTab } = {}) {
     let targetPhone = commCustomNumber.trim();
     let targetEmail = commCustomEmail.trim();
     let recipientDisplayName = commRecipientName.trim() || targetPhone || targetEmail || "Valued Recipient";
+    const isBroadcastMode = commRecipientMode === "ALL_PARENTS" || commRecipientMode === "ALL_STAFF";
 
     if (commRecipientMode === "ALL_PARENTS") {
       recipientDisplayName = "All School Guardians & Parents";
-      targetPhone = "+233-24-BROADCAST-ALL";
-      targetEmail = "all-parents@gbs.edu";
     } else if (commRecipientMode === "ALL_STAFF") {
       recipientDisplayName = "All Faculty & Academic Staff";
-      targetPhone = "+233-20-BROADCAST-STAFF";
-      targetEmail = "faculty-board@gbs.edu";
     }
 
     setCommSending(true);
 
     try {
       if (commChannel === "WHATSAPP") {
-        if (!targetPhone) {
-          setFeedback({ type: "error", message: "Recipient mobile phone number is required for WhatsApp dispatch." });
-          setCommSending(false);
-          return;
+        if (isBroadcastMode) {
+          const fullText = `*OFFICIAL NOTICE FROM THE OFFICE OF THE HEADMASTER*\n*${reportSchoolName}*\n\n*Subject:* ${commSubject}\n\n${commMessage}\n\n_Signed,_\n*Headmaster ${headmasterProfile.name}*`;
+          const audience = commRecipientMode === "ALL_PARENTS" ? "PARENTS" : "STAFF";
+          await apiClient.post("/communication/announcements", {
+            title: commSubject,
+            content: commMessage,
+            priority: "HIGH",
+            targetAudience: audience
+          });
+          const waShareUrl = `https://api.whatsapp.com/send?text=${encodeURIComponent(fullText)}`;
+          window.open(waShareUrl, "_blank");
+          const record = {
+            id: `MSG-WA-${Date.now()}`,
+            channel: "WHATSAPP",
+            recipient: recipientDisplayName,
+            contact: `${audience} Broadcast`,
+            subject: commSubject,
+            body: commMessage,
+            status: "BROADCAST PUBLISHED & WHATSAPP SHARE READY ✓",
+            sentAt: new Date().toISOString(),
+            waUrl: waShareUrl
+          };
+          const updated = [record, ...commHistory];
+          setCommHistory(updated);
+          localStorage.setItem("gbs_headmaster_sent_messages", JSON.stringify(updated));
+          setFeedback({
+            type: "success",
+            message: `✓ Official ${recipientDisplayName} broadcast published to portal inboxes and WhatsApp share composer opened!`
+          });
+        } else {
+          if (!targetPhone) {
+            setFeedback({ type: "error", message: "Recipient mobile phone number is required for WhatsApp dispatch." });
+            setCommSending(false);
+            return;
+          }
+
+          let clean = targetPhone.replace(/[^0-9]/g, "");
+          if (clean.startsWith("0")) {
+            clean = "233" + clean.substring(1);
+          } else if (clean.length === 9) {
+            clean = "233" + clean;
+          }
+
+          const fullText = `*OFFICIAL NOTICE FROM THE OFFICE OF THE HEADMASTER*\n*${reportSchoolName}*\n\n*Subject:* ${commSubject}\n\n${commMessage}\n\n_Signed,_\n*Headmaster ${headmasterProfile.name}*\n${headmasterProfile.email} | ${headmasterProfile.phone}`;
+          const waUrl = `https://api.whatsapp.com/send?phone=${clean}&text=${encodeURIComponent(fullText)}`;
+
+          window.open(waUrl, "_blank");
+
+          const record = {
+            id: `MSG-WA-${Date.now()}`,
+            channel: "WHATSAPP",
+            recipient: recipientDisplayName,
+            contact: targetPhone,
+            subject: commSubject,
+            body: commMessage,
+            status: "OPENED IN WHATSAPP ✓✓",
+            sentAt: new Date().toISOString(),
+            waUrl
+          };
+
+          const updated = [record, ...commHistory];
+          setCommHistory(updated);
+          localStorage.setItem("gbs_headmaster_sent_messages", JSON.stringify(updated));
+          setFeedback({
+            type: "success",
+            message: `✓ WhatsApp dispatch launched for ${recipientDisplayName} (${targetPhone})! Click-to-chat window opened.`
+          });
         }
-
-        let clean = targetPhone.replace(/[^0-9]/g, "");
-        if (clean.startsWith("0")) {
-          clean = "233" + clean.substring(1);
-        } else if (clean.length === 9) {
-          clean = "233" + clean;
-        }
-
-        const fullText = `*OFFICIAL NOTICE FROM THE OFFICE OF THE HEADMASTER*\n*${reportSchoolName}*\n\n*Subject:* ${commSubject}\n\n${commMessage}\n\n_Signed,_\n*Headmaster ${headmasterProfile.name}*\n${headmasterProfile.email} | ${headmasterProfile.phone}`;
-        const waUrl = `https://api.whatsapp.com/send?phone=${clean}&text=${encodeURIComponent(fullText)}`;
-
-        window.open(waUrl, "_blank");
-
-        const record = {
-          id: `MSG-WA-${Date.now()}`,
-          channel: "WHATSAPP",
-          recipient: recipientDisplayName,
-          contact: targetPhone,
-          subject: commSubject,
-          body: commMessage,
-          status: "OPENED IN WHATSAPP ✓✓",
-          sentAt: new Date().toISOString(),
-          waUrl
-        };
-
-        const updated = [record, ...commHistory];
-        setCommHistory(updated);
-        localStorage.setItem("gbs_headmaster_sent_messages", JSON.stringify(updated));
-        try {
-          const parentInbox = JSON.parse(localStorage.getItem("gbs_parent_received_messages") || "[]");
-          localStorage.setItem("gbs_parent_received_messages", JSON.stringify([record, ...parentInbox]));
-          const staffInbox = JSON.parse(localStorage.getItem("gbs_staff_received_messages") || "[]");
-          localStorage.setItem("gbs_staff_received_messages", JSON.stringify([record, ...staffInbox]));
-        } catch { }
-
-        setFeedback({
-          type: "success",
-          message: `✓ WhatsApp dispatch launched for ${recipientDisplayName} (${targetPhone})! Click-to-chat window opened.`
-        });
       } else if (commChannel === "SMS") {
-        if (!targetPhone) {
+        if (!isBroadcastMode && !targetPhone) {
           setFeedback({ type: "error", message: "Mobile number is required for SMS gateway dispatch." });
           setCommSending(false);
           return;
         }
-
+        const effectiveSmsPhone = isBroadcastMode ? "PORTAL_BROADCAST" : targetPhone;
         const smsContent = `[${reportSchoolName}] ${commSubject}: ${commMessage} - Headmaster ${headmasterProfile.name}`;
         let smsData = null;
 
         try {
           const smsRes = await apiClient.post("/communication/sms", {
-            recipientPhone: targetPhone,
-            phoneNumber: targetPhone,
+            recipientPhone: effectiveSmsPhone,
+            phoneNumber: effectiveSmsPhone,
             recipientEmail: targetEmail || null,
             recipientName: recipientDisplayName,
             recipientRole:
@@ -1119,14 +1174,12 @@ export function AdminDashboard({ initialTab } = {}) {
           });
           smsData = smsRes?.data?.data || smsRes?.data || null;
         } catch (smsErr) {
-          if (smsErr?.response) {
-            setFeedback({
-              type: "error",
-              message: smsErr.response?.data?.message || smsErr.message || "SMS dispatch rejected by server."
-            });
-            setCommSending(false);
-            return;
-          }
+          setFeedback({
+            type: "error",
+            message: smsErr?.response?.data?.message || smsErr?.message || "SMS dispatch failed on server. Please verify connection and retry."
+          });
+          setCommSending(false);
+          return;
         }
 
         const carrierStatus = smsData?.carrierStatus || "LOCAL_QUEUED";
@@ -1141,7 +1194,7 @@ export function AdminDashboard({ initialTab } = {}) {
           id: smsData?.messageId || `MSG-SMS-${Date.now()}`,
           channel: "SMS",
           recipient: recipientDisplayName,
-          contact: targetPhone,
+          contact: isBroadcastMode ? recipientDisplayName : targetPhone,
           subject: commSubject,
           body: smsContent,
           senderName: headmasterProfile.name,
@@ -1149,7 +1202,9 @@ export function AdminDashboard({ initialTab } = {}) {
           senderPhone: headmasterProfile.phone,
           senderEmail: headmasterProfile.email,
           carrierStatus,
-          deviceSmsUri: smsData?.deviceSmsUri || `sms:${targetPhone.replace(/[^+\d]/g, "")}?body=${encodeURIComponent(smsContent)}`,
+          deviceSmsUri: !isBroadcastMode
+            ? (smsData?.deviceSmsUri || `sms:${targetPhone.replace(/[^+\d]/g, "")}?body=${encodeURIComponent(smsContent)}`)
+            : null,
           status: statusLabel,
           sentAt: smsData?.sentAt || new Date().toISOString()
         };
@@ -1158,14 +1213,6 @@ export function AdminDashboard({ initialTab } = {}) {
         setCommHistory(updated);
         localStorage.setItem("gbs_headmaster_sent_messages", JSON.stringify(updated));
         try {
-          if (commRecipientMode === "ALL_PARENTS" || commRecipientMode === "CUSTOM") {
-            const parentInbox = JSON.parse(localStorage.getItem("gbs_parent_received_messages") || "[]");
-            localStorage.setItem("gbs_parent_received_messages", JSON.stringify([record, ...parentInbox].slice(0, 50)));
-          }
-          if (commRecipientMode === "ALL_STAFF" || commRecipientMode === "CUSTOM") {
-            const staffInbox = JSON.parse(localStorage.getItem("gbs_staff_received_messages") || "[]");
-            localStorage.setItem("gbs_staff_received_messages", JSON.stringify([record, ...staffInbox].slice(0, 50)));
-          }
           window.dispatchEvent(new CustomEvent("gbs_direct_sms_updated"));
         } catch { }
 
@@ -1173,59 +1220,88 @@ export function AdminDashboard({ initialTab } = {}) {
           type: isCarrierSent ? "success" : carrierStatus === "CARRIER_SMS_FAILED" ? "error" : "success",
           message: smsData?.carrierNote
             ? `✓ ${smsData.carrierNote} (ID: ${record.id})`
-            : `Message recorded for ${targetPhone} (offline mode).`
+            : `✓ Official notice logged and delivered for ${recipientDisplayName} (ID: ${record.id}).`
         });
       } else if (commChannel === "EMAIL") {
-        if (!targetEmail) {
-          setFeedback({ type: "error", message: "Email address is required for institutional email dispatch." });
-          setCommSending(false);
-          return;
-        }
+        if (isBroadcastMode) {
+          const audience = commRecipientMode === "ALL_PARENTS" ? "PARENTS" : "STAFF";
+          await apiClient.post("/communication/announcements", {
+            title: commSubject,
+            content: commMessage,
+            priority: "HIGH",
+            targetAudience: audience
+          });
+          const record = {
+            id: `MSG-EML-${Date.now()}`,
+            channel: "EMAIL",
+            recipient: recipientDisplayName,
+            contact: `${audience} Official Broadcast`,
+            subject: commSubject,
+            body: commMessage,
+            status: "PUBLISHED TO INSTITUTIONAL INBOXES ✓",
+            sentAt: new Date().toISOString()
+          };
+          const updated = [record, ...commHistory];
+          setCommHistory(updated);
+          localStorage.setItem("gbs_headmaster_sent_messages", JSON.stringify(updated));
+          setFeedback({
+            type: "success",
+            message: `✓ Official circular broadcast saved on server for ${recipientDisplayName}!`
+          });
+        } else {
+          const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+          if (!targetEmail || !emailRegex.test(targetEmail)) {
+            setFeedback({ type: "error", message: "A valid recipient email address is required for institutional email dispatch." });
+            setCommSending(false);
+            return;
+          }
 
-        const emailBody = `Dear ${recipientDisplayName},\n\n${commMessage}\n\n---\nOffice of the Headmaster\n${reportSchoolName}\n${headmasterProfile.name}\n${headmasterProfile.email} | ${headmasterProfile.phone}`;
-        const mailtoUrl = `mailto:${targetEmail}?subject=${encodeURIComponent(commSubject)}&body=${encodeURIComponent(emailBody)}`;
-
-        openUrlSafely(mailtoUrl, { fallbackSameTab: false, title: "Email Client" });
-
-        try {
-          await apiClient.post("/communication/email", {
+          const emailBody = `Dear ${recipientDisplayName},\n\n${commMessage}\n\n---\nOffice of the Headmaster\n${reportSchoolName}\n${headmasterProfile.name}\n${headmasterProfile.email} | ${headmasterProfile.phone}`;
+          const emailRes = await apiClient.post("/communication/email", {
+            recipientEmail: targetEmail,
             to: targetEmail,
+            recipientName: recipientDisplayName,
             subject: commSubject,
             content: emailBody,
-            sender: headmasterProfile.email
+            sender: headmasterProfile.email,
+            schoolName: reportSchoolName
           });
-        } catch { }
+          const savedEmail = emailRes?.data?.data || {};
 
-        const record = {
-          id: `MSG-EML-${Date.now()}`,
-          channel: "EMAIL",
-          recipient: recipientDisplayName,
-          contact: targetEmail,
-          subject: commSubject,
-          body: commMessage,
-          status: "DELIVERED VIA SMTP ✓",
-          sentAt: new Date().toISOString()
-        };
+          const mailtoUrl = `mailto:${targetEmail}?subject=${encodeURIComponent(commSubject)}&body=${encodeURIComponent(emailBody)}`;
+          openUrlSafely(mailtoUrl, { fallbackSameTab: false, title: "Email Client" });
 
-        const updated = [record, ...commHistory];
-        setCommHistory(updated);
-        localStorage.setItem("gbs_headmaster_sent_messages", JSON.stringify(updated));
+          const record = {
+            id: savedEmail.id || `MSG-EML-${Date.now()}`,
+            channel: "EMAIL",
+            recipient: recipientDisplayName,
+            contact: targetEmail,
+            subject: commSubject,
+            body: commMessage,
+            status: savedEmail.status || "DISPATCHED & LOGGED ON SERVER ✓",
+            sentAt: savedEmail.sentAt || new Date().toISOString()
+          };
 
-        setFeedback({
-          type: "success",
-          message: `✓ Official Institutional Email dispatched to ${targetEmail}!`
-        });
+          const updated = [record, ...commHistory];
+          setCommHistory(updated);
+          localStorage.setItem("gbs_headmaster_sent_messages", JSON.stringify(updated));
+
+          setFeedback({
+            type: "success",
+            message: emailRes?.data?.message || `✓ Official Institutional Email logged and dispatched to ${targetEmail}!`
+          });
+        }
       }
 
       setCommMessage("");
     } catch (err) {
-      setFeedback({ type: "error", message: "Failed to dispatch message: " + err.message });
+      setFeedback({ type: "error", message: err?.response?.data?.message || "Failed to dispatch message: " + err.message });
     } finally {
       setCommSending(false);
     }
   };
 
-  const handleSendVoiceNote = (voiceNoteData) => {
+  const handleSendVoiceNote = async (voiceNoteData) => {
     let targetContact = commCustomNumber.trim() || commCustomEmail.trim() || "Institutional Voice Channel";
     let recipientDisplayName = commRecipientName.trim() || targetContact || "Valued Recipient";
     if (commRecipientMode === "ALL_PARENTS") {
@@ -1248,6 +1324,16 @@ export function AdminDashboard({ initialTab } = {}) {
       sentAt: new Date().toISOString()
     };
 
+    try {
+      await apiClient.post("/communication/voice-notes", record);
+    } catch (err) {
+      setFeedback({
+        type: "error",
+        message: err?.response?.data?.message || err?.message || "Failed to persist voice note on server."
+      });
+      return;
+    }
+
     const updated = [record, ...commHistory].slice(0, 20);
     setCommHistory(updated);
     try {
@@ -1256,12 +1342,10 @@ export function AdminDashboard({ initialTab } = {}) {
       localStorage.setItem("gbs_universal_voice_notes", JSON.stringify([record, ...publicNotes].slice(0, 15)));
     } catch { }
 
-    apiClient.post("/communication/voice-notes", record).catch(() => { });
-
-    triggerToast("success", "Voice Note Dispatched", `Voice note (${voiceNoteData.durationLabel}) successfully sent to ${recipientDisplayName}!`);
+    triggerToast("success", "Voice Note Dispatched", `Voice note (${voiceNoteData.durationLabel}) successfully saved and sent to ${recipientDisplayName}!`);
     setFeedback({
       type: "success",
-      message: `✓ Voice Note (${voiceNoteData.durationLabel}) dispatched to ${recipientDisplayName}!`
+      message: `✓ Voice Note (${voiceNoteData.durationLabel}) saved on server and dispatched to ${recipientDisplayName}!`
     });
   };
 
@@ -1353,23 +1437,10 @@ export function AdminDashboard({ initialTab } = {}) {
         ...prev
       ]);
     } catch (err) {
-      if (!err?.response) {
-        const targetEmail = String(staffMember.email || "").trim().toLowerCase();
-        const updated = pendingStaff.filter(
-          (s) => s.id !== staffMember.id && (!targetEmail || String(s.email || "").toLowerCase().trim() !== targetEmail)
-        );
-        setPendingStaff(updated);
-        localStorage.setItem("gbs_pending_staff_registrations", JSON.stringify(updated));
-        setFeedback({
-          type: "success",
-          message: `✅ Staff Member ${staffMember.firstName} ${staffMember.lastName || ""} marked approved locally.`
-        });
-      } else {
-        setFeedback({
-          type: "error",
-          message: err.response?.data?.message || err.message || "Failed to approve staff member."
-        });
-      }
+      setFeedback({
+        type: "error",
+        message: err?.response?.data?.message || err?.message || "Failed to approve staff member on server. Please verify connection and retry."
+      });
     } finally {
       setLoading(false);
     }
@@ -1384,13 +1455,11 @@ export function AdminDashboard({ initialTab } = {}) {
         email: targetEmail
       });
     } catch (err) {
-      if (err?.response) {
-        setFeedback({
-          type: "error",
-          message: err.response?.data?.message || err.message || "Failed to decline staff registration."
-        });
-        return;
-      }
+      setFeedback({
+        type: "error",
+        message: err?.response?.data?.message || err?.message || "Failed to decline staff registration on server."
+      });
+      return;
     }
 
     const updated = pendingStaff.filter((s) => s.id !== staffId && (!targetEmail || String(s.email || "").toLowerCase() !== targetEmail));
@@ -1502,6 +1571,20 @@ export function AdminDashboard({ initialTab } = {}) {
     const trimmed = newSchoolNameInput.trim();
     const resolvedLogo = tempLogoPreview || customSchoolLogo;
 
+    try {
+      await apiClient.put("/reporting/school-branding", {
+        preferredSchoolName: trimmed,
+        schoolName: trimmed,
+        schoolLogo: resolvedLogo
+      });
+    } catch (err) {
+      setFeedback({
+        type: "error",
+        message: err?.response?.data?.message || err?.message || "Failed to save official school branding to server."
+      });
+      return;
+    }
+
     saveActiveSchoolBranding({
       schoolName: trimmed,
       schoolLogo: resolvedLogo,
@@ -1510,20 +1593,10 @@ export function AdminDashboard({ initialTab } = {}) {
     setReportSchoolName(trimmed);
     setCustomSchoolLogo(resolvedLogo);
     setSchoolBrandingNotice(getSchoolBrandingNotificationState());
-
-    try {
-      await apiClient.put("/reporting/school-branding", {
-        preferredSchoolName: trimmed,
-        schoolName: trimmed,
-        schoolLogo: resolvedLogo
-      });
-    } catch (e) {
-      console.warn("Backend branding sync:", e?.message);
-    }
     setIsEditingSchoolName(false);
     setFeedback({
       type: "success",
-      message: `🏫 Exact School Name ("${trimmed}") and School Logo/Crest successfully saved! "${trimmed}" is now active across your Headmaster, Staff, Teacher, Student, Parent & Accountant dashboards and all official documents.`
+      message: `🏫 Exact School Name ("${trimmed}") and School Logo/Crest persisted on server! "${trimmed}" is now active across your Headmaster, Staff, Teacher, Student, Parent & Accountant dashboards and all official documents.`
     });
   };
 
@@ -1537,7 +1610,7 @@ export function AdminDashboard({ initialTab } = {}) {
   });
   const [showIncrementApprovalModal, setShowIncrementApprovalModal] = useState(false);
   const [selectedIncrementRequest, setSelectedIncrementRequest] = useState(null);
-  const [approvedIncrementAmount, setApprovedIncrementAmount] = useState("");
+  const [approvedIncrementAmounts, setApprovedIncrementAmounts] = useState({});
 
   // Requirement: Headmaster Leadership Dossier & Replacement Handover
   const [headmasterProfile, setHeadmasterProfile] = useState(() => {
@@ -1737,13 +1810,11 @@ export function AdminDashboard({ initialTab } = {}) {
     try {
       await apiClient.post(`/dev-control/headmaster-messages/${encodeURIComponent(threadId)}/replies`, newReply);
     } catch (err) {
-      if (err?.response && err.response.status !== 404) {
-        setFeedback({
-          type: "error",
-          message: err?.response?.data?.message || "Failed to transmit reply to Developer Control server."
-        });
-        return;
-      }
+      setFeedback({
+        type: "error",
+        message: err?.response?.data?.message || err?.message || "Failed to transmit reply to Developer Control server."
+      });
+      return;
     }
 
     const updated = developerMessages.map((m) => {
@@ -1945,13 +2016,13 @@ export function AdminDashboard({ initialTab } = {}) {
   const [newBusStudentForm, setNewBusStudentForm] = useState({
     studentName: "",
     studentId: "",
-    className: "Class 4B",
-    destinationZone: "East Legon Enclave (Zone 1)",
-    termlyFareGhs: 450.0,
-    busNumber: "GBS Bus #01 (Toyota Coaster - 32 Seater)",
-    driverName: "Mr. Emmanuel Tetteh (+233 24 111 2233)",
-    pickupStop: "Main Gate / Shell Station (06:30 AM)",
-    parentPhone: "+233 24 555 0199"
+    className: "",
+    destinationZone: "",
+    termlyFareGhs: 0,
+    busNumber: "",
+    driverName: "",
+    pickupStop: "",
+    parentPhone: ""
   });
 
   const [backendTransportRoutes, setBackendTransportRoutes] = useState([]);
@@ -1983,7 +2054,7 @@ export function AdminDashboard({ initialTab } = {}) {
           return parsed.map((d, i) => ({
             id: d.id || `DRV-0${i + 1}`,
             driverName: d.driverName || d.name || "Assigned Driver",
-            driverPhone: d.driverPhone || "+233 24 000 0000",
+            driverPhone: d.driverPhone || "Not provided",
             busNumber: d.busNumber || `GBS Bus #0${i + 1}`
           }));
         }
@@ -2026,7 +2097,7 @@ export function AdminDashboard({ initialTab } = {}) {
           const mappedDrivers = apiVehicles.map((v) => ({
             id: `VEH-${v.id}`,
             driverName: v.driver_name || "Assigned Driver",
-            driverPhone: v.driver_phone || "+233 24 000 0000",
+            driverPhone: v.driver_phone || "Not provided",
             busNumber: `${v.registration_number} (${v.model})`
           }));
           setRegisteredBusDrivers(mappedDrivers);
@@ -2118,7 +2189,7 @@ export function AdminDashboard({ initialTab } = {}) {
     setShowCreateRouteModal(false);
     setFeedback({
       type: "success",
-      message: `🚌 Destination route "${cleanName}" (${routeCode}, GHS ${fareVal.toFixed(2)}) created and uploaded to Transport Portal!`
+      message: `🚌 Destination route "${cleanName}" (${routeCode}, ${currencySymbol} ${fareVal.toFixed(2)}) created and uploaded to Transport Portal!`
     });
     setNewRouteForm({ name: "", fare: 500, pickupStop: "" });
   };
@@ -2134,7 +2205,7 @@ export function AdminDashboard({ initialTab } = {}) {
     }
 
     const driverNameClean = newDriverForm.name.trim();
-    const driverPhoneClean = newDriverForm.phone.trim() || "+233 24 000 0000";
+    const driverPhoneClean = newDriverForm.phone.trim();
     const busTextClean = newDriverForm.busNumber.trim();
     const regNum = `GBS-BUS-${String(registeredBusDrivers.length + 1).padStart(2, "0")}-${Date.now().toString().slice(-3)}`;
 
@@ -2237,19 +2308,19 @@ export function AdminDashboard({ initialTab } = {}) {
     setNewBusStudentForm({
       studentName: "",
       studentId: "",
-      className: "Class 4B",
-      destinationZone: Object.keys(busRouteFares)[0] || "East Legon Enclave (Zone 1)",
-      termlyFareGhs: Number(Object.values(busRouteFares)[0]) || 450.0,
-      busNumber: registeredBusDrivers[0]?.busNumber || "GBS Bus #01 (Toyota Coaster - 32 Seater)",
+      className: "",
+      destinationZone: Object.keys(busRouteFares)[0] || "",
+      termlyFareGhs: Number(Object.values(busRouteFares)[0]) || 0,
+      busNumber: registeredBusDrivers[0]?.busNumber || "",
       driverName: registeredBusDrivers[0]
-        ? `${registeredBusDrivers[0].driverName} (${registeredBusDrivers[0].driverPhone})`
-        : "Mr. Emmanuel Tetteh (+233 24 111 2233)",
-      pickupStop: "Main Gate / Shell Station (06:30 AM)",
-      parentPhone: "+233 24 555 0199"
+        ? `${registeredBusDrivers[0].driverName}${registeredBusDrivers[0].driverPhone ? ` (${registeredBusDrivers[0].driverPhone})` : ""}`
+        : "",
+      pickupStop: "",
+      parentPhone: ""
     });
     setFeedback({
       type: "success",
-      message: `🚌 Student ${created.studentName} successfully registered for Bus Route (${created.destinationZone} - GHS ${created.termlyFareGhs}) and uploaded to the Transport Dashboard!`
+      message: `🚌 Student ${created.studentName} successfully registered for Bus Route (${created.destinationZone} - ${currencySymbol} ${created.termlyFareGhs}) and uploaded to the Transport Dashboard!`
     });
   };
 
@@ -2835,13 +2906,13 @@ export function AdminDashboard({ initialTab } = {}) {
   const cctvWebcamVideoRef = cctvLiveVideoRef;
   const cctvLiveStreamRef = useRef(null);
   const cctvCanvasRefs = useRef({});
-  const [cctvMobileForm, setCctvMobileForm] = useState({
-    deviceName: "Headmaster iPhone 16 Pro Max",
+  const [cctvMobileForm, setCctvMobileForm] = useState(() => ({
+    deviceName: "",
     deviceOs: "iOS (iPhone / iPad)",
-    mobileNumber: "+233-24-555-0199",
-    pairingPin: "HM-CCTV-8842",
+    mobileNumber: "",
+    pairingPin: `HM-CCTV-${String(Math.floor(1000 + Math.random() * 9000))}`,
     pushAlertsEnabled: true
-  });
+  }));
   // Compatibility state bridge for newMobileDeviceForm
   const newMobileDeviceForm = {
     deviceName: cctvMobileForm.deviceName,
@@ -2874,15 +2945,19 @@ export function AdminDashboard({ initialTab } = {}) {
       const saved = JSON.parse(localStorage.getItem("gbs_headmaster_cctv_mobile_devices") || "[]");
       if (Array.isArray(saved) && saved.length > 0) return saved;
     } catch { }
+    if (!isDemoSandboxMode()) return [];
     return [
       {
         id: "MOB-HM-01",
-        deviceName: "Headmaster Executive iPhone 16 Pro",
-        deviceOs: "iOS 18 • Encrypted WebRTC Mobile App",
-        mobileNumber: "+233-24-555-0199",
+        deviceName: "Demo Executive Mobile Viewer",
+        deviceOs: "iOS • Encrypted WebRTC Mobile App",
+        osType: "iOS • Encrypted WebRTC Mobile App",
+        mobileNumber: "Demo Paired Handset",
+        phone: "Demo Paired Handset",
         pairedAt: "Connected & Streaming Live (6 Channels)",
+        lastSync: "Demo Live Sync",
         status: "ONLINE_STREAMING",
-        streamUrl: `${window.location.origin}/cctv?headmasterMobileToken=HM-CCTV-8842&mode=mobile`
+        streamUrl: `${window.location.origin}/cctv?headmasterMobileToken=HM-CCTV-DEMO&mode=mobile`
       }
     ];
   });
@@ -2947,29 +3022,53 @@ export function AdminDashboard({ initialTab } = {}) {
         (v) => v?.teacherName?.toLowerCase() === tName.toLowerCase()
       );
 
-    // Determine tier, class, and subject from saved entry or teacher's submitted plans
+    // Determine tier, class, and subject from saved entry, teacher record, submitted plans, or institution type
     const matchingPlan = teacherLessonPlans.find(
       (p) => p.teacherName?.toLowerCase() === tName.toLowerCase() || String(p.teacherId) === String(teacherObj?.teacherId || teacherObj?.id)
     );
 
+    const activeInstTier = getActiveInstitutionType();
     const tierKey =
       savedEntry?.tierKey ||
+      savedEntry?.institutionTier ||
       matchingPlan?.institutionTier ||
-      (tName.includes("Thorne") ? "UNIVERSITY" : tName.includes("Montgomery") || tName.includes("Jenkins") || tName.includes("Boateng") ? "NURSERY_TO_JHS" : "SENIOR_HIGH_SCHOOL");
+      (activeInstTier === "UNIVERSITY"
+        ? "UNIVERSITY"
+        : activeInstTier === "NURSERY_TO_JHS"
+          ? "NURSERY_TO_JHS"
+          : "SENIOR_HIGH_SCHOOL");
 
     const tierLabelMap = {
       NURSERY_TO_JHS: "Nursery – JHS (NaCCA / GES Basic School Curriculum)",
       SENIOR_HIGH_SCHOOL: "Senior High School (NaCCA / WAEC WASSCE SHS Curriculum)",
+      TECHNICAL: "Technical & Vocational Institute (COTVET / TVET CBT Curriculum)",
       UNIVERSITY: "University / Tertiary (GTEC Collegiate Honours Outcome-Based Curriculum)"
     };
+    const authorityMap = {
+      NURSERY_TO_JHS: "NaCCA / Ghana Education Service (GES)",
+      SENIOR_HIGH_SCHOOL: "NaCCA / WAEC WASSCE Examination Board",
+      TECHNICAL: "Commission for TVET (CTVET / COTVET)",
+      UNIVERSITY: "Ghana Tertiary Education Commission (GTEC) & Academic Senate"
+    };
 
-    const className = savedEntry?.className || matchingPlan?.className || (tierKey === "UNIVERSITY" ? "Level 200 (Sophomore)" : tierKey === "NURSERY_TO_JHS" ? "JHS 2 (Basic 8)" : "SHS 2 (Form 2)");
-    const subjectName = savedEntry?.subjectName || matchingPlan?.subjectName || (tName.includes("Sterling") ? "Physics (Elective)" : tName.includes("Montgomery") ? "English Language" : tName.includes("Thorne") ? "Computer Science & Software Engineering" : tName.includes("Jenkins") ? "Integrated Science" : "Elective Mathematics");
-    const blueprintId = savedEntry?.curriculumId || `${tierKey}_${className.replace(/[^a-zA-Z0-9]/g, "")}_${subjectName.replace(/[^a-zA-Z0-9]/g, "_")}`;
+    const className =
+      savedEntry?.className ||
+      matchingPlan?.className ||
+      teacherObj?.className ||
+      (tierKey === "UNIVERSITY" ? "Level 200 (Sophomore)" : tierKey === "NURSERY_TO_JHS" ? "JHS 2 (Basic 8)" : "SHS 2 (Form 2)");
+    const subjectName =
+      savedEntry?.subjectName ||
+      matchingPlan?.subjectName ||
+      teacherObj?.subjectName ||
+      "Core Academic Subject";
+    const blueprintId =
+      savedEntry?.blueprintId ||
+      savedEntry?.curriculumId ||
+      `${tierKey}_${className.replace(/[^a-zA-Z0-9]/g, "")}_${subjectName.replace(/[^a-zA-Z0-9]/g, "_")}`;
 
     const customUpdate = curriculumUpdatesRegistry[blueprintId] || curriculumUpdatesRegistry[`${tierKey}_${subjectName}`];
 
-    const defaultStrands = customUpdate?.strands || savedEntry?.strands || [
+    const rawStrands = customUpdate?.strands || savedEntry?.strands || [
       {
         code: `${subjectName.slice(0, 3).toUpperCase()}-STR-1`,
         strand: `Foundational Concepts & Core Principles in ${subjectName}`,
@@ -2990,46 +3089,91 @@ export function AdminDashboard({ initialTab } = {}) {
       }
     ];
 
+    const normalizedStrands = (Array.isArray(rawStrands) ? rawStrands : []).map((st, idx) => {
+      if (typeof st === "string") {
+        return {
+          code: `${subjectName.slice(0, 3).toUpperCase()}-STR-${idx + 1}`,
+          strand: st,
+          indicator: `Demonstrate mastery of ${st} through guided assessments.`,
+          pedagogy: "Learner-centred instruction & formative evaluation."
+        };
+      }
+      return {
+        code: st?.code || `${subjectName.slice(0, 3).toUpperCase()}-STR-${idx + 1}`,
+        strand: st?.strand || st?.title || String(st || ""),
+        indicator: st?.indicator || `Demonstrate applied mastery in ${st?.strand || subjectName}.`,
+        pedagogy: st?.pedagogy || "Learner-centred pedagogy & continuous assessment."
+      };
+    });
+
+    const strandLabels = normalizedStrands.map((s) => `${s.code}: ${s.strand}`);
+    const indicators =
+      Array.isArray(customUpdate?.indicators) && customUpdate.indicators.length > 0
+        ? customUpdate.indicators.map((x) => String(x))
+        : Array.isArray(savedEntry?.indicators) && savedEntry.indicators.length > 0
+          ? savedEntry.indicators.map((x) => String(x))
+          : normalizedStrands.map((s) => s.indicator);
+
     const weeklySpread = Array.from({ length: totalWeeks }, (_, idx) => {
       const wkNum = idx + 1;
-      const customWk = customUpdate?.weeklyScheme?.[idx] || savedEntry?.weeklyScheme?.[idx];
+      const customWk = customUpdate?.weeklySpread?.[idx] || customUpdate?.weeklyScheme?.[idx] || savedEntry?.weeklySpread?.[idx] || savedEntry?.weeklyScheme?.[idx];
       if (customWk) {
         return {
           ...customWk,
-          week: `Week ${wkNum} of ${totalWeeks}`
+          weekNumber: wkNum,
+          weekLabel: customWk.weekLabel || customWk.week || `Week ${wkNum} of ${totalWeeks}`,
+          week: customWk.week || `Week ${wkNum} of ${totalWeeks}`,
+          strandFocus: customWk.strandFocus || customWk.topic || normalizedStrands[idx % Math.max(1, normalizedStrands.length)]?.strand || subjectName,
+          indicatorFocus: customWk.indicatorFocus || indicators[idx % Math.max(1, indicators.length)] || `Core competency milestone for Week ${wkNum}`,
+          deliverable: customWk.deliverable || `Week ${wkNum} Class Exercise & Lesson Notes Check`
         };
       }
       const pct = (wkNum / totalWeeks) * 100;
-      let phaseTitle = `Core Strand 1: Foundational Principles of ${subjectName}`;
+      let phaseTitle = normalizedStrands[0]?.strand || `Core Strand 1: Foundational Principles of ${subjectName}`;
+      let indicatorFocus = indicators[0] || `Apply foundational ${subjectName} concepts accurately.`;
       let deliverable = `Week ${wkNum} Class Exercise & Lesson Notes Check`;
       if (wkNum === 1) {
         phaseTitle = `Diagnostic Baseline & Introduction to ${subjectName} (${className})`;
+        indicatorFocus = indicators[0] || `Establish baseline mastery and course syllabus alignment.`;
         deliverable = "Baseline Diagnostic Quiz & Syllabus Orientation";
       } else if (pct <= 35) {
-        phaseTitle = `${defaultStrands[0]?.strand || subjectName} — Unit ${wkNum}`;
+        phaseTitle = `${normalizedStrands[0]?.strand || subjectName} — Unit ${wkNum}`;
+        indicatorFocus = indicators[0] || `Demonstrate core conceptual understanding in Unit ${wkNum}.`;
         deliverable = `Strand 1 Practical Workbook & Formative Quiz #${wkNum}`;
       } else if (Math.abs(pct - 50) <= (100 / totalWeeks)) {
         phaseTitle = `Mid-Term Continuous Assessment (CAT) & Practical Practicum`;
+        indicatorFocus = indicators[Math.min(1, indicators.length - 1)] || `Complete mid-term practical and theoretical mastery checks.`;
         deliverable = "Mid-Term Continuous Assessment Test (30% SBA Weight)";
       } else if (pct <= 80) {
-        phaseTitle = `${defaultStrands[1]?.strand || subjectName} — Applied Module ${wkNum}`;
+        phaseTitle = `${normalizedStrands[1]?.strand || normalizedStrands[0]?.strand || subjectName} — Applied Module ${wkNum}`;
+        indicatorFocus = indicators[Math.min(1, indicators.length - 1)] || `Solve applied problems and structured exercises.`;
         deliverable = `Laboratory / Project Milestone & Peer Review #${wkNum}`;
       } else if (wkNum === totalWeeks - 1) {
-        phaseTitle = `${defaultStrands[2]?.strand || "Comprehensive Revision"} & Past-Paper Clinic`;
+        phaseTitle = `${normalizedStrands[2]?.strand || normalizedStrands[0]?.strand || "Comprehensive Revision"} & Past-Paper Clinic`;
+        indicatorFocus = indicators[indicators.length - 1] || `Synthesize term competencies under timed review.`;
         deliverable = "Mock Examination & Marking Scheme Review";
       } else if (wkNum === totalWeeks) {
         phaseTitle = `End-of-Term Final Summative Examination & SBA Gradebook Compilation`;
+        indicatorFocus = indicators[indicators.length - 1] || `Demonstrate summative mastery across all term strands.`;
         deliverable = "Final Examination Script Grading & Broadsheet Sign-off";
       } else {
-        phaseTitle = `${defaultStrands[2]?.strand || subjectName} — Advanced Synthesis Unit ${wkNum}`;
+        phaseTitle = `${normalizedStrands[2]?.strand || normalizedStrands[0]?.strand || subjectName} — Advanced Synthesis Unit ${wkNum}`;
+        indicatorFocus = indicators[indicators.length - 1] || `Synthesize analytical outputs and portfolio checks.`;
         deliverable = `Capstone Portfolio & Oral Defense Check`;
       }
       return {
+        weekNumber: wkNum,
+        weekLabel: `Week ${wkNum} of ${totalWeeks}`,
         week: `Week ${wkNum} of ${totalWeeks}`,
         topic: phaseTitle,
+        strandFocus: phaseTitle,
+        indicatorFocus,
         deliverable
       };
     });
+
+    const versionResolved = customUpdate?.versionTag || customUpdate?.version || savedEntry?.versionTag || savedEntry?.version || "v2026.1 Official";
+    const lastUpdatedResolved = customUpdate?.updatedAt || savedEntry?.lastUpdatedAt || new Date().toISOString();
 
     return {
       blueprintId,
@@ -3039,14 +3183,22 @@ export function AdminDashboard({ initialTab } = {}) {
       teacherPosition: teacherObj?.teacherPosition || teacherObj?.role || "Senior Faculty Educator",
       qualification: teacherObj?.qualification || "M.Ed. / B.Sc. Education (Certified)",
       tierKey,
+      institutionTier: tierLabelMap[tierKey] || tierLabelMap.SENIOR_HIGH_SCHOOL,
       tierLabel: tierLabelMap[tierKey] || tierLabelMap.SENIOR_HIGH_SCHOOL,
+      authority: customUpdate?.authority || savedEntry?.authority || authorityMap[tierKey] || authorityMap.SENIOR_HIGH_SCHOOL,
+      curriculumTitle: customUpdate?.curriculumTitle || savedEntry?.curriculumTitle || `${subjectName} Official Term Curriculum (${className})`,
       className,
       subjectName,
       totalWeeks,
-      versionTag: customUpdate?.versionTag || savedEntry?.versionTag || "v2026.1 Official",
-      lastUpdatedAt: customUpdate?.updatedAt || savedEntry?.lastUpdatedAt || new Date().toISOString(),
+      totalTermWeeks: totalWeeks,
+      version: versionResolved,
+      versionTag: versionResolved,
+      lastAccessedAt: lastUpdatedResolved,
+      lastUpdatedAt: lastUpdatedResolved,
       headmasterEndorsement: customUpdate?.headmasterEndorsement || savedEntry?.headmasterEndorsement || null,
-      strands: defaultStrands,
+      strands: normalizedStrands,
+      strandLabels,
+      indicators,
       weeklySpread
     };
   };
@@ -3054,10 +3206,45 @@ export function AdminDashboard({ initialTab } = {}) {
   const handleSaveAdminCurriculumUpdate = async (e) => {
     e.preventDefault();
     if (!editingTeacherCurriculumInAdmin) return;
-    const bpId = editingTeacherCurriculumInAdmin.blueprintId;
+
+    const parsedStrandLines = String(editingTeacherCurriculumInAdmin.strandsText || "")
+      .split("\n")
+      .map((line) => line.trim())
+      .filter(Boolean);
+    const parsedIndicators = String(editingTeacherCurriculumInAdmin.indicatorsText || "")
+      .split("\n")
+      .map((line) => line.trim())
+      .filter(Boolean);
+
+    const subjPrefix = String(editingTeacherCurriculumInAdmin.subjectName || "SUB").slice(0, 3).toUpperCase();
+    const structuredStrands = parsedStrandLines.map((line, idx) => {
+      const colonIdx = line.indexOf(":");
+      const hasCode = colonIdx > 0 && colonIdx <= 14 && !line.slice(0, colonIdx).includes(" ");
+      return {
+        code: hasCode ? line.slice(0, colonIdx).trim() : `${subjPrefix}-STR-${idx + 1}`,
+        strand: hasCode ? line.slice(colonIdx + 1).trim() : line,
+        indicator: parsedIndicators[idx] || parsedIndicators[0] || `Demonstrate mastery of ${line}.`,
+        pedagogy: "Headmaster-updated learner-centred pedagogy & continuous assessment."
+      };
+    });
+
+    const tierKey = editingTeacherCurriculumInAdmin.tierKey || getActiveInstitutionType() || "SENIOR_HIGH_SCHOOL";
+    const bpId =
+      editingTeacherCurriculumInAdmin.blueprintId ||
+      `${tierKey}_${String(editingTeacherCurriculumInAdmin.className || "").replace(/[^a-zA-Z0-9]/g, "")}_${String(editingTeacherCurriculumInAdmin.subjectName || "").replace(/[^a-zA-Z0-9]/g, "_")}`;
+    const versionResolved = editingTeacherCurriculumInAdmin.version || editingTeacherCurriculumInAdmin.versionTag || "v2026.2 Updated by Headmaster";
+    const totalWeeks = Math.max(4, Math.min(52, Number(academicPlan?.numberOfWeeksInSchool) || 14));
+
     const updatedRecord = {
       ...editingTeacherCurriculumInAdmin,
-      versionTag: editingTeacherCurriculumInAdmin.versionTag || "v2026.2 Updated by Headmaster",
+      blueprintId: bpId,
+      tierKey,
+      version: versionResolved,
+      versionTag: versionResolved,
+      totalWeeks,
+      totalTermWeeks: totalWeeks,
+      strands: structuredStrands.length > 0 ? structuredStrands : undefined,
+      indicators: parsedIndicators,
       updatedAt: new Date().toISOString(),
       updatedBy: `Headmaster ${currentHeadmasterDisplayName}`
     };
@@ -3065,33 +3252,25 @@ export function AdminDashboard({ initialTab } = {}) {
     try {
       await apiClient.post("/headmaster-ops/curriculum-updates", updatedRecord);
     } catch (err) {
-      if (err?.response) {
-        setFeedback({
-          type: "error",
-          message: err?.response?.data?.message || "Failed to publish curriculum update to server."
-        });
-        return;
-      }
+      setFeedback({
+        type: "error",
+        message: err?.response?.data?.message || err?.message || "Failed to publish curriculum update to server."
+      });
+      return;
     }
 
     const nextRegistry = {
       ...curriculumUpdatesRegistry,
       [bpId]: updatedRecord,
-      [`${editingTeacherCurriculumInAdmin.tierKey}_${editingTeacherCurriculumInAdmin.subjectName}`]: updatedRecord
+      [`${tierKey}_${editingTeacherCurriculumInAdmin.subjectName}`]: updatedRecord
     };
     setCurriculumUpdatesRegistry(nextRegistry);
     localStorage.setItem("gbs_institutional_curriculum_updates", JSON.stringify(nextRegistry));
 
     const nextTeacherMap = {
       ...teacherActiveCurriculumMap,
-      [editingTeacherCurriculumInAdmin.teacherEmail]: {
-        ...updatedRecord,
-        weeklyScheme: updatedRecord.weeklySpread
-      },
-      [editingTeacherCurriculumInAdmin.teacherName]: {
-        ...updatedRecord,
-        weeklyScheme: updatedRecord.weeklySpread
-      }
+      ...(editingTeacherCurriculumInAdmin.teacherEmail ? { [editingTeacherCurriculumInAdmin.teacherEmail]: updatedRecord } : {}),
+      ...(editingTeacherCurriculumInAdmin.teacherName ? { [editingTeacherCurriculumInAdmin.teacherName]: updatedRecord } : {})
     };
     setTeacherActiveCurriculumMap(nextTeacherMap);
     localStorage.setItem("gbs_teacher_active_curriculum_registry", JSON.stringify(nextTeacherMap));
@@ -3101,7 +3280,7 @@ export function AdminDashboard({ initialTab } = {}) {
     setEditingTeacherCurriculumInAdmin(null);
     setFeedback({
       type: "success",
-      message: `✅ Curriculum "${updatedRecord.subjectName}" (${updatedRecord.className} • ${updatedRecord.totalWeeks || academicPlan.numberOfWeeksInSchool || 14} Weeks Term Spread) updated to ${updatedRecord.versionTag} and synced live across all devices!`
+      message: `✅ Curriculum "${updatedRecord.subjectName}" (${updatedRecord.className} • ${totalWeeks} Weeks Term Spread) updated to ${updatedRecord.versionTag} and synced live across all devices!`
     });
   };
 
@@ -3110,6 +3289,18 @@ export function AdminDashboard({ initialTab } = {}) {
       decisionStatus === "VETTED_APPROVED"
         ? "Vetted, endorsed, and officially authorized by Headmaster for classroom delivery."
         : "Revisions required by Headmaster. Please align learning indicators and practical exercises with the term week spread.";
+    try {
+      await apiClient.put(`/academics/lesson-plans/${plan.id}/vet`, {
+        vettingStatus: decisionStatus,
+        headmasterRemarks: defaultRemark
+      });
+    } catch (err) {
+      setFeedback({
+        type: "error",
+        message: err?.response?.data?.message || err?.message || "Failed to submit lesson plan vetting decision to server."
+      });
+      return;
+    }
     const updated = teacherLessonPlans.map((p) =>
       String(p.id) === String(plan.id)
         ? {
@@ -3121,20 +3312,6 @@ export function AdminDashboard({ initialTab } = {}) {
         }
         : p
     );
-    try {
-      await apiClient.put(`/academics/lesson-plans/${plan.id}/vet`, {
-        vettingStatus: decisionStatus,
-        headmasterRemarks: defaultRemark
-      });
-    } catch (err) {
-      if (err?.response) {
-        setFeedback({
-          type: "error",
-          message: err?.response?.data?.message || err?.message || "Failed to submit lesson plan vetting decision."
-        });
-        return;
-      }
-    }
     setTeacherLessonPlans(updated);
     localStorage.setItem("gbs_teacher_lesson_plans", JSON.stringify(updated));
     window.dispatchEvent(new Event("storage"));
@@ -3202,7 +3379,11 @@ export function AdminDashboard({ initialTab } = {}) {
       });
       serverPlan = res.data?.data?.plan || null;
     } catch (err) {
-      console.warn("Backend structured vetting sync notice:", err?.message);
+      setFeedback({
+        type: "error",
+        message: err?.response?.data?.message || err?.message || "Failed to persist lesson plan vetting decision on server."
+      });
+      return;
     }
 
     const updated = teacherLessonPlans.map((p) => {
@@ -3388,13 +3569,13 @@ export function AdminDashboard({ initialTab } = {}) {
       firstName: student.firstName || "",
       lastName: student.lastName || "",
       studentId: student.studentId || "",
-      currentClass: student.currentClass || "Primary 4 (Upper Primary)",
-      classCode: student.classCode || "PRI-04",
+      currentClass: student.currentClass || "",
+      classCode: student.classCode || "",
       balanceDue: student.balanceDue !== undefined ? student.balanceDue : 0,
       boardingBus: Boolean(student.boardingBus),
-      guardianPhone: student.guardianPhone || "+233-24-555-0199",
-      guardianEmail: student.guardianEmail || `${(student.firstName || "parent").toLowerCase()}@gmail.com`,
-      homeGpsAddress: student.homeGpsAddress || "GA-492-1084, Accra",
+      guardianPhone: student.guardianPhone || "",
+      guardianEmail: student.guardianEmail || "",
+      homeGpsAddress: student.homeGpsAddress || "",
       amendmentReason: ""
     });
   };
@@ -3422,13 +3603,11 @@ export function AdminDashboard({ initialTab } = {}) {
     try {
       await apiClient.patch(`/headmaster-ops/enrolled-students/${encodeURIComponent(editingStudent.id)}`, updated);
     } catch (err) {
-      if (err?.response) {
-        setFeedback({
-          type: "error",
-          message: err?.response?.data?.message || "Failed to save student record amendment on server."
-        });
-        return;
-      }
+      setFeedback({
+        type: "error",
+        message: err?.response?.data?.message || err?.message || "Failed to save student record amendment on server."
+      });
+      return;
     }
 
     const nextEnrolled = enrolledStudents.map((s) => (s.id === editingStudent.id ? updated : s));
@@ -3490,6 +3669,17 @@ export function AdminDashboard({ initialTab } = {}) {
       updatedAt: new Date().toISOString()
     };
 
+    // Synchronize to backend FIRST before mutating state
+    try {
+      await apiClient.patch(`/admissions/${editingAdmission.id}`, updated);
+    } catch (apiErr) {
+      setFeedback({
+        type: "error",
+        message: apiErr?.response?.data?.message || apiErr?.message || "Failed to save admission record amendment to server."
+      });
+      return;
+    }
+
     // Update in-memory state
     setApplications((prev) =>
       prev.map((a) => ((a.id === editingAdmission.id || a.applicationNumber === editingAdmission.applicationNumber) ? updated : a))
@@ -3503,13 +3693,6 @@ export function AdminDashboard({ initialTab } = {}) {
       window.dispatchEvent(new Event("gbs_admission_status_changed"));
     } catch { }
 
-    // Synchronize to backend
-    try {
-      await apiClient.patch(`/admissions/${editingAdmission.id}`, updated);
-    } catch (apiErr) {
-      console.warn("Backend admission patch fallback:", apiErr?.message);
-    }
-
     setToastNotification({
       type: "success",
       message: `✓ Admission record for ${updated.studentFirstName} ${updated.studentLastName} amended and saved successfully!`
@@ -3521,16 +3704,16 @@ export function AdminDashboard({ initialTab } = {}) {
     studentFirstName: "",
     studentLastName: "",
     gender: "Male",
-    dateOfBirth: "2012-05-14",
+    dateOfBirth: "",
     targetGradeLevel: "1",
     tier: "BASIC",
     guardianName: "",
-    guardianPhone: "+233 24 555 0199",
-    guardianWhatsApp: "+233 24 555 0199",
-    guardianEmail: "parent.walkin@gmail.com",
-    homeGpsAddress: "GA-183-9024",
-    previousSchool: "St. Jude Preparatory School",
-    entryAggregate: "08",
+    guardianPhone: "",
+    guardianWhatsApp: "",
+    guardianEmail: "",
+    homeGpsAddress: "",
+    previousSchool: "",
+    entryAggregate: "",
     autoEnroll: true
   });
   const [walkInDocumentFile, setWalkInDocumentFile] = useState(null);
@@ -3593,17 +3776,15 @@ export function AdminDashboard({ initialTab } = {}) {
         if (isAutoEnroll) {
           await apiClient.post(`/admissions/${createdApp.id}/approve`, {
             notes: newApp.notes
-          }).catch(() => {});
+          });
         }
       }
     } catch (apiErr) {
-      if (apiErr?.response && apiErr.response.status >= 400 && apiErr.response.status !== 404) {
-        setFeedback({
-          type: "error",
-          message: apiErr?.response?.data?.message || "Failed to save walk-in admission to server."
-        });
-        return;
-      }
+      setFeedback({
+        type: "error",
+        message: apiErr?.response?.data?.message || apiErr?.message || "Failed to save walk-in admission to server."
+      });
+      return;
     }
 
     try {
@@ -3669,7 +3850,7 @@ export function AdminDashboard({ initialTab } = {}) {
         matriculationDate: "Saturday, November 14, 2026 at 09:30 AM",
         hallOfResidence: "Valco Royal Enclave Hall (Room Block C)",
         conditions: "1. Prompt settlement of tuition and academic facility user fees. 2. Verification of official WASSCE / Cambridge A-Level certificates. 3. Compliance with university matriculation regulations.",
-        signatoryOne: "Dr. Evelyn Addo, Registrar & Academic Secretary",
+        signatoryOne: "Office of the Academic Registrar & Secretary",
         signatoryTwo: "Vice-Chancellor / Chancellor"
       },
       TECHNICAL: {
@@ -3680,28 +3861,28 @@ export function AdminDashboard({ initialTab } = {}) {
         houseOfResidence: "Workshop Block T1 • COTVET Practical Studio",
         csspsCode: "TVET-2026-COTVET-410",
         conditions: "1. Submission of BECE / prior trade certificate. 2. Personal Protective Equipment (PPE) workshop compliance & safety orientation. 3. Compulsory supervised trade field attachment.",
-        signatoryOne: "Engr. Samuel Mensah, Head of Technical Training & Attachments",
-        signatoryTwo: "Principal, GBS Technical & Vocational Institute"
+        signatoryOne: "Head of Technical Training & Industrial Attachments",
+        signatoryTwo: "Principal, Technical & Vocational Institute"
       },
       SHS: {
         letterTitle: "OFFICIAL SENIOR HIGH SCHOOL PROVISIONAL ADMISSION OFFER & HOUSE PLACEMENT",
         preamble: "We are pleased to offer you admission into Senior High School Form 1 under the national Computerized School Selection & Placement System (CSSPS) for the 2026/2027 academic year.",
         academicTrack: "General Science (Physics, Chemistry, Biology, Elective Mathematics)",
         residentialStatus: "Boarding Student (Campus Residential Enclave)",
-        houseOfResidence: "House 3 (Aggrey Memorial Hall)",
-        csspsCode: "CSSPS-2026-GH-8902",
+        houseOfResidence: "House 3 (Campus Residential Hall)",
+        csspsCode: "CSSPS-2026-PLACEMENT",
         conditions: "1. Presentation of original BECE results slip and certificate. 2. Medical fitness endorsement from recognized government hospital. 3. Compliance with boarding house rules.",
-        signatoryOne: "Mr. Kwabena Asante, Head of Academics & Admissions",
-        signatoryTwo: "Headmaster, GBS Senior High School"
+        signatoryOne: "Head of Academics & Admissions Board",
+        signatoryTwo: "Office of the Headmaster"
       },
       BASIC: {
         letterTitle: "OFFICIAL PROVISIONAL OFFER OF BASIC ADMISSION & CLASS PLACEMENT",
         preamble: "Following successful completion of the academic readiness evaluation, your ward has been granted provisional admission into the basic school stream.",
-        curriculumLevel: "Upper Basic / Primary 6 (Cambridge & National Curriculum)",
-        classTeacher: "Mr. David K. Mensah (B.Ed. Primary Education)",
+        curriculumLevel: "Upper Basic / Primary 6 (National & International Curriculum)",
+        classTeacher: "Assigned Form Master / Class Teacher",
         pastoralCare: "Dedicated School Health, Nutrition & Counseling Desk",
         conditions: "1. Submission of child's certified birth certificate. 2. Complete immunization and medical disclosure record. 3. Tuition installment schedule agreed with Finance Desk.",
-        signatoryOne: "Mrs. Grace Osei, Head of Basic School Admissions",
+        signatoryOne: "Head of Basic School Admissions",
         signatoryTwo: "Headmaster / Executive Director"
       }
     };
@@ -3719,13 +3900,11 @@ export function AdminDashboard({ initialTab } = {}) {
     try {
       await apiClient.put("/headmaster-ops/admission-templates", { templates: admissionLetterTemplates });
     } catch (err) {
-      if (err?.response) {
-        setFeedback({
-          type: "error",
-          message: err?.response?.data?.message || "Failed to persist admission letter template to server."
-        });
-        return;
-      }
+      setFeedback({
+        type: "error",
+        message: err?.response?.data?.message || err?.message || "Failed to persist admission letter template to server."
+      });
+      return;
     }
     localStorage.setItem("gbs_admission_letter_template", JSON.stringify(admissionLetterTemplates));
     window.dispatchEvent(new Event("gbs_admission_template_updated"));
@@ -3807,13 +3986,11 @@ export function AdminDashboard({ initialTab } = {}) {
         Object.assign(newReq, res.data.data.request);
       }
     } catch (err) {
-      if (err?.response) {
-        setFeedback({
-          type: "error",
-          message: err?.response?.data?.message || "Failed to dispatch HR audit directive to server."
-        });
-        return;
-      }
+      setFeedback({
+        type: "error",
+        message: err?.response?.data?.message || err?.message || "Failed to dispatch HR audit directive to server."
+      });
+      return;
     }
 
     const updated = [newReq, ...hrAuditRequests.filter((r) => String(r.id) !== String(newReq.id))];
@@ -3836,13 +4013,11 @@ export function AdminDashboard({ initialTab } = {}) {
         fallbackReport: targetReport
       });
     } catch (err) {
-      if (err?.response && err.response.status !== 404) {
-        setFeedback({
-          type: "error",
-          message: err?.response?.data?.message || "Failed to certify HR audit report on server."
-        });
-        return;
-      }
+      setFeedback({
+        type: "error",
+        message: err?.response?.data?.message || err?.message || "Failed to certify HR audit report on server."
+      });
+      return;
     }
 
     const updated = submittedHrReports.map((r) => r.id === reportId ? {
@@ -3880,6 +4055,21 @@ export function AdminDashboard({ initialTab } = {}) {
   const handleCrossCheckAttendance = async (reportId) => {
     const remark = crossCheckRemark[reportId] || "Cross-checked and verified by Headmaster executive suite. Following week attendance approved.";
     const reportToVerify = weeklyAttendanceReports.find((r) => r.id === reportId);
+
+    try {
+      await apiClient.patch(`/attendance/weekly-reports/${encodeURIComponent(reportId)}/cross-check`, {
+        status: "VERIFIED_AND_SIGNED_OFF",
+        followingWeekApproved: true,
+        remarks: remark
+      });
+    } catch (e) {
+      setFeedback({
+        type: "error",
+        message: e?.response?.data?.message || e?.message || "Failed to cross-check weekly attendance report on server."
+      });
+      return;
+    }
+
     const updated = weeklyAttendanceReports.map((r) => {
       if (r.id === reportId) {
         return {
@@ -3916,7 +4106,6 @@ export function AdminDashboard({ initialTab } = {}) {
     setWeeklyArchives(updatedArchives);
     localStorage.setItem("gbs_faculty_weekly_attendance_archives", JSON.stringify(updatedArchives));
 
-    // Also set gbs_teacher_following_week_approved for teacher dashboard notification
     localStorage.setItem("gbs_teacher_following_week_approved", JSON.stringify({
       approvedAt: new Date().toISOString(),
       approvedBy: `${currentUser.firstName} ${currentUser.lastName} (Headmaster)`,
@@ -3927,25 +4116,9 @@ export function AdminDashboard({ initialTab } = {}) {
     window.dispatchEvent(new Event("gbs_weekly_attendance_updated"));
     window.dispatchEvent(new Event("storage"));
 
-    try {
-      await apiClient.patch(`/attendance/weekly-reports/${reportId}/cross-check`, {
-        status: "VERIFIED_AND_SIGNED_OFF",
-        followingWeekApproved: true,
-        remarks: remark
-      });
-    } catch (e) {
-      if (e?.response && e.response.status !== 404) {
-        setFeedback({
-          type: "error",
-          message: e?.response?.data?.message || e?.message || "Failed to cross-check weekly attendance report on server."
-        });
-        return;
-      }
-    }
-
     setFeedback({
       type: "success",
-      message: `📋 Weekly Attendance Report "${reportId}" successfully cross-checked, verified, following week approved for teachers, and archived into vault!`
+      message: `📋 Weekly Attendance Report "${reportId}" successfully cross-checked on server, verified, following week approved for teachers, and archived into vault!`
     });
   };
 
@@ -3966,13 +4139,11 @@ export function AdminDashboard({ initialTab } = {}) {
     try {
       await apiClient.post("/headmaster-ops/weekly-attendance-archives", archivedReport);
     } catch (err) {
-      if (err?.response) {
-        setFeedback({
-          type: "error",
-          message: err?.response?.data?.message || "Failed to archive weekly attendance report on server."
-        });
-        return;
-      }
+      setFeedback({
+        type: "error",
+        message: err?.response?.data?.message || err?.message || "Failed to archive weekly attendance report on server."
+      });
+      return;
     }
     const updatedArchives = [archivedReport, ...existingArchives.filter((a) => a.id !== rep.id)];
     setWeeklyArchives(updatedArchives);
@@ -4007,13 +4178,11 @@ export function AdminDashboard({ initialTab } = {}) {
         Object.assign(reqPayload, res.data.data.audit);
       }
     } catch (err) {
-      if (err?.response) {
-        setFeedback({
-          type: "error",
-          message: err?.response?.data?.message || "Failed to dispatch account audit request to server."
-        });
-        return;
-      }
+      setFeedback({
+        type: "error",
+        message: err?.response?.data?.message || err?.message || "Failed to dispatch account audit request to server."
+      });
+      return;
     }
 
     const updated = [reqPayload, ...auditRequests.filter((r) => r.id !== reqPayload.id)];
@@ -4040,13 +4209,11 @@ export function AdminDashboard({ initialTab } = {}) {
         fallbackAudit: targetAudit
       });
     } catch (err) {
-      if (err?.response && err.response.status !== 404) {
-        setFeedback({
-          type: "error",
-          message: err?.response?.data?.message || "Failed to certify account audit on server."
-        });
-        return;
-      }
+      setFeedback({
+        type: "error",
+        message: err?.response?.data?.message || err?.message || "Failed to certify account audit on server."
+      });
+      return;
     }
 
     const updated = auditRequests.map((r) => {
@@ -4193,7 +4360,7 @@ export function AdminDashboard({ initialTab } = {}) {
           sourceClassCode: promoSourceClass,
           targetClassCode: targetClassObj.code,
           studentIds: affectedStudentIds.filter((sid) => Number.isInteger(Number(sid)))
-        }).catch(() => {});
+        });
       }
       await apiClient.post("/headmaster-ops/class-promotion-log", {
         mode: promotionActionMode,
@@ -4204,13 +4371,11 @@ export function AdminDashboard({ initialTab } = {}) {
         studentIds: affectedStudentIds
       });
     } catch (err) {
-      if (err?.response) {
-        setFeedback({
-          type: "error",
-          message: err?.response?.data?.message || "Failed to record class promotion/reassignment on server."
-        });
-        return;
-      }
+      setFeedback({
+        type: "error",
+        message: err?.response?.data?.message || err?.message || "Failed to record class promotion/reassignment on server."
+      });
+      return;
     }
 
     localStorage.setItem("gbs_enrolled_students", JSON.stringify(updatedStudents));
@@ -4253,13 +4418,11 @@ export function AdminDashboard({ initialTab } = {}) {
     try {
       await apiClient.post("/headmaster-ops/teacher-class-assignments", assignment);
     } catch (err) {
-      if (err?.response) {
-        setFeedback({
-          type: "error",
-          message: err?.response?.data?.message || "Failed to save teacher class assignment on server."
-        });
-        return;
-      }
+      setFeedback({
+        type: "error",
+        message: err?.response?.data?.message || err?.message || "Failed to save teacher class assignment on server."
+      });
+      return;
     }
 
     const updated = [assignment, ...teacherAssignments.filter((a) => !(a.teacherEmail === assignment.teacherEmail && a.classCode === assignment.classCode && a.assignmentRole === assignment.assignmentRole))];
@@ -4295,6 +4458,10 @@ export function AdminDashboard({ initialTab } = {}) {
       setFeedback({ type: "error", message: "Please fill in staff First Name, Last Name, and Email." });
       return;
     }
+    if (!staffForm.password || staffForm.password.trim().length < 6) {
+      setFeedback({ type: "error", message: "Please enter an initial temporary password (at least 6 characters) for the new staff member." });
+      return;
+    }
     setLoading(true);
     const newStaff = {
       id: `STAFF-${Date.now()}`,
@@ -4304,7 +4471,7 @@ export function AdminDashboard({ initialTab } = {}) {
       role: staffForm.role,
       department: staffForm.department,
       highestQualification: staffForm.highestQualification,
-      phone: staffForm.phone || "+233-24-111-2233",
+      phone: staffForm.phone.trim(),
       status: "ACTIVE",
       activatedAt: new Date().toLocaleString(),
       activatedBy: `${currentUser.firstName} ${currentUser.lastName} (Headmaster Direct Appointment)`
@@ -4314,7 +4481,7 @@ export function AdminDashboard({ initialTab } = {}) {
     try {
       const res = await apiClient.post("/users/register-staff-direct", {
         ...newStaff,
-        password: staffForm.password || "StaffPass2026!"
+        password: staffForm.password.trim()
       });
       createdUser = res?.data?.data?.user || null;
     } catch (e) {
@@ -4341,9 +4508,9 @@ export function AdminDashboard({ initialTab } = {}) {
       email: "",
       role: "TEACHER",
       department: "Academic Instruction",
-      highestQualification: "Master of Education (M.Ed)",
-      phone: "+233-24-111-2233",
-      password: "StaffPass2026!"
+      highestQualification: "",
+      phone: "",
+      password: ""
     });
 
     setFeedback({
@@ -4361,11 +4528,26 @@ export function AdminDashboard({ initialTab } = {}) {
       academicYear: academicPlan.academicYear,
       currentPeriod: academicPlan.currentPeriod,
       numberOfWeeksInSchool: parseInt(academicPlan.numberOfWeeksInSchool || 14, 10),
-      vacationDate: academicPlan.vacationDate || "2026-12-18",
+      vacationDate: academicPlan.vacationDate || "",
       directivesForStaff: academicPlan.directivesForStaff,
       publishedAt: new Date().toISOString(),
       publishedBy: `${currentUser.firstName} ${currentUser.lastName} (Headmaster)`
     };
+
+    try {
+      const res = await apiClient.post("/academics/planner", academicPlan);
+      const savedServerPlan = res?.data?.data?.planner || res?.data?.data?.plan;
+      if (savedServerPlan && typeof savedServerPlan === "object") {
+        setAcademicPlan((prev) => ({ ...prev, ...savedServerPlan }));
+      }
+    } catch (err) {
+      setFeedback({
+        type: "error",
+        message: err?.response?.data?.message || err?.message || "Failed to save Academic Plan to server. Please verify connection and retry."
+      });
+      setLoading(false);
+      return;
+    }
 
     localStorage.setItem("gbs_headmaster_directive", academicPlan.directivesForStaff);
     localStorage.setItem("gbs_academic_plan", JSON.stringify(academicPlan));
@@ -4373,13 +4555,9 @@ export function AdminDashboard({ initialTab } = {}) {
     window.dispatchEvent(new CustomEvent("gbs_academic_schedule_published", { detail: schedulePayload }));
     window.dispatchEvent(new Event("storage"));
 
-    try {
-      await apiClient.post("/academics/planner", academicPlan);
-    } catch (err) { }
-
     setFeedback({
       type: "success",
-      message: `🗓️ Academic Architecture officially published! Number of weeks in school (${schedulePayload.numberOfWeeksInSchool} Weeks) and Vacation Date (${schedulePayload.vacationDate}) broadcast to all teachers and students for full awareness.`
+      message: `🗓️ Academic Architecture officially saved on server! Number of weeks in school (${schedulePayload.numberOfWeeksInSchool} Weeks) and Vacation Date (${schedulePayload.vacationDate || "Not set"}) broadcast to all teachers and students.`
     });
     setLoading(false);
   };
@@ -4423,13 +4601,11 @@ export function AdminDashboard({ initialTab } = {}) {
     try {
       await apiClient.post("/headmaster-ops/faculty-meetings", newMeeting);
     } catch (err) {
-      if (err?.response) {
-        setFeedback({
-          type: "error",
-          message: err?.response?.data?.message || "Failed to save scheduled meeting on server."
-        });
-        return;
-      }
+      setFeedback({
+        type: "error",
+        message: err?.response?.data?.message || err?.message || "Failed to save scheduled meeting on server."
+      });
+      return;
     }
 
     try {
@@ -4834,9 +5010,23 @@ export function AdminDashboard({ initialTab } = {}) {
 
   const handleSaveClassSubjects = async () => {
     if (!editingClassForSubjects) return;
+    let savedClass = editingClassForSubjects;
+    try {
+      const res = await apiClient.put(`/academics/classes/${editingClassForSubjects.id}`, editingClassForSubjects);
+      if (res?.data?.data?.class) {
+        savedClass = res.data.data.class;
+      }
+    } catch (err) {
+      setFeedback({
+        type: "error",
+        message: err?.response?.data?.message || err?.message || "Failed to persist class subjects & course codes to server."
+      });
+      return;
+    }
+
     const updated = classes.map((c) => {
-      if (c.id === editingClassForSubjects.id || c.code === editingClassForSubjects.code) {
-        return editingClassForSubjects;
+      if (c.id === savedClass.id || c.code === savedClass.code) {
+        return savedClass;
       }
       return c;
     });
@@ -4846,16 +5036,10 @@ export function AdminDashboard({ initialTab } = {}) {
       window.dispatchEvent(new CustomEvent("gbs_classes_updated", { detail: updated }));
     } catch { }
 
-    try {
-      await apiClient.put(`/academics/classes/${editingClassForSubjects.id}`, editingClassForSubjects);
-    } catch (err) {
-      console.warn("Class subject update local cache fallback:", err.message);
-    }
-
     setShowSubjectEditorModal(false);
     setFeedback({
       type: "success",
-      message: `✅ Subjects & Course Codes for class "${editingClassForSubjects.name}" (${editingClassForSubjects.code}) updated successfully!`
+      message: `✅ Subjects & Course Codes for class "${savedClass.name}" (${savedClass.code}) saved permanently to server!`
     });
   };
 
@@ -4875,6 +5059,8 @@ export function AdminDashboard({ initialTab } = {}) {
       platform: cctvMobileForm.deviceOs,
       mobileNumber: cctvMobileForm.mobileNumber.trim(),
       phone: cctvMobileForm.mobileNumber.trim(),
+      pairingCode: cctvMobileForm.pairingPin || "",
+      pairingPin: cctvMobileForm.pairingPin || "",
       pairedAt: pairedTimeLabel,
       lastSync: pairedTimeLabel,
       status: "ONLINE_STREAMING",
@@ -4887,13 +5073,11 @@ export function AdminDashboard({ initialTab } = {}) {
         newDevice.id = res.data.data.device.id;
       }
     } catch (err) {
-      if (err?.response) {
-        setFeedback({
-          type: "error",
-          message: err?.response?.data?.message || "Failed to save paired mobile CCTV device on server."
-        });
-        return;
-      }
+      setFeedback({
+        type: "error",
+        message: err?.response?.data?.message || err?.message || "Failed to save paired mobile CCTV device on server."
+      });
+      return;
     }
 
     const updated = [newDevice, ...cctvMobileDevices.filter((d) => String(d.id) !== String(newDevice.id))];
@@ -4908,9 +5092,10 @@ export function AdminDashboard({ initialTab } = {}) {
   // Requirement: Headmaster Fee Increment Approval Action Handlers
   const handleApproveIncrement = async (requestId, overrideAmount = null) => {
     const targetReq = accountantIncrementRequests.find((r) => String(r.id) === String(requestId));
+    const perRowVal = approvedIncrementAmounts[requestId];
     const rawAmt = overrideAmount !== null && overrideAmount !== undefined && String(overrideAmount).trim() !== ""
       ? overrideAmount
-      : (approvedIncrementAmount || targetReq?.requestedValue);
+      : (perRowVal !== undefined && String(perRowVal).trim() !== "" ? perRowVal : targetReq?.requestedValue);
     const amountNum = parseFloat(rawAmt);
     if (isNaN(amountNum) || amountNum <= 0) {
       setFeedback({ type: "error", message: "Please specify a valid positive approved increment amount." });
@@ -4919,33 +5104,33 @@ export function AdminDashboard({ initialTab } = {}) {
 
     const sym = activeCurrency?.symbol || localStorage.getItem("gbs_currency_symbol") || "GH₵";
     const approverName = `Headmaster ${headmasterProfile?.name || currentHeadmasterDisplayName}`;
+    const isPct = String(targetReq?.incrementType || targetReq?.type || "").toUpperCase() === "PERCENTAGE";
 
     try {
       await apiClient.patch(`/headmaster-ops/fee-increments/${encodeURIComponent(requestId)}/decision`, {
         decision: "APPROVED",
         approvedAmount: amountNum,
-        remarks: `Approved exact addition of ${amountNum}${targetReq?.type === "PERCENTAGE" ? "%" : sym} by ${approverName}.`,
+        remarks: `Approved exact addition of ${amountNum}${isPct ? "%" : sym} by ${approverName}.`,
         fallbackRequest: targetReq
       });
     } catch (err) {
-      if (err?.response && err.response.status !== 404) {
-        setFeedback({
-          type: "error",
-          message: err?.response?.data?.message || "Failed to persist fee increment approval on server."
-        });
-        return;
-      }
+      setFeedback({
+        type: "error",
+        message: err?.response?.data?.message || err?.message || "Failed to persist fee increment approval on server."
+      });
+      return;
     }
 
     const updated = accountantIncrementRequests.map((r) => {
       if (String(r.id) === String(requestId)) {
+        const rowPct = String(r.incrementType || r.type || "").toUpperCase() === "PERCENTAGE";
         return {
           ...r,
           status: "APPROVED",
           approvedAmount: amountNum,
           approvedBy: approverName,
           approvedAt: new Date().toISOString(),
-          decisionNotes: `Approved exact addition of ${amountNum}${r.type === "PERCENTAGE" ? "%" : sym} by Headmaster.`
+          decisionNotes: `Approved exact addition of ${amountNum}${rowPct ? "%" : sym} by Headmaster.`
         };
       }
       return r;
@@ -4960,10 +5145,14 @@ export function AdminDashboard({ initialTab } = {}) {
     window.dispatchEvent(new Event("gbs_increment_approved"));
     setShowIncrementApprovalModal(false);
     setSelectedIncrementRequest(null);
-    setApprovedIncrementAmount("");
+    setApprovedIncrementAmounts((prev) => {
+      const next = { ...prev };
+      delete next[requestId];
+      return next;
+    });
     setFeedback({
       type: "success",
-      message: `✅ Fee increment authorized & saved on server! Exact approved amount of ${amountNum}${targetReq?.type === "PERCENTAGE" ? "%" : sym} confirmed for Accountant recalculation.`
+      message: `✅ Fee increment authorized & saved on server! Exact approved amount of ${amountNum}${isPct ? "%" : sym} confirmed for Accountant recalculation.`
     });
   };
 
@@ -4978,13 +5167,11 @@ export function AdminDashboard({ initialTab } = {}) {
         fallbackRequest: targetReq
       });
     } catch (err) {
-      if (err?.response && err.response.status !== 404) {
-        setFeedback({
-          type: "error",
-          message: err?.response?.data?.message || "Failed to persist fee increment rejection on server."
-        });
-        return;
-      }
+      setFeedback({
+        type: "error",
+        message: err?.response?.data?.message || err?.message || "Failed to persist fee increment rejection on server."
+      });
+      return;
     }
 
     const updated = accountantIncrementRequests.map((r) => {
@@ -5010,65 +5197,6 @@ export function AdminDashboard({ initialTab } = {}) {
     });
   };
 
-  // Requirement: Register Replacement Headmaster Handover
-  const handleRegisterReplacementHeadmaster = (e) => {
-    e.preventDefault();
-    if (!replacementForm.name.trim() || !replacementForm.email.trim() || !replacementForm.phone.trim()) {
-      setFeedback({ type: "error", message: "Please fill in all mandatory replacement headmaster details." });
-      return;
-    }
-    if (!replacementForm.photoUrl) {
-      setFeedback({ type: "error", message: "A clear Profile Picture of the new Headmaster is mandatory before completing handover." });
-      return;
-    }
-
-    const startYr = headmasterProfile?.appointedDate ? new Date(headmasterProfile.appointedDate).getFullYear() : 2021;
-    const endYr = replacementForm.effectiveDate ? new Date(replacementForm.effectiveDate).getFullYear() : new Date().getFullYear();
-    const yrsCount = Math.max(1, endYr - startYr);
-    const yearsServiceStr = `${yrsCount} Year${yrsCount > 1 ? "s" : ""} (${startYr} – ${endYr})`;
-
-    const archiveOld = {
-      ...headmasterProfile,
-      handoverDate: replacementForm.effectiveDate,
-      handoverReason: replacementForm.handoverReason || "Executive Leadership Succession",
-      yearsOfService: yearsServiceStr,
-      status: "RETIRED_PREDECESSOR"
-    };
-    const updatedHistory = [archiveOld, ...headmasterHistory];
-
-    const newHeadmaster = {
-      id: `HM-${Date.now().toString().slice(-4)}`,
-      name: replacementForm.name.trim(),
-      email: replacementForm.email.trim(),
-      phone: replacementForm.phone.trim(),
-      qualification: replacementForm.qualification.trim() || "M.Ed. Institutional Leadership",
-      appointedDate: replacementForm.effectiveDate,
-      photoUrl: replacementForm.photoUrl,
-      status: "ACTIVE"
-    };
-
-    setHeadmasterHistory(updatedHistory);
-    setHeadmasterProfile(newHeadmaster);
-    localStorage.setItem("gbs_headmaster_profile", JSON.stringify(newHeadmaster));
-    localStorage.setItem("gbs_headmaster_history", JSON.stringify(updatedHistory));
-    window.dispatchEvent(new Event("gbs_headmaster_updated"));
-
-    setShowReplacementModal(false);
-    setReplacementForm({
-      name: "",
-      email: "",
-      phone: "",
-      qualification: "",
-      effectiveDate: new Date().toISOString().split("T")[0],
-      handoverReason: "Executive Leadership Succession",
-      photoUrl: ""
-    });
-    setFeedback({
-      type: "success",
-      message: `🎓 Executive Handover Complete: ${newHeadmaster.name} is now the official Headmaster! Profile and picture synchronized to Developer Dashboard.`
-    });
-  };
-
   const handleExecutePromotion = async () => {
     if (!window.confirm("Are you sure you want to run the Automatic Promotion Engine? This will advance all eligible students who have completed all terms/semesters and have zero fee arrears to their next class. Students with fee arrears will be strictly withheld.")) {
       return;
@@ -5085,48 +5213,9 @@ export function AdminDashboard({ initialTab } = {}) {
       });
       fetchAcademicData();
     } catch (err) {
-      const promoted = [];
-      const withheld = [];
-      const graduated = [];
-
-      enrolledStudents.forEach((st) => {
-        if (st.balanceDue > 0) {
-          withheld.push({
-            name: `${st.firstName} ${st.lastName}`,
-            currentClass: st.currentClass,
-            balanceDue: st.balanceDue,
-            reason: "OUTSTANDING_FEE_ARREARS"
-          });
-        } else if (st.currentClass.includes("Level 400")) {
-          graduated.push({
-            name: `${st.firstName} ${st.lastName}`,
-            status: "GRADUATED_ALUMNI"
-          });
-        } else {
-          const idx = CLASS_CURRICULUM_PRESETS.findIndex((p) => p.code === st.classCode);
-          const next = idx !== -1 && idx + 1 < CLASS_CURRICULUM_PRESETS.length ? CLASS_CURRICULUM_PRESETS[idx + 1] : CLASS_CURRICULUM_PRESETS[idx];
-          promoted.push({
-            name: `${st.firstName} ${st.lastName}`,
-            fromClass: st.currentClass,
-            toClass: next.levelTitle
-          });
-        }
-      });
-
-      const promotionSummary = {
-        executedAt: new Date().toISOString(),
-        promotedCount: promoted.length,
-        restrictedCount: withheld.length,
-        graduatedCount: graduated.length,
-        promotedStudents: promoted,
-        restrictedStudents: withheld,
-        graduatedStudents: graduated
-      };
-      setPromotionReport(promotionSummary);
-      setShowPromotionModal(true);
       setFeedback({
-        type: "success",
-        message: `⚡ Automatic Promotion Engine executed! ${promoted.length} students advanced, ${withheld.length} withheld due to fee arrears.`
+        type: "error",
+        message: err?.response?.data?.message || err?.message || "Failed to execute Automatic Promotion Engine on server. No student records were modified."
       });
     } finally {
       setLoading(false);
@@ -5141,15 +5230,19 @@ export function AdminDashboard({ initialTab } = {}) {
     }
     setLoading(true);
     try {
-      await apiClient.put(`/academics/students/${selectedStudentForClass}/class`, {
+      const res = await apiClient.put(`/academics/students/${encodeURIComponent(selectedStudentForClass)}/class`, {
         classId: targetClassForAssignment
       });
+      const assignedClassFromServer = res?.data?.data?.assignedClass || null;
 
       const stObj = enrolledStudents.find((s) => String(s.id) === String(selectedStudentForClass));
-      const clObj = CLASS_CURRICULUM_PRESETS.find((c) => String(c.code) === String(targetClassForAssignment)) || classes.find((c) => String(c.id) === String(targetClassForAssignment));
-      const targetName = clObj?.levelTitle || clObj?.name || targetClassForAssignment;
-
+      const clObj =
+        assignedClassFromServer ||
+        classes.find((c) => String(c.id) === String(targetClassForAssignment) || String(c.code) === String(targetClassForAssignment)) ||
+        CLASS_CURRICULUM_PRESETS.find((c) => String(c.code) === String(targetClassForAssignment));
+      const targetName = clObj?.name || clObj?.levelTitle || targetClassForAssignment;
       const targetCode = clObj?.code || targetClassForAssignment;
+
       const updatedStudents = enrolledStudents.map((s) =>
         String(s.id) === String(selectedStudentForClass)
           ? { ...s, currentClass: targetName, classCode: targetCode }
@@ -5168,46 +5261,13 @@ export function AdminDashboard({ initialTab } = {}) {
 
       setFeedback({
         type: "success",
-        message: `🎓 Class assignment committed: ${stObj?.firstName} ${stObj?.lastName} is now officially registered in "${targetName}". Immediately reflected on Accountant Tuition Matrix & Institutional Compilation.`
+        message: `🎓 Class assignment committed on server: ${stObj?.firstName || "Student"} ${stObj?.lastName || ""} is now officially registered in "${targetName}".`
       });
-
-      setAuditLogs((prev) => [
-        {
-          id: Date.now(),
-          action: "HEADMASTER_STUDENT_CLASS_ASSIGNMENT",
-          module: "ACADEMICS",
-          details: JSON.stringify({ student: `${stObj?.firstName} ${stObj?.lastName}`, assignedClass: targetName, operator: `Headmaster ${headmasterProfile?.name || currentHeadmasterDisplayName}` }),
-          ipAddress: "192.168.1.10",
-          createdAt: new Date().toISOString(),
-          user: currentUser
-        },
-        ...prev
-      ]);
+      fetchAuditLogs();
     } catch (err) {
-      const stObj = enrolledStudents.find((s) => String(s.id) === String(selectedStudentForClass));
-      const clObj = CLASS_CURRICULUM_PRESETS.find((c) => String(c.code) === String(targetClassForAssignment)) || classes.find((c) => String(c.id) === String(targetClassForAssignment));
-      const targetName = clObj?.levelTitle || clObj?.name || targetClassForAssignment;
-      const targetCode = clObj?.code || targetClassForAssignment;
-
-      const updatedStudents = enrolledStudents.map((s) =>
-        String(s.id) === String(selectedStudentForClass)
-          ? { ...s, currentClass: targetName, classCode: targetCode }
-          : s
-      );
-      setEnrolledStudents(updatedStudents);
-      localStorage.setItem("gbs_enrolled_students", JSON.stringify(updatedStudents));
-
-      const counts = {};
-      updatedStudents.forEach(st => {
-        const cCode = st.classCode || "PRI-01";
-        counts[cCode] = (counts[cCode] || 0) + 1;
-      });
-      localStorage.setItem("gbs_class_enrollment_counts", JSON.stringify(counts));
-      window.dispatchEvent(new Event("gbs_students_updated"));
-
       setFeedback({
-        type: "success",
-        message: `🎓 Class assignment committed: ${stObj?.firstName} ${stObj?.lastName} is now officially registered in "${targetName}". Immediately reflected on Accountant Tuition Matrix & Institutional Compilation.`
+        type: "error",
+        message: err?.response?.data?.message || err?.message || "Failed to assign student class on server. Please verify the student and target class exist in this institution."
       });
     } finally {
       setLoading(false);
@@ -5275,9 +5335,9 @@ export function AdminDashboard({ initialTab } = {}) {
           email: "",
           role: "TEACHER",
           department: "Academic Instruction",
-          highestQualification: "Master of Education (M.Ed)",
-          phone: "+233-24-111-2233",
-          password: "StaffPass2026!"
+          highestQualification: "",
+          phone: "",
+          password: ""
         });
       }
     } catch (err) {
@@ -5299,24 +5359,42 @@ export function AdminDashboard({ initialTab } = {}) {
     fetchFacultyDirectives();
     fetchPendingStaff();
 
-    // Hydrate real tenant teachers & cross-device Headmaster operations state from backend
+    // Hydrate real tenant teachers, students, academic plan, weekly attendance & cross-device Headmaster ops from backend
     const hydrateHeadmasterBackendOps = async () => {
       try {
-        const [
-          teachersRes,
-          feeIncRes,
-          accAudRes,
-          hrAudRes,
-          inqRes,
-          wsRes
-        ] = await Promise.allSettled([
+        const results = await Promise.allSettled([
           apiClient.get("/users/by-role/TEACHER"),
+          apiClient.get("/users/by-role/STUDENT"),
           apiClient.get("/headmaster-ops/fee-increments"),
           apiClient.get("/headmaster-ops/account-audits"),
           apiClient.get("/headmaster-ops/hr-audits"),
           apiClient.get("/headmaster-ops/parent-inquiries"),
-          apiClient.get("/headmaster-ops/workspace-state")
+          apiClient.get("/headmaster-ops/workspace-state"),
+          apiClient.get("/academics/planner"),
+          apiClient.get("/attendance/weekly-reports")
         ]);
+
+        const anyUnauthorized = results.some(
+          (r) => r.status === "rejected" && r.reason?.response?.status === 401
+        );
+        if (anyUnauthorized) {
+          clearAuthStorage();
+          navigate("/login/admin", { replace: true });
+          return;
+        }
+
+        const [
+          teachersRes,
+          studentsRes,
+          feeIncRes,
+          accAudRes,
+          hrAudRes,
+          inqRes,
+          wsRes,
+          plannerRes,
+          weeklyAttRes
+        ] = results;
+        const inDemo = isDemoSandboxMode();
 
         if (teachersRes.status === "fulfilled") {
           const rawTeachers = teachersRes.value?.data?.data?.users || teachersRes.value?.data?.users || [];
@@ -5324,16 +5402,56 @@ export function AdminDashboard({ initialTab } = {}) {
             setTenantTeachers(rawTeachers);
           }
         }
+
+        const wsData = wsRes.status === "fulfilled" ? (wsRes.value?.data?.data || {}) : {};
+        const amendmentMap = new Map(
+          (Array.isArray(wsData.studentAmendments) ? wsData.studentAmendments : []).map((a) => [String(a.id), a])
+        );
+
+        if (studentsRes.status === "fulfilled") {
+          const rawStudents = studentsRes.value?.data?.data?.users || studentsRes.value?.data?.users || [];
+          if (Array.isArray(rawStudents)) {
+            const hydratedStudents = rawStudents.map((u) => {
+              const amend = amendmentMap.get(String(u.id)) || {};
+              return {
+                id: String(u.id),
+                studentId: amend.studentId || u.studentId || u.indexNumber || `STU-${u.id}`,
+                firstName: amend.firstName || u.firstName || "",
+                lastName: amend.lastName || u.lastName || "",
+                email: u.email || "",
+                currentClass: amend.currentClass || u.className || u.currentClass || "Unassigned Class",
+                classCode: amend.classCode || u.classCode || "",
+                balanceDue: amend.balanceDue !== undefined ? Number(amend.balanceDue) : Number(u.balanceDue || 0),
+                boardingBus: amend.boardingBus !== undefined ? Boolean(amend.boardingBus) : Boolean(u.boardingBus),
+                guardianPhone: amend.guardianPhone || u.phone || "",
+                guardianEmail: amend.guardianEmail || "",
+                homeGpsAddress: amend.homeGpsAddress || "",
+                admissionStatus: u.isActive === false ? "INACTIVE" : "ADMITTED"
+              };
+            });
+            if (hydratedStudents.length > 0 || !inDemo) {
+              setEnrolledStudents(hydratedStudents);
+              try { localStorage.setItem("gbs_enrolled_students", JSON.stringify(hydratedStudents)); } catch { }
+              if (hydratedStudents.length > 0) {
+                setSelectedStudentForClass((prev) =>
+                  hydratedStudents.some((s) => String(s.id) === String(prev)) ? prev : String(hydratedStudents[0].id)
+                );
+                setSubStudentCount(String(hydratedStudents.length));
+              }
+            }
+          }
+        }
+
         if (feeIncRes.status === "fulfilled") {
           const serverReqs = feeIncRes.value?.data?.data?.requests;
-          if (Array.isArray(serverReqs) && serverReqs.length > 0) {
+          if (Array.isArray(serverReqs) && (serverReqs.length > 0 || !inDemo)) {
             setAccountantIncrementRequests(serverReqs);
             try { localStorage.setItem("gbs_accountant_increment_requests", JSON.stringify(serverReqs)); } catch { }
           }
         }
         if (accAudRes.status === "fulfilled") {
           const serverAudits = accAudRes.value?.data?.data?.audits;
-          if (Array.isArray(serverAudits) && serverAudits.length > 0) {
+          if (Array.isArray(serverAudits) && (serverAudits.length > 0 || !inDemo)) {
             setAuditRequests(serverAudits);
             try { localStorage.setItem("gbs_account_audit_requests", JSON.stringify(serverAudits)); } catch { }
           }
@@ -5341,19 +5459,19 @@ export function AdminDashboard({ initialTab } = {}) {
         if (hrAudRes.status === "fulfilled") {
           const serverHrReqs = hrAudRes.value?.data?.data?.requests;
           const serverHrReps = hrAudRes.value?.data?.data?.reports;
-          if (Array.isArray(serverHrReqs) && serverHrReqs.length > 0) {
+          if (Array.isArray(serverHrReqs) && (serverHrReqs.length > 0 || !inDemo)) {
             setHrAuditRequests(serverHrReqs);
             try { localStorage.setItem("gbs_hr_audit_requests", JSON.stringify(serverHrReqs)); } catch { }
           }
-          if (Array.isArray(serverHrReps) && serverHrReps.length > 0) {
+          if (Array.isArray(serverHrReps) && (serverHrReps.length > 0 || !inDemo)) {
             setSubmittedHrReports(serverHrReps);
             try { localStorage.setItem("gbs_hr_audit_reports", JSON.stringify(serverHrReps)); } catch { }
           }
         }
         if (inqRes.status === "fulfilled") {
           const serverInqs = inqRes.value?.data?.data?.inquiries;
-          if (Array.isArray(serverInqs) && serverInqs.length > 0) {
-            setParentInquiries(serverInqs.map((i) => ({
+          if (Array.isArray(serverInqs) && (serverInqs.length > 0 || !inDemo)) {
+            const mappedInqs = serverInqs.map((i) => ({
               ...i,
               inquiryTopic: i.inquiryTopic || i.subject || "Parent Inquiry",
               sentAt: i.sentAt || (i.createdAt ? new Date(i.createdAt).toLocaleString() : ""),
@@ -5363,19 +5481,20 @@ export function AdminDashboard({ initialTab } = {}) {
                 replyContent: i.feedback,
                 repliedAt: i.repliedAt ? new Date(i.repliedAt).toLocaleString() : ""
               } : null)
-            })));
+            }));
+            setParentInquiries(mappedInqs);
+            try { localStorage.setItem("gbs_admin_parent_messages", JSON.stringify(mappedInqs)); } catch { }
           }
         }
         if (wsRes.status === "fulfilled") {
-          const ws = wsRes.value?.data?.data || {};
-          if (ws.admissionLetterTemplates && Object.keys(ws.admissionLetterTemplates).length > 0) {
-            setAdmissionLetterTemplates((prev) => ({ ...prev, ...ws.admissionLetterTemplates }));
+          if (wsData.admissionLetterTemplates && Object.keys(wsData.admissionLetterTemplates).length > 0) {
+            setAdmissionLetterTemplates((prev) => ({ ...prev, ...wsData.admissionLetterTemplates }));
           }
-          if (Array.isArray(ws.weeklyAttendanceArchives) && ws.weeklyAttendanceArchives.length > 0) {
-            setWeeklyArchives(ws.weeklyAttendanceArchives);
+          if (Array.isArray(wsData.weeklyAttendanceArchives) && (wsData.weeklyAttendanceArchives.length > 0 || !inDemo)) {
+            setWeeklyArchives(wsData.weeklyAttendanceArchives);
           }
-          if (Array.isArray(ws.cctvPairedDevices) && ws.cctvPairedDevices.length > 0) {
-            setCctvMobileDevices(ws.cctvPairedDevices.map((d) => ({
+          if (Array.isArray(wsData.cctvPairedDevices) && (wsData.cctvPairedDevices.length > 0 || !inDemo)) {
+            setCctvMobileDevices(wsData.cctvPairedDevices.map((d) => ({
               ...d,
               osType: d.osType || d.deviceOs || d.platform || "Mobile",
               deviceOs: d.deviceOs || d.osType || d.platform || "Mobile",
@@ -5384,8 +5503,22 @@ export function AdminDashboard({ initialTab } = {}) {
               lastSync: d.lastSync || d.pairedAt || ""
             })));
           }
-          if (Array.isArray(ws.teacherClassAssignments) && ws.teacherClassAssignments.length > 0) {
-            setTeacherAssignments(ws.teacherClassAssignments);
+          if (Array.isArray(wsData.teacherClassAssignments) && (wsData.teacherClassAssignments.length > 0 || !inDemo)) {
+            setTeacherAssignments(wsData.teacherClassAssignments);
+          }
+        }
+        if (plannerRes.status === "fulfilled") {
+          const serverPlan = plannerRes.value?.data?.data?.planner || plannerRes.value?.data?.data?.plan;
+          if (serverPlan && typeof serverPlan === "object") {
+            setAcademicPlan((prev) => ({ ...prev, ...serverPlan }));
+            try { localStorage.setItem("gbs_academic_plan", JSON.stringify(serverPlan)); } catch { }
+          }
+        }
+        if (weeklyAttRes.status === "fulfilled") {
+          const serverWeekly = weeklyAttRes.value?.data?.data?.reports || weeklyAttRes.value?.data?.reports;
+          if (Array.isArray(serverWeekly) && (serverWeekly.length > 0 || !inDemo)) {
+            setWeeklyAttendanceReports(serverWeekly);
+            try { localStorage.setItem("gbs_weekly_attendance_reports", JSON.stringify(serverWeekly)); } catch { }
           }
         }
       } catch { }
@@ -5419,9 +5552,9 @@ export function AdminDashboard({ initialTab } = {}) {
               combined.unshift({
                 id: pm.id || `INQ-${Date.now()}`,
                 parentName: pm.parentName || pm.guardianName || "Guardian",
-                parentPhone: pm.parentPhone || pm.guardianPhone || "+1-555-0199",
+                parentPhone: pm.parentPhone || pm.guardianPhone || "",
                 studentName: pm.studentName || pm.wardName || "Ward",
-                studentId: pm.studentId || "STU-2026-0891",
+                studentId: pm.studentId || "",
                 inquiryTopic: pm.subject || pm.title || "Inquiry to Headmaster",
                 message: pm.content || pm.message || "",
                 sentAt: pm.sentAt || new Date().toLocaleString(),
@@ -5526,6 +5659,13 @@ export function AdminDashboard({ initialTab } = {}) {
     syncWeeklyAttendance();
     syncAuditRequests();
 
+    const handleSubscriptionStorageChange = (e) => {
+      if (e.key === "gbs_tenant_subscription" || e.key === "gbs_system_locked") {
+        syncSubscriptionStatus();
+        checkLockStatus();
+      }
+    };
+
     window.addEventListener("gbs_weekly_attendance_updated", syncWeeklyAttendance);
     window.addEventListener("gbs_audit_request_updated", syncAuditRequests);
     window.addEventListener("storage", syncWeeklyAttendance);
@@ -5534,12 +5674,7 @@ export function AdminDashboard({ initialTab } = {}) {
     window.addEventListener("storage", checkVideoCallSession);
     window.addEventListener("storage", syncParentMessages);
     window.addEventListener("storage", checkLockStatus);
-    window.addEventListener("storage", (e) => {
-      if (e.key === "gbs_tenant_subscription" || e.key === "gbs_system_locked") {
-        syncSubscriptionStatus();
-        checkLockStatus();
-      }
-    });
+    window.addEventListener("storage", handleSubscriptionStorageChange);
     window.addEventListener("system_video_call_session_changed", checkVideoCallSession);
     window.addEventListener("gbs_parent_feedback_updated", syncParentMessages);
     window.addEventListener("gbs_system_lock_changed", checkLockStatus);
@@ -5566,9 +5701,14 @@ export function AdminDashboard({ initialTab } = {}) {
     const subPoller = setInterval(syncSubscriptionStatus, 15000);
 
     return () => {
+      window.removeEventListener("gbs_weekly_attendance_updated", syncWeeklyAttendance);
+      window.removeEventListener("gbs_audit_request_updated", syncAuditRequests);
+      window.removeEventListener("storage", syncWeeklyAttendance);
+      window.removeEventListener("storage", syncAuditRequests);
       window.removeEventListener("storage", checkVideoCallSession);
       window.removeEventListener("storage", syncParentMessages);
       window.removeEventListener("storage", checkLockStatus);
+      window.removeEventListener("storage", handleSubscriptionStorageChange);
       window.removeEventListener("system_video_call_session_changed", checkVideoCallSession);
       window.removeEventListener("gbs_parent_feedback_updated", syncParentMessages);
       window.removeEventListener("gbs_system_lock_changed", checkLockStatus);
@@ -5667,15 +5807,7 @@ export function AdminDashboard({ initialTab } = {}) {
     }
   };
 
-  // Selection Checkbox Handlers for Admissions Pipeline
-  const toggleSelectAllApps = (e) => {
-    if (e.target.checked) {
-      setSelectedApps(applications.map((app) => app.id));
-    } else {
-      setSelectedApps([]);
-    }
-  };
-
+  // Selection Checkbox Handler for Admissions Pipeline
   const toggleSelectApp = (appId) => {
     setSelectedApps((prev) =>
       prev.includes(appId) ? prev.filter((id) => id !== appId) : [...prev, appId]
@@ -5752,7 +5884,7 @@ export function AdminDashboard({ initialTab } = {}) {
 
           setLocatorResult({
             guardianName: `${currentUser.firstName} ${currentUser.lastName} (Live Device GPS)`,
-            phone: currentUser.phone || "+233 24 555 0199",
+            phone: currentUser.phone || "On File",
             studentName: institutionName,
             studentId: currentUser.tenantCode || "LIVE-GPS",
             grade: "Headmaster Live Device Telemetry",
@@ -5872,8 +6004,8 @@ export function AdminDashboard({ initialTab } = {}) {
       }
     } catch { }
 
-    // 2. Digital GPS address & Country code coordinates resolver
-    let resolvedCoords = { latitude: 5.6037, longitude: -0.1870, country: "Ghana", city: "Accra • Greater Accra Region", digitalAddress: "GA-183-9024" };
+    // 2. Digital GPS address & explicit coordinate resolver (only when explicitly matched — never fabricate)
+    let resolvedCoords = null;
     const upperInput = (matchedParent?.addressQuery || phoneClean).toUpperCase();
 
     if (upperInput.startsWith("GA") || upperInput.startsWith("GW") || upperInput.startsWith("GE") || upperInput.startsWith("GS") || upperInput.startsWith("GN") || upperInput.startsWith("GM")) {
@@ -5891,32 +6023,9 @@ export function AdminDashboard({ initialTab } = {}) {
     } else if (phoneClean.includes(",") && !isNaN(parseFloat(phoneClean.split(",")[0])) && !isNaN(parseFloat(phoneClean.split(",")[1]))) {
       const parts = phoneClean.split(",");
       resolvedCoords = { latitude: parseFloat(parts[0].trim()), longitude: parseFloat(parts[1].trim()), country: "GPS Coordinates Lock", city: "Exact Coordinate Fix (" + phoneClean + ")", digitalAddress: phoneClean };
-    } else if (phoneClean.startsWith("+234")) {
-      resolvedCoords = { latitude: 6.5244, longitude: 3.3792, country: "Nigeria", city: "Lagos Mainland Central", digitalAddress: "NG-LOS-1001" };
-    } else if (phoneClean.startsWith("+1")) {
-      resolvedCoords = { latitude: 40.7128, longitude: -74.0060, country: "United States", city: "New York Metropolitan Zone", digitalAddress: "US-NY-10001" };
-    } else if (phoneClean.startsWith("+44")) {
-      resolvedCoords = { latitude: 51.5074, longitude: -0.1278, country: "United Kingdom", city: "Greater London Central", digitalAddress: "UK-LON-SW1" };
-    } else if (phoneClean.startsWith("+254")) {
-      resolvedCoords = { latitude: -1.2921, longitude: 36.8219, country: "Kenya", city: "Nairobi County", digitalAddress: "KE-NBI-00100" };
-    } else if (phoneClean.startsWith("+27")) {
-      resolvedCoords = { latitude: -26.2041, longitude: 28.0473, country: "South Africa", city: "Johannesburg Gauteng", digitalAddress: "ZA-JHB-2000" };
     }
 
-    // 3. Check if parent device emitted live GPS beacon from Parent Dashboard
-    try {
-      const liveBeacon = JSON.parse(localStorage.getItem("gbs_parent_live_location") || "null");
-      if (liveBeacon && liveBeacon.latitude && liveBeacon.longitude) {
-        resolvedCoords = {
-          latitude: Number(liveBeacon.latitude),
-          longitude: Number(liveBeacon.longitude),
-          country: liveBeacon.country || resolvedCoords.country,
-          city: liveBeacon.city || "Live Parent Device GPS Beacon Ping Acquired"
-        };
-      }
-    } catch { }
-
-    // 4. Live OpenStreetMap Nominatim Geocoding for real cities, places, or addresses
+    // 3. Live OpenStreetMap Nominatim Geocoding for real cities, places, or addresses
     const geocodeTarget = matchedParent?.addressQuery || (!phoneClean.startsWith("+") && qDigits.length < 7 ? phoneClean : "");
     if (geocodeTarget && geocodeTarget.length >= 3 && !geocodeTarget.includes(",")) {
       try {
@@ -5929,7 +6038,7 @@ export function AdminDashboard({ initialTab } = {}) {
             resolvedCoords = {
               latitude: parseFloat(geoJson[0].lat),
               longitude: parseFloat(geoJson[0].lon),
-              country: geoJson[0].display_name.split(",").pop()?.trim() || "Ghana",
+              country: geoJson[0].display_name.split(",").pop()?.trim() || "Geocoded Location",
               city: geoJson[0].display_name
             };
           }
@@ -5942,46 +6051,52 @@ export function AdminDashboard({ initialTab } = {}) {
       const contacts = res.data?.data?.emergencyContacts || [];
       if (contacts.length > 0) {
         const c = contacts[0];
-        const coords = c.coordinates || resolvedCoords;
+        const coords = c.coordinates || resolvedCoords || null;
         setLocatorResult({
-          guardianName: matchedParent?.guardianName || c.guardianName || "Verified Emergency Guardian",
+          guardianName: matchedParent?.guardianName || c.guardianName || "Registered Emergency Guardian",
           phone: matchedParent?.phone || c.phone || phoneClean,
-          studentName: matchedParent?.studentName || c.studentName || "Emmanuel Mensah",
-          studentId: matchedParent?.studentId || c.studentId || "STU-2026-0891",
-          grade: matchedParent?.grade || c.grade || "Primary 4 (Upper Primary)",
-          lastCheckin: c.lastCheckin || `Today at ${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} • Live GPS Active`,
-          status: "ACTIVE & LOCATED",
-          lastSeenLocation: `${coords.city || resolvedCoords.city}, ${coords.country || resolvedCoords.country} • Live GPS Satellite Lock`,
+          studentName: matchedParent?.studentName || c.studentName || "Registered Ward",
+          studentId: matchedParent?.studentId || c.studentId || "On File",
+          grade: matchedParent?.grade || c.grade || "Active Cohort",
+          lastCheckin: c.lastCheckin || `Verified at ${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`,
+          status: coords ? "VERIFIED & LOCATED" : "CONTACT VERIFIED (NO GPS BEACON YET)",
+          lastSeenLocation: coords
+            ? `${coords.city || "Verified GPS"}${coords.country ? `, ${coords.country}` : ""}`
+            : (c.address || matchedParent?.addressQuery || "No GPS coordinates registered yet"),
           coordinates: coords
         });
-        setFeedback({ type: "success", message: `🛰️ Live GPS fix acquired for ${matchedParent?.guardianName || c.guardianName || phoneClean} on interactive Google Maps.` });
-      } else {
+        setFeedback({ type: "success", message: `🛰️ Verified emergency guardian record for ${matchedParent?.guardianName || c.guardianName || phoneClean}.` });
+      } else if (matchedParent || resolvedCoords) {
         setLocatorResult({
-          guardianName: matchedParent?.guardianName || `Guardian (${phoneClean})`,
-          phone: matchedParent?.phone || phoneClean,
-          studentName: matchedParent?.studentName || "Linked Institutional Ward",
-          studentId: matchedParent?.studentId || "STU-LIVE-LOC",
-          grade: matchedParent?.grade || "Verified Enrolled Class",
-          lastCheckin: `Today at ${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} • Live GPS Active`,
-          status: "ACTIVE & LOCATED",
-          lastSeenLocation: `${resolvedCoords.city}, ${resolvedCoords.country} • Live GPS Satellite Lock`,
+          guardianName: matchedParent?.guardianName || `Location Search (${phoneClean})`,
+          phone: matchedParent?.phone || (qDigits.length >= 6 ? phoneClean : "—"),
+          studentName: matchedParent?.studentName || "No linked ward matched",
+          studentId: matchedParent?.studentId || "—",
+          grade: matchedParent?.grade || "—",
+          lastCheckin: `Checked at ${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`,
+          status: resolvedCoords ? "ADDRESS / GPS RESOLVED" : "RECORD FOUND (NO GPS COORDINATES)",
+          lastSeenLocation: resolvedCoords ? `${resolvedCoords.city}, ${resolvedCoords.country}` : (matchedParent?.addressQuery || "No residential GPS saved"),
           coordinates: resolvedCoords
         });
-        setFeedback({ type: "success", message: `🛰️ Live GPS fix acquired for ${matchedParent?.guardianName || phoneClean} in ${resolvedCoords.city} on live Google Map.` });
+        setFeedback({
+          type: "info",
+          message: matchedParent
+            ? `✓ Matched institutional record for ${matchedParent.guardianName}.`
+            : `📍 Geocoded location "${resolvedCoords.city}" on map (no registered guardian matched that query).`
+        });
+      } else {
+        setLocatorResult(null);
+        setFeedback({
+          type: "warning",
+          message: `No registered guardian, ward, or GPS address matched "${phoneClean}" in this institution.`
+        });
       }
     } catch (err) {
-      setLocatorResult({
-        guardianName: matchedParent?.guardianName || `Guardian (${phoneClean})`,
-        phone: matchedParent?.phone || phoneClean,
-        studentName: matchedParent?.studentName || "Linked Institutional Ward",
-        studentId: matchedParent?.studentId || "STU-LIVE-LOC",
-        grade: matchedParent?.grade || "Verified Enrolled Class",
-        lastCheckin: `Today at ${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} • Live GPS Active`,
-        status: "ACTIVE & LOCATED",
-        lastSeenLocation: `${resolvedCoords.city}, ${resolvedCoords.country} • Live GPS Satellite Lock`,
-        coordinates: resolvedCoords
+      setLocatorResult(null);
+      setFeedback({
+        type: "error",
+        message: err?.response?.data?.message || err?.message || "Emergency locator query failed on server. Please verify connection and retry."
       });
-      setFeedback({ type: "success", message: `🛰️ Live GPS fix acquired for ${matchedParent?.guardianName || phoneClean} in ${resolvedCoords.city} on live Google Map.` });
     } finally {
       setLoading(false);
     }
@@ -6082,18 +6197,14 @@ export function AdminDashboard({ initialTab } = {}) {
     setLoading(true);
     setFeedback(null);
     try {
-      try {
-        await apiClient.post(`/admissions/${appId}/reject`, {
-          reason: denialReason
-        });
-      } catch (beErr) {
-        console.warn("Backend admission rejection sync notice:", beErr?.message);
-      }
+      await apiClient.post(`/admissions/${appId}/reject`, {
+        reason: denialReason
+      });
 
-      // Update local state
+      // Update local state with canonical REJECTED stage matching backend & filter tabs
       setApplications((prev) => prev.map((a) => {
         if (String(a.id) === String(appId) || a.applicationNumber === appNumber) {
-          return { ...a, status: "DENIED", stage: "DENIED", rejectionReason: denialReason };
+          return { ...a, status: "REJECTED", stage: "REJECTED", rejectionReason: denialReason };
         }
         return a;
       }));
@@ -6102,7 +6213,7 @@ export function AdminDashboard({ initialTab } = {}) {
       const apps = JSON.parse(localStorage.getItem("gbs_submitted_admissions") || "[]");
       const updatedApps = apps.map((a) => {
         if (String(a.id) === String(appId) || a.applicationNumber === appNumber) {
-          return { ...a, status: "DENIED", stage: "DENIED", rejectionReason: denialReason };
+          return { ...a, status: "REJECTED", stage: "REJECTED", rejectionReason: denialReason };
         }
         return a;
       });
@@ -6112,7 +6223,7 @@ export function AdminDashboard({ initialTab } = {}) {
       const denialNoticeObj = {
         id: `NOTICE-DENIED-${Date.now()}`,
         type: "ADMISSION_DENIED",
-        status: "DENIED",
+        status: "REJECTED",
         appNumber: appNumber || `ADM-2026-${appId}`,
         studentName: wardName,
         guardianContact: targetApp?.guardianPhone || targetApp?.guardianEmail || "Parent Contact",
@@ -6129,12 +6240,12 @@ export function AdminDashboard({ initialTab } = {}) {
 
       setFeedback({
         type: "info",
-        message: `Application ${appNumber} marked as DENIED by Headmaster. Feedback and remarks transmitted to Parent Dashboard.`
+        message: `Application ${appNumber} marked as REJECTED on server by Headmaster. Feedback and remarks transmitted to Parent Dashboard.`
       });
       setSelectedApps((prev) => prev.filter((id) => id !== appId));
       fetchAdmissions();
     } catch (err) {
-      setFeedback({ type: "error", message: err.response?.data?.message || err.message || "Failed to reject application." });
+      setFeedback({ type: "error", message: err?.response?.data?.message || err?.message || "Failed to reject application on server." });
     } finally {
       setLoading(false);
     }
@@ -6148,31 +6259,23 @@ export function AdminDashboard({ initialTab } = {}) {
     setLoading(true);
     setFeedback(null);
     try {
-      // 1. Immediately update UI state
+      await apiClient.delete(`/admissions/${appId}`);
+
       setApplications((prev) => prev.filter((a) => String(a.id) !== String(appId) && a.applicationNumber !== appNumber));
       setSelectedApps((prev) => prev.filter((id) => String(id) !== String(appId)));
 
-      // 2. Blacklist permanently so reload never restores it
       const deletedIds = JSON.parse(localStorage.getItem("gbs_deleted_admission_numbers") || "[]");
       if (appId) deletedIds.push(String(appId));
       if (appNumber) deletedIds.push(String(appNumber));
       localStorage.setItem("gbs_deleted_admission_numbers", JSON.stringify([...new Set(deletedIds)]));
 
-      // 3. Purge from local submitted admissions
       const localApps = JSON.parse(localStorage.getItem("gbs_submitted_admissions") || "[]");
       const updatedLocal = localApps.filter((a) => String(a.id) !== String(appId) && a.applicationNumber !== appNumber);
       localStorage.setItem("gbs_submitted_admissions", JSON.stringify(updatedLocal));
 
-      // 4. Try backend deletion
-      try {
-        await apiClient.delete(`/admissions/${appId}`);
-      } catch (beErr) {
-        console.warn("Backend admission deletion sync handled:", beErr?.message);
-      }
-
-      setFeedback({ type: "success", message: `🗑️ Application ${appNumber || appId} permanently deleted from system by Headmaster.` });
+      setFeedback({ type: "success", message: `🗑️ Application ${appNumber || appId} permanently deleted from server by Headmaster.` });
     } catch (err) {
-      setFeedback({ type: "error", message: "Failed to delete application." });
+      setFeedback({ type: "error", message: err?.response?.data?.message || err?.message || "Failed to delete application on server." });
     } finally {
       setLoading(false);
     }
@@ -6184,6 +6287,7 @@ export function AdminDashboard({ initialTab } = {}) {
     setLoading(true);
     setFeedback(null);
     let successCount = 0;
+    let failCount = 0;
     try {
       for (const appId of selectedApps) {
         const targetApp = applications.find((a) => String(a.id) === String(appId)) || { id: appId };
@@ -6191,20 +6295,27 @@ export function AdminDashboard({ initialTab } = {}) {
           await apiClient.post(`/admissions/${appId}/approve`, {
             decisionNotes: "Batch approved by Headmaster"
           });
+          await sendAdmissionVerificationNotice(targetApp);
+          successCount++;
         } catch (e) {
-          console.warn(`Failed backend sync for ${appId}`, e);
+          failCount++;
         }
-        await sendAdmissionVerificationNotice(targetApp);
-        successCount++;
       }
-      setFeedback({
-        type: "success",
-        message: `🎉 Batch approved ${successCount} application(s)! Automatic verification notices dispatched to all parent contacts for campus physical verification.`
-      });
+      if (successCount > 0) {
+        setFeedback({
+          type: failCount > 0 ? "warning" : "success",
+          message: `🎉 Batch approved ${successCount} of ${selectedApps.length} application(s) on server.${failCount > 0 ? ` ${failCount} failed and remained unchanged.` : ""}`
+        });
+      } else {
+        setFeedback({
+          type: "error",
+          message: `Batch approval failed for all ${selectedApps.length} selected application(s).`
+        });
+      }
       setSelectedApps([]);
       fetchAdmissions();
     } catch (err) {
-      setFeedback({ type: "error", message: "Batch approval encountered an issue." });
+      setFeedback({ type: "error", message: err?.response?.data?.message || "Batch approval encountered an issue." });
     } finally {
       setLoading(false);
     }
@@ -6226,7 +6337,17 @@ export function AdminDashboard({ initialTab } = {}) {
           console.warn(`Failed to reject ${appId}`, e);
         }
       }
-      setFeedback({ type: "success", message: `Rejected ${successCount} of ${selectedApps.length} application(s) and updated school records.` });
+      if (successCount > 0) {
+        setFeedback({
+          type: successCount < selectedApps.length ? "warning" : "success",
+          message: `Rejected ${successCount} of ${selectedApps.length} application(s) on server and updated school records.`
+        });
+      } else {
+        setFeedback({
+          type: "error",
+          message: `Failed to reject any of the ${selectedApps.length} selected application(s) on server.`
+        });
+      }
       setSelectedApps([]);
       fetchAdmissions();
     } catch (err) {
@@ -6245,30 +6366,22 @@ export function AdminDashboard({ initialTab } = {}) {
     setFeedback(null);
     try {
       const toDeleteIds = [...selectedApps];
-      // 1. Immediately update UI state
+      await apiClient.post("/admissions/batch-delete", { ids: toDeleteIds });
+
       setApplications((prev) => prev.filter((a) => !toDeleteIds.includes(a.id) && !toDeleteIds.includes(String(a.id))));
 
-      // 2. Blacklist
       const deletedList = JSON.parse(localStorage.getItem("gbs_deleted_admission_numbers") || "[]");
       toDeleteIds.forEach((id) => deletedList.push(String(id)));
       localStorage.setItem("gbs_deleted_admission_numbers", JSON.stringify([...new Set(deletedList)]));
 
-      // 3. Prune local submitted admissions
       const localApps = JSON.parse(localStorage.getItem("gbs_submitted_admissions") || "[]");
       const updatedLocal = localApps.filter((a) => !toDeleteIds.includes(a.id) && !toDeleteIds.includes(String(a.id)));
       localStorage.setItem("gbs_submitted_admissions", JSON.stringify(updatedLocal));
 
-      // 4. Call backend
-      try {
-        await apiClient.post("/admissions/batch-delete", { ids: toDeleteIds });
-      } catch (beErr) {
-        console.warn("Backend batch admission deletion fallback handled:", beErr?.message);
-      }
-
-      setFeedback({ type: "success", message: `🗑️ Successfully deleted ${toDeleteIds.length} application(s) permanently by Headmaster.` });
+      setFeedback({ type: "success", message: `🗑️ Successfully deleted ${toDeleteIds.length} application(s) permanently from server by Headmaster.` });
       setSelectedApps([]);
     } catch (err) {
-      setFeedback({ type: "error", message: err.response?.data?.message || "Batch deletion failed." });
+      setFeedback({ type: "error", message: err?.response?.data?.message || err?.message || "Batch deletion failed on server." });
     } finally {
       setLoading(false);
     }
@@ -6291,7 +6404,7 @@ export function AdminDashboard({ initialTab } = {}) {
       setAnnouncementText("");
       fetchAnnouncements();
     } catch (err) {
-      setFeedback({ type: "error", message: "Broadcast failed." });
+      setFeedback({ type: "error", message: err?.response?.data?.message || "Broadcast failed." });
     } finally {
       setLoading(false);
     }
@@ -6301,11 +6414,7 @@ export function AdminDashboard({ initialTab } = {}) {
   const handleArchiveAnnouncement = async (announcementId) => {
     setLoading(true);
     try {
-      try {
-        await apiClient.put(`/communication/announcements/${announcementId}/archive`);
-      } catch (e) {
-        console.warn("Backend announcement archive sync:", e?.message);
-      }
+      await apiClient.put(`/communication/announcements/${announcementId}/archive`);
       const target = announcements.find((a) => a.id === announcementId);
       if (target) {
         const archivedItem = { ...target, isArchived: true, archivedAt: new Date().toISOString() };
@@ -6314,7 +6423,9 @@ export function AdminDashboard({ initialTab } = {}) {
         localStorage.setItem("gbs_archived_announcements", JSON.stringify(updatedArchived));
         setAnnouncements((prev) => prev.filter((a) => a.id !== announcementId));
       }
-      setFeedback({ type: "success", message: "📦 Circular successfully moved to Historical Archive Vault." });
+      setFeedback({ type: "success", message: "📦 Circular successfully archived on server and moved to Historical Archive Vault." });
+    } catch (err) {
+      setFeedback({ type: "error", message: err?.response?.data?.message || err?.message || "Failed to archive circular on server." });
     } finally {
       setLoading(false);
     }
@@ -6372,13 +6483,11 @@ export function AdminDashboard({ initialTab } = {}) {
         fallbackInquiry: targetInquiry
       });
     } catch (err) {
-      if (err?.response && err.response.status !== 404) {
-        setFeedback({
-          type: "error",
-          message: err?.response?.data?.message || "Failed to transmit executive feedback to server."
-        });
-        return;
-      }
+      setFeedback({
+        type: "error",
+        message: err?.response?.data?.message || err?.message || "Failed to transmit executive feedback to server."
+      });
+      return;
     }
 
     const updated = parentInquiries.map((inq) => {
@@ -6834,7 +6943,7 @@ export function AdminDashboard({ initialTab } = {}) {
                   id: log.id || `hm_log_${i}`,
                   icon: i % 2 === 0 ? "✅" : "📋",
                   tone: i % 2 === 0 ? "green" : "blue",
-                  text: log.details || log.action || "Institutional record updated",
+                  text: formatAuditDetailsSummary(log.details, log.action || "Institutional record updated"),
                   time: log.createdAt ? new Date(log.createdAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "Live",
                   targetTab: "audits"
                 }))
@@ -6869,7 +6978,9 @@ export function AdminDashboard({ initialTab } = {}) {
         }}
         activeTab={activeTab}
         onSelectTab={(id) => setActiveTab(id)}
-        searchPlaceholder="Search Headmaster tabs, staff, students, reports..."
+        searchPlaceholder="Search Headmaster tabs, staff, students, admissions..."
+        searchValue={globalSearchQuery}
+        onSearchChange={setGlobalSearchQuery}
         notificationCount={staffApplicationsQueue.counts.pending + headmasterPendingFeeCount}
         messageCount={parentInquiries.length + developerMessages.length}
         onNotificationsClick={() => setActiveTab("staff")}
@@ -6894,6 +7005,102 @@ export function AdminDashboard({ initialTab } = {}) {
         }
         topNoticeBanner={
           <div style={{ display: "flex", flexDirection: "column", gap: "10px" }}>
+            {globalSearchQuery.trim().length > 0 && (() => {
+              const q = globalSearchQuery.trim().toLowerCase();
+              const matchedTabs = headmasterMenuItems.filter(
+                (m) =>
+                  String(m.label || "").toLowerCase().includes(q) ||
+                  String(m.description || "").toLowerCase().includes(q) ||
+                  String(m.group || "").toLowerCase().includes(q)
+              ).slice(0, 6);
+              const matchedStudents = (enrolledStudents || []).filter(
+                (s) =>
+                  `${s.firstName || ""} ${s.lastName || ""} ${s.studentId || ""} ${s.currentClass || ""}`.toLowerCase().includes(q)
+              ).slice(0, 5);
+              const matchedApps = (applications || []).filter(
+                (a) =>
+                  `${a.studentFirstName || ""} ${a.studentLastName || ""} ${a.applicationNumber || ""} ${a.guardianName || ""}`.toLowerCase().includes(q)
+              ).slice(0, 5);
+              const matchedStaff = (tenantTeachers || []).filter(
+                (t) =>
+                  `${t.firstName || ""} ${t.lastName || ""} ${t.email || ""} ${t.department || ""}`.toLowerCase().includes(q)
+              ).slice(0, 5);
+              const totalMatches = matchedTabs.length + matchedStudents.length + matchedApps.length + matchedStaff.length;
+              return (
+                <div
+                  data-testid="headmaster-global-search-results"
+                  style={{
+                    background: "#FFFFFF",
+                    border: "2px solid #4A0404",
+                    borderRadius: "12px",
+                    padding: "12px 16px",
+                    color: "#161925",
+                    boxShadow: "0 8px 24px rgba(15, 23, 42, 0.12)"
+                  }}
+                >
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "8px", gap: "8px", flexWrap: "wrap" }}>
+                    <strong style={{ color: "#4A0404", fontSize: "0.9rem" }}>
+                      🔍 Live Executive Search Results for &ldquo;{globalSearchQuery.trim()}&rdquo; ({totalMatches})
+                    </strong>
+                    <button
+                      type="button"
+                      onClick={() => setGlobalSearchQuery("")}
+                      style={{ background: "#F8FAFC", border: "1px solid #CBD5E1", color: "#475569", borderRadius: "6px", padding: "3px 10px", fontSize: "0.75rem", fontWeight: 700, cursor: "pointer" }}
+                    >
+                      ✕ Clear Search
+                    </button>
+                  </div>
+                  {totalMatches === 0 ? (
+                    <div style={{ fontSize: "0.82rem", color: "#64748B" }}>
+                      No Headmaster modules, teachers, enrolled students, or admission records matched &ldquo;{globalSearchQuery.trim()}&rdquo;.
+                    </div>
+                  ) : (
+                    <div style={{ display: "flex", flexWrap: "wrap", gap: "8px" }}>
+                      {matchedTabs.map((m) => (
+                        <button
+                          key={`gs-tab-${m.id}`}
+                          type="button"
+                          onClick={() => { setActiveTab(m.id); setGlobalSearchQuery(""); }}
+                          style={{ background: "#4A0404", color: "#FFFFFF", border: "1px solid #D4AF37", borderRadius: "8px", padding: "5px 10px", fontSize: "0.78rem", fontWeight: 700, cursor: "pointer" }}
+                        >
+                          {m.icon} {m.label}
+                        </button>
+                      ))}
+                      {matchedStaff.map((t) => (
+                        <button
+                          key={`gs-staff-${t.id}`}
+                          type="button"
+                          onClick={() => { setActiveTab("roster"); setGlobalSearchQuery(""); }}
+                          style={{ background: "#EFF6FF", color: "#1E3A8A", border: "1px solid #93C5FD", borderRadius: "8px", padding: "5px 10px", fontSize: "0.78rem", fontWeight: 700, cursor: "pointer" }}
+                        >
+                          👩‍🏫 {t.firstName} {t.lastName}
+                        </button>
+                      ))}
+                      {matchedStudents.map((s) => (
+                        <button
+                          key={`gs-stu-${s.id}`}
+                          type="button"
+                          onClick={() => { setActiveTab("planner"); setGlobalSearchQuery(""); }}
+                          style={{ background: "#ECFDF5", color: "#065F46", border: "1px solid #6EE7B7", borderRadius: "8px", padding: "5px 10px", fontSize: "0.78rem", fontWeight: 700, cursor: "pointer" }}
+                        >
+                          🎓 {s.firstName} {s.lastName} ({s.currentClass})
+                        </button>
+                      ))}
+                      {matchedApps.map((a) => (
+                        <button
+                          key={`gs-app-${a.id}`}
+                          type="button"
+                          onClick={() => { setActiveTab("admissions"); setAdmissionSearchQuery(globalSearchQuery.trim()); setGlobalSearchQuery(""); }}
+                          style={{ background: "#FFFBEB", color: "#92400E", border: "1px solid #FCD34D", borderRadius: "8px", padding: "5px 10px", fontSize: "0.78rem", fontWeight: 700, cursor: "pointer" }}
+                        >
+                          📂 {a.studentFirstName} {a.studentLastName} ({a.applicationNumber})
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
             <LiveCallLauncherAndReceiver
               variant="GLOBAL_RECEIVER"
               userRole="ADMIN"
@@ -7254,7 +7461,7 @@ export function AdminDashboard({ initialTab } = {}) {
                       <strong style={{ color: "#6ee7b7" }}>
                         {tenantSubscription.isLifetime || tenantSubscription.durationLabel?.includes("Lifetime")
                           ? "♾️ Unlimited Access"
-                          : `${tenantSubscription.remainingDays || 180} Days Remaining`}
+                          : `${tenantSubscription.remainingDays ?? 0} Days Remaining`}
                       </strong>
                     </div>
                   </div>
@@ -7354,9 +7561,15 @@ export function AdminDashboard({ initialTab } = {}) {
 
               <div style={{ textAlign: "right", background: "rgba(0,0,0,0.35)", padding: "12px 18px", borderRadius: "10px", border: "1px solid rgba(16, 185, 129, 0.3)", alignSelf: "center" }}>
                 <span style={{ fontSize: "0.72rem", color: "#94a3b8", display: "block" }}>Institutional Status</span>
-                <strong style={{ color: "#34d399", fontSize: "1.1rem" }}>VERIFIED ACTIVE</strong>
+                <strong style={{ color: isSystemLocked || tenantSubscription.status === "LOCKED" ? "#f87171" : tenantSubscription.isInGracePeriod ? "#fbbf24" : "#34d399", fontSize: "1.1rem" }}>
+                  {isSystemLocked || tenantSubscription.status === "LOCKED"
+                    ? "SUBSCRIPTION LOCKED"
+                    : tenantSubscription.isInGracePeriod
+                      ? "GRACE PERIOD"
+                      : "VERIFIED ACTIVE"}
+                </strong>
                 <span style={{ fontSize: "0.75rem", color: "#38bdf8", fontWeight: 700, display: "block", marginTop: "3px" }}>
-                  {tenantSubscription.durationLabel || "6 Months"} Plan
+                  {tenantSubscription.durationLabel || "Active"} Plan
                 </span>
               </div>
             </div>
@@ -7397,7 +7610,7 @@ export function AdminDashboard({ initialTab } = {}) {
                   Incoming Video Call from Developer
                 </h2>
                 <p style={{ color: "#94a3b8", fontSize: "0.9rem", margin: "0 0 1.5rem" }}>
-                  Engineer: <strong style={{ color: "#38bdf8" }}>Gabriel Osei</strong> (gabosei48@gmail.com) is calling Headmaster {currentUser.firstName} {currentUser.lastName} directly within the GBS platform.
+                  <strong style={{ color: "#38bdf8" }}>GBS System Developer Support</strong> is calling Headmaster {currentUser.firstName} {currentUser.lastName} directly within the GBS platform.
                 </p>
                 <div style={{ display: "flex", gap: "12px", justifyContent: "center" }}>
                   <button
@@ -7816,7 +8029,7 @@ export function AdminDashboard({ initialTab } = {}) {
                   </div>
                   {!isDirectiveBannerMinimized && (
                     <p style={{ margin: "4px 0 0", color: "#fecaca", fontSize: "0.85rem", maxWidth: "900px" }}>
-                      From: <strong>Gabriel Osei (Chief System Engineer)</strong> • The developer has flagged compliance directives for your institution. You can minimize this warning banner at any time or send your formal reply.
+                      From: <strong>GBS System Developer Office</strong> • Platform administration has flagged compliance directives for your institution. You can minimize this warning banner at any time or send your formal reply.
                     </p>
                   )}
                 </div>
@@ -8067,15 +8280,19 @@ export function AdminDashboard({ initialTab } = {}) {
                               <button
                                 type="button"
                                 onClick={() => setEditingTeacherCurriculumInAdmin({
+                                  blueprintId: prof.blueprintId,
                                   teacherId: prof.teacherId,
                                   teacherName: prof.teacherName,
+                                  teacherEmail: prof.teacherEmail,
+                                  tierKey: prof.tierKey,
                                   className: prof.className,
                                   subjectName: prof.subjectName,
                                   institutionTier: prof.institutionTier,
                                   curriculumTitle: prof.curriculumTitle,
                                   authority: prof.authority,
                                   version: prof.version,
-                                  strandsText: (prof.strands || []).join("\n"),
+                                  versionTag: prof.versionTag,
+                                  strandsText: (prof.strandLabels || (prof.strands || []).map((s) => typeof s === "string" ? s : `${s.code}: ${s.strand}`)).join("\n"),
                                   indicatorsText: (prof.indicators || []).join("\n"),
                                   updateNotes: ""
                                 })}
@@ -8164,8 +8381,8 @@ export function AdminDashboard({ initialTab } = {}) {
                       <div key={req.id} style={{ background: "rgba(2, 6, 23, 0.6)", padding: "1.25rem", borderRadius: "10px", border: "1px solid rgba(168, 85, 247, 0.3)" }}>
                         <div style={{ display: "flex", justifyContent: "space-between", marginBottom: "8px" }}>
                           <span style={{ fontSize: "0.75rem", color: "#c084fc", fontWeight: "800" }}>{req.id}</span>
-                          <span style={{ background: req.status === "PENDING_HR_SUBMISSION" ? "rgba(245, 158, 11, 0.2)" : "rgba(16, 185, 129, 0.2)", color: req.status === "PENDING_HR_SUBMISSION" ? "#fbbf24" : "#34d399", padding: "2px 8px", borderRadius: "6px", fontSize: "0.72rem", fontWeight: "700" }}>
-                            {req.status === "PENDING_HR_SUBMISSION" ? "⏳ AWAITING HR COMPILATION" : "✓ SUBMITTED"}
+                          <span style={{ background: (req.status === "PENDING_HR_SUBMISSION" || req.status === "PENDING_HR_ACTION") ? "rgba(245, 158, 11, 0.2)" : "rgba(16, 185, 129, 0.2)", color: (req.status === "PENDING_HR_SUBMISSION" || req.status === "PENDING_HR_ACTION") ? "#fbbf24" : "#34d399", padding: "2px 8px", borderRadius: "6px", fontSize: "0.72rem", fontWeight: "700" }}>
+                            {(req.status === "PENDING_HR_SUBMISSION" || req.status === "PENDING_HR_ACTION") ? "⏳ AWAITING HR COMPILATION" : "✓ SUBMITTED"}
                           </span>
                         </div>
                         <h4 style={{ margin: "0 0 6px", color: "#f8fafc", fontSize: "0.95rem" }}>{req.title}</h4>
@@ -8211,11 +8428,11 @@ export function AdminDashboard({ initialTab } = {}) {
                             <td>{rep.period}</td>
                             <td>{rep.compiledBy}</td>
                             <td><strong style={{ color: "#f8fafc" }}>{rep.metrics?.activeEmployees || rep.metrics?.totalEmployees || 0} Staff</strong></td>
-                            <td style={{ color: "#34d399", fontWeight: "700" }}>${rep.metrics?.totalMonthlyPayrollBudget?.toLocaleString() || "0"}</td>
+                            <td style={{ color: "#34d399", fontWeight: "700" }}>{currencySymbol} {rep.metrics?.totalMonthlyPayrollBudget?.toLocaleString() || "0"}</td>
                             <td><span style={{ color: "#34d399" }}>{rep.metrics?.overallStaffComplianceRate || "100%"}</span></td>
-                            <td><code style={{ fontSize: "0.7rem", color: "#94a3b8" }}>{rep.cryptographicSeal?.slice(0, 18)}...</code></td>
+                            <td><code style={{ fontSize: "0.7rem", color: "#94a3b8" }}>{rep.cryptographicSeal ? `${rep.cryptographicSeal.slice(0, 18)}...` : "Pending Seal"}</code></td>
                             <td>
-                              {rep.certifiedByHeadmaster ? (
+                              {(rep.certifiedByHeadmaster || rep.certifiedBy || rep.status === "CERTIFIED_BY_HEADMASTER" || rep.status === "CERTIFIED_AND_SEALED") ? (
                                 <span style={{ background: "rgba(16, 185, 129, 0.2)", color: "#34d399", padding: "3px 8px", borderRadius: "8px", fontSize: "0.75rem", fontWeight: "800" }}>
                                   ✓ CERTIFIED BY HEADMASTER
                                 </span>
@@ -8955,9 +9172,8 @@ export function AdminDashboard({ initialTab } = {}) {
                                   background: isHovered
                                     ? "linear-gradient(90deg, rgba(56, 189, 248, 0.18), rgba(30, 58, 138, 0.28))"
                                     : "transparent",
-                                  transform: isHovered ? "translateY(-1px)" : "none",
                                   boxShadow: isHovered ? "inset 4px 0 0 #38bdf8, 0 4px 14px rgba(0, 0, 0, 0.35)" : "none",
-                                  transition: "all 0.18s ease"
+                                  transition: "background 0.18s ease, box-shadow 0.18s ease"
                                 }}
                               >
                                 <td>
@@ -9711,10 +9927,19 @@ export function AdminDashboard({ initialTab } = {}) {
                               onClick={async () => {
                                 try {
                                   await apiClient.delete(`/headmaster-ops/cctv-mobile-devices/${encodeURIComponent(dev.id)}`);
-                                } catch { }
+                                } catch (err) {
+                                  if (!err?.response || err.response.status !== 404) {
+                                    setFeedback({
+                                      type: "error",
+                                      message: err?.response?.data?.message || err?.message || "Failed to unpair mobile CCTV device on server."
+                                    });
+                                    return;
+                                  }
+                                }
                                 const updated = cctvPairedDevices.filter((d) => d.id !== dev.id);
                                 setCctvPairedDevices(updated);
                                 localStorage.setItem("gbs_headmaster_cctv_mobile_devices", JSON.stringify(updated));
+                                setFeedback({ type: "success", message: `Unpaired mobile device "${dev.deviceName}" from campus CCTV.` });
                               }}
                               style={{
                                 background: "rgba(239, 68, 68, 0.15)",
@@ -10043,12 +10268,12 @@ export function AdminDashboard({ initialTab } = {}) {
                     />
                   </div>
                   <div>
-                    <label style={{ display: "block", fontSize: "0.75rem", color: "#94a3b8", marginBottom: "4px" }}>Grade Level (1 - 16) *</label>
+                    <label style={{ display: "block", fontSize: "0.75rem", color: "#94a3b8", marginBottom: "4px" }}>Grade Level (Nursery -3 to PhD 22) *</label>
                     <input
                       type="number"
                       required
-                      min="1"
-                      max="16"
+                      min="-3"
+                      max="22"
                       className="filter-input"
                       style={{ width: "100%" }}
                       value={newClass.gradeLevel}
@@ -10129,7 +10354,7 @@ export function AdminDashboard({ initialTab } = {}) {
                   <div key={c.id} className="item-card">
                     <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
                       <span className="role-portal-badge" style={{ color: "#3b82f6" }}>
-                        {c.gradeLevel <= 6 ? `Primary Grade ${c.gradeLevel}` : c.gradeLevel <= 9 ? `JHS Grade ${c.gradeLevel}` : c.gradeLevel <= 12 ? `SHS Grade ${c.gradeLevel}` : `University Lvl ${(c.gradeLevel - 12) * 100}`}
+                        {formatClassGradeBadge(c.gradeLevel)}
                       </span>
                       <strong style={{ fontFamily: "monospace", color: "#38bdf8", fontSize: "0.85rem" }}>
                         Reg Code: {c.code}
@@ -10137,7 +10362,7 @@ export function AdminDashboard({ initialTab } = {}) {
                     </div>
                     <h3 style={{ margin: "6px 0 4px", color: "#f8fafc" }}>{c.name}</h3>
                     <p style={{ fontSize: "0.8rem", color: "#94a3b8", marginBottom: "8px" }}>
-                      Assigned Subjects: <strong>{c.subjects?.length || 4} Courses Registered</strong>
+                      Assigned Subjects: <strong>{c.subjects?.length ?? 0} Course{(c.subjects?.length ?? 0) === 1 ? "" : "s"} Registered</strong>
                     </p>
                     {c.subjects && c.subjects.length > 0 && (
                       <div style={{ display: "flex", flexWrap: "wrap", gap: "4px", marginTop: "auto" }}>
@@ -10665,7 +10890,7 @@ export function AdminDashboard({ initialTab } = {}) {
                 <UniversityOperationsPanel
                   mode="ADMIN"
                   currentUser={currentUser}
-                  onFeedback={(msg) => setFeedback({ type: "success", message: msg })}
+                  onFeedback={handleChildFeedback}
                 />
               </div>
             </div>
@@ -10677,14 +10902,14 @@ export function AdminDashboard({ initialTab } = {}) {
             const onlineCount = applications.filter((a) => a.admissionType !== "WALK_IN_IN_PERSON").length;
             const pendingCount = applications.filter((a) => a.stage === "PENDING" || a.stage === "IN_REVIEW").length;
             const approvedCount = applications.filter((a) => a.stage === "APPROVED").length;
-            const rejectedCount = applications.filter((a) => a.stage === "REJECTED").length;
+            const rejectedCount = applications.filter((a) => a.stage === "REJECTED" || a.stage === "DENIED").length;
 
             const filteredApplications = applications.filter((app) => {
               if (admissionFilterMode === "WALK_IN" && app.admissionType !== "WALK_IN_IN_PERSON") return false;
               if (admissionFilterMode === "ONLINE" && app.admissionType === "WALK_IN_IN_PERSON") return false;
               if (admissionFilterMode === "PENDING" && app.stage !== "PENDING" && app.stage !== "IN_REVIEW") return false;
               if (admissionFilterMode === "APPROVED" && app.stage !== "APPROVED") return false;
-              if (admissionFilterMode === "REJECTED" && app.stage !== "REJECTED") return false;
+              if (admissionFilterMode === "REJECTED" && app.stage !== "REJECTED" && app.stage !== "DENIED") return false;
 
               if (!admissionSearchQuery.trim()) return true;
               const q = admissionSearchQuery.toLowerCase();
@@ -10825,9 +11050,15 @@ export function AdminDashboard({ initialTab } = {}) {
                           <input
                             type="checkbox"
                             className="table-checkbox"
-                            checked={selectedApps.length === filteredApplications.length && filteredApplications.length > 0}
-                            onChange={toggleSelectAllApps}
-                            aria-label="Select all applications"
+                            checked={filteredApplications.length > 0 && filteredApplications.every((app) => selectedApps.includes(app.id))}
+                            onChange={(e) => {
+                              if (e.target.checked) {
+                                setSelectedApps(filteredApplications.map((app) => app.id));
+                              } else {
+                                setSelectedApps([]);
+                              }
+                            }}
+                            aria-label="Select all visible applications"
                           />
                         </th>
                         <th>App # & Type</th>
@@ -10886,7 +11117,7 @@ export function AdminDashboard({ initialTab } = {}) {
                               )}
                             </td>
                             <td>
-                              <span className={'badge-status ' + (app.stage === "APPROVED" ? "badge-present" : app.stage === "REJECTED" ? "badge-absent" : "badge-late")}>
+                              <span className={'badge-status ' + (app.stage === "APPROVED" ? "badge-present" : (app.stage === "REJECTED" || app.stage === "DENIED") ? "badge-absent" : "badge-late")}>
                                 {app.stage}
                               </span>
                               {app.indexNumber && (
@@ -10947,7 +11178,7 @@ export function AdminDashboard({ initialTab } = {}) {
                                   type="button"
                                   className="btn-action-reject"
                                   onClick={() => handleRejectApplication(app.id, app.applicationNumber)}
-                                  disabled={loading || app.stage === "REJECTED"}
+                                  disabled={loading || app.stage === "REJECTED" || app.stage === "DENIED"}
                                   aria-label="Reject applicant"
                                 >
                                   ❌ Reject
@@ -12117,25 +12348,30 @@ export function AdminDashboard({ initialTab } = {}) {
                           </td>
                         </tr>
                       ) : (
-                        auditRequests.map((req) => (
+                        auditRequests.map((req) => {
+                          const reportData = req.submittedReport || req.accountantReport || null;
+                          const isCertified = req.status === "AUDIT_CROSS_CHECKED_AND_APPROVED" || req.status === "CERTIFIED_BY_HEADMASTER";
+                          const isSubmitted = req.status === "SUBMITTED_TO_HEADMASTER" || req.status === "SUBMITTED_BY_ACCOUNTANT";
+                          const repSym = reportData?.currencySymbol || currencySymbol;
+                          return (
                           <tr key={req.id}>
                             <td><strong style={{ fontFamily: "monospace", color: "#38bdf8" }}>{req.id}</strong></td>
                             <td>
                               <strong>{req.startDate} to {req.endDate}</strong>
-                              <span style={{ display: "block", fontSize: "0.72rem", color: "#94a3b8" }}>Academic Year {req.academicYear}</span>
+                              <span style={{ display: "block", fontSize: "0.72rem", color: "#94a3b8" }}>Academic Year {req.academicYear || "Current"}</span>
                             </td>
                             <td>{req.targetAuditor || "Chief Accountant"}</td>
                             <td style={{ fontSize: "0.8rem", color: "#cbd5e1" }}>{req.requestedAt}</td>
                             <td>
-                              <span className={`badge-status ${req.status === "AUDIT_CROSS_CHECKED_AND_APPROVED" ? "badge-present" : req.status === "SUBMITTED_TO_HEADMASTER" ? "badge-late" : "badge-absent"}`}>
-                                {req.status === "AUDIT_CROSS_CHECKED_AND_APPROVED" ? "✓ CERTIFIED & SIGNED" : req.status === "SUBMITTED_TO_HEADMASTER" ? "📥 READY FOR CROSS-CHECK" : "⏳ DISPATCHED TO ACCOUNTANT"}
+                              <span className={`badge-status ${isCertified ? "badge-present" : isSubmitted ? "badge-late" : "badge-absent"}`}>
+                                {isCertified ? "✓ CERTIFIED & SIGNED" : isSubmitted ? "📥 READY FOR CROSS-CHECK" : "⏳ DISPATCHED TO ACCOUNTANT"}
                               </span>
                             </td>
                             <td>
-                              {req.submittedReport ? (
+                              {reportData ? (
                                 <div style={{ fontSize: "0.78rem" }}>
-                                  <span style={{ color: "#34d399", fontWeight: "700" }}>Collected: {req.submittedReport.currencySymbol || "$"}{req.submittedReport.totalCollected?.toLocaleString()}</span>
-                                  <span style={{ display: "block", color: "#94a3b8" }}>Expenses: {req.submittedReport.currencySymbol || "$"}{req.submittedReport.totalExpenses?.toLocaleString()}</span>
+                                  <span style={{ color: "#34d399", fontWeight: "700" }}>Collected: {repSym}{reportData.totalCollected?.toLocaleString() || "0"}</span>
+                                  <span style={{ display: "block", color: "#94a3b8" }}>Expenses: {repSym}{reportData.totalExpenses?.toLocaleString() || "0"}</span>
                                 </div>
                               ) : (
                                 <span style={{ color: "#94a3b8", fontSize: "0.78rem" }}>Awaiting Accountant compilation...</span>
@@ -12143,7 +12379,7 @@ export function AdminDashboard({ initialTab } = {}) {
                             </td>
                             <td>
                               <div style={{ display: "flex", gap: "6px", flexWrap: "wrap" }}>
-                                {req.submittedReport && (
+                                {reportData && (
                                   <button
                                     type="button"
                                     className="btn-secondary"
@@ -12153,7 +12389,7 @@ export function AdminDashboard({ initialTab } = {}) {
                                     🔍 View Figures
                                   </button>
                                 )}
-                                {req.status === "SUBMITTED_TO_HEADMASTER" && (
+                                {isSubmitted && (
                                   <button
                                     type="button"
                                     className="btn-primary"
@@ -12166,7 +12402,8 @@ export function AdminDashboard({ initialTab } = {}) {
                               </div>
                             </td>
                           </tr>
-                        ))
+                          );
+                        })
                       )}
                     </tbody>
                   </table>
@@ -12318,14 +12555,17 @@ export function AdminDashboard({ initialTab } = {}) {
                         </tr>
                       </thead>
                       <tbody>
-                        {accountantIncrementRequests.filter(r => r.status === "PENDING_HEADMASTER_APPROVAL").map((req) => (
+                        {accountantIncrementRequests.filter(r => r.status === "PENDING_HEADMASTER_APPROVAL").map((req) => {
+                          const isPct = String(req.incrementType || req.type || "").toUpperCase() === "PERCENTAGE";
+                          const rowInputVal = approvedIncrementAmounts[req.id] ?? "";
+                          return (
                           <tr key={req.id}>
                             <td style={{ fontFamily: "monospace", color: "#38bdf8" }}>#{req.id}</td>
                             <td><strong>{req.requestedBy}</strong></td>
                             <td><span className="role-badge role-badge-secondary">{req.targetClassName || req.targetClassCode}</span></td>
                             <td>
                               <strong style={{ color: "#ec4899", fontSize: "0.95rem" }}>
-                                {req.type === "PERCENTAGE" ? `+${req.requestedValue}%` : `+${currencySymbol}${req.requestedValue}`}
+                                {isPct ? `+${req.requestedValue}%` : `+${currencySymbol}${req.requestedValue}`}
                               </strong>
                             </td>
                             <td style={{ fontSize: "0.85rem", color: "#e2e8f0" }}>{req.reason}</td>
@@ -12359,18 +12599,15 @@ export function AdminDashboard({ initialTab } = {}) {
                                   placeholder={String(req.requestedValue)}
                                   className="filter-input"
                                   style={{ width: "85px", padding: "4px 8px", fontSize: "0.85rem" }}
-                                  value={approvedIncrementAmount || ""}
-                                  onChange={(e) => setApprovedIncrementAmount(e.target.value)}
+                                  value={rowInputVal}
+                                  onChange={(e) => setApprovedIncrementAmounts((prev) => ({ ...prev, [req.id]: e.target.value }))}
                                 />
                                 <button
                                   type="button"
                                   className="btn-primary"
                                   style={{ background: "linear-gradient(135deg, #10b981, #059669)", fontSize: "0.78rem", padding: "6px 12px" }}
                                   onClick={() => {
-                                    const amtToApprove = approvedIncrementAmount || String(req.requestedValue);
-                                    if (!approvedIncrementAmount) {
-                                      setApprovedIncrementAmount(amtToApprove);
-                                    }
+                                    const amtToApprove = rowInputVal !== "" ? rowInputVal : String(req.requestedValue);
                                     handleApproveIncrement(req.id, amtToApprove);
                                   }}
                                 >
@@ -12387,7 +12624,8 @@ export function AdminDashboard({ initialTab } = {}) {
                               </div>
                             </td>
                           </tr>
-                        ))}
+                          );
+                        })}
                       </tbody>
                     </table>
                   </div>
@@ -12419,7 +12657,7 @@ export function AdminDashboard({ initialTab } = {}) {
                           <td>{hist.targetClassName || hist.targetClassCode}</td>
                           <td>
                             <strong style={{ color: hist.status === "APPROVED" ? "#34d399" : "#94a3b8" }}>
-                              {hist.approvedAmount ? `${hist.approvedAmount}${hist.type === 'PERCENTAGE' ? '%' : currencySymbol}` : "N/A"}
+                              {hist.approvedAmount ? `${hist.approvedAmount}${String(hist.incrementType || hist.type || "").toUpperCase() === "PERCENTAGE" ? "%" : currencySymbol}` : "N/A"}
                             </strong>
                           </td>
                           <td>
@@ -12477,7 +12715,7 @@ export function AdminDashboard({ initialTab } = {}) {
               <div className="workspace-title-row">
                 <div>
                   <h2><span>💬</span> DEVELOPER DIRECTIVES & COMPLIANCE DESK</h2>
-                  <p>Official communication channel with System Developer Gabriel Osei. Inspect formal directives, ceast & desist warnings, and reply with what actions your administration has taken.</p>
+                  <p>Official communication channel with GBS Platform Administration. Inspect formal directives, cease &amp; desist warnings, and reply with what actions your administration has taken.</p>
                 </div>
                 <button
                   type="button"
@@ -12715,7 +12953,7 @@ export function AdminDashboard({ initialTab } = {}) {
                 <div style={{ background: "rgba(15, 23, 42, 0.7)", border: "1px solid rgba(16, 185, 129, 0.3)", borderRadius: "10px", padding: "1rem" }}>
                   <span style={{ fontSize: "0.75rem", color: "#94a3b8", textTransform: "uppercase", fontWeight: "700" }}>Total Termly Fare Revenue</span>
                   <div style={{ fontSize: "1.6rem", fontWeight: "800", color: "#34d399", marginTop: "4px" }}>
-                    GHS {busAssignments.reduce((acc, curr) => acc + (Number(curr.termlyFareGhs) || 0), 0).toLocaleString()}
+                    {currencySymbol} {busAssignments.reduce((acc, curr) => acc + (Number(curr.termlyFareGhs) || 0), 0).toLocaleString()}
                   </div>
                   <span style={{ fontSize: "0.72rem", color: "#a7f3d0" }}>Across Active Location Zones</span>
                 </div>
@@ -12763,7 +13001,7 @@ export function AdminDashboard({ initialTab } = {}) {
                           </td>
                           <td>
                             <span style={{ color: "#34d399", fontWeight: "800", fontSize: "0.95rem" }}>
-                              GHS {Number(bus.termlyFareGhs).toFixed(2)}
+                              {currencySymbol} {Number(bus.termlyFareGhs).toFixed(2)}
                             </span>
                           </td>
                           <td>
@@ -12783,7 +13021,17 @@ export function AdminDashboard({ initialTab } = {}) {
                               style={{ padding: "4px 8px", fontSize: "0.72rem", color: "#f87171", borderColor: "#ef4444" }}
                               onClick={async () => {
                                 if (bus.backendAssignmentId) {
-                                  await apiClient.delete(`/transport/assignments/${bus.backendAssignmentId}`).catch(() => null);
+                                  try {
+                                    await apiClient.delete(`/transport/assignments/${bus.backendAssignmentId}`);
+                                  } catch (err) {
+                                    if (!err?.response || err.response.status !== 404) {
+                                      setFeedback({
+                                        type: "error",
+                                        message: err?.response?.data?.message || err?.message || "Failed to remove bus assignment on server."
+                                      });
+                                      return;
+                                    }
+                                  }
                                 }
                                 const updated = busAssignments.filter(b => b.id !== bus.id);
                                 setBusAssignments(updated);
@@ -13422,11 +13670,11 @@ export function AdminDashboard({ initialTab } = {}) {
                           <td>
                             {st.balanceDue > 0 ? (
                               <span style={{ color: "#f87171", fontWeight: 700, fontSize: "0.8rem", background: "rgba(239, 68, 68, 0.15)", padding: "2px 8px", borderRadius: "4px" }}>
-                                ⚠️ Arrears: ${st.balanceDue} (Promotion Blocked)
+                                ⚠️ Arrears: {currencySymbol}{st.balanceDue} (Promotion Blocked)
                               </span>
                             ) : (
                               <span style={{ color: "#34d399", fontWeight: 700, fontSize: "0.8rem", background: "rgba(16, 185, 129, 0.15)", padding: "2px 8px", borderRadius: "4px" }}>
-                                ✓ Fully Cleared ($0.00)
+                                ✓ Fully Cleared ({currencySymbol}0.00)
                               </span>
                             )}
                           </td>
@@ -13540,7 +13788,7 @@ export function AdminDashboard({ initialTab } = {}) {
             <StudentDefaultersCompliancePanel
               mode="HEADMASTER"
               currentUser={currentUser}
-              onFeedback={(msg) => setFeedback({ type: "success", message: msg })}
+              onFeedback={handleChildFeedback}
             />
           )}
 
@@ -13548,7 +13796,7 @@ export function AdminDashboard({ initialTab } = {}) {
             <SchoolClinicHubPanel
               mode="SELF"
               currentUser={currentUser}
-              onFeedback={(msg) => setFeedback({ type: "success", message: msg })}
+              onFeedback={handleChildFeedback}
             />
           )}
 
@@ -13926,10 +14174,10 @@ export function AdminDashboard({ initialTab } = {}) {
                           fontWeight: 700
                         }}
                       >
-                        <option value="NURSERY_TO_JHS">Nursery – JHS (GH₵ 3/mo • GH₵ 12 / Term)</option>
-                        <option value="SHS">Senior High School - SHS (GH₵ 5/mo • GH₵ 20 / Term)</option>
-                        <option value="TECHNICAL">Technical &amp; Vocational Institute - TVET (GH₵ 10/mo • GH₵ 40 / Semester)</option>
-                        <option value="UNIVERSITY">University Level (GH₵ 10/mo • GH₵ 40 / Semester)</option>
+                        <option value="NURSERY_TO_JHS">Nursery – JHS (GH₵ {Number(livePolicyRates.JHS || 3)}/mo • GH₵ {Number(livePolicyRates.JHS || 3) * 4} / Term)</option>
+                        <option value="SHS">Senior High School - SHS (GH₵ {Number(livePolicyRates.SHS || 5)}/mo • GH₵ {Number(livePolicyRates.SHS || 5) * 4} / Term)</option>
+                        <option value="TECHNICAL">Technical &amp; Vocational Institute - TVET (GH₵ {Number(livePolicyRates.TVET || 10)}/mo • GH₵ {Number(livePolicyRates.TVET || 10) * 4} / Semester)</option>
+                        <option value="UNIVERSITY">University Level (GH₵ {Number(livePolicyRates.UNIVERSITY || 10)}/mo • GH₵ {Number(livePolicyRates.UNIVERSITY || 10) * 4} / Semester)</option>
                       </select>
                     </div>
                     <div>
@@ -14362,7 +14610,7 @@ export function AdminDashboard({ initialTab } = {}) {
                     <ul style={{ margin: 0, paddingLeft: "18px", fontSize: "0.8rem", color: "#fca5a5" }}>
                       {promotionReport.restrictedStudents.map((st, sIdx) => (
                         <li key={sIdx}>
-                          <strong>{st.name}</strong> ({st.currentClass}) — Withheld with arrears of ${st.balanceDue || "unpaid balance"}. Requires Accountant clearance.
+                          <strong>{st.name}</strong> ({st.currentClass}) — Withheld with arrears of {st.balanceDue ? `${currencySymbol}${st.balanceDue}` : "unpaid balance"}. Requires Accountant clearance.
                         </li>
                       ))}
                     </ul>
@@ -14861,9 +15109,12 @@ export function AdminDashboard({ initialTab } = {}) {
                           onChange={(e) => setStaffForm({ ...staffForm, role: e.target.value })}
                         >
                           <option value="TEACHER">TEACHER (Class Instructor / Faculty)</option>
+                          <option value="SECRETARY">SECRETARY (Front Office / Admissions &amp; Circulars)</option>
                           <option value="ACCOUNTANT">ACCOUNTANT (Bursar / Finance)</option>
-                          <option value="HR">HR (Human Resources Manager & Directorate)</option>
-                          <option value="ALUMNI">ALUMNI (Graduate Scholar & Alumni Officer)</option>
+                          <option value="HR">HR (Human Resources Manager &amp; Directorate)</option>
+                          <option value="CLINIC_DOCTOR">CLINIC_DOCTOR (School Medical Doctor)</option>
+                          <option value="CLINIC_NURSE">CLINIC_NURSE (School Clinic Nurse)</option>
+                          <option value="ALUMNI">ALUMNI (Graduate Scholar &amp; Alumni Officer)</option>
                           <option value="STAFF">STAFF (Administration / Support)</option>
                           <option value="ADMIN">ADMIN (Vice Principal / Assistant)</option>
                         </select>
@@ -14891,7 +15142,7 @@ export function AdminDashboard({ initialTab } = {}) {
                         <input
                           type="tel"
                           required
-                          placeholder="e.g. +233-24-111-2233"
+                          placeholder="Enter staff mobile phone number"
                           value={staffForm.phone}
                           onChange={(e) => setStaffForm({ ...staffForm, phone: e.target.value })}
                         />
@@ -14900,9 +15151,12 @@ export function AdminDashboard({ initialTab } = {}) {
                         </span>
                       </div>
                       <div className="staff-field" style={{ gridColumn: "1 / -1" }}>
-                        <label>Initial Temporary Password</label>
+                        <label>Initial Temporary Password *</label>
                         <input
                           type="password"
+                          required
+                          minLength={6}
+                          placeholder="Enter secure temporary password (min. 6 characters)"
                           value={staffForm.password}
                           onChange={(e) => setStaffForm({ ...staffForm, password: e.target.value })}
                         />
@@ -15122,10 +15376,10 @@ export function AdminDashboard({ initialTab } = {}) {
                           fontWeight: 700
                         }}
                       >
-                        <option value="NURSERY_TO_JHS">Nursery – JHS (GH₵ 3/mo • GH₵ 12 / Term)</option>
-                        <option value="SHS">Senior High School - SHS (GH₵ 5/mo • GH₵ 20 / Term)</option>
-                        <option value="TECHNICAL">Technical & Vocational Institute - TVET (GH₵ 10/mo • GH₵ 40 / Semester)</option>
-                        <option value="UNIVERSITY">University Level (GH₵ 10/mo • GH₵ 40 / Semester)</option>
+                        <option value="NURSERY_TO_JHS">Nursery – JHS (GH₵ {Number(livePolicyRates.JHS || 3)}/mo • GH₵ {Number(livePolicyRates.JHS || 3) * 4} / Term)</option>
+                        <option value="SHS">Senior High School - SHS (GH₵ {Number(livePolicyRates.SHS || 5)}/mo • GH₵ {Number(livePolicyRates.SHS || 5) * 4} / Term)</option>
+                        <option value="TECHNICAL">Technical &amp; Vocational Institute - TVET (GH₵ {Number(livePolicyRates.TVET || 10)}/mo • GH₵ {Number(livePolicyRates.TVET || 10) * 4} / Semester)</option>
+                        <option value="UNIVERSITY">University Level (GH₵ {Number(livePolicyRates.UNIVERSITY || 10)}/mo • GH₵ {Number(livePolicyRates.UNIVERSITY || 10) * 4} / Semester)</option>
                       </select>
                     </div>
 
@@ -15765,70 +16019,81 @@ export function AdminDashboard({ initialTab } = {}) {
                   </button>
                 </div>
 
-                <div style={{ background: "rgba(255, 255, 255, 0.04)", borderRadius: "8px", padding: "1rem", marginBottom: "1rem", fontSize: "0.85rem" }}>
-                  <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "8px" }}>
-                    <div>Audit ID: <strong style={{ color: "#38bdf8", fontFamily: "monospace" }}>{selectedAuditReportForView.id}</strong></div>
-                    <div>Period: <strong>{selectedAuditReportForView.startDate} to {selectedAuditReportForView.endDate}</strong></div>
-                    <div>Submitted By: <strong>{selectedAuditReportForView.submittedReport?.submittedBy || "Chief Accountant"}</strong></div>
-                    <div>Submitted At: <strong>{selectedAuditReportForView.submittedReport?.submittedAt || selectedAuditReportForView.requestedAt}</strong></div>
-                  </div>
-                </div>
+                {(() => {
+                  const modalRep = selectedAuditReportForView.submittedReport || selectedAuditReportForView.accountantReport || null;
+                  const modalSym = modalRep?.currencySymbol || currencySymbol;
+                  const canCertify =
+                    selectedAuditReportForView.status === "SUBMITTED_TO_HEADMASTER" ||
+                    selectedAuditReportForView.status === "SUBMITTED_BY_ACCOUNTANT";
+                  return (
+                    <>
+                      <div style={{ background: "rgba(255, 255, 255, 0.04)", borderRadius: "8px", padding: "1rem", marginBottom: "1rem", fontSize: "0.85rem" }}>
+                        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "8px" }}>
+                          <div>Audit ID: <strong style={{ color: "#38bdf8", fontFamily: "monospace" }}>{selectedAuditReportForView.id}</strong></div>
+                          <div>Period: <strong>{selectedAuditReportForView.startDate} to {selectedAuditReportForView.endDate}</strong></div>
+                          <div>Submitted By: <strong>{modalRep?.submittedBy || selectedAuditReportForView.submittedBy || "Chief Accountant"}</strong></div>
+                          <div>Submitted At: <strong>{modalRep?.submittedAt || selectedAuditReportForView.submittedAt || selectedAuditReportForView.requestedAt}</strong></div>
+                        </div>
+                      </div>
 
-                {selectedAuditReportForView.submittedReport && (
-                  <div style={{ display: "grid", gridTemplateColumns: "repeat(2, 1fr)", gap: "10px", marginBottom: "1.25rem" }}>
-                    <div style={{ background: "rgba(2, 6, 23, 0.8)", padding: "1rem", borderRadius: "8px", border: "1px solid rgba(56, 189, 248, 0.2)" }}>
-                      <span style={{ fontSize: "0.75rem", color: "#94a3b8" }}>Total Tuition Billed</span>
-                      <div style={{ fontSize: "1.4rem", fontWeight: "800", color: "#38bdf8" }}>
-                        ${selectedAuditReportForView.submittedReport.totalBilled?.toLocaleString()}
-                      </div>
-                    </div>
-                    <div style={{ background: "rgba(2, 6, 23, 0.8)", padding: "1rem", borderRadius: "8px", border: "1px solid rgba(16, 185, 129, 0.2)" }}>
-                      <span style={{ fontSize: "0.75rem", color: "#94a3b8" }}>Total Fees Collected</span>
-                      <div style={{ fontSize: "1.4rem", fontWeight: "800", color: "#34d399" }}>
-                        ${selectedAuditReportForView.submittedReport.totalCollected?.toLocaleString()}
-                      </div>
-                    </div>
-                    <div style={{ background: "rgba(2, 6, 23, 0.8)", padding: "1rem", borderRadius: "8px", border: "1px solid rgba(239, 68, 68, 0.2)" }}>
-                      <span style={{ fontSize: "0.75rem", color: "#94a3b8" }}>Debtor Arrears Outstanding</span>
-                      <div style={{ fontSize: "1.4rem", fontWeight: "800", color: "#f87171" }}>
-                        ${selectedAuditReportForView.submittedReport.totalPending?.toLocaleString()}
-                      </div>
-                    </div>
-                    <div style={{ background: "rgba(2, 6, 23, 0.8)", padding: "1rem", borderRadius: "8px", border: "1px solid rgba(245, 158, 11, 0.2)" }}>
-                      <span style={{ fontSize: "0.75rem", color: "#94a3b8" }}>Operating Expenses Incurred</span>
-                      <div style={{ fontSize: "1.4rem", fontWeight: "800", color: "#fbbf24" }}>
-                        ${selectedAuditReportForView.submittedReport.totalExpenses?.toLocaleString()}
-                      </div>
-                    </div>
-                  </div>
-                )}
+                      {modalRep && (
+                        <div style={{ display: "grid", gridTemplateColumns: "repeat(2, 1fr)", gap: "10px", marginBottom: "1.25rem" }}>
+                          <div style={{ background: "rgba(2, 6, 23, 0.8)", padding: "1rem", borderRadius: "8px", border: "1px solid rgba(56, 189, 248, 0.2)" }}>
+                            <span style={{ fontSize: "0.75rem", color: "#94a3b8" }}>Total Tuition Billed</span>
+                            <div style={{ fontSize: "1.4rem", fontWeight: "800", color: "#38bdf8" }}>
+                              {modalSym}{modalRep.totalBilled?.toLocaleString() || "0"}
+                            </div>
+                          </div>
+                          <div style={{ background: "rgba(2, 6, 23, 0.8)", padding: "1rem", borderRadius: "8px", border: "1px solid rgba(16, 185, 129, 0.2)" }}>
+                            <span style={{ fontSize: "0.75rem", color: "#94a3b8" }}>Total Fees Collected</span>
+                            <div style={{ fontSize: "1.4rem", fontWeight: "800", color: "#34d399" }}>
+                              {modalSym}{modalRep.totalCollected?.toLocaleString() || "0"}
+                            </div>
+                          </div>
+                          <div style={{ background: "rgba(2, 6, 23, 0.8)", padding: "1rem", borderRadius: "8px", border: "1px solid rgba(239, 68, 68, 0.2)" }}>
+                            <span style={{ fontSize: "0.75rem", color: "#94a3b8" }}>Debtor Arrears Outstanding</span>
+                            <div style={{ fontSize: "1.4rem", fontWeight: "800", color: "#f87171" }}>
+                              {modalSym}{modalRep.totalPending?.toLocaleString() || "0"}
+                            </div>
+                          </div>
+                          <div style={{ background: "rgba(2, 6, 23, 0.8)", padding: "1rem", borderRadius: "8px", border: "1px solid rgba(245, 158, 11, 0.2)" }}>
+                            <span style={{ fontSize: "0.75rem", color: "#94a3b8" }}>Operating Expenses Incurred</span>
+                            <div style={{ fontSize: "1.4rem", fontWeight: "800", color: "#fbbf24" }}>
+                              {modalSym}{modalRep.totalExpenses?.toLocaleString() || "0"}
+                            </div>
+                          </div>
+                        </div>
+                      )}
 
-                <div style={{ padding: "10px", background: "rgba(16, 185, 129, 0.1)", borderRadius: "8px", border: "1px solid rgba(16, 185, 129, 0.3)", fontSize: "0.78rem", color: "#a7f3d0", marginBottom: "1.25rem" }}>
-                  🔐 Cryptographic Hash: {selectedAuditReportForView.submittedReport?.auditChecksum || "SHA256: 7f3a8b9c0d1e2f3a4b5c6d7e8f9a0b1c"}
-                </div>
+                      <div style={{ padding: "10px", background: "rgba(16, 185, 129, 0.1)", borderRadius: "8px", border: "1px solid rgba(16, 185, 129, 0.3)", fontSize: "0.78rem", color: "#a7f3d0", marginBottom: "1.25rem" }}>
+                        🔐 Cryptographic Hash: {modalRep?.auditChecksum || "Pending Cryptographic Seal"}
+                      </div>
 
-                <div style={{ display: "flex", justifyContent: "flex-end", gap: "10px" }}>
-                  <button
-                    type="button"
-                    className="btn-secondary"
-                    onClick={() => window.print()}
-                  >
-                    🖨️ Print Audit Report
-                  </button>
-                  {selectedAuditReportForView.status === "SUBMITTED_TO_HEADMASTER" && (
-                    <button
-                      type="button"
-                      className="btn-primary"
-                      style={{ background: "#10b981", borderColor: "#059669" }}
-                      onClick={() => {
-                        handleCrossCheckAndApproveAudit(selectedAuditReportForView.id);
-                        setSelectedAuditReportForView(null);
-                      }}
-                    >
-                      ✍️ Certify & Sign Off Audit
-                    </button>
-                  )}
-                </div>
+                      <div style={{ display: "flex", justifyContent: "flex-end", gap: "10px" }}>
+                        <button
+                          type="button"
+                          className="btn-secondary"
+                          onClick={() => window.print()}
+                        >
+                          🖨️ Print Audit Report
+                        </button>
+                        {canCertify && (
+                          <button
+                            type="button"
+                            className="btn-primary"
+                            style={{ background: "#10b981", borderColor: "#059669" }}
+                            onClick={() => {
+                              handleCrossCheckAndApproveAudit(selectedAuditReportForView.id);
+                              setSelectedAuditReportForView(null);
+                            }}
+                          >
+                            ✍️ Certify &amp; Sign Off Audit
+                          </button>
+                        )}
+                      </div>
+                    </>
+                  );
+                })()}
               </div>
             </div>
           )
@@ -15934,19 +16199,19 @@ export function AdminDashboard({ initialTab } = {}) {
                   <div><span style={{ color: "#94a3b8" }}>Date of Birth:</span> <strong style={{ color: "#f8fafc" }}>{selectedAppForVerification.dateOfBirth}</strong></div>
                   <div><span style={{ color: "#94a3b8" }}>Gender:</span> <strong style={{ color: "#f8fafc" }}>{selectedAppForVerification.gender}</strong></div>
                   <div><span style={{ color: "#94a3b8" }}>Residency:</span> <strong style={{ color: "#f8fafc" }}>{selectedAppForVerification.residencyType || "Day Student"}</strong></div>
-                  <div><span style={{ color: "#94a3b8" }}>Previous School:</span> <strong style={{ color: "#cbd5e1" }}>{selectedAppForVerification.previousSchool || "St. Jude Prep"}</strong></div>
-                  <div><span style={{ color: "#94a3b8" }}>Previous GPA:</span> <strong style={{ color: "#34d399" }}>{selectedAppForVerification.previousGpa || "3.85 / 4.00"}</strong></div>
+                  <div><span style={{ color: "#94a3b8" }}>Previous School:</span> <strong style={{ color: "#cbd5e1" }}>{selectedAppForVerification.previousSchool || "Not provided"}</strong></div>
+                  <div><span style={{ color: "#94a3b8" }}>Previous GPA / Aggregate:</span> <strong style={{ color: "#34d399" }}>{selectedAppForVerification.previousGpa || selectedAppForVerification.entryAggregate || "Not provided"}</strong></div>
                 </div>
 
                 {/* Guardian Contact Dossier */}
                 <div style={{ background: "rgba(2, 6, 23, 0.6)", padding: "14px", borderRadius: "10px", fontSize: "0.85rem", marginBottom: "1.25rem" }}>
                   <span style={{ color: "#38bdf8", fontWeight: "800", display: "block", marginBottom: "6px" }}>GUARDIAN & EMERGENCY CONTACT DETAILS</span>
                   <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "8px" }}>
-                    <div><span style={{ color: "#94a3b8" }}>Guardian Name:</span> <strong>{selectedAppForVerification.guardianName || "Mr. Emmanuel Mensah"}</strong></div>
-                    <div><span style={{ color: "#94a3b8" }}>Relationship:</span> <strong>{selectedAppForVerification.guardianRelationship || "Father"}</strong></div>
-                    <div><span style={{ color: "#94a3b8" }}>Verified Phone:</span> <strong style={{ color: "#34d399" }}>{selectedAppForVerification.guardianPhone || "+233 24 555 9988"}</strong></div>
-                    <div><span style={{ color: "#94a3b8" }}>Verified Email:</span> <strong style={{ color: "#cbd5e1" }}>{selectedAppForVerification.guardianEmail}</strong></div>
-                    <div style={{ gridColumn: "span 2" }}><span style={{ color: "#94a3b8" }}>Residential Address:</span> <span>{selectedAppForVerification.residentialAddress || "Airport Residential Area, Accra"}</span></div>
+                    <div><span style={{ color: "#94a3b8" }}>Guardian Name:</span> <strong>{selectedAppForVerification.guardianName || "Not provided"}</strong></div>
+                    <div><span style={{ color: "#94a3b8" }}>Relationship:</span> <strong>{selectedAppForVerification.guardianRelationship || "Guardian"}</strong></div>
+                    <div><span style={{ color: "#94a3b8" }}>Verified Phone:</span> <strong style={{ color: "#34d399" }}>{selectedAppForVerification.guardianPhone || "Not provided"}</strong></div>
+                    <div><span style={{ color: "#94a3b8" }}>Verified Email:</span> <strong style={{ color: "#cbd5e1" }}>{selectedAppForVerification.guardianEmail || "Not provided"}</strong></div>
+                    <div style={{ gridColumn: "span 2" }}><span style={{ color: "#94a3b8" }}>Residential Address:</span> <span>{selectedAppForVerification.residentialAddress || selectedAppForVerification.homeGpsAddress || "Not provided"}</span></div>
                   </div>
                 </div>
 
@@ -16045,8 +16310,8 @@ export function AdminDashboard({ initialTab } = {}) {
                 <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "10px", background: "rgba(2, 6, 23, 0.6)", padding: "14px", borderRadius: "10px", fontSize: "0.85rem", marginBottom: "1.25rem" }}>
                   <div>Class Teacher: <strong style={{ color: "#38bdf8" }}>{selectedAttendanceForInspection.teacherName}</strong></div>
                   <div>Submitted At: <strong style={{ color: "#cbd5e1" }}>{new Date(selectedAttendanceForInspection.submittedAt || Date.now()).toLocaleString()}</strong></div>
-                  <div>Total Enrolled: <strong style={{ color: "#f8fafc" }}>{selectedAttendanceForInspection.totalStudentsEnrolled || 32} Students</strong></div>
-                  <div>Attendance Rate: <strong style={{ color: "#34d399" }}>{selectedAttendanceForInspection.averageAttendanceRate || 96}% Present</strong></div>
+                  <div>Total Enrolled: <strong style={{ color: "#f8fafc" }}>{selectedAttendanceForInspection.totalStudentsEnrolled ?? 0} Students</strong></div>
+                  <div>Attendance Rate: <strong style={{ color: "#34d399" }}>{selectedAttendanceForInspection.averageAttendanceRate ?? 0}% Present</strong></div>
                 </div>
 
                 {/* Day by Day Roll-Call Status */}
@@ -16173,7 +16438,7 @@ export function AdminDashboard({ initialTab } = {}) {
                 <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "10px", background: "rgba(2, 6, 23, 0.6)", padding: "14px", borderRadius: "10px", fontSize: "0.85rem", marginBottom: "1rem" }}>
                   <div>Total Personnel: <strong style={{ color: "#38bdf8" }}>{selectedHrReportToInspect.metrics?.totalEmployees || 0} Staff</strong></div>
                   <div>Academic Faculty: <strong style={{ color: "#f8fafc" }}>{selectedHrReportToInspect.metrics?.academicFacultyCount || 0} Teachers</strong></div>
-                  <div>Monthly Payroll: <strong style={{ color: "#34d399" }}>${selectedHrReportToInspect.metrics?.totalMonthlyPayrollBudget?.toLocaleString() || "0"}</strong></div>
+                  <div>Monthly Payroll: <strong style={{ color: "#34d399" }}>{currencySymbol} {selectedHrReportToInspect.metrics?.totalMonthlyPayrollBudget?.toLocaleString() || "0"}</strong></div>
                   <div>Staff Compliance: <strong style={{ color: "#34d399" }}>{selectedHrReportToInspect.metrics?.overallStaffComplianceRate || "100%"}</strong></div>
                   <div style={{ gridColumn: "span 2" }}>Cryptographic Seal: <code style={{ color: "#c084fc", fontSize: "0.75rem" }}>{selectedHrReportToInspect.cryptographicSeal}</code></div>
                 </div>
@@ -16865,7 +17130,7 @@ export function AdminDashboard({ initialTab } = {}) {
                   <h4 style={{ margin: "0 0 10px", color: "#10b981", fontSize: "0.9rem" }}>2. Financial Standing & Logistics</h4>
                   <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "10px", marginBottom: "10px" }}>
                     <div>
-                      <label style={{ fontSize: "0.78rem", color: "#94a3b8", display: "block", marginBottom: "4px" }}>Fee Balance Due ($)</label>
+                      <label style={{ fontSize: "0.78rem", color: "#94a3b8", display: "block", marginBottom: "4px" }}>Fee Balance Due ({currencySymbol})</label>
                       <input
                         type="number"
                         min="0"
@@ -16876,7 +17141,7 @@ export function AdminDashboard({ initialTab } = {}) {
                         onChange={(e) => setEditStudentForm({ ...editStudentForm, balanceDue: e.target.value })}
                       />
                       <span style={{ fontSize: "0.72rem", color: editStudentForm.balanceDue > 0 ? "#f87171" : "#34d399", marginTop: "3px", display: "block" }}>
-                        {editStudentForm.balanceDue > 0 ? "⚠️ Student has fee arrears (Blocks automatic promotion)" : "✓ Fully Cleared ($0.00)"}
+                        {editStudentForm.balanceDue > 0 ? "⚠️ Student has fee arrears (Blocks automatic promotion)" : `✓ Fully Cleared (${currencySymbol}0.00)`}
                       </span>
                     </div>
                     <div>
@@ -17253,7 +17518,7 @@ export function AdminDashboard({ initialTab } = {}) {
                       SYSTEM DEVELOPER DIRECTIVE & ACTION REPLY
                     </h3>
                     <span style={{ fontSize: "0.75rem", color: "#c4b5fd" }}>
-                      From: <strong>Gabriel Osei (Chief System Engineer)</strong>
+                      From: <strong>GBS System Developer Office</strong>
                     </span>
                   </div>
                 </div>
@@ -17286,7 +17551,7 @@ export function AdminDashboard({ initialTab } = {}) {
                   <textarea
                     rows={5}
                     required
-                    placeholder="Enter your official reply to Chief Developer Gabriel Osei explaining the investigation conducted, sanctions issued, and security protocols enforced to put a stop to unauthorized logins..."
+                    placeholder="Enter your official reply to GBS Platform Administration explaining the investigation conducted, sanctions issued, and security protocols enforced to put a stop to unauthorized logins..."
                     value={headmasterReplyText}
                     onChange={(e) => setHeadmasterReplyText(e.target.value)}
                     style={{ width: "100%", padding: "12px", background: "#020617", border: "1px solid #334155", borderRadius: "8px", color: "#fff", fontSize: "0.88rem", fontFamily: "inherit", boxSizing: "border-box", lineHeight: "1.6" }}
@@ -17428,14 +17693,14 @@ export function AdminDashboard({ initialTab } = {}) {
                       <option value="">-- Select a Bus Commuter Route --</option>
                       {Object.keys(busRouteFares).map((zone) => (
                         <option key={zone} value={zone}>
-                          {zone} — GHS {Number(busRouteFares[zone] || 0).toFixed(2)}
+                          {zone} — {currencySymbol} {Number(busRouteFares[zone] || 0).toFixed(2)}
                         </option>
                       ))}
                     </select>
                   </div>
 
                   <div className="staff-field">
-                    <label>Termly Bus Fare Amount (GHS) *</label>
+                    <label>Termly Bus Fare Amount ({activeCurrency.code}) *</label>
                     <input
                       type="number"
                       required
@@ -17459,7 +17724,7 @@ export function AdminDashboard({ initialTab } = {}) {
                           ...newBusStudentForm,
                           busNumber: selectedBus,
                           driverName: matchedDrv
-                            ? `${matchedDrv.driverName || matchedDrv.name} (${matchedDrv.driverPhone || "+233 24 000 0000"})`
+                            ? `${matchedDrv.driverName || matchedDrv.name}${matchedDrv.driverPhone ? ` (${matchedDrv.driverPhone})` : ""}`
                             : newBusStudentForm.driverName
                         });
                       }}
@@ -17467,7 +17732,7 @@ export function AdminDashboard({ initialTab } = {}) {
                       <option value="">-- Select Assigned Bus & Driver --</option>
                       {registeredBusDrivers.map((d, i) => (
                         <option key={d.id || i} value={d.busNumber}>
-                          {d.busNumber} — {d.driverName || d.name} ({d.driverPhone || "+233 24 000 0000"})
+                          {d.busNumber} — {d.driverName || d.name}{d.driverPhone ? ` (${d.driverPhone})` : ""}
                         </option>
                       ))}
                     </select>
@@ -17576,7 +17841,7 @@ export function AdminDashboard({ initialTab } = {}) {
                     />
                   </div>
                   <div className="staff-field">
-                    <label>Termly Fare Amount (GHS) *</label>
+                    <label>Termly Fare Amount ({activeCurrency.code}) *</label>
                     <input
                       type="number"
                       required
@@ -17820,7 +18085,11 @@ export function AdminDashboard({ initialTab } = {}) {
                     </strong>
                     <ul style={{ margin: 0, paddingLeft: "18px", color: "#e2e8f0", fontSize: "0.78rem", lineHeight: 1.5 }}>
                       {(selectedTeacherForCheckup.strands || []).map((st, idx) => (
-                        <li key={idx}>{st}</li>
+                        <li key={idx}>
+                          {typeof st === "string"
+                            ? st
+                            : `${st?.code ? `${st.code}: ` : ""}${st?.strand || st?.title || ""}`}
+                        </li>
                       ))}
                     </ul>
                   </div>
@@ -17888,15 +18157,19 @@ export function AdminDashboard({ initialTab } = {}) {
                     const prof = selectedTeacherForCheckup;
                     setSelectedTeacherForCheckup(null);
                     setEditingTeacherCurriculumInAdmin({
+                      blueprintId: prof.blueprintId,
                       teacherId: prof.teacherId,
                       teacherName: prof.teacherName,
+                      teacherEmail: prof.teacherEmail,
+                      tierKey: prof.tierKey,
                       className: prof.className,
                       subjectName: prof.subjectName,
                       institutionTier: prof.institutionTier,
                       curriculumTitle: prof.curriculumTitle,
                       authority: prof.authority,
                       version: prof.version || "v2026.2 Updated",
-                      strandsText: (prof.strands || []).join("\n"),
+                      versionTag: prof.versionTag || prof.version || "v2026.2 Updated",
+                      strandsText: (prof.strandLabels || (prof.strands || []).map((s) => typeof s === "string" ? s : `${s.code}: ${s.strand}`)).join("\n"),
                       indicatorsText: (prof.indicators || []).join("\n"),
                       updateNotes: ""
                     });
@@ -18177,7 +18450,7 @@ export function AdminDashboard({ initialTab } = {}) {
               }}>
                 {[
                   { name: `${currentUser.firstName} ${currentUser.lastName} (Headmaster Host)`, role: "Executive Host • Active", badge: "🎤 HOST LIVE", color: "#38bdf8" },
-                  ...(Array.isArray(staffList) ? staffList.slice(0, 5).map((st) => ({
+                  ...(Array.isArray(tenantTeachers) ? tenantTeachers.slice(0, 5).map((st) => ({
                     name: `${st.firstName || ""} ${st.lastName || ""}`.trim() || st.name || st.email,
                     role: st.role || st.department || "Faculty Member",
                     badge: "📡 Invited to Room",

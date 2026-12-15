@@ -18,7 +18,7 @@ router.use(tenantIsolationGuard);
 
 // 2. Channels
 router.get('/channels', communicationController.getChannels);
-router.post('/channels', restrictTo('SUPER_ADMIN', 'ADMIN', 'HEADMASTER', 'PRINCIPAL', 'SECRETARY', 'TEACHER', 'STAFF', 'DEVELOPER'), communicationController.createChannel);
+router.post('/channels', restrictTo('SUPER_ADMIN', 'ADMIN', 'HEADMASTER', 'PRINCIPAL', 'CHANCELLOR', 'SECRETARY', 'TEACHER', 'STAFF', 'DEVELOPER'), communicationController.createChannel);
 router.get('/channels/:id', communicationController.getChannelById);
 
 // 3. Messages
@@ -185,10 +185,12 @@ router.post('/sms', async (req, res, next) => {
 });
 router.post('/email', (req, res) => {
   const body = req.body || {};
-  const recipientEmail = body.recipientEmail || body.email;
-  if (!recipientEmail) {
-    return res.status(400).json({ status: 'fail', message: 'recipientEmail is required.' });
+  const rawRecipient = String(body.recipientEmail || body.email || body.to || '').trim();
+  const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+  if (!rawRecipient || !emailRegex.test(rawRecipient)) {
+    return res.status(400).json({ status: 'fail', message: 'A valid recipient email address (recipientEmail / email / to) is required.' });
   }
+  const recipientEmail = rawRecipient.toLowerCase();
   const schoolName =
     body.schoolName ||
     smsService.resolveRegisteredSchoolName(body.tenantId || req.tenantId || req.user?.tenantId);
@@ -201,7 +203,7 @@ router.post('/email', (req, res) => {
     subject: body.subject || `Official Notice from ${schoolName}`,
     content: body.content || body.message || body.body || '',
     sentBy: req.user?.email || req.user?.id || 'SYSTEM',
-    status: 'DELIVERED',
+    status: 'DISPATCHED',
     sentAt: new Date().toISOString()
   };
 
@@ -285,8 +287,8 @@ router.post('/voice-notes', (req, res) => {
 
 // 5. Broadcast Announcements
 router.get('/announcements', communicationController.getAnnouncements);
-router.post('/announcements', restrictTo('SUPER_ADMIN', 'ADMIN', 'HEADMASTER', 'PRINCIPAL', 'SECRETARY', 'STAFF', 'DEVELOPER'), communicationController.publishAnnouncement);
-router.put('/announcements/:id/archive', restrictTo('SUPER_ADMIN', 'ADMIN', 'HEADMASTER', 'PRINCIPAL', 'SECRETARY', 'STAFF', 'DEVELOPER'), communicationController.archiveAnnouncement);
-router.delete('/announcements/:id', restrictTo('SUPER_ADMIN', 'ADMIN', 'HEADMASTER', 'PRINCIPAL', 'SECRETARY', 'STAFF', 'DEVELOPER'), communicationController.archiveAnnouncement);
+router.post('/announcements', restrictTo('SUPER_ADMIN', 'ADMIN', 'HEADMASTER', 'PRINCIPAL', 'CHANCELLOR', 'SECRETARY', 'STAFF', 'DEVELOPER'), communicationController.publishAnnouncement);
+router.put('/announcements/:id/archive', restrictTo('SUPER_ADMIN', 'ADMIN', 'HEADMASTER', 'PRINCIPAL', 'CHANCELLOR', 'SECRETARY', 'STAFF', 'DEVELOPER'), communicationController.archiveAnnouncement);
+router.delete('/announcements/:id', restrictTo('SUPER_ADMIN', 'ADMIN', 'HEADMASTER', 'PRINCIPAL', 'CHANCELLOR', 'SECRETARY', 'STAFF', 'DEVELOPER'), communicationController.archiveAnnouncement);
 
 module.exports = router;
