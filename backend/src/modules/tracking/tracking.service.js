@@ -1,199 +1,237 @@
-const prisma = require('../../core/database/prisma.client');
-const { resolveWorldwideLocation } = require('../../utils/globalLocationResolver');
+'use strict';
 
-const updateStudentLocation = async (tenantId, { studentId, latitude, longitude, speed, batteryPct }) => {
-  try {
-    return await prisma.studentLocation.create({
-      data: {
-        tenantId: parseInt(tenantId, 10),
-        studentId: parseInt(studentId, 10),
-        latitude: parseFloat(latitude),
-        longitude: parseFloat(longitude),
-        speed: speed ? parseFloat(speed) : 0.0,
-        batteryPct: batteryPct ? parseInt(batteryPct, 10) : 100
-      }
-    });
-  } catch (err) {
-    console.warn("Update student location db notice:", err.message);
-    return {
-      id: Date.now(),
-      tenantId: parseInt(tenantId, 10),
-      studentId: parseInt(studentId, 10),
-      latitude: parseFloat(latitude),
-      longitude: parseFloat(longitude),
-      speed: speed ? parseFloat(speed) : 0.0,
-      batteryPct: batteryPct ? parseInt(batteryPct, 10) : 100,
-      updatedAt: new Date()
-    };
+const prisma = require('../../core/database/prisma.client');
+const { AppError } = require('../../middleware/error.middleware');
+
+async function resolveParentWardIds(tid, actorUser) {
+  const parentIds = new Set();
+  const pid = parseInt(actorUser?.id, 10);
+  if (Number.isInteger(pid) && pid > 0) parentIds.add(pid);
+  const email = String(actorUser?.email || '').trim().toLowerCase();
+  if (email) {
+    const dbParents = await prisma.user.findMany({
+      where: { tenantId: tid, email: { equals: email, mode: 'insensitive' }, isDeleted: false },
+      select: { id: true }
+    }).catch(() => []);
+    dbParents.forEach((p) => { if (Number.isInteger(Number(p.id))) parentIds.add(Number(p.id)); });
   }
+  if (parentIds.size === 0) return [];
+  const links = await prisma.parentStudentLink.findMany({
+    where: { tenantId: tid, parentId: { in: Array.from(parentIds) } },
+    select: { studentId: true }
+  }).catch(() => []);
+  return links.map((l) => Number(l.studentId)).filter((n) => Number.isInteger(n) && n > 0);
+}
+
+const updateStudentLocation = async (tenantId, payload = {}, actorUser = null) => {
+  const tid = parseInt(tenantId, 10) || 1;
+  const sid = parseInt(payload.studentId, 10);
+  const lat = Number(payload.latitude);
+  const lng = Number(payload.longitude);
+  if (!Number.isInteger(sid) || sid <= 0) {
+    throw new AppError('Valid positive numeric studentId is required.', 400);
+  }
+  if (!Number.isFinite(lat) || lat < -90 || lat > 90 || !Number.isFinite(lng) || lng < -180 || lng > 180) {
+    throw new AppError('Valid numeric GPS latitude (-90..90) and longitude (-180..180) are required.', 400);
+  }
+
+  const role = String(actorUser?.role || '').trim().toUpperCase();
+  if (role === 'STUDENT' && sid !== Number(actorUser?.id)) {
+    throw new AppError('Access denied: Students can only update their own GPS location.', 403);
+  }
+  if (role === 'PARENT') {
+    const wardIds = await resolveParentWardIds(tid, actorUser);
+    if (!wardIds.includes(sid)) {
+      throw new AppError('Access denied: Parents can only update GPS locations for their own linked children.', 403);
+    }
+  }
+
+  const targetStudent = await prisma.user.findFirst({
+    where: { id: sid, tenantId: tid, isDeleted: false },
+    select: { id: true }
+  });
+  if (!targetStudent) {
+    throw new AppError(`Student ID ${sid} was not found in your institution.`, 404);
+  }
+
+  const speedVal = payload.speed !== undefined && payload.speed !== null && Number.isFinite(Number(payload.speed))
+    ? Math.max(0, Number(payload.speed))
+    : 0.0;
+  const batteryVal = payload.batteryPct !== undefined && payload.batteryPct !== null && Number.isFinite(Number(payload.batteryPct))
+    ? Math.min(100, Math.max(0, parseInt(payload.batteryPct, 10)))
+    : 100;
+
+  return await prisma.studentLocation.create({
+    data: {
+      tenantId: tid,
+      studentId: sid,
+      latitude: lat,
+      longitude: lng,
+      speed: speedVal,
+      batteryPct: batteryVal
+    }
+  });
 };
 
-const getLiveStudentLocations = async (tenantId) => {
-  try {
-    const locations = await prisma.studentLocation.findMany({
-      where: { tenantId: parseInt(tenantId, 10) },
-      orderBy: { updatedAt: 'desc' },
-      take: 50
-    });
-    if (locations && locations.length > 0) return locations;
-  } catch (err) {
-    console.warn("Live student locations db notice:", err.message);
+const getLiveStudentLocations = async (tenantId, actorUser = null) => {
+  const tid = parseInt(tenantId, 10) || 1;
+  const role = String(actorUser?.role || '').trim().toUpperCase();
+  const where = { tenantId: tid };
+
+  if (role === 'STUDENT') {
+    const selfId = parseInt(actorUser?.id, 10);
+    if (!Number.isInteger(selfId) || selfId <= 0) return [];
+    where.studentId = selfId;
+  } else if (role === 'PARENT') {
+    const wardIds = await resolveParentWardIds(tid, actorUser);
+    if (wardIds.length === 0) return [];
+    where.studentId = { in: wardIds };
   }
-  return [
-    {
-      id: 1,
-      studentId: 101,
-      latitude: 5.6037,
-      longitude: -0.1870,
-      speed: 1.2,
-      batteryPct: 88,
-      updatedAt: new Date().toISOString()
-    }
-  ];
+
+  return await prisma.studentLocation.findMany({
+    where,
+    orderBy: { updatedAt: 'desc' },
+    take: 50
+  });
 };
 
 const getGeofences = async (tenantId) => {
-  try {
-    const fences = await prisma.geofence.findMany({
-      where: { tenantId: parseInt(tenantId, 10) }
-    });
-    if (fences && fences.length > 0) return fences;
-  } catch (err) {
-    console.warn("Geofences db notice:", err.message);
-  }
-  return [
-    {
-      id: 1,
-      tenantId: parseInt(tenantId, 10),
-      name: "Main Campus Perimeter",
-      centerLat: 5.6037,
-      centerLng: -0.1870,
-      radiusMeters: 800
-    }
-  ];
+  const tid = parseInt(tenantId, 10) || 1;
+  return await prisma.geofence.findMany({
+    where: { tenantId: tid },
+    orderBy: { id: 'desc' }
+  });
 };
 
-const createGeofence = async (tenantId, data) => {
-  try {
-    return await prisma.geofence.create({
-      data: {
-        tenantId: parseInt(tenantId, 10),
-        name: data.name,
-        centerLat: parseFloat(data.centerLat),
-        centerLng: parseFloat(data.centerLng),
-        radiusMeters: parseFloat(data.radiusMeters || 500)
-      }
-    });
-  } catch (err) {
-    console.warn("Create geofence db notice:", err.message);
-    return {
-      id: Date.now(),
-      tenantId: parseInt(tenantId, 10),
-      name: data.name,
-      centerLat: parseFloat(data.centerLat),
-      centerLng: parseFloat(data.centerLng),
-      radiusMeters: parseFloat(data.radiusMeters || 500)
-    };
+const createGeofence = async (tenantId, data = {}) => {
+  const tid = parseInt(tenantId, 10) || 1;
+  const name = String(data.name || '').trim();
+  const centerLat = Number(data.centerLat);
+  const centerLng = Number(data.centerLng);
+  const radiusMeters = data.radiusMeters !== undefined && data.radiusMeters !== null ? Number(data.radiusMeters) : 500;
+
+  if (!name || name.length < 2) {
+    throw new AppError('A valid geofence name is required.', 400);
   }
+  if (!Number.isFinite(centerLat) || centerLat < -90 || centerLat > 90 || !Number.isFinite(centerLng) || centerLng < -180 || centerLng > 180) {
+    throw new AppError('Valid numeric centerLat (-90..90) and centerLng (-180..180) are required.', 400);
+  }
+  if (!Number.isFinite(radiusMeters) || radiusMeters <= 0 || radiusMeters > 50000) {
+    throw new AppError('Geofence radiusMeters must be a positive number up to 50000.', 400);
+  }
+
+  return await prisma.geofence.create({
+    data: {
+      tenantId: tid,
+      name,
+      centerLat,
+      centerLng,
+      radiusMeters
+    }
+  });
 };
 
 const locateEmergency = async (tenantId, query) => {
-  const searchTerm = (query || '').trim();
-  let user = null;
-  let location = null;
-  let branch = {
-    branchName: "Accra Central Campus",
-    latitude: 5.6037,
-    longitude: -0.1870
-  };
-
-  try {
-    user = await prisma.user.findFirst({
-      where: {
-        OR: [
-          { email: { contains: searchTerm, mode: 'insensitive' } },
-          { firstName: { contains: searchTerm, mode: 'insensitive' } },
-          { lastName: { contains: searchTerm, mode: 'insensitive' } },
-          { username: { contains: searchTerm, mode: 'insensitive' } }
-        ]
-      },
-      include: { tenant: true }
-    });
-
-    if (user) {
-      location = await prisma.studentLocation.findFirst({
-        where: { studentId: user.id },
-        orderBy: { updatedAt: 'desc' }
-      });
-    }
-
-    const dbBranch = await prisma.tenantLocation.findFirst({
-      where: { tenantId: user?.tenantId || (tenantId ? parseInt(tenantId, 10) : 1) }
-    });
-    if (dbBranch) branch = dbBranch;
-  } catch (err) {
-    console.warn("Emergency locator lookup notice:", err.message);
+  const tid = parseInt(tenantId, 10) || 1;
+  const searchTerm = String(query || '').trim();
+  if (!searchTerm) {
+    throw new AppError('A search query (student/guardian name, username, or email) is required.', 400);
   }
 
-  const geoFallback = resolveWorldwideLocation(searchTerm);
-  const finalLat = location?.latitude || (user ? branch.latitude : geoFallback.latitude);
-  const finalLng = location?.longitude || (user ? branch.longitude : geoFallback.longitude);
+  // Strictly scoped to the authenticated caller's tenantId — zero cross-tenant leakage
+  const user = await prisma.user.findFirst({
+    where: {
+      tenantId: tid,
+      isDeleted: false,
+      OR: [
+        { email: { contains: searchTerm, mode: 'insensitive' } },
+        { firstName: { contains: searchTerm, mode: 'insensitive' } },
+        { lastName: { contains: searchTerm, mode: 'insensitive' } },
+        { username: { contains: searchTerm, mode: 'insensitive' } }
+      ]
+    },
+    select: {
+      id: true,
+      tenantId: true,
+      firstName: true,
+      lastName: true,
+      email: true,
+      role: true,
+      tenant: { select: { id: true, name: true } }
+    }
+  });
+
+  if (!user) {
+    throw new AppError(`No matching institutional record found for "${searchTerm}" in your school.`, 404);
+  }
+
+  const [location, branch, parentLink] = await Promise.all([
+    prisma.studentLocation.findFirst({
+      where: { tenantId: tid, studentId: user.id },
+      orderBy: { updatedAt: 'desc' }
+    }),
+    prisma.tenantLocation.findFirst({
+      where: { tenantId: tid }
+    }),
+    prisma.parentStudentLink.findFirst({
+      where: { tenantId: tid, OR: [{ studentId: user.id }, { parentId: user.id }] },
+      include: {
+        parent: { select: { id: true, firstName: true, lastName: true, email: true } },
+        student: { select: { id: true, firstName: true, lastName: true } }
+      }
+    })
+  ]);
+
+  const finalLat = location?.latitude ?? parentLink?.latitude ?? branch?.latitude ?? null;
+  const finalLng = location?.longitude ?? parentLink?.longitude ?? branch?.longitude ?? null;
 
   return {
     query: searchTerm,
-    matchedGuardian: user ? {
-      id: user.id,
-      name: `${user.firstName || ''} ${user.lastName || ''}`.trim() || user.email,
-      role: user.role,
-      email: user.email,
-      phone: searchTerm || "+233-24-455-0199"
-    } : {
-      name: `Parent / Guardian (${searchTerm || 'Global'})`,
-      phone: searchTerm || "+233-24-455-0199",
-      role: "PARENT",
-      address: geoFallback.address,
-      country: geoFallback.country,
-      city: geoFallback.city
-    },
-    matchedStudent: {
-      name: user?.role === 'STUDENT' ? `${user.firstName} ${user.lastName}` : "Alex Student (Grade 10-A)",
-      schoolBranch: user ? branch.branchName : `${geoFallback.city} International Campus Enclave`,
-      coordinates: { latitude: finalLat, longitude: finalLng },
-      batteryPct: location?.batteryPct || 92,
-      lastDetected: location?.updatedAt || new Date().toISOString()
-    },
-    nearestSupportTeam: {
-      name: "Campus Emergency Rapid Response Team",
-      distanceKm: 0.8,
-      contact: "+233-800-EMERGENCY",
-      status: "ON_STANDBY"
-    },
+    matchedGuardian: parentLink?.parent
+      ? {
+          id: parentLink.parent.id,
+          name: `${parentLink.parent.firstName || ''} ${parentLink.parent.lastName || ''}`.trim() || parentLink.parent.email,
+          role: parentLink.relationship || 'PARENT',
+          email: parentLink.parent.email,
+          phone: parentLink.emergencyPhone || null
+        }
+      : {
+          id: user.id,
+          name: `${user.firstName || ''} ${user.lastName || ''}`.trim() || user.email,
+          role: user.role,
+          email: user.email,
+          phone: null
+        },
+    matchedStudent: parentLink?.student
+      ? {
+          id: parentLink.student.id,
+          name: `${parentLink.student.firstName || ''} ${parentLink.student.lastName || ''}`.trim(),
+          schoolBranch: branch?.branchName || user.tenant?.name || 'Registered Campus',
+          coordinates: finalLat !== null && finalLng !== null ? { latitude: finalLat, longitude: finalLng } : null,
+          batteryPct: location?.batteryPct ?? null,
+          lastDetected: location?.updatedAt || null
+        }
+      : {
+          id: user.id,
+          name: `${user.firstName || ''} ${user.lastName || ''}`.trim() || user.email,
+          schoolBranch: branch?.branchName || user.tenant?.name || 'Registered Campus',
+          coordinates: finalLat !== null && finalLng !== null ? { latitude: finalLat, longitude: finalLng } : null,
+          batteryPct: location?.batteryPct ?? null,
+          lastDetected: location?.updatedAt || null
+        },
     emergencyAction: {
-      status: "DISPATCH_READY",
+      status: finalLat !== null && finalLng !== null ? 'GPS_COORDINATES_AVAILABLE' : 'REGISTERED_RECORD_FOUND',
       smsAlertSent: false
     }
   };
 };
 
 const getTenantPins = async (tenantId) => {
-  try {
-    const pins = await prisma.tenantLocation.findMany({
-      where: tenantId ? { tenantId: parseInt(tenantId, 10) } : undefined
-    });
-    if (pins.length === 0) {
-      return [
-        { id: 1, branchName: "Kampala Main Campus", latitude: 0.3476, longitude: 32.5825, activeStudents: 1450, city: "Kampala", country: "Uganda" },
-        { id: 2, branchName: "Entebbe Science Campus", latitude: 0.0512, longitude: 32.4637, activeStudents: 820, city: "Entebbe", country: "Uganda" }
-      ];
-    }
-    return pins;
-  } catch (err) {
-    console.warn("Tenant pins db lookup notice:", err.message);
-    return [
-      { id: 1, branchName: "Kampala Main Campus", latitude: 0.3476, longitude: 32.5825, activeStudents: 1450, city: "Kampala", country: "Uganda" },
-      { id: 2, branchName: "Entebbe Science Campus", latitude: 0.0512, longitude: 32.4637, activeStudents: 820, city: "Entebbe", country: "Uganda" }
-    ];
-  }
+  const tid = tenantId ? parseInt(tenantId, 10) : null;
+  return await prisma.tenantLocation.findMany({
+    where: Number.isInteger(tid) && tid > 0 ? { tenantId: tid } : undefined,
+    orderBy: { id: 'asc' }
+  });
 };
 
 module.exports = {

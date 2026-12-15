@@ -17,8 +17,13 @@ async function linkParentStudent(req, res, next) {
 }
 
 const STAFF_PARENT_VIEW_ROLES = new Set([
-  'SUPER_ADMIN', 'ADMIN', 'HEADMASTER', 'PRINCIPAL',
+  'SUPER_ADMIN', 'ADMIN', 'HEADMASTER', 'PRINCIPAL', 'CHANCELLOR',
   'TEACHER', 'SECRETARY', 'HR', 'ACCOUNTANT', 'DEVELOPER'
+]);
+
+const CHILD_OVERVIEW_STAFF_ROLES = new Set([
+  'SUPER_ADMIN', 'ADMIN', 'HEADMASTER', 'PRINCIPAL', 'CHANCELLOR',
+  'TEACHER', 'SECRETARY', 'CLINIC_DOCTOR', 'CLINIC_NURSE', 'DEVELOPER'
 ]);
 
 async function getMyChildren(req, res, next) {
@@ -57,7 +62,16 @@ async function getMyChildren(req, res, next) {
 
 async function getChildOverview(req, res, next) {
   try {
-    const parentId = req.user.role === 'PARENT' ? req.user.id : (req.query.parentId || req.user.id);
+    const role = String(req.user?.role || '').trim().toUpperCase();
+    if (role !== 'PARENT' && role !== 'STUDENT' && !CHILD_OVERVIEW_STAFF_ROLES.has(role)) {
+      return res.status(403).json({
+        success: false,
+        status: 'fail',
+        code: 'AUTH_FORBIDDEN',
+        message: 'Access denied: You are not authorized to inspect private child academic and guardian records.'
+      });
+    }
+    const parentId = role === 'PARENT' ? req.user.id : (req.query.parentId || req.user.id);
     const overview = await service.getChildOverview(req.tenantId, parentId, req.params.studentId, req.user);
     res.status(200).json({
       status: 'success',

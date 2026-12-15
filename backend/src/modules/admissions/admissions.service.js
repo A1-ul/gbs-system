@@ -69,7 +69,7 @@ async function createInquiry(tenantId, payload, user) {
     payload.email ||
     payload.parentEmail ||
     user?.email ||
-    'guardian@gbs.edu';
+    '';
   const effGuardianPhone = guardianPhone || payload.phone || payload.parentPhone || user?.phone || '';
 
   if (!studentFirstName || !studentLastName) {
@@ -653,6 +653,9 @@ async function getApplications(tenantId, query = {}, actorUser = null) {
 async function getApplicationById(tenantId, applicationId, actorUser = null) {
   const tid = parseInt(tenantId, 10);
   const aid = parseInt(applicationId, 10);
+  if (!Number.isInteger(aid) || aid <= 0) {
+    throw new AppError(`Invalid admission application ID: ${applicationId}.`, 400);
+  }
 
   const application = await prisma.admissionApplication.findFirst({
     where: { id: aid, tenantId: tid },

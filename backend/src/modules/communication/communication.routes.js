@@ -224,13 +224,48 @@ router.post('/email', (req, res) => {
 });
 router.get('/direct-messages', communicationController.getDirectConversations);
 
-// 4b. Recorded Voice Notes Persistence & Retrieval (Exact audio payload)
+// 4b. Recorded Voice Notes Persistence & Retrieval (Exact audio payload, role-scoped privacy)
 router.get('/voice-notes', (req, res) => {
   const store = readPersistentStore();
   const tid = String(req.tenantId || req.user?.tenantId || '1');
-  const notes = (store.voiceNotes || []).filter(
+  const role = String(req.user?.role || '').trim().toUpperCase();
+  const uid = String(req.user?.id || '');
+  const uEmail = String(req.user?.email || '').trim().toLowerCase();
+
+  let notes = (store.voiceNotes || []).filter(
     (v) => String(v.tenantId || '1') === tid
   );
+
+  // Strict privacy scoping: Families/Students/Alumni cannot listen to private voice notes between other families and teachers
+  if (role === 'PARENT' || role === 'STUDENT' || role === 'ALUMNI') {
+    notes = notes.filter((v) => {
+      const isOwn =
+        (uid && String(v.senderId || '') === uid) ||
+        (uEmail && String(v.senderEmail || '').trim().toLowerCase() === uEmail);
+      if (isOwn) return true;
+
+      const isDirectRecipient =
+        (uid && String(v.recipientId || '') === uid) ||
+        (uEmail && String(v.recipientEmail || '').trim().toLowerCase() === uEmail);
+      if (isDirectRecipient) return true;
+
+      const rType = String(v.recipientType || '').trim().toUpperCase();
+      const recipText = String(v.recipient || '').trim().toLowerCase();
+      const isBroadcastAll =
+        rType === 'ALL' ||
+        rType === 'SCHOOL_COMMUNITY' ||
+        recipText === 'school community' ||
+        recipText === 'all' ||
+        recipText === 'everyone';
+      if (isBroadcastAll) return true;
+
+      if (role === 'PARENT' && (rType === 'PARENTS' || rType === 'PARENT' || recipText.includes('all parents'))) return true;
+      if (role === 'STUDENT' && (rType === 'STUDENTS' || rType === 'STUDENT' || recipText.includes('all students'))) return true;
+      if (role === 'ALUMNI' && (rType === 'ALUMNI' || recipText.includes('all alumni'))) return true;
+      return false;
+    });
+  }
+
   res.status(200).json({
     success: true,
     status: 'success',
@@ -257,8 +292,12 @@ router.post('/voice-notes', (req, res) => {
     id: body.id || vn.id || `VN-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
     tenantId: req.tenantId || req.user?.tenantId || 1,
     senderId: req.user?.id || 1,
+    senderEmail: req.user?.email || null,
     senderName: `${req.user?.firstName || ''} ${req.user?.lastName || ''}`.trim() || req.user?.name || body.senderName || req.user?.role || 'Portal User',
     senderRole: isDev ? (body.senderRole || vn.senderRole || callerRole || 'DEVELOPER') : (callerRole || 'USER'),
+    recipientType: body.recipientType || (body.recipientTeacher ? 'TEACHER' : 'ALL'),
+    recipientId: body.recipientId || null,
+    recipientEmail: body.recipientEmail || null,
     recipient: body.recipient || body.recipientTeacher || 'School Community',
     subject: body.subject || 'Recorded Voice Note',
     content: body.content || body.body || `🎙️ Voice Note (${vn.durationLabel || `${vn.duration || 1}s`})`,

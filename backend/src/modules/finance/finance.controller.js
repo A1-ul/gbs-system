@@ -14,14 +14,26 @@ const hasFinanceFullRead = (req, role) =>
 
 const resolveParentLinkedStudentIds = async (tenantId, user) => {
   const tid = parseInt(tenantId, 10) || 1;
+  const parentIds = new Set();
   const pid = parseInt(user?.id, 10);
-  if (!Number.isInteger(pid) || pid <= 0) return [];
+  if (Number.isInteger(pid) && pid > 0) parentIds.add(pid);
+  const email = String(user?.email || '').trim().toLowerCase();
+  if (email) {
+    try {
+      const dbParents = await prisma.user.findMany({
+        where: { tenantId: tid, email: { equals: email, mode: 'insensitive' }, isDeleted: false },
+        select: { id: true }
+      });
+      dbParents.forEach((p) => { if (Number.isInteger(Number(p.id))) parentIds.add(Number(p.id)); });
+    } catch { }
+  }
+  if (parentIds.size === 0) return [];
   try {
     const links = await prisma.parentStudentLink.findMany({
-      where: { tenantId: tid, parentId: pid },
+      where: { tenantId: tid, parentId: { in: Array.from(parentIds) } },
       select: { studentId: true }
     });
-    return links.map((l) => Number(l.studentId)).filter((n) => Number.isInteger(n) && n > 0);
+    return [...new Set(links.map((l) => Number(l.studentId)).filter((n) => Number.isInteger(n) && n > 0))];
   } catch {
     return [];
   }

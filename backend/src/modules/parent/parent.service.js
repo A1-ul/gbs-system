@@ -19,6 +19,48 @@ function getParentOpsBucket(store, tenantId) {
   };
 }
 
+/**
+ * Resolves all numeric Parent user IDs for the authenticated caller within `tid`,
+ * supporting both direct DB IDs and built-in master accounts matched by email.
+ */
+async function resolveEffectiveParentIds(tid, parentId, actorUser = null) {
+  const idSet = new Set();
+  const pid = parseInt(parentId, 10);
+  if (Number.isInteger(pid) && pid > 0) idSet.add(pid);
+  const actorPid = parseInt(actorUser?.id, 10);
+  if (Number.isInteger(actorPid) && actorPid > 0) idSet.add(actorPid);
+  const email = String(actorUser?.email || '').trim().toLowerCase();
+  if (email) {
+    try {
+      const dbParents = await prisma.user.findMany({
+        where: { tenantId: tid, email: { equals: email, mode: 'insensitive' }, isDeleted: false },
+        select: { id: true }
+      });
+      for (const p of dbParents) {
+        if (Number.isInteger(Number(p.id)) && Number(p.id) > 0) idSet.add(Number(p.id));
+      }
+    } catch { }
+  }
+  return Array.from(idSet);
+}
+
+function mirrorTranscriptToTeacherBucket(curr, tidKey, record) {
+  if (!curr.teacherOpsByTenant || typeof curr.teacherOpsByTenant !== 'object') {
+    curr.teacherOpsByTenant = {};
+  }
+  const existingT = curr.teacherOpsByTenant[tidKey] && typeof curr.teacherOpsByTenant[tidKey] === 'object'
+    ? curr.teacherOpsByTenant[tidKey]
+    : {};
+  const prevList = Array.isArray(existingT.transcriptRequests) ? existingT.transcriptRequests : [];
+  const filtered = prevList.filter(
+    (r) => String(r.id) !== String(record.id) && (!record.trackingNumber || String(r.trackingNumber || '') !== String(record.trackingNumber))
+  );
+  curr.teacherOpsByTenant[tidKey] = {
+    ...existingT,
+    transcriptRequests: [record, ...filtered].slice(0, 500)
+  };
+}
+
 function mutateParentOpsBucket(tenantId, mutator) {
   const key = String(tenantId || 1);
   let returnVal = null;
@@ -147,10 +189,30 @@ async function linkParentStudent(tenantId, payload, adminUser) {
 
   const pid = parseInt(parentId, 10);
   const sid = parseInt(studentId, 10);
+  if (!Number.isInteger(pid) || pid <= 0 || !Number.isInteger(sid) || sid <= 0) {
+    throw new AppError('Valid positive numeric parentId and studentId are required.', 400);
+  }
+
+  let parsedLat = undefined;
+  let parsedLng = undefined;
+  if (latitude !== undefined && latitude !== null && String(latitude).trim() !== '') {
+    const n = Number(latitude);
+    if (!Number.isFinite(n) || n < -90 || n > 90) {
+      throw new AppError('Valid numeric latitude between -90 and 90 is required.', 400);
+    }
+    parsedLat = n;
+  }
+  if (longitude !== undefined && longitude !== null && String(longitude).trim() !== '') {
+    const n = Number(longitude);
+    if (!Number.isFinite(n) || n < -180 || n > 180) {
+      throw new AppError('Valid numeric longitude between -180 and 180 is required.', 400);
+    }
+    parsedLng = n;
+  }
 
   // 1. Validate Parent
   const parent = await prisma.user.findFirst({
-    where: { id: pid, tenantId: tid, role: 'PARENT' }
+    where: { id: pid, tenantId: tid, role: 'PARENT', isDeleted: false }
   });
   if (!parent) {
     throw new AppError(`Parent user ID ${parentId} not found in this organization.`, 404);
@@ -158,7 +220,7 @@ async function linkParentStudent(tenantId, payload, adminUser) {
 
   // 2. Validate Student
   const student = await prisma.user.findFirst({
-    where: { id: sid, tenantId: tid, role: 'STUDENT' }
+    where: { id: sid, tenantId: tid, role: 'STUDENT', isDeleted: false }
   });
   if (!student) {
     throw new AppError(`Student user ID ${studentId} not found in this organization.`, 404);
@@ -179,8 +241,8 @@ async function linkParentStudent(tenantId, payload, adminUser) {
           isPrimaryContact: Boolean(isPrimaryContact),
           emergencyPhone: emergencyPhone || existing.emergencyPhone,
           address: address || existing.address,
-          latitude: latitude !== undefined ? parseFloat(latitude) : existing.latitude,
-          longitude: longitude !== undefined ? parseFloat(longitude) : existing.longitude
+          latitude: parsedLat !== undefined ? parsedLat : existing.latitude,
+          longitude: parsedLng !== undefined ? parsedLng : existing.longitude
         }
       });
     } else {
@@ -193,8 +255,8 @@ async function linkParentStudent(tenantId, payload, adminUser) {
           isPrimaryContact: Boolean(isPrimaryContact),
           emergencyPhone: emergencyPhone ? String(emergencyPhone).trim() : null,
           address: address ? String(address).trim() : null,
-          latitude: latitude !== undefined && latitude !== null && Number.isFinite(parseFloat(latitude)) ? parseFloat(latitude) : null,
-          longitude: longitude !== undefined && longitude !== null && Number.isFinite(parseFloat(longitude)) ? parseFloat(longitude) : null
+          latitude: parsedLat !== undefined ? parsedLat : null,
+          longitude: parsedLng !== undefined ? parsedLng : null
         }
       });
     }
@@ -218,25 +280,38 @@ async function linkParentStudent(tenantId, payload, adminUser) {
 /**
  * Retrieve children linked to a parent user
  */
-async function getParentChildren(tenantId, parentId, { isDemo = false } = {}) {
+async function getParentChildren(tenantId, parentId, { isDemo = false, actorUser = null } = {}) {
   const tid = parseInt(tenantId, 10);
-  const pid = parseInt(parentId, 10);
+  const parentIds = await resolveEffectiveParentIds(tid, parentId, actorUser);
+  const pid = parentIds[0] || parseInt(parentId, 10) || 0;
 
-  let links = await prisma.parentStudentLink.findMany({
-    where: { tenantId: tid, parentId: pid },
-    include: {
-      student: {
-        select: {
-          id: true,
-          firstName: true,
-          lastName: true,
-          email: true,
-          role: true,
-          isActive: true
+  let links = parentIds.length > 0
+    ? await prisma.parentStudentLink.findMany({
+        where: { tenantId: tid, parentId: { in: parentIds } },
+        include: {
+          student: {
+            select: {
+              id: true,
+              firstName: true,
+              lastName: true,
+              email: true,
+              role: true,
+              isActive: true
+            }
+          }
         }
-      }
-    }
-  });
+      })
+    : [];
+
+  // Deduplicate by studentId in case both master & DB parent IDs returned links
+  if (links.length > 1) {
+    const seenStu = new Set();
+    links = links.filter((l) => {
+      if (!l.student?.id || seenStu.has(l.student.id)) return false;
+      seenStu.add(l.student.id);
+      return true;
+    });
+  }
 
   // Auto-link sample demo wards STRICTLY in Demo Sandbox on Tenant 1 — NEVER auto-link unrelated students in Live Production!
   if (links.length === 0 && isDemo && tid === 1) {
@@ -298,7 +373,7 @@ async function getParentChildren(tenantId, parentId, { isDemo = false } = {}) {
     links.map(async (link) => {
       const studentId = link.student.id;
 
-      // Find enrolled class & homeroom / class teacher
+      // Find enrolled class & homeroom / class teacher via valid Prisma schema relations
       const enrollment = await prisma.classEnrollment.findFirst({
         where: { tenantId: tid, studentId, status: 'ACTIVE' },
         include: {
@@ -308,17 +383,16 @@ async function getParentChildren(tenantId, parentId, { isDemo = false } = {}) {
               name: true,
               code: true,
               gradeLevel: true,
-              teacher: { select: { id: true, firstName: true, lastName: true, email: true } }
+              timetableSlots: {
+                where: { teacherId: { not: null }, isActive: true },
+                take: 1,
+                select: {
+                  teacher: { select: { id: true, firstName: true, lastName: true, email: true } }
+                }
+              }
             }
           }
         }
-      }).catch(async () => {
-        return prisma.classEnrollment.findFirst({
-          where: { tenantId: tid, studentId, status: 'ACTIVE' },
-          include: {
-            class: { select: { id: true, name: true, code: true, gradeLevel: true } }
-          }
-        });
       });
 
       // Honest attendance stats (zero fabricated defaults when 0 sessions exist)
@@ -346,11 +420,12 @@ async function getParentChildren(tenantId, parentId, { isDemo = false } = {}) {
       const grades = collectStudentPublishedGrades(store, tid, studentId, link.student.email);
       const gpa = computeGpaFromGrades(grades);
 
-      const classTeacher = enrollment?.class?.teacher
+      const slotTeacher = enrollment?.class?.timetableSlots?.[0]?.teacher || null;
+      const classTeacher = slotTeacher
         ? {
-            id: enrollment.class.teacher.id,
-            name: `${enrollment.class.teacher.firstName || ''} ${enrollment.class.teacher.lastName || ''}`.trim(),
-            email: enrollment.class.teacher.email
+            id: slotTeacher.id,
+            name: `${slotTeacher.firstName || ''} ${slotTeacher.lastName || ''}`.trim(),
+            email: slotTeacher.email
           }
         : null;
 
@@ -412,9 +487,14 @@ async function getChildOverview(tenantId, parentId, studentId, actorUser = null)
   }
 
   // Strict Parent Privacy Check: A PARENT may ONLY inspect students officially linked to them
-  const link = await prisma.parentStudentLink.findFirst({
-    where: { tenantId: tid, parentId: pid, studentId: sid }
-  });
+  const effectiveParentIds = actorRole === 'PARENT'
+    ? await resolveEffectiveParentIds(tid, pid, actorUser)
+    : (Number.isInteger(pid) && pid > 0 ? [pid] : []);
+  const link = effectiveParentIds.length > 0
+    ? await prisma.parentStudentLink.findFirst({
+        where: { tenantId: tid, parentId: { in: effectiveParentIds }, studentId: sid }
+      })
+    : null;
   if (actorRole === 'PARENT' && !link) {
     throw new AppError('Access denied: You can only view records for your own linked children.', 403);
   }
@@ -559,15 +639,24 @@ async function updateLiveLocation(tenantId, parentUser, locationData = {}) {
       bucket.liveLocations[String(parentUser.id)] = entry;
     });
 
-    // Update in UserRegistrationProfile if exists
-    await prisma.userRegistrationProfile.updateMany({
-      where: { userId: parentUser.id },
-      data: {
-        latitude: lat,
-        longitude: lng,
-        address: entry.address
-      }
-    }).catch(() => { });
+    const effectiveParentIds = await resolveEffectiveParentIds(tid, parentUser.id, parentUser);
+    if (effectiveParentIds.length > 0) {
+      await prisma.parentStudentLink.updateMany({
+        where: { tenantId: tid, parentId: { in: effectiveParentIds } },
+        data: {
+          latitude: lat,
+          longitude: lng,
+          address: entry.address
+        }
+      }).catch(() => { });
+
+      await prisma.userRegistrationProfile.updateMany({
+        where: { userId: { in: effectiveParentIds } },
+        data: {
+          residentialAddress: entry.address
+        }
+      }).catch(() => { });
+    }
   }
 
   return entry;
@@ -584,10 +673,13 @@ async function getMyLiveLocation(tenantId, parentUser) {
   const bucket = getParentOpsBucket(store, tid);
   if (bucket.liveLocations[uid]) return bucket.liveLocations[uid];
   if (liveParentLocations.has(uid)) return liveParentLocations.get(uid);
-  const link = await prisma.parentStudentLink.findFirst({
-    where: { tenantId: tid, parentId: parseInt(uid, 10) || 0, latitude: { not: null }, longitude: { not: null } },
-    select: { latitude: true, longitude: true, address: true, emergencyPhone: true, updatedAt: true }
-  }).catch(() => null);
+  const effectiveParentIds = await resolveEffectiveParentIds(tid, uid, parentUser);
+  const link = effectiveParentIds.length > 0
+    ? await prisma.parentStudentLink.findFirst({
+        where: { tenantId: tid, parentId: { in: effectiveParentIds }, latitude: { not: null }, longitude: { not: null } },
+        select: { latitude: true, longitude: true, address: true, emergencyPhone: true, updatedAt: true }
+      }).catch(() => null)
+    : null;
   if (link && Number.isFinite(Number(link.latitude)) && Number.isFinite(Number(link.longitude))) {
     return {
       tenantId: tid,
@@ -700,7 +792,7 @@ async function searchEmergencyContact(tenantId, searchPhone, adminUser) {
       results.push({
         linkId: admissionMatch.id,
         guardianName: admissionMatch.guardianName || 'Registered Applicant Guardian',
-        guardianEmail: admissionMatch.guardianEmail || 'guardian@gbs.edu',
+        guardianEmail: admissionMatch.guardianEmail || null,
         guardianRole: admissionMatch.guardianRelationship || 'PARENT / GUARDIAN',
         emergencyPhone: admissionMatch.guardianPhone || rawTerm,
         studentName: `${admissionMatch.studentFirstName} ${admissionMatch.studentLastName}`,
@@ -737,23 +829,26 @@ async function searchEmergencyContact(tenantId, searchPhone, adminUser) {
     }).catch(() => []);
 
     for (const prof of matchingProfiles) {
+      const liveFix =
+        persistedBucket.liveLocations[String(prof.userId)] ||
+        liveParentLocations.get(String(prof.userId));
       results.push({
         linkId: prof.id,
         guardianName: `${prof.user?.firstName || 'Registered'} ${prof.user?.lastName || 'Parent'}`,
-        guardianEmail: prof.user?.email || 'guardian@gbs.edu',
+        guardianEmail: prof.user?.email || null,
         guardianRole: 'GUARDIAN / PARENT',
         emergencyPhone: prof.phone || prof.whatsappPhone || prof.emergencyContactPhone || rawTerm,
         studentName: 'Ward of ' + (prof.user?.firstName || 'Parent'),
         studentId: prof.userId,
         studentClass: 'Registered Parent Account',
         institutionName: tenant?.name || 'Registered School Institution',
-        address: prof.address || geoData.address,
+        address: liveFix?.address || prof.residentialAddress || geoData.address,
         coordinates: {
-          latitude: prof.latitude ?? geoData.latitude,
-          longitude: prof.longitude ?? geoData.longitude
+          latitude: liveFix?.latitude ?? geoData.latitude,
+          longitude: liveFix?.longitude ?? geoData.longitude
         },
-        liveLocationStatus: prof.latitude ? 'ACTIVE_GPS_LOCK' : 'REGISTERED_PROFILE',
-        lastUpdated: new Date().toISOString()
+        liveLocationStatus: liveFix ? 'ACTIVE_GPS_LOCK' : 'REGISTERED_PROFILE',
+        lastUpdated: liveFix?.updatedAt || new Date().toISOString()
       });
     }
   }
@@ -794,17 +889,36 @@ async function getTranscriptRequests(tenantId, actorUser) {
   const tid = parseInt(tenantId, 10) || 1;
   const store = readPersistentStore();
   const bucket = getParentOpsBucket(store, tid);
+  const teacherReqs = Array.isArray(store?.teacherOpsByTenant?.[String(tid)]?.transcriptRequests)
+    ? store.teacherOpsByTenant[String(tid)].transcriptRequests
+    : [];
+
+  // Merge both Parent Ops & Teacher Ops transcript buckets (preferring RELEASED_TO_PARENT status)
+  const mergedMap = new Map();
+  for (const r of [...bucket.transcriptRequests, ...teacherReqs]) {
+    if (!r) continue;
+    const key = String(r.trackingNumber || r.id || '');
+    if (!key) continue;
+    const prev = mergedMap.get(key);
+    if (!prev || (r.status === 'RELEASED_TO_PARENT' && prev.status !== 'RELEASED_TO_PARENT')) {
+      mergedMap.set(key, r);
+    }
+  }
+  const merged = Array.from(mergedMap.values()).sort(
+    (a, b) => new Date(b.createdAt || b.requestedAt || 0).getTime() - new Date(a.createdAt || a.requestedAt || 0).getTime()
+  );
+
   const role = String(actorUser?.role || '').toUpperCase();
   if (role === 'PARENT') {
     const uid = String(actorUser?.id || '');
     const uEmail = String(actorUser?.email || '').trim().toLowerCase();
-    return bucket.transcriptRequests.filter(
+    return merged.filter(
       (r) =>
         (uid && String(r.parentUserId || '') === uid) ||
         (uEmail && String(r.parentEmail || '').trim().toLowerCase() === uEmail)
     );
   }
-  return bucket.transcriptRequests;
+  return merged;
 }
 
 async function createTranscriptRequest(tenantId, actorUser, payload = {}) {
@@ -816,19 +930,42 @@ async function createTranscriptRequest(tenantId, actorUser, payload = {}) {
   }
 
   const role = String(actorUser?.role || '').toUpperCase();
-  const numericStudentId = payload.studentId ? parseInt(payload.studentId, 10) : null;
+  const hasRawStudentId = payload.studentId !== undefined && payload.studentId !== null && String(payload.studentId).trim() !== '';
+  let numericStudentId = hasRawStudentId ? parseInt(payload.studentId, 10) : null;
+  if (hasRawStudentId && (!Number.isInteger(numericStudentId) || numericStudentId <= 0)) {
+    throw new AppError('Valid numeric studentId is required for transcript requests.', 400);
+  }
+
   let verifiedStudentName = String(payload.studentName || '').trim();
   let verifiedGrade = String(payload.studentGrade || '').trim();
 
-  if (role === 'PARENT' && Number.isInteger(numericStudentId) && numericStudentId > 0) {
-    const link = await prisma.parentStudentLink.findFirst({
-      where: { tenantId: tid, parentId: parseInt(actorUser.id, 10) || 0, studentId: numericStudentId },
-      include: { student: { select: { id: true, firstName: true, lastName: true } } }
-    });
-    if (!link) {
-      throw new AppError('Access denied: Parents can only request academic transcripts for their own linked children.', 403);
+  if (role === 'PARENT') {
+    const parentIds = await resolveEffectiveParentIds(tid, actorUser?.id, actorUser);
+    if (Number.isInteger(numericStudentId) && numericStudentId > 0) {
+      const link = parentIds.length > 0
+        ? await prisma.parentStudentLink.findFirst({
+            where: { tenantId: tid, parentId: { in: parentIds }, studentId: numericStudentId },
+            include: { student: { select: { id: true, firstName: true, lastName: true } } }
+          })
+        : null;
+      if (!link) {
+        throw new AppError('Access denied: Parents can only request academic transcripts for their own linked children.', 403);
+      }
+      verifiedStudentName = `${link.student.firstName} ${link.student.lastName}`.trim();
+    } else {
+      // Never let a parent omit studentId to forge a transcript request for an unlinked ward
+      const firstLink = parentIds.length > 0
+        ? await prisma.parentStudentLink.findFirst({
+            where: { tenantId: tid, parentId: { in: parentIds } },
+            include: { student: { select: { id: true, firstName: true, lastName: true } } }
+          })
+        : null;
+      if (!firstLink) {
+        throw new AppError('A linked student ward is required before requesting an official academic transcript.', 400);
+      }
+      numericStudentId = firstLink.student.id;
+      verifiedStudentName = `${firstLink.student.firstName} ${firstLink.student.lastName}`.trim();
     }
-    verifiedStudentName = `${link.student.firstName} ${link.student.lastName}`.trim();
   }
 
   const now = new Date().toISOString();
@@ -856,8 +993,9 @@ async function createTranscriptRequest(tenantId, actorUser, payload = {}) {
     updatedAt: now
   };
 
-  mutateParentOpsBucket(tid, (bucket) => {
+  mutateParentOpsBucket(tid, (bucket, curr) => {
     bucket.transcriptRequests = [record, ...bucket.transcriptRequests].slice(0, 500);
+    mirrorTranscriptToTeacherBucket(curr, String(tid), record);
   });
 
   await prisma.auditLog.create({
@@ -877,18 +1015,27 @@ async function releaseTranscriptRequest(tenantId, requestId, adminUser, payload 
   const tid = parseInt(tenantId, 10) || 1;
   const now = new Date().toISOString();
   let updated = null;
-  mutateParentOpsBucket(tid, (bucket) => {
+  mutateParentOpsBucket(tid, (bucket, curr) => {
     const idx = bucket.transcriptRequests.findIndex((r) => String(r.id) === String(requestId) || String(r.trackingNumber) === String(requestId));
-    if (idx === -1) return;
+    let base = idx !== -1 ? bucket.transcriptRequests[idx] : null;
+    if (!base) {
+      const tList = Array.isArray(curr?.teacherOpsByTenant?.[String(tid)]?.transcriptRequests)
+        ? curr.teacherOpsByTenant[String(tid)].transcriptRequests
+        : [];
+      base = tList.find((r) => String(r.id) === String(requestId) || String(r.trackingNumber) === String(requestId)) || null;
+    }
+    if (!base) return;
     updated = {
-      ...bucket.transcriptRequests[idx],
+      ...base,
       status: 'RELEASED_TO_PARENT',
       verificationSeal: String(payload.verificationSeal || `SEAL-GBS-${Date.now().toString(36).toUpperCase()}`),
       releasedBy: `${adminUser?.firstName || ''} ${adminUser?.lastName || ''}`.trim() || adminUser?.email || 'Academic Directorate',
       releasedAt: now,
       updatedAt: now
     };
-    bucket.transcriptRequests[idx] = updated;
+    if (idx !== -1) bucket.transcriptRequests[idx] = updated;
+    else bucket.transcriptRequests = [updated, ...bucket.transcriptRequests].slice(0, 500);
+    mirrorTranscriptToTeacherBucket(curr, String(tid), updated);
   });
   if (!updated) {
     throw new AppError(`Transcript request ${requestId} not found.`, 404);
@@ -962,9 +1109,42 @@ async function restoreArchivedMeeting(tenantId, actorUser, meetingId) {
  */
 async function dispatchEmergencyAlert(tenantId, actorUser, payload = {}) {
   const tid = parseInt(tenantId, 10) || 1;
-  const lat = payload.latitude !== undefined && payload.latitude !== null ? Number(payload.latitude) : null;
-  const lng = payload.longitude !== undefined && payload.longitude !== null ? Number(payload.longitude) : null;
-  const hasCoords = Number.isFinite(lat) && lat >= -90 && lat <= 90 && Number.isFinite(lng) && lng >= -180 && lng <= 180;
+  const hasLat = payload.latitude !== undefined && payload.latitude !== null && String(payload.latitude).trim() !== '';
+  const hasLng = payload.longitude !== undefined && payload.longitude !== null && String(payload.longitude).trim() !== '';
+  let lat = null;
+  let lng = null;
+  if (hasLat || hasLng) {
+    lat = Number(payload.latitude);
+    lng = Number(payload.longitude);
+    if (!Number.isFinite(lat) || lat < -90 || lat > 90 || !Number.isFinite(lng) || lng < -180 || lng > 180) {
+      throw new AppError('If provided, GPS latitude (-90..90) and longitude (-180..180) must be valid coordinates.', 400);
+    }
+  }
+  const hasCoords = lat !== null && lng !== null;
+
+  let verifiedStudentId = null;
+  let verifiedStudentName = String(payload.studentName || '').trim() || null;
+  const hasRawSid = payload.studentId !== undefined && payload.studentId !== null && String(payload.studentId).trim() !== '';
+  if (hasRawSid) {
+    const sid = parseInt(payload.studentId, 10);
+    if (!Number.isInteger(sid) || sid <= 0) {
+      throw new AppError('Valid numeric studentId is required when specifying a ward on an emergency alert.', 400);
+    }
+    if (String(actorUser?.role || '').toUpperCase() === 'PARENT') {
+      const parentIds = await resolveEffectiveParentIds(tid, actorUser?.id, actorUser);
+      const link = parentIds.length > 0
+        ? await prisma.parentStudentLink.findFirst({
+            where: { tenantId: tid, parentId: { in: parentIds }, studentId: sid },
+            include: { student: { select: { firstName: true, lastName: true } } }
+          })
+        : null;
+      if (!link) {
+        throw new AppError('Access denied: Parents can only dispatch ward-specific security alerts for their own linked children.', 403);
+      }
+      verifiedStudentName = `${link.student.firstName} ${link.student.lastName}`.trim();
+    }
+    verifiedStudentId = sid;
+  }
 
   const now = new Date().toISOString();
   const alert = {
@@ -974,8 +1154,8 @@ async function dispatchEmergencyAlert(tenantId, actorUser, payload = {}) {
     parentName: `${actorUser?.firstName || ''} ${actorUser?.lastName || ''}`.trim() || actorUser?.email || 'Parent Guardian',
     parentEmail: actorUser?.email || null,
     parentPhone: String(payload.phone || actorUser?.phone || '').trim() || null,
-    studentId: payload.studentId ? parseInt(payload.studentId, 10) || null : null,
-    studentName: String(payload.studentName || '').trim() || null,
+    studentId: verifiedStudentId,
+    studentName: verifiedStudentName,
     latitude: hasCoords ? lat : null,
     longitude: hasCoords ? lng : null,
     address: String(payload.address || '').trim() || (hasCoords ? `GPS ${lat.toFixed(5)}, ${lng.toFixed(5)}` : 'Campus Security Alert (Location Pending)'),
@@ -1008,7 +1188,12 @@ async function getEmergencyAlerts(tenantId, actorUser) {
   const role = String(actorUser?.role || '').toUpperCase();
   if (role === 'PARENT') {
     const uid = String(actorUser?.id || '');
-    return bucket.emergencyAlerts.filter((a) => uid && String(a.parentUserId || '') === uid);
+    const uEmail = String(actorUser?.email || '').trim().toLowerCase();
+    return bucket.emergencyAlerts.filter(
+      (a) =>
+        (uid && String(a.parentUserId || '') === uid) ||
+        (uEmail && String(a.parentEmail || '').trim().toLowerCase() === uEmail)
+    );
   }
   return bucket.emergencyAlerts;
 }

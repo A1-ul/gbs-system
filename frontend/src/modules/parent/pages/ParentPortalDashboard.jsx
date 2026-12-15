@@ -1,10 +1,11 @@
 import React, { useState, useEffect } from 'react';
-import { getApiBaseUrl } from '../../../api/client/apiConfig';
+import { useNavigate } from 'react-router-dom';
+import apiClient from '../../../api/client/apiClient';
+import { clearAuthStorage } from '../../../utils/tokenStorage';
 import './ParentPortalDashboard.css';
 
-const API_BASE = getApiBaseUrl();
-
 export default function ParentPortalDashboard() {
+  const navigate = useNavigate();
   const [children, setChildren] = useState([]);
   const [selectedChildId, setSelectedChildId] = useState(null);
   const [childOverview, setChildOverview] = useState(null);
@@ -12,12 +13,14 @@ export default function ParentPortalDashboard() {
   const [loadingOverview, setLoadingOverview] = useState(false);
   const [error, setError] = useState(null);
 
-  const getHeaders = () => {
-    const token = localStorage.getItem('gbs_token');
-    return {
-      'Content-Type': 'application/json',
-      Authorization: token ? `Bearer ${token}` : ''
-    };
+  const handleAuthError = (err) => {
+    if (err?.response?.status === 401) {
+      clearAuthStorage();
+      sessionStorage.clear();
+      navigate('/login/parent');
+      return true;
+    }
+    return false;
   };
 
   // 1. Fetch all linked children
@@ -25,20 +28,16 @@ export default function ParentPortalDashboard() {
     try {
       setLoading(true);
       setError(null);
-      const res = await fetch(`${API_BASE}/parents/my-children`, { headers: getHeaders() });
-      const json = await res.json();
-      if (json.status === 'success') {
-        const list = json.data.children || [];
-        setChildren(list);
-        if (list.length > 0) {
-          setSelectedChildId(list[0].student.id);
-        }
-      } else {
-        throw new Error(json.message || 'Failed to load linked children');
+      const res = await apiClient.get('/parents/my-children');
+      const list = res.data?.data?.children || [];
+      setChildren(list);
+      if (list.length > 0) {
+        setSelectedChildId(list[0].student?.id || list[0].id);
       }
     } catch (err) {
+      if (handleAuthError(err)) return;
       console.error('Parent children fetch error:', err);
-      setError(err.message);
+      setError(err.response?.data?.message || err.message || 'Failed to load linked children');
     } finally {
       setLoading(false);
     }
@@ -49,14 +48,12 @@ export default function ParentPortalDashboard() {
     if (!studentId) return;
     try {
       setLoadingOverview(true);
-      const res = await fetch(`${API_BASE}/parents/children/${studentId}/overview`, {
-        headers: getHeaders()
-      });
-      const json = await res.json();
-      if (json.status === 'success') {
-        setChildOverview(json.data.overview);
+      const res = await apiClient.get(`/parents/children/${encodeURIComponent(studentId)}/overview`);
+      if (res.data?.data?.overview) {
+        setChildOverview(res.data.data.overview);
       }
     } catch (err) {
+      if (handleAuthError(err)) return;
       console.error('Child overview fetch error:', err);
     } finally {
       setLoadingOverview(false);
@@ -168,7 +165,7 @@ export default function ParentPortalDashboard() {
                         </span>
                       </div>
                       <div className="child-rate-pill">
-                        {c.metrics?.attendanceRate || 100}% Attendance
+                        {c.metrics?.attendanceRate !== null && c.metrics?.attendanceRate !== undefined ? `${c.metrics.attendanceRate}% Attendance` : 'No Attendance Yet'}
                       </div>
                     </button>
                   );
@@ -192,7 +189,9 @@ export default function ParentPortalDashboard() {
 
                   <div className="attendance-metric-display">
                     <div className="gauge-circle">
-                      <span className="gauge-val">{childOverview.attendance.attendanceRate}%</span>
+                      <span className="gauge-val">
+                        {childOverview.attendance.attendanceRate !== null && childOverview.attendance.attendanceRate !== undefined ? `${childOverview.attendance.attendanceRate}%` : '—'}
+                      </span>
                       <span className="gauge-lbl">Overall Rate</span>
                     </div>
 

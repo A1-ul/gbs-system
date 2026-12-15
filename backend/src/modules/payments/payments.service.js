@@ -229,17 +229,30 @@ async function resolveStudentInTenant(tenantId, studentIdentifier, requestingUse
       if (student) resolvedViaTenant1DemoAlias = true;
     }
   } else if (requestingUser?.role === 'PARENT') {
-    const link = await prisma.parentStudentLink.findFirst({
-      where: { tenantId: tid, parentId: parseInt(requestingUser.id, 10) || 4 }
-    }).catch(() => null);
+    const parentIdSet = new Set();
+    const rawPid = parseInt(requestingUser.id, 10);
+    if (Number.isInteger(rawPid) && rawPid > 0) parentIdSet.add(rawPid);
+    if (requestingUser.email) {
+      const dbParents = await prisma.user.findMany({
+        where: { tenantId: tid, email: { equals: String(requestingUser.email).trim(), mode: 'insensitive' }, isDeleted: false },
+        select: { id: true }
+      }).catch(() => []);
+      dbParents.forEach((p) => { if (Number.isInteger(Number(p.id))) parentIdSet.add(Number(p.id)); });
+    }
+    const parentIds = Array.from(parentIdSet);
+    const link = parentIds.length > 0
+      ? await prisma.parentStudentLink.findFirst({
+          where: { tenantId: tid, parentId: { in: parentIds } }
+        }).catch(() => null)
+      : null;
     if (link) {
       student = await prisma.user.findFirst({
         where: { id: link.studentId, tenantId: tid, isDeleted: false }
       }).catch(() => null);
     }
-    if (!student && requestingUser?.id) {
+    if (!student && parentIds.length > 0) {
       const regProf = await prisma.userRegistrationProfile.findFirst({
-        where: { userId: parseInt(requestingUser.id, 10) }
+        where: { userId: { in: parentIds } }
       }).catch(() => null);
       if (regProf?.linkedStudentId) {
         const lid = parseInt(regProf.linkedStudentId, 10);
@@ -316,22 +329,34 @@ async function resolveStudentInTenant(tenantId, studentIdentifier, requestingUse
 
   // Enforce parent role isolation: Parents may ONLY view or pay fee accounts of their own linked children
   if (requestingUser && String(requestingUser.role || '').toUpperCase() === 'PARENT' && !resolvedViaTenant1DemoAlias) {
+    const parentIdSet = new Set();
     const pid = parseInt(requestingUser.id, 10);
+    if (Number.isInteger(pid) && pid > 0) parentIdSet.add(pid);
+    if (requestingUser.email) {
+      const dbParents = await prisma.user.findMany({
+        where: { tenantId: tid, email: { equals: String(requestingUser.email).trim(), mode: 'insensitive' }, isDeleted: false },
+        select: { id: true }
+      }).catch(() => []);
+      dbParents.forEach((p) => { if (Number.isInteger(Number(p.id))) parentIdSet.add(Number(p.id)); });
+    }
+    const parentIds = Array.from(parentIdSet);
     const linkedStudentIds = new Set();
-    if (Number.isInteger(pid) && pid > 0) {
+    if (parentIds.length > 0) {
       const links = await prisma.parentStudentLink.findMany({
-        where: { tenantId: tid, parentId: pid },
+        where: { tenantId: tid, parentId: { in: parentIds } },
         select: { studentId: true }
       }).catch(() => []);
       links.forEach((l) => linkedStudentIds.add(Number(l.studentId)));
 
-      const regProf = await prisma.userRegistrationProfile.findFirst({
-        where: { userId: pid },
+      const regProfs = await prisma.userRegistrationProfile.findMany({
+        where: { userId: { in: parentIds } },
         select: { linkedStudentId: true }
-      }).catch(() => null);
-      if (regProf?.linkedStudentId && Number.isFinite(parseInt(regProf.linkedStudentId, 10))) {
-        linkedStudentIds.add(parseInt(regProf.linkedStudentId, 10));
-      }
+      }).catch(() => []);
+      regProfs.forEach((regProf) => {
+        if (regProf?.linkedStudentId && Number.isFinite(parseInt(regProf.linkedStudentId, 10))) {
+          linkedStudentIds.add(parseInt(regProf.linkedStudentId, 10));
+        }
+      });
     }
     if (requestingUser.email) {
       const admLinks = await prisma.admissionApplication.findMany({

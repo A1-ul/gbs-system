@@ -81,11 +81,28 @@ const getStudentAttendance = async (req, res, next) => {
     }
     if (role === 'PARENT') {
       const tid = parseInt(req.tenantId || req.user?.tenantId || 1, 10) || 1;
-      const pid = parseInt(req.user?.id, 10);
       const sid = parseInt(resolvedStudentId, 10);
-      const link = (Number.isInteger(pid) && Number.isInteger(sid))
+      if (!Number.isInteger(sid) || sid <= 0) {
+        return res.status(400).json({
+          success: false,
+          status: 'fail',
+          message: 'Valid positive numeric studentId is required.'
+        });
+      }
+      const parentIds = new Set();
+      const pid = parseInt(req.user?.id, 10);
+      if (Number.isInteger(pid) && pid > 0) parentIds.add(pid);
+      const email = String(req.user?.email || '').trim().toLowerCase();
+      if (email) {
+        const dbParents = await prisma.user.findMany({
+          where: { tenantId: tid, email: { equals: email, mode: 'insensitive' }, isDeleted: false },
+          select: { id: true }
+        }).catch(() => []);
+        dbParents.forEach((p) => { if (Number.isInteger(Number(p.id))) parentIds.add(Number(p.id)); });
+      }
+      const link = parentIds.size > 0
         ? await prisma.parentStudentLink.findFirst({
-            where: { tenantId: tid, parentId: pid, studentId: sid },
+            where: { tenantId: tid, parentId: { in: Array.from(parentIds) }, studentId: sid },
             select: { id: true }
           }).catch(() => null)
         : null;

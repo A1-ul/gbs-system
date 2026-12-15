@@ -25,11 +25,21 @@ router.use(protect);
 router.use(tenantStatusGuard);
 router.use(tenantIsolationGuard);
 
-router.post('/location', trackingController.updateLocation);
-router.get('/live', trackingController.getLiveLocations);
-router.get('/geofences', trackingController.getGeofences);
-router.post('/geofences', trackingController.createGeofence);
-router.get('/emergency-search', trackingController.locateEmergency);
+const TRACKING_LEADERSHIP_ROLES = [
+  'SUPER_ADMIN', 'ADMIN', 'HEADMASTER', 'PRINCIPAL', 'CHANCELLOR', 'DEVELOPER'
+];
+const TRACKING_EMERGENCY_STAFF_ROLES = [
+  ...TRACKING_LEADERSHIP_ROLES, 'TEACHER', 'SECRETARY', 'CLINIC_DOCTOR', 'CLINIC_NURSE'
+];
+const TRACKING_LOCATION_ROLES = [
+  ...TRACKING_EMERGENCY_STAFF_ROLES, 'PARENT', 'STUDENT', 'STAFF'
+];
+
+router.post('/location', restrictTo(...TRACKING_LOCATION_ROLES), trackingController.updateLocation);
+router.get('/live', restrictTo(...TRACKING_LOCATION_ROLES), trackingController.getLiveLocations);
+router.get('/geofences', restrictTo(...TRACKING_LOCATION_ROLES), trackingController.getGeofences);
+router.post('/geofences', restrictTo(...TRACKING_LEADERSHIP_ROLES), trackingController.createGeofence);
+router.get('/emergency-search', restrictTo(...TRACKING_EMERGENCY_STAFF_ROLES), trackingController.locateEmergency);
 
 // GBS LIVE MAP — Authorized Mobile Number Location Sharing & Real-Time Tracking
 router.post('/mobile-location/device/register', (req, res, next) => {

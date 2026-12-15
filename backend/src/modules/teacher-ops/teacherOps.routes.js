@@ -15,13 +15,27 @@ const PARENT_TEACHER_ROLES = [...TEACHER_WRITE_ROLES, 'PARENT'];
 
 async function resolveParentLinkedIdentities(tenantId, user) {
   const tid = parseInt(tenantId, 10) || 1;
-  const pid = parseInt(user?.id, 10);
   const ids = new Set();
   const emails = new Set();
-  if (!Number.isInteger(pid) || pid <= 0) return { ids, emails };
+  const parentIds = new Set();
+  const pid = parseInt(user?.id, 10);
+  if (Number.isInteger(pid) && pid > 0) parentIds.add(pid);
+  const uEmail = String(user?.email || '').trim().toLowerCase();
+  if (uEmail) {
+    try {
+      const dbParents = await prisma.user.findMany({
+        where: { tenantId: tid, email: { equals: uEmail, mode: 'insensitive' }, isDeleted: false },
+        select: { id: true }
+      });
+      for (const p of dbParents) {
+        if (Number.isInteger(Number(p.id)) && Number(p.id) > 0) parentIds.add(Number(p.id));
+      }
+    } catch { }
+  }
+  if (parentIds.size === 0) return { ids, emails };
   try {
     const links = await prisma.parentStudentLink.findMany({
-      where: { tenantId: tid, parentId: pid },
+      where: { tenantId: tid, parentId: { in: Array.from(parentIds) } },
       include: { student: { select: { id: true, email: true } } }
     });
     for (const l of links) {
@@ -438,14 +452,31 @@ router.patch('/submission-grades/:id', restrictTo(...TEACHER_WRITE_ROLES), (req,
 ============================================================================ */
 router.get('/transcript-releases', restrictTo(...PARENT_TEACHER_ROLES), (req, res) => {
   const store = readPersistentStore();
+  const tidKey = String(req.tenantId || 1);
   const bucket = getTenantBucket(store, req.tenantId);
+  const parentReqs = Array.isArray(store?.parentOpsByTenant?.[tidKey]?.transcriptRequests)
+    ? store.parentOpsByTenant[tidKey].transcriptRequests
+    : [];
+  const mergedMap = new Map();
+  for (const r of [...bucket.transcriptRequests, ...parentReqs]) {
+    if (!r) continue;
+    const key = String(r.trackingNumber || r.id || '');
+    if (!key) continue;
+    const prev = mergedMap.get(key);
+    if (!prev || (r.status === 'RELEASED_TO_PARENT' && prev.status !== 'RELEASED_TO_PARENT')) {
+      mergedMap.set(key, r);
+    }
+  }
+  const merged = Array.from(mergedMap.values()).sort(
+    (a, b) => new Date(b.createdAt || b.requestedAt || 0).getTime() - new Date(a.createdAt || a.requestedAt || 0).getTime()
+  );
   const role = String(req.user?.role || '').toUpperCase();
   const list = role === 'PARENT'
-    ? bucket.transcriptRequests.filter((t) =>
+    ? merged.filter((t) =>
       String(t.parentUserId || '') === String(req.user?.id || '') ||
       (t.parentEmail && req.user?.email && String(t.parentEmail).toLowerCase() === String(req.user.email).toLowerCase())
     )
-    : bucket.transcriptRequests;
+    : merged;
   return res.status(200).json({
     status: 'success',
     results: list.length,
@@ -496,11 +527,18 @@ router.patch('/transcript-releases/:id/release', restrictTo(...TEACHER_WRITE_ROL
   const actorName = resolveActorName(req.user);
   let released = null;
 
-  mutateTenantBucket(req.tenantId, (bucket) => {
-    const idx = bucket.transcriptRequests.findIndex((r) => String(r.id) === String(id));
+  mutateTenantBucket(req.tenantId, (bucket, curr) => {
+    const tidKey = String(req.tenantId || 1);
+    const idx = bucket.transcriptRequests.findIndex((r) => String(r.id) === String(id) || String(r.trackingNumber || '') === String(id));
+    const pList = Array.isArray(curr?.parentOpsByTenant?.[tidKey]?.transcriptRequests)
+      ? curr.parentOpsByTenant[tidKey].transcriptRequests
+      : [];
+    const pIdx = pList.findIndex((r) => String(r.id) === String(id) || String(r.trackingNumber || '') === String(id));
     const base = idx !== -1
       ? bucket.transcriptRequests[idx]
-      : (req.body?.fallbackRequest ? { ...req.body.fallbackRequest, id: String(id), tenantId: req.tenantId } : null);
+      : (pIdx !== -1
+          ? pList[pIdx]
+          : (req.body?.fallbackRequest ? { ...req.body.fallbackRequest, id: String(id), tenantId: req.tenantId } : null));
     if (!base) return;
     released = {
       ...base,
@@ -512,6 +550,20 @@ router.patch('/transcript-releases/:id/release', restrictTo(...TEACHER_WRITE_ROL
     };
     if (idx !== -1) bucket.transcriptRequests[idx] = released;
     else bucket.transcriptRequests = [released, ...bucket.transcriptRequests];
+
+    // Mirror release back into parentOpsByTenant so Parent Dashboard sees it immediately across devices
+    if (!curr.parentOpsByTenant || typeof curr.parentOpsByTenant !== 'object') curr.parentOpsByTenant = {};
+    const pBucket = curr.parentOpsByTenant[tidKey] && typeof curr.parentOpsByTenant[tidKey] === 'object'
+      ? curr.parentOpsByTenant[tidKey]
+      : { liveLocations: {}, transcriptRequests: [], archivedMeetingsByUser: {}, emergencyAlerts: [] };
+    const existingPReqs = Array.isArray(pBucket.transcriptRequests) ? pBucket.transcriptRequests : [];
+    const filteredPReqs = existingPReqs.filter(
+      (r) => String(r.id) !== String(released.id) && (!released.trackingNumber || String(r.trackingNumber || '') !== String(released.trackingNumber))
+    );
+    curr.parentOpsByTenant[tidKey] = {
+      ...pBucket,
+      transcriptRequests: [released, ...filteredPReqs].slice(0, 500)
+    };
   });
 
   if (!released) {

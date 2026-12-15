@@ -71,11 +71,17 @@ export default function ParentDashboard() {
       }
     };
     const onVoiceTab = (e) => { if (e?.detail?.tab) setActiveTab(e.detail.tab); };
+    const onGuideSwitchTab = (e) => {
+      const targetTab = e?.detail?.tabId || e?.detail?.tab;
+      if (targetTab) setActiveTab(targetTab);
+    };
     window.addEventListener("gbs_user_avatar_changed", handleAvatarChange);
     window.addEventListener("gbs_open_dashboard_tab", onVoiceTab);
+    window.addEventListener("gbs_guide_switch_tab", onGuideSwitchTab);
     return () => {
       window.removeEventListener("gbs_user_avatar_changed", handleAvatarChange);
       window.removeEventListener("gbs_open_dashboard_tab", onVoiceTab);
+      window.removeEventListener("gbs_guide_switch_tab", onGuideSwitchTab);
     };
   }, []);
 
@@ -108,12 +114,14 @@ export default function ParentDashboard() {
     window.addEventListener("gbs_school_name_updated", syncBranding);
     window.addEventListener("gbs_school_logo_updated", syncBranding);
     window.addEventListener("gbs_custom_logo_updated", syncBranding);
+    window.addEventListener("gbs_school_branding_updated", syncBranding);
 
     return () => {
       window.removeEventListener("storage", syncBranding);
       window.removeEventListener("gbs_school_name_updated", syncBranding);
       window.removeEventListener("gbs_school_logo_updated", syncBranding);
       window.removeEventListener("gbs_custom_logo_updated", syncBranding);
+      window.removeEventListener("gbs_school_branding_updated", syncBranding);
     };
   }, []);
 
@@ -230,6 +238,18 @@ export default function ParentDashboard() {
     return false;
   };
 
+  const handleChildFeedback = (msgOrObj, isErr = false) => {
+    if (!msgOrObj) return;
+    if (typeof msgOrObj === "object") {
+      setFeedback({
+        type: msgOrObj.type === "error" || isErr ? "error" : "success",
+        message: msgOrObj.message || msgOrObj.text || String(msgOrObj)
+      });
+    } else {
+      setFeedback({ type: isErr ? "error" : "success", message: String(msgOrObj) });
+    }
+  };
+
   const deriveAdmissionNoticeFromList = (appsList = []) => {
     if (!Array.isArray(appsList) || appsList.length === 0) {
       setAdmissionStatusNotice(null);
@@ -258,19 +278,57 @@ export default function ParentDashboard() {
   };
 
   const fetchParentCommunications = async () => {
-    const [msgRes, inqRes, vnRes] = await Promise.allSettled([
+    const [tMsgRes, msgRes, inqRes, vnRes] = await Promise.allSettled([
+      apiClient.get("/teacher-ops/parent-messages"),
       apiClient.get("/communication/messages"),
       apiClient.get("/headmaster-ops/parent-inquiries"),
       apiClient.get("/communication/voice-notes")
     ]);
-    if (msgRes.status === "rejected" && handleSessionExpiry(msgRes.reason)) return;
+    for (const r of [tMsgRes, msgRes, inqRes, vnRes]) {
+      if (r.status === "rejected" && handleSessionExpiry(r.reason)) return;
+    }
 
     const mergedThreads = [];
+    const seenIds = new Set();
+
+    if (tMsgRes.status === "fulfilled") {
+      const tMsgs = tMsgRes.value?.data?.data?.messages || [];
+      tMsgs.forEach((m) => {
+        const key = `TMSG-${m.id}`;
+        if (seenIds.has(key)) return;
+        seenIds.add(key);
+        const mappedReplies = Array.isArray(m.replies)
+          ? m.replies.map((rep) => ({
+              sender: rep.senderName || rep.sender || "Classroom Teacher",
+              text: rep.text || rep.message || "",
+              timestamp: rep.repliedAt ? new Date(rep.repliedAt).toLocaleString() : (rep.timestamp || "Replied")
+            }))
+          : (m.teacherReply
+              ? [{ sender: m.repliedBy || "Classroom Teacher", text: m.teacherReply, timestamp: m.repliedAt ? new Date(m.repliedAt).toLocaleString() : "Replied" }]
+              : []);
+        mergedThreads.push({
+          id: key,
+          senderName: m.parentName || `${currentUser.firstName || ""} ${currentUser.lastName || ""}`.trim(),
+          studentName: m.studentName || (selectedChild ? `${selectedChild.firstName} ${selectedChild.lastName}` : "Registered Ward"),
+          recipientType: "TEACHER",
+          recipientTeacher: m.recipientTeacher || m.recipientName || "Classroom Faculty",
+          subject: m.subject || "Parent-Teacher Inquiry",
+          content: m.message || m.content || "",
+          timestamp: m.createdAt ? new Date(m.createdAt).toLocaleString() : "Recent",
+          createdAt: m.createdAt || null,
+          replies: mappedReplies
+        });
+      });
+    }
+
     if (msgRes.status === "fulfilled") {
       const msgs = msgRes.value?.data?.data?.messages || [];
       msgs.forEach((m) => {
+        const key = String(m.id);
+        if (seenIds.has(key)) return;
+        seenIds.add(key);
         mergedThreads.push({
-          id: m.id,
+          id: key,
           senderName: m.senderName || "Parent / School",
           studentName: m.studentName || (selectedChild ? `${selectedChild.firstName} ${selectedChild.lastName}` : "Registered Ward"),
           recipientType: m.recipientType || "TEACHER",
@@ -286,8 +344,11 @@ export default function ParentDashboard() {
     if (inqRes.status === "fulfilled") {
       const inquiries = inqRes.value?.data?.data?.inquiries || [];
       inquiries.forEach((inq) => {
+        const key = `INQ-${inq.id}`;
+        if (seenIds.has(key)) return;
+        seenIds.add(key);
         mergedThreads.push({
-          id: `INQ-${inq.id}`,
+          id: key,
           senderName: inq.parentName || `${currentUser.firstName || ""} ${currentUser.lastName || ""}`.trim(),
           studentName: inq.studentName || "Registered Ward",
           recipientType: "ADMIN",
@@ -691,9 +752,9 @@ export default function ParentDashboard() {
           platform: "ZOOM",
           startTime: new Date(Date.now() + 3600000 * 24).toISOString(),
           durationMinutes: 45,
-          meetingUrl: "https://zoom.us/j/84939201849?pwd=GBS2026",
-          meetingId: "849 3920 1849",
-          passcode: "GBS2026",
+          meetingUrl: "",
+          meetingId: "",
+          passcode: "",
           hostName: "Demo Faculty Host",
           status: "SCHEDULED",
           agenda: "Sample Parent-Teacher progress conference in Demo Sandbox mode."
@@ -771,14 +832,13 @@ export default function ParentDashboard() {
           parentPhone: currentUser.phone || selectedChild?.emergencyPhone || ""
         });
       } else {
-        await apiClient.post("/communication/messages", {
-          recipientType: "TEACHER",
+        await apiClient.post("/teacher-ops/parent-messages", {
           recipientId: selectedTeacherId || null,
-          recipientName: targetRecipientName,
+          recipientTeacher: targetRecipientName,
+          studentId: selectedChild?.id || selectedChild?.studentId || null,
           studentName: childDisplayName,
           subject: teacherMsgSubject.trim() || `Inquiry regarding ${childDisplayName}`,
-          content: `[Ward: ${childDisplayName} | To: ${targetRecipientName}]: ${teacherMsg.trim()}`,
-          priority: "NORMAL"
+          message: teacherMsg.trim()
         });
       }
 
@@ -844,7 +904,10 @@ export default function ParentDashboard() {
     }
   };
 
-  const handleLogout = () => {
+  const handleLogout = async () => {
+    try {
+      await apiClient.post("/auth/logout");
+    } catch { }
     clearAuthStorage();
     sessionStorage.clear();
     navigate("/login/parent");
@@ -996,7 +1059,7 @@ export default function ParentDashboard() {
               id: g.id || `pg_${i}`,
               icon: "⭐",
               tone: "gold",
-              text: `${g.subject || g.courseName || "Subject"}: ${g.score ?? g.marks ?? "Published"} (${g.grade || "Graded"})`,
+              text: `${g.subject || g.courseName || "Subject"}: ${g.totalMark !== null && g.totalMark !== undefined ? `${g.totalMark}%` : (g.score ?? g.marks ?? "Published")} (${g.letterGrade || g.grade || "Graded"})`,
               time: "Published",
               targetTab: "grades"
             }))),
@@ -1060,11 +1123,64 @@ export default function ParentDashboard() {
             variant="GLOBAL_RECEIVER"
             userRole="PARENT"
             currentUser={currentUser}
-            onFeedback={(msg, isErr) => setFeedback({ type: isErr ? "error" : "success", message: msg })}
+            onFeedback={handleChildFeedback}
           />
         }
       >
         <main className="role-main" style={{ padding: 0, maxWidth: "100%" }}>
+
+          {/* Live Global Parent Search Quick-Jump Panel */}
+          {normalizedSearch && (
+            <div
+              style={{
+                padding: "12px 18px",
+                borderRadius: "12px",
+                marginBottom: "1rem",
+                background: "rgba(15, 23, 42, 0.9)",
+                border: "1px solid rgba(212, 175, 55, 0.45)",
+                display: "flex",
+                justifyContent: "space-between",
+                alignItems: "center",
+                flexWrap: "wrap",
+                gap: "10px"
+              }}
+            >
+              <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap", fontSize: "0.84rem", color: "#f8fafc" }}>
+                <strong style={{ color: "#fbbf24" }}>🔍 Global Parent Search ("{searchQuery.trim()}"):</strong>
+                {[
+                  { tab: "attendance", label: "Attendance", count: filteredAttendance.length },
+                  { tab: "grades", label: "Grades", count: filteredGrades.length },
+                  { tab: "fees", label: "Invoices", count: filteredInvoices.length },
+                  { tab: "admissions", label: "Applications", count: filteredApplications.length },
+                  { tab: "communications", label: "Messages", count: filteredThreads.length },
+                  { tab: "meetings", label: "Meetings", count: filteredMeetings.length }
+                ].map((item) => (
+                  <button
+                    key={item.tab}
+                    type="button"
+                    className="btn-secondary"
+                    style={{
+                      padding: "4px 10px",
+                      fontSize: "0.75rem",
+                      borderColor: item.count > 0 ? "#38bdf8" : "rgba(148,163,184,0.25)",
+                      color: item.count > 0 ? "#38bdf8" : "#94a3b8"
+                    }}
+                    onClick={() => setActiveTab(item.tab)}
+                  >
+                    {item.label} ({item.count})
+                  </button>
+                ))}
+              </div>
+              <button
+                type="button"
+                className="btn-secondary"
+                style={{ padding: "4px 10px", fontSize: "0.75rem" }}
+                onClick={() => setSearchQuery("")}
+              >
+                ✕ Clear Search
+              </button>
+            </div>
+          )}
 
           {/* Server Load Error Banner with Retry */}
           {loadError && (
@@ -1455,8 +1571,10 @@ export default function ParentDashboard() {
 
                 <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "10px" }}>
                   <div style={{ display: "flex", alignItems: "center", gap: "8px", fontSize: "0.85rem", color: "#94a3b8" }}>
-                    <span>📎 Attached Portfolio:</span>
-                    <strong style={{ color: "#38bdf8" }}>{admissionForm.documentAttached}</strong>
+                    <span>📎 Portfolio Attachment:</span>
+                    <strong style={{ color: "#38bdf8" }}>
+                      {admissionForm.documentAttached || "Optional — documents may be verified at the Admissions Office"}
+                    </strong>
                   </div>
                   <button
                     type="submit"
@@ -2613,7 +2731,9 @@ export default function ParentDashboard() {
                               color: thread.replies && thread.replies.length > 0 ? "#34d399" : "#fbbf24"
                             }}
                           >
-                            {thread.replies && thread.replies.length > 0 ? "✅ REPLIED BY TEACHER" : "⏳ AWAITING REPLY"}
+                            {thread.replies && thread.replies.length > 0
+                              ? (thread.recipientType === "ADMIN" ? "✅ REPLIED BY HEADMASTER" : "✅ REPLIED BY TEACHER")
+                              : "⏳ AWAITING REPLY"}
                           </span>
                         </div>
 
@@ -2636,11 +2756,11 @@ export default function ParentDashboard() {
                           )}
                         </div>
 
-                        {/* Educator Replies */}
+                        {/* Educator / Administration Replies */}
                         {thread.replies && thread.replies.length > 0 ? (
                           <div style={{ marginLeft: "1.5rem", borderLeft: "3px solid #10b981", paddingLeft: "1rem" }}>
                             <span style={{ fontSize: "0.75rem", color: "#34d399", fontWeight: "700", textTransform: "uppercase" }}>
-                              Teacher Response:
+                              {thread.recipientType === "ADMIN" ? "Headmaster / School Admin Response:" : "Teacher Response:"}
                             </span>
                             {thread.replies.map((rep, rIdx) => (
                               <div key={rIdx} style={{ background: "rgba(16, 185, 129, 0.08)", border: "1px solid rgba(16, 185, 129, 0.25)", padding: "12px 14px", borderRadius: "8px", marginTop: "6px" }}>
@@ -2656,7 +2776,7 @@ export default function ParentDashboard() {
                           </div>
                         ) : (
                           <div style={{ padding: "8px 12px", background: "rgba(245, 158, 11, 0.05)", borderRadius: "6px", fontSize: "0.78rem", color: "#fbbf24" }}>
-                            ⏳ The teacher has received your message and will reply during faculty office hours. Check back here for updates.
+                            ⏳ {thread.recipientType === "ADMIN" ? "The Headmaster's Office" : "The teacher"} has received your message and will reply shortly. Check back here for synchronized updates.
                           </div>
                         )}
                       </div>
@@ -2673,7 +2793,8 @@ export default function ParentDashboard() {
               <LiveCallLauncherAndReceiver
                 variant="FULL_STUDIO"
                 userRole="PARENT"
-                onFeedback={(msg, isErr) => setFeedback({ type: isErr ? "error" : "success", message: msg })}
+                currentUser={currentUser}
+                onFeedback={handleChildFeedback}
               />
               <div className="workspace-title-row">
                 <div>
@@ -2892,7 +3013,8 @@ export default function ParentDashboard() {
             <div className="role-workspace-card">
               <SchoolStationeryHubPanel
                 mode="PARENT"
-                currentUser={(() => { try { return JSON.parse(localStorage.getItem("gbs_user") || "null") || { role: "PARENT" }; } catch { return { role: "PARENT" }; } })()}
+                currentUser={currentUser}
+                externalSearchQuery={searchQuery}
               />
             </div>
           )}
@@ -2900,7 +3022,9 @@ export default function ParentDashboard() {
           {activeTab === "clinic" && (
             <SchoolClinicHubPanel
               mode="PARENT"
-              onFeedback={(msg) => setFeedback({ type: "success", message: msg })}
+              searchQuery={searchQuery}
+              onFeedback={handleChildFeedback}
+              onUnauthorized={handleSessionExpiry}
             />
           )}
         </main>
@@ -3078,6 +3202,10 @@ export default function ParentDashboard() {
 
             <form onSubmit={async (e) => {
               e.preventDefault();
+              if (!selectedChild?.id && !selectedChild?.studentId) {
+                setFeedback({ type: "error", message: "A linked ward is required before requesting an official academic transcript." });
+                return;
+              }
               if (!transcriptForm.institutionName.trim()) {
                 setFeedback({ type: "error", message: "Recipient institution / address is required." });
                 return;
@@ -3213,7 +3341,7 @@ export default function ParentDashboard() {
             <div style={{ background: "rgba(255, 255, 255, 0.03)", padding: "1.25rem", borderRadius: "10px", border: "1px solid rgba(255, 255, 255, 0.08)", marginBottom: "1.25rem" }}>
               <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "10px", fontSize: "0.85rem", marginBottom: "1rem" }}>
                 <div>Scholar: <strong style={{ color: "#f8fafc" }}>{selectedReleasedTranscript.studentName}</strong></div>
-                <div>Grade / Class: <strong style={{ color: "#38bdf8" }}>{selectedReleasedTranscript.studentGrade || "Grade 10A"}</strong></div>
+                <div>Grade / Class: <strong style={{ color: "#38bdf8" }}>{selectedReleasedTranscript.studentGrade || "Enrolled Class"}</strong></div>
                 <div>Issued To: <strong>{selectedReleasedTranscript.institutionName || "Academic Registry"}</strong></div>
                 <div>Purpose: <strong>{selectedReleasedTranscript.purpose || "Higher Education"}</strong></div>
                 <div>Release Verification Seal: <strong style={{ color: "#10b981", fontFamily: "monospace" }}>{selectedReleasedTranscript.verificationSeal || "SEAL-ACAD-VERIFIED"}</strong></div>
@@ -3303,7 +3431,7 @@ export default function ParentDashboard() {
             <div style={{ background: "rgba(255, 255, 255, 0.03)", padding: "1.5rem", borderRadius: "10px", border: "1px solid rgba(255, 255, 255, 0.08)", marginBottom: "1.5rem", color: "#e2e8f0", lineHeight: "1.7", fontSize: "0.9rem" }}>
               <div style={{ display: "flex", justifyContent: "space-between", marginBottom: "1rem", fontSize: "0.85rem", color: "#94a3b8" }}>
                 <span><strong>Date:</strong> {new Date().toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric" })}</span>
-                <span><strong>Ref No:</strong> <code style={{ color: "#38bdf8" }}>{selectedAdmissionForLetter.applicationNumber || "GBS-ADM-2026-092"}</code></span>
+                <span><strong>Ref No:</strong> <code style={{ color: "#38bdf8" }}>{selectedAdmissionForLetter.applicationNumber || `ADM-${selectedAdmissionForLetter.id || "VERIFIED"}`}</code></span>
               </div>
 
               <div style={{ marginBottom: "1rem" }}>

@@ -495,12 +495,13 @@ router.post('/parent-inquiries', restrictTo(...INQUIRY_ROLES), (req, res, next) 
     return next(new AppError('Parent inquiry message is required.', 400));
   }
   const now = new Date().toISOString();
+  const isParentCaller = String(req.user?.role || '').trim().toUpperCase() === 'PARENT';
   const inquiry = {
     id: body.id || `INQ-${Date.now().toString().slice(-6)}`,
     tenantId: req.tenantId,
     parentUserId: req.user?.id || null,
-    parentName: String(body.parentName || resolveActorName(req.user)).trim(),
-    parentEmail: String(body.parentEmail || req.user?.email || '').trim(),
+    parentName: String((isParentCaller ? resolveActorName(req.user) : body.parentName) || resolveActorName(req.user)).trim(),
+    parentEmail: String((isParentCaller ? req.user?.email : body.parentEmail) || req.user?.email || '').trim(),
     parentPhone: String(body.parentPhone || req.user?.phone || '').trim(),
     studentName: String(body.studentName || '').trim(),
     subject: String(body.subject || 'General Parent Inquiry').trim(),

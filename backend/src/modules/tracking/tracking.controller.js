@@ -2,7 +2,7 @@ const trackingService = require('./tracking.service');
 
 const updateLocation = async (req, res, next) => {
   try {
-    const location = await trackingService.updateStudentLocation(req.tenantId, req.body);
+    const location = await trackingService.updateStudentLocation(req.tenantId, req.body, req.user);
     res.status(201).json({
       status: 'success',
       data: { location }
@@ -14,7 +14,7 @@ const updateLocation = async (req, res, next) => {
 
 const getLiveLocations = async (req, res, next) => {
   try {
-    const locations = await trackingService.getLiveStudentLocations(req.tenantId);
+    const locations = await trackingService.getLiveStudentLocations(req.tenantId, req.user);
     res.status(200).json({
       status: 'success',
       results: locations.length,
@@ -52,7 +52,7 @@ const createGeofence = async (req, res, next) => {
 
 const locateEmergency = async (req, res, next) => {
   try {
-    const result = await trackingService.locateEmergency(req.tenantId, req.query.query);
+    const result = await trackingService.locateEmergency(req.tenantId, req.query.query, req.user);
     res.status(200).json({
       status: 'success',
       result
