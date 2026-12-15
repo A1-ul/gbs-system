@@ -2632,17 +2632,38 @@ const submitSecretaryFollowupReport = async (tenantId, followupId, payload = {},
     throw new AppError(`Defaulter follow-up record "${followupId}" was not found for institution #${tidNum}.`, 404);
   }
 
+  const VALID_CONTACTS = new Set(['PARENT', 'STUDENT', 'BOTH']);
+  const VALID_OUTCOMES = new Set([
+    'REACHED_VERIFIED',
+    'MEDICAL_EXCUSE',
+    'PROMISED_RETURN',
+    'FINANCIAL_CHALLENGE',
+    'NO_ANSWER_RETRY'
+  ]);
+  const contactCalled = String(payload.contactCalled || 'PARENT').trim().toUpperCase();
+  if (!VALID_CONTACTS.has(contactCalled)) {
+    throw new AppError(`Invalid contactCalled '${contactCalled}'. Must be PARENT, STUDENT, or BOTH.`, 400);
+  }
+  const callOutcome = String(payload.callOutcome || 'REACHED_VERIFIED').trim().toUpperCase();
+  if (!VALID_OUTCOMES.has(callOutcome)) {
+    throw new AppError(`Invalid callOutcome '${callOutcome}'.`, 400);
+  }
+  const rawReturnDate = String(payload.expectedReturnDate || '').trim();
+  if (rawReturnDate && Number.isNaN(new Date(rawReturnDate).getTime())) {
+    throw new AppError('Invalid expectedReturnDate supplied.', 400);
+  }
+
   const nowIso = new Date().toISOString();
   const secretaryName = user
     ? `${user.firstName || ''} ${user.lastName || ''}`.trim() || user.email || 'School Secretary'
     : 'School Secretary';
 
   const reportObj = {
-    contactCalled: String(payload.contactCalled || 'PARENT').trim().toUpperCase(),
+    contactCalled,
     phoneDialed: String(payload.phoneDialed || target.parentPhone || target.studentPhone || '').trim() || 'Recorded Contact',
-    callOutcome: String(payload.callOutcome || 'REACHED_VERIFIED').trim().toUpperCase(),
+    callOutcome,
     verifiedReason,
-    expectedReturnDate: String(payload.expectedReturnDate || '').trim() || null,
+    expectedReturnDate: rawReturnDate || null,
     secretaryNotes: String(payload.secretaryNotes || '').trim() || '',
     reportedByName: secretaryName,
     reportedByEmail: user?.email || null,

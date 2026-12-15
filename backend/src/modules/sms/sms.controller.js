@@ -80,21 +80,32 @@ async function getLogs(req, res, next) {
   }
 }
 
+const SMS_PRIVILEGED_ROLES = new Set([
+  'ADMIN', 'SUPER_ADMIN', 'HEADMASTER', 'PRINCIPAL', 'CHANCELLOR', 'SECRETARY', 'DEVELOPER'
+]);
+
 async function sendSMS(req, res, next) {
   try {
-    const { recipientPhone, recipientName, sender, senderPhone, content, type, tenantId, schoolName } = req.body;
-    if (!recipientPhone) {
+    const body = req.body || {};
+    const { recipientPhone, recipientName, sender, senderPhone, content, type, tenantId, schoolName } = body;
+    if (!String(recipientPhone || '').trim()) {
       return res.status(400).json({ status: "fail", message: "recipientPhone (personal mobile phone) is required." });
     }
+    const callerRole = String(req.user?.role || '').toUpperCase();
+    const isDev = callerRole === 'DEVELOPER';
+    const scopedTenantId = isDev
+      ? (tenantId || req.tenantId || req.user?.tenantId || 1)
+      : (req.tenantId || req.user?.tenantId || 1);
     const result = await service.sendSMSMessage({
       recipientPhone,
       recipientName,
       sender,
-      senderPhone,
+      senderRole: isDev ? (body.senderRole || callerRole) : (callerRole || 'STAFF'),
+      senderPhone: senderPhone || req.user?.phone || null,
       content,
       type: type || "DIRECT_SCHOOL_SMS",
-      tenantId: tenantId || req.tenantId,
-      schoolName: schoolName || req.body.institutionName
+      tenantId: scopedTenantId,
+      schoolName: schoolName || body.institutionName
     });
 
     return res.status(200).json({
@@ -111,47 +122,6 @@ async function sendSchoolSMS(req, res, next) {
   return sendSMS(req, res, next);
 }
 
-async function sendDirectSMS(req, res, next) {
-  try {
-    const {
-      senderId,
-      senderName,
-      senderRole,
-      senderPhone,
-      recipientPhone,
-      recipientName,
-      recipientRole,
-      message,
-      content,
-      carrierNetwork,
-      tenantId,
-      schoolName
-    } = req.body;
-
-    const result = await service.sendDirectUserSMS({
-      senderId: senderId || req.user?.id,
-      senderName: senderName || req.user?.name || req.user?.firstName || "System User",
-      senderRole: senderRole || req.user?.role || "STAFF",
-      senderPhone,
-      recipientPhone,
-      recipientName,
-      recipientRole,
-      message: message || content,
-      carrierNetwork,
-      tenantId: tenantId || req.tenantId || req.user?.tenantId,
-      schoolName: schoolName || req.body.institutionName
-    });
-
-    return res.status(200).json({
-      status: "success",
-      message: `Direct SMS message successfully dispatched to ${recipientPhone} via ${result.carrierNetwork}`,
-      data: result
-    });
-  } catch (error) {
-    return next(error);
-  }
-}
-
 module.exports = {
   getStatus,
   sendOTP,
@@ -162,16 +132,21 @@ module.exports = {
   sendDirectSMS: async (req, res) => {
     try {
       const body = req.body || {};
+      const callerRole = String(req.user?.role || '').toUpperCase();
+      const isDev = callerRole === 'DEVELOPER';
+      const scopedTenantId = isDev
+        ? (body.tenantId || req.tenantId || req.user?.tenantId || 1)
+        : (req.tenantId || req.user?.tenantId || 1);
       const senderName =
+        (req.user ? `${req.user.firstName || ''} ${req.user.lastName || ''}`.trim() || req.user.name || req.user.role : null) ||
         body.senderName ||
-        (req.user ? `${req.user.firstName || ''} ${req.user.lastName || ''}`.trim() || req.user.role : null) ||
         'Institutional User';
       const data = await service.sendDirectUserSMS({
-        senderId: req.user?.id || body.senderId || null,
+        senderId: req.user?.id || (isDev ? body.senderId : null) || null,
         senderName,
-        senderRole: body.senderRole || req.user?.role || 'STAFF',
-        senderPhone: body.senderPhone || req.user?.phone || null,
-        senderEmail: body.senderEmail || req.user?.email || null,
+        senderRole: isDev ? (body.senderRole || callerRole || 'DEVELOPER') : (callerRole || 'STAFF'),
+        senderPhone: req.user?.phone || body.senderPhone || null,
+        senderEmail: req.user?.email || body.senderEmail || null,
         recipientId: body.recipientId || null,
         recipientPhone: body.recipientPhone || body.phone || body.phoneNumber,
         recipientName: body.recipientName || 'Recipient',
@@ -181,7 +156,7 @@ module.exports = {
         subject: body.subject || null,
         message: body.message || body.content,
         carrierNetwork: body.carrierNetwork || null,
-        tenantId: body.tenantId || req.tenantId || req.user?.tenantId || 1,
+        tenantId: scopedTenantId,
         schoolName: body.schoolName || null,
         channel: body.channel || 'SMS'
       });
@@ -193,7 +168,7 @@ module.exports = {
       });
     } catch (error) {
       const code = Number(error?.statusCode || error?.status);
-      const status = Number.isInteger(code) && code >= 400 && code < 600 ? code : 400;
+      const status = Number.isInteger(code) && code >= 400 && code < 600 ? code : 500;
       return res.status(status).json({
         success: false,
         status: status >= 500 ? 'error' : 'fail',
@@ -204,11 +179,13 @@ module.exports = {
   getInbox: (req, res) => {
     try {
       const q = req.query || {};
-      const isDev = String(req.user?.role || '').toUpperCase() === 'DEVELOPER';
-      const phone = q.phone || req.user?.phone || null;
-      const email = q.email || req.user?.email || null;
+      const callerRole = String(req.user?.role || '').toUpperCase();
+      const isDev = callerRole === 'DEVELOPER';
+      const isPrivileged = SMS_PRIVILEGED_ROLES.has(callerRole);
+      const phone = isPrivileged ? (q.phone || req.user?.phone || null) : (req.user?.phone || null);
+      const email = isPrivileged ? (q.email || req.user?.email || null) : (req.user?.email || null);
       const userId = isDev ? (q.userId || req.user?.id || null) : (req.user?.id || null);
-      const role = isDev ? (q.role || req.user?.role || null) : (req.user?.role || null);
+      const role = isDev ? (q.role || callerRole || null) : (callerRole || null);
       const tenantId = isDev ? (q.tenantId || req.tenantId || req.user?.tenantId || null) : (req.tenantId || req.user?.tenantId || 1);
       const messages = service.getInboxMessages({
         phone,
@@ -238,18 +215,36 @@ module.exports = {
   },
   markInboxRead: (req, res) => {
     try {
-      const updated = service.markInboxMessageRead(req.params.id);
-      if (!updated) {
+      const callerRole = String(req.user?.role || '').toUpperCase();
+      const isDev = callerRole === 'DEVELOPER';
+      const isPrivileged = SMS_PRIVILEGED_ROLES.has(callerRole);
+      const outcome = service.markInboxMessageRead(req.params.id, {
+        isDeveloper: isDev,
+        isPrivileged,
+        tenantId: req.tenantId || req.user?.tenantId || 1,
+        userId: req.user?.id || null,
+        email: req.user?.email || null,
+        phone: req.user?.phone || null,
+        role: callerRole
+      });
+      if (!outcome || !outcome.found) {
         return res.status(404).json({
           success: false,
           status: 'fail',
           message: 'Message not found in SMS inbox.'
         });
       }
+      if (outcome.forbidden) {
+        return res.status(403).json({
+          success: false,
+          status: 'fail',
+          message: 'Access denied: you may only mark your own SMS inbox messages as read.'
+        });
+      }
       return res.status(200).json({
         success: true,
         status: 'success',
-        data: { message: updated }
+        data: { message: outcome.item }
       });
     } catch (error) {
       const code = Number(error?.statusCode || error?.status);

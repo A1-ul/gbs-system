@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useCallback, useMemo } from "react";
 import apiClient from "../../api/client/apiClient";
 import { isDemoSandboxMode } from "../../utils/tokenStorage";
+import { getActiveCurrency } from "../../utils/currencyEngine";
 
 const CATEGORIES = [
   { id: "ALL", label: "All School Items" },
@@ -69,8 +70,12 @@ export default function SchoolStationeryHubPanel({
   currentUser = {},
   mode = "STAFF",
   isDark = false,
+  externalSearchQuery = "",
   onExpenseRecorded = null
 }) {
+  const activeCurrency = getActiveCurrency();
+  const activeCurrencyCode = activeCurrency?.code || "GHS";
+  const activeCurrencySymbol = activeCurrency?.symbol || activeCurrencyCode;
   // Strictly evaluate portal mode first so Headmaster pricing tools NEVER leak onto Teacher, Secretary, Staff, HR, Clinic, Accountant, Student, or Parent dashboards
   const modeUpper = String(mode || currentUser?.role || "STAFF").trim().toUpperCase();
   const userRoleUpper = String(currentUser?.role || "").trim().toUpperCase();
@@ -207,6 +212,7 @@ export default function SchoolStationeryHubPanel({
   }, [loadStationeryData]);
 
   const filteredItems = useMemo(() => {
+    const effectiveSearch = (searchTerm || externalSearchQuery || "").trim().toLowerCase();
     return items.filter((it) => {
       if (categoryFilter !== "ALL" && it.category !== categoryFilter) return false;
       if (classFilter && classFilter !== "ALL_CLASSES") {
@@ -219,15 +225,14 @@ export default function SchoolStationeryHubPanel({
           return false;
         }
       }
-      if (searchTerm.trim()) {
-        const q = searchTerm.trim().toLowerCase();
+      if (effectiveSearch) {
         const classKeys = Object.keys(it.classPricing || {}).join(" ");
         const hay = `${it.name || ""} ${it.itemCode || ""} ${it.category || ""} ${it.targetClass || ""} ${classKeys} ${it.description || ""}`.toLowerCase();
-        if (!hay.includes(q)) return false;
+        if (!hay.includes(effectiveSearch)) return false;
       }
       return true;
     });
-  }, [items, categoryFilter, classFilter, searchTerm]);
+  }, [items, categoryFilter, classFilter, searchTerm, externalSearchQuery]);
 
   const selectedSaleItem = useMemo(
     () => items.find((it) => String(it.id) === String(saleForm.itemId)) || null,
@@ -661,7 +666,7 @@ export default function SchoolStationeryHubPanel({
                 </div>
                 <div>
                   <label style={{ display: "block", fontSize: "0.75rem", color: textMuted, fontWeight: 700, marginBottom: "4px" }}>
-                    {newItem.targetClass !== "ALL_CLASSES" ? `${newItem.targetClass} Price (GH₵) *` : "Base / Default Price (GH₵) *"}
+                    {newItem.targetClass !== "ALL_CLASSES" ? `${newItem.targetClass} Price (${activeCurrencySymbol}) *` : `Base / Default Price (${activeCurrencySymbol}) *`}
                   </label>
                   <input
                     type="number"
@@ -739,7 +744,7 @@ export default function SchoolStationeryHubPanel({
                     type="number"
                     min="0"
                     step="0.01"
-                    placeholder="Class Price (GH₵)"
+                    placeholder={`Class Price (${activeCurrencySymbol})`}
                     value={newClassPriceDraft.price}
                     onChange={(e) => setNewClassPriceDraft((p) => ({ ...p, price: e.target.value }))}
                     style={{ ...inputStyle, width: "160px" }}
@@ -779,7 +784,7 @@ export default function SchoolStationeryHubPanel({
                           fontWeight: 800
                         }}
                       >
-                        🎓 {cls}: GHS {Number(pr).toFixed(2)}
+                        🎓 {cls}: {activeCurrencyCode} {Number(pr).toFixed(2)}
                         <button
                           type="button"
                           onClick={() => handleRemoveNewClassPriceRow(cls)}
@@ -1046,7 +1051,7 @@ export default function SchoolStationeryHubPanel({
                                       border: isActiveClass ? "1px solid #4ade80" : cardBorder
                                     }}
                                   >
-                                    {cls}: {item.currency || "GHS"} {Number(pr).toFixed(2)}
+                                    {cls}: {item.currency || activeCurrencyCode} {Number(pr).toFixed(2)}
                                   </span>
                                 );
                               })}
@@ -1054,7 +1059,7 @@ export default function SchoolStationeryHubPanel({
                           )}
                           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", paddingTop: "8px", borderTop: `1px solid ${isDark ? "rgba(148,163,184,0.18)" : "#e2e8f0"}` }}>
                             <strong style={{ fontSize: "1.25rem", color: isDark ? "#f6dd84" : "#081833" }}>
-                              {item.currency || "GHS"} {resolveItemPriceForClass(item, classFilter).toFixed(2)}
+                              {item.currency || activeCurrencyCode} {resolveItemPriceForClass(item, classFilter).toFixed(2)}
                             </strong>
                             <span style={{ fontSize: "0.68rem", color: "#16a34a", fontWeight: 700 }}>
                               🔒 {classFilter !== "ALL_CLASSES" ? `${classFilter} Tariff` : "Headmaster Fixed"}
@@ -1155,7 +1160,7 @@ export default function SchoolStationeryHubPanel({
                 <option value="">-- Choose Stationery Item --</option>
                 {items.map((it) => (
                   <option key={it.id} value={it.id}>
-                    {it.name} — {it.currency || "GHS"} {Number(it.unitPrice || 0).toFixed(2)} ({it.stockQty} left)
+                    {it.name} — {it.currency || activeCurrencyCode} {Number(it.unitPrice || 0).toFixed(2)} ({it.stockQty} left)
                   </option>
                 ))}
               </select>
@@ -1179,8 +1184,8 @@ export default function SchoolStationeryHubPanel({
                 </label>
                 <div style={{ ...inputStyle, background: surfaceBg, color: "#16a34a", fontWeight: 900 }}>
                   {selectedSaleItem
-                    ? `${selectedSaleItem.currency || "GHS"} ${(selectedSaleUnitPrice * Math.max(1, parseInt(saleForm.quantity || "1", 10))).toFixed(2)}`
-                    : "GHS 0.00"}
+                    ? `${selectedSaleItem.currency || activeCurrencyCode} ${(selectedSaleUnitPrice * Math.max(1, parseInt(saleForm.quantity || "1", 10))).toFixed(2)}`
+                    : `${activeCurrencyCode} 0.00`}
                 </div>
               </div>
             </div>
@@ -1210,7 +1215,7 @@ export default function SchoolStationeryHubPanel({
                     const hasExplicit = selectedSaleItem?.classPricing && Object.keys(selectedSaleItem.classPricing).some((k) => k.toLowerCase() === cls.toLowerCase());
                     return (
                       <option key={cls} value={cls}>
-                        {cls}{hasExplicit && clsPrice !== null ? ` — ${selectedSaleItem.currency || "GHS"} ${clsPrice.toFixed(2)}` : ""}
+                        {cls}{hasExplicit && clsPrice !== null ? ` — ${selectedSaleItem.currency || activeCurrencyCode} ${clsPrice.toFixed(2)}` : ""}
                       </option>
                     );
                   })}
@@ -1270,7 +1275,7 @@ export default function SchoolStationeryHubPanel({
                         </span>
                       </td>
                       <td style={{ padding: "6px", fontWeight: 800, color: textPrimary }}>
-                        {t.currency || "GHS"} {Number(t.totalAmount || 0).toFixed(2)}
+                        {t.currency || activeCurrencyCode} {Number(t.totalAmount || 0).toFixed(2)}
                       </td>
                       <td style={{ padding: "6px" }}>
                         {canOperateStore && t.transactionType === "ORDER_REQUEST" && t.paymentStatus === "PENDING_APPROVAL" ? (
@@ -1432,7 +1437,7 @@ export default function SchoolStationeryHubPanel({
                           <div style={{ fontSize: "0.7rem", color: textMuted }}>{t.vendorName || "Supplier"}</div>
                         </td>
                         <td style={{ padding: "6px", fontWeight: 800, color: "#dc2626" }}>
-                          {t.currency || "GHS"} {Number(t.totalAmount || 0).toFixed(2)}
+                          {t.currency || activeCurrencyCode} {Number(t.totalAmount || 0).toFixed(2)}
                         </td>
                         <td style={{ padding: "6px", color: "#16a34a", fontWeight: 700 }}>
                           ✓ Synced (STATIONERY_SUPPLIES)
@@ -1453,19 +1458,19 @@ export default function SchoolStationeryHubPanel({
             <div style={{ background: cardBg, border: cardBorder, borderRadius: "12px", padding: "14px" }}>
               <div style={{ fontSize: "0.72rem", color: textMuted, fontWeight: 700 }}>TOTAL SALES REVENUE</div>
               <strong style={{ fontSize: "1.3rem", color: "#16a34a" }}>
-                GHS {Number(auditSummary?.totalSalesRevenue || 0).toLocaleString()}
+                {activeCurrencyCode} {Number(auditSummary?.totalSalesRevenue || 0).toLocaleString()}
               </strong>
             </div>
             <div style={{ background: cardBg, border: cardBorder, borderRadius: "12px", padding: "14px" }}>
               <div style={{ fontSize: "0.72rem", color: textMuted, fontWeight: 700 }}>SYNCED STATIONERY EXPENSES</div>
               <strong style={{ fontSize: "1.3rem", color: "#dc2626" }}>
-                GHS {Number(auditSummary?.totalStationeryExpenses || 0).toLocaleString()}
+                {activeCurrencyCode} {Number(auditSummary?.totalStationeryExpenses || 0).toLocaleString()}
               </strong>
             </div>
             <div style={{ background: cardBg, border: cardBorder, borderRadius: "12px", padding: "14px" }}>
               <div style={{ fontSize: "0.72rem", color: textMuted, fontWeight: 700 }}>NET STATIONERY POSITION</div>
               <strong style={{ fontSize: "1.3rem", color: isDark ? "#f6dd84" : "#081833" }}>
-                GHS {Number(auditSummary?.netStationeryBalance || 0).toLocaleString()}
+                {activeCurrencyCode} {Number(auditSummary?.netStationeryBalance || 0).toLocaleString()}
               </strong>
             </div>
             <div style={{ background: cardBg, border: cardBorder, borderRadius: "12px", padding: "14px" }}>
@@ -1502,7 +1507,7 @@ export default function SchoolStationeryHubPanel({
                       <td style={{ padding: "6px", color: textPrimary }}>{exp.title}</td>
                       <td style={{ padding: "6px", color: textMuted }}>{exp.vendorName || "Supplier"}</td>
                       <td style={{ padding: "6px", fontWeight: 800, color: "#dc2626" }}>
-                        {exp.currency || "GHS"} {Number(exp.amount || 0).toFixed(2)}
+                        {exp.currency || activeCurrencyCode} {Number(exp.amount || 0).toFixed(2)}
                       </td>
                       <td style={{ padding: "6px", fontWeight: 800, color: "#16a34a" }}>{exp.paymentStatus}</td>
                     </tr>

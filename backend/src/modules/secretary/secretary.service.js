@@ -102,7 +102,7 @@ function normalizeRecordType(rt = '') {
 
 async function seedDemoRecordsIfEmpty(req, tid) {
   if (!isDemoSandboxRequest(req) || tid !== 1) return;
-  const count = await prisma.secretaryRecord.count({ where: { tenantId: tid } }).catch(() => 0);
+  const count = await prisma.secretaryRecord.count({ where: { tenantId: tid } });
   if (count > 0) return;
 
   const samples = [
@@ -158,9 +158,9 @@ async function getOverview(req) {
   await seedDemoRecordsIfEmpty(req, tid);
 
   const [records, stationeryTxns, stationeryItems] = await Promise.all([
-    prisma.secretaryRecord.findMany({ where: { tenantId: tid }, orderBy: { createdAt: 'desc' } }).catch(() => []),
-    prisma.stationeryTransaction.findMany({ where: { tenantId: tid }, orderBy: { occurredAt: 'desc' } }).catch(() => []),
-    prisma.stationeryItem.findMany({ where: { tenantId: tid, isActive: true } }).catch(() => [])
+    prisma.secretaryRecord.findMany({ where: { tenantId: tid }, orderBy: { createdAt: 'desc' } }),
+    prisma.stationeryTransaction.findMany({ where: { tenantId: tid }, orderBy: { occurredAt: 'desc' } }),
+    prisma.stationeryItem.findMany({ where: { tenantId: tid, isActive: true } })
   ]);
 
   const activeVisitors = records.filter((r) => r.recordType === 'VISITOR_LOG' && r.status === 'CHECKED_IN').length;
@@ -231,6 +231,10 @@ async function createRecord(req) {
   }
 
   const parsedScheduledAt = parseOptionalDate(body.scheduledAt, 'scheduledAt');
+  const cleanEmail = body.email ? String(body.email).trim().toLowerCase() : null;
+  if (cleanEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+    throw new AppError('Please provide a valid email address.', 400);
+  }
   const rawStatus = body.status
     ? String(body.status).trim().toUpperCase()
     : (recordType === 'VISITOR_LOG'
@@ -258,7 +262,7 @@ async function createRecord(req) {
       counterpartyName: body.counterpartyName ? String(body.counterpartyName).trim() : null,
       counterpartyRole: body.counterpartyRole ? String(body.counterpartyRole).trim() : null,
       phone: body.phone ? String(body.phone).trim() : null,
-      email: body.email ? String(body.email).trim().toLowerCase() : null,
+      email: cleanEmail,
       purpose: body.purpose ? String(body.purpose).trim() : null,
       content: body.content ? String(body.content).trim() : null,
       targetAudience: body.targetAudience ? String(body.targetAudience).trim().toUpperCase() : null,
@@ -271,17 +275,20 @@ async function createRecord(req) {
   });
 
   // Cross-portal sync: when Secretary publishes a School Circular (SENT), propagate to School Announcements feed
+  let announcementSynced = false;
+  let announcementId = null;
+  let announcementSyncError = null;
   if (recordType === 'CIRCULAR' && rawStatus === 'SENT' && body.publishToSchoolFeed !== false) {
     try {
       const communicationService = require('../communication/communication.service');
       const audienceMap = {
         ALL_PARENTS: 'PARENTS',
-        ALL_STAFF: 'TEACHERS',
+        ALL_STAFF: 'STAFF',
         STUDENTS: 'STUDENTS',
         HEADMASTER: 'ADMIN',
         EXTERNAL: 'ALL'
       };
-      await communicationService.publishAnnouncement(
+      const publishedAnnouncement = await communicationService.publishAnnouncement(
         tid,
         {
           title: `${record.title} (${record.referenceCode})`,
@@ -292,7 +299,13 @@ async function createRecord(req) {
         },
         req.user
       );
-    } catch { }
+      announcementSynced = true;
+      announcementId = publishedAnnouncement?.id || null;
+    } catch (syncErr) {
+      announcementSynced = false;
+      announcementSyncError = syncErr?.message || 'Unable to mirror circular to School Announcements Feed.';
+      console.warn('[Secretary] Circular announcements feed sync warning:', announcementSyncError);
+    }
   }
 
   await prisma.auditLog.create({
@@ -307,7 +320,12 @@ async function createRecord(req) {
   }).catch(() => { });
 
   emitSecretaryTenantEvent(req, tid, { action: 'CREATED', record });
-  return record;
+  return {
+    ...record,
+    announcementSynced,
+    announcementId,
+    announcementSyncError
+  };
 }
 
 async function updateRecord(req) {
@@ -332,9 +350,21 @@ async function updateRecord(req) {
   if (body.counterpartyName !== undefined) updateData.counterpartyName = body.counterpartyName ? String(body.counterpartyName).trim() : null;
   if (body.counterpartyRole !== undefined) updateData.counterpartyRole = body.counterpartyRole ? String(body.counterpartyRole).trim() : null;
   if (body.phone !== undefined) updateData.phone = body.phone ? String(body.phone).trim() : null;
-  if (body.email !== undefined) updateData.email = body.email ? String(body.email).trim().toLowerCase() : null;
+  if (body.email !== undefined) {
+    const cleanEmail = body.email ? String(body.email).trim().toLowerCase() : null;
+    if (cleanEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+      throw new AppError('Please provide a valid email address.', 400);
+    }
+    updateData.email = cleanEmail;
+  }
   if (body.purpose !== undefined) updateData.purpose = body.purpose ? String(body.purpose).trim() : null;
-  if (body.content !== undefined) updateData.content = body.content ? String(body.content).trim() : null;
+  if (body.content !== undefined) {
+    const cleanContent = body.content ? String(body.content).trim() : '';
+    if (['CIRCULAR', 'OFFICIAL_LETTER', 'MINUTES'].includes(existing.recordType) && !cleanContent) {
+      throw new AppError('Correspondence body content cannot be empty.', 400);
+    }
+    updateData.content = cleanContent || null;
+  }
   if (body.targetAudience !== undefined) updateData.targetAudience = body.targetAudience ? String(body.targetAudience).trim().toUpperCase() : null;
   if (body.scheduledAt !== undefined) {
     updateData.scheduledAt = parseOptionalDate(body.scheduledAt, 'scheduledAt');
@@ -347,6 +377,8 @@ async function updateRecord(req) {
     updateData.status = nextStatus;
     if (nextStatus === 'CHECKED_OUT' && !existing.checkedOutAt) {
       updateData.checkedOutAt = new Date();
+    } else if (nextStatus === 'CHECKED_IN' && existing.recordType === 'VISITOR_LOG') {
+      updateData.checkedOutAt = null;
     }
   }
 
@@ -392,6 +424,8 @@ async function updateRecordStatus(req) {
   };
   if (nextStatus === 'CHECKED_OUT' && !existing.checkedOutAt) {
     updateData.checkedOutAt = new Date();
+  } else if (nextStatus === 'CHECKED_IN' && existing.recordType === 'VISITOR_LOG') {
+    updateData.checkedOutAt = null;
   }
   if (body.scheduledAt !== undefined) {
     updateData.scheduledAt = parseOptionalDate(body.scheduledAt, 'scheduledAt');

@@ -253,6 +253,7 @@ async function getStatus() {
   };
 }
 
+const { AppError } = require('../../middleware/error.middleware');
 const { readPersistentStore, writePersistentStore } = require('../../core/database/persistentStore');
 
 function normalizePhoneE164(rawPhone) {
@@ -522,11 +523,11 @@ async function sendDirectUserSMS({
   const cleanPhone = String(recipientPhone || "").trim();
   const cleanEmail = String(recipientEmail || "").trim().toLowerCase() || null;
   if (!cleanPhone && !cleanEmail) {
-    throw new Error("Recipient mobile phone number or email is required.");
+    throw new AppError("Recipient mobile phone number or email is required.", 400);
   }
   const cleanMessage = String(message || "").trim();
   if (!cleanMessage) {
-    throw new Error("SMS message body content cannot be empty.");
+    throw new AppError("SMS message body content cannot be empty.", 400);
   }
 
   const normalizedRecipientPhone = normalizePhoneE164(cleanPhone);
@@ -644,7 +645,7 @@ function getPersistentSMSLogs(filter = {}) {
   });
   let list = Array.from(mergedMap.values());
   if (filter.tenantId != null) {
-    list = list.filter((m) => m.tenantId == null || String(m.tenantId) === String(filter.tenantId));
+    list = list.filter((m) => String(m.tenantId) === String(filter.tenantId));
   }
   const lim = Math.max(1, Math.min(200, parseInt(filter.limit, 10) || 100));
   return list.sort((a, b) => new Date(b.sentAt || b.timestamp || 0) - new Date(a.sentAt || a.timestamp || 0)).slice(0, lim);
@@ -683,14 +684,50 @@ function getInboxMessages({ phone = null, email = null, userId = null, role = nu
   return matched.slice(0, lim);
 }
 
-function markInboxMessageRead(messageIdOrId) {
+function markInboxMessageRead(messageIdOrId, scope = null) {
   const target = String(messageIdOrId || '').trim();
+  if (!target) return { found: false, forbidden: false, item: null };
+
+  const store = readPersistentStore();
+  const existingList = Array.isArray(store.dispatchedSmsMessages) ? store.dispatchedSmsMessages : [];
+  const candidate =
+    existingList.find((m) => String(m.messageId) === target || String(m.id) === target) ||
+    smsLogs.find((m) => String(m.messageId) === target || String(m.id) === target) ||
+    null;
+
+  if (!candidate) {
+    return { found: false, forbidden: false, item: null };
+  }
+
+  if (scope && !scope.isDeveloper) {
+    if (scope.tenantId != null && String(candidate.tenantId) !== String(scope.tenantId)) {
+      return { found: false, forbidden: false, item: null };
+    }
+    if (!scope.isPrivileged) {
+      const targetKey = scope.phone ? phoneMatchKey(scope.phone) : '';
+      const targetEmail = scope.email ? String(scope.email).trim().toLowerCase() : '';
+      const targetUserId = scope.userId != null ? String(scope.userId).trim() : '';
+      const targetRole = scope.role ? String(scope.role).trim().toUpperCase() : '';
+      const owns =
+        (targetKey && (candidate.recipientMatchKey === targetKey || phoneMatchKey(candidate.recipientPhone) === targetKey)) ||
+        (targetEmail && candidate.recipientEmail && String(candidate.recipientEmail).trim().toLowerCase() === targetEmail) ||
+        (targetUserId && candidate.recipientId && String(candidate.recipientId) === targetUserId) ||
+        (targetRole && candidate.recipientAudience === 'ALL_STAFF' && ['TEACHER', 'STAFF', 'ACCOUNTANT', 'HR', 'ADMIN', 'SUPER_ADMIN', 'SECRETARY'].includes(targetRole)) ||
+        (targetRole && candidate.recipientAudience === 'ALL_PARENTS' && targetRole === 'PARENT') ||
+        (targetRole && !targetKey && !targetEmail && candidate.recipientRole === targetRole);
+      if (!owns) {
+        return { found: true, forbidden: true, item: null };
+      }
+    }
+  }
+
   let updatedItem = null;
+  const readAtIso = new Date().toISOString();
   writePersistentStore((curr) => {
     const list = Array.isArray(curr.dispatchedSmsMessages) ? curr.dispatchedSmsMessages : [];
     const nextList = list.map((m) => {
       if (String(m.messageId) === target || String(m.id) === target) {
-        updatedItem = { ...m, read: true, readAt: new Date().toISOString() };
+        updatedItem = { ...m, read: true, readAt: readAtIso };
         return updatedItem;
       }
       return m;
@@ -700,14 +737,15 @@ function markInboxMessageRead(messageIdOrId) {
   smsLogs.forEach((m) => {
     if (String(m.messageId) === target || String(m.id) === target) {
       m.read = true;
-      m.readAt = new Date().toISOString();
+      m.readAt = readAtIso;
+      if (!updatedItem) updatedItem = { ...m };
     }
   });
-  return updatedItem;
+  return { found: true, forbidden: false, item: updatedItem };
 }
 
-function getDetailedCarrierStatus() {
-  const base = getStatus();
+async function getDetailedCarrierStatus() {
+  const base = await getStatus();
   const configured = getConfiguredCarrierProviders();
   return {
     ...base,

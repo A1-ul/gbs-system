@@ -23,10 +23,22 @@ async function getRecords(req, res, next) {
 async function createRecord(req, res, next) {
   try {
     const record = await secretaryService.createRecord(req);
+    const label = String(record.recordType || 'RECORD').replace(/_/g, ' ');
+    let message = `${label} (${record.referenceCode}) saved cleanly.`;
+    if (record.recordType === 'CIRCULAR' && record.announcementSynced) {
+      message = `${label} (${record.referenceCode}) saved and published to the live School Announcements Feed.`;
+    } else if (record.recordType === 'CIRCULAR' && record.announcementSyncError) {
+      message = `${label} (${record.referenceCode}) saved, but School Announcements Feed sync note: ${record.announcementSyncError}`;
+    }
     res.status(201).json({
       status: 'success',
-      message: `${record.recordType.replace('_', ' ')} (${record.referenceCode}) saved cleanly.`,
-      data: { record }
+      message,
+      data: {
+        record,
+        announcementSynced: Boolean(record.announcementSynced),
+        announcementId: record.announcementId || null,
+        announcementSyncError: record.announcementSyncError || null
+      }
     });
   } catch (err) {
     next(err);

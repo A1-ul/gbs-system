@@ -146,7 +146,7 @@ export default function SchoolClinicHubPanel({
 
   const notify = (text, isError = false) => {
     setStatusMsg({ text, isError });
-    if (typeof onFeedback === "function") onFeedback(text);
+    if (typeof onFeedback === "function") onFeedback(text, isError);
   };
 
   const loadClinicData = useCallback(async () => {

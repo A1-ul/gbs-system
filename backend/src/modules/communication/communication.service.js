@@ -3,6 +3,7 @@
 const prisma = require('../../core/database/prisma.client');
 const socketServer = require('../../core/socket/socketServer');
 const logger = require('../../utils/logger') || console;
+const { AppError } = require('../../middleware/error.middleware');
 
 /**
  * Enterprise Communication, Messaging & Live Real-Time Chat Engine (Blueprint Box 13)
@@ -373,9 +374,19 @@ async function getAnnouncements(tenantId, filters = {}) {
 async function archiveAnnouncement(tenantId, id, user) {
   const tid = parseInt(tenantId, 10);
   const aid = parseInt(id, 10);
+  if (!Number.isInteger(aid) || aid <= 0) {
+    throw new AppError('Invalid announcement identifier.', 400);
+  }
+
+  const existing = await prisma.broadcastAnnouncement.findFirst({
+    where: { id: aid, tenantId: tid }
+  });
+  if (!existing) {
+    throw new AppError('Announcement not found in this institution.', 404);
+  }
 
   const announcement = await prisma.broadcastAnnouncement.update({
-    where: { id: aid },
+    where: { id: existing.id },
     data: {
       isPublished: false,
       updatedAt: new Date()

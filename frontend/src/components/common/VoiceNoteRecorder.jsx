@@ -25,9 +25,11 @@ function pickSupportedAudioMimeType() {
  * Always captures, previews, and dispatches the sender's exact recorded microphone audio.
  * Never fabricates sample audio tones or simulated recordings when mic access is denied.
  */
-export default function VoiceNoteRecorder({ onSendVoiceNote, onCancel, role = "USER" }) {
+export default function VoiceNoteRecorder({ onSendVoiceNote, onCancel, role = "", currentUser = null }) {
+  const effectiveRole = String(role || currentUser?.role || "USER").toUpperCase();
   const [isRecording, setIsRecording] = useState(false);
   const [isProcessingAudio, setIsProcessingAudio] = useState(false);
+  const [isSending, setIsSending] = useState(false);
   const [recordingDuration, setRecordingDuration] = useState(0);
   const [recordedAudioUrl, setRecordedAudioUrl] = useState(null);
   const [audioBlob, setAudioBlob] = useState(null);
@@ -290,8 +292,8 @@ export default function VoiceNoteRecorder({ onSendVoiceNote, onCancel, role = "U
     };
   }, []);
 
-  const handleSend = () => {
-    if (isRecording || isProcessingAudio || !recordedAudioUrl || !audioBlob || audioBlob.size < 64) {
+  const handleSend = async () => {
+    if (isRecording || isProcessingAudio || isSending || !recordedAudioUrl || !audioBlob || audioBlob.size < 64) {
       setPermissionError("Please finish recording your real voice note before sending.");
       return;
     }
@@ -306,13 +308,26 @@ export default function VoiceNoteRecorder({ onSendVoiceNote, onCancel, role = "U
       durationLabel: formatTime(finalDuration),
       timestamp: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
       date: new Date().toLocaleDateString(),
-      senderRole: role,
+      senderRole: effectiveRole,
       sizeBytes: audioBlob.size,
       isGenuineRecording: true
     };
 
-    if (onSendVoiceNote) {
-      onSendVoiceNote(voiceNoteData);
+    if (typeof onSendVoiceNote === "function") {
+      setIsSending(true);
+      setPermissionError(null);
+      try {
+        const result = await onSendVoiceNote(voiceNoteData);
+        if (result === false) {
+          setPermissionError("Voice note could not be delivered. Your recording is preserved — please retry.");
+          return;
+        }
+      } catch (err) {
+        setPermissionError(err?.response?.data?.message || err?.message || "Failed to send voice note. Your recording is preserved — please retry.");
+        return;
+      } finally {
+        setIsSending(false);
+      }
     }
     setRecordedAudioUrl(null);
     setAudioBlob(null);
@@ -345,7 +360,7 @@ export default function VoiceNoteRecorder({ onSendVoiceNote, onCancel, role = "U
             borderRadius: "999px",
             fontWeight: 700
           }}>
-            {role}
+            {effectiveRole}
           </span>
         </div>
         {onCancel && (
@@ -543,7 +558,7 @@ export default function VoiceNoteRecorder({ onSendVoiceNote, onCancel, role = "U
               </button>
               <button
                 type="button"
-                disabled={isProcessingAudio || !recordedAudioUrl}
+                disabled={isProcessingAudio || isSending || !recordedAudioUrl}
                 onClick={handleSend}
                 style={{
                   background: "linear-gradient(135deg, #10b981, #059669)",
@@ -553,14 +568,14 @@ export default function VoiceNoteRecorder({ onSendVoiceNote, onCancel, role = "U
                   borderRadius: "8px",
                   fontSize: "0.85rem",
                   fontWeight: 800,
-                  cursor: "pointer",
+                  cursor: isSending ? "wait" : "pointer",
                   display: "flex",
                   alignItems: "center",
                   gap: "6px",
                   boxShadow: "0 4px 12px rgba(16, 185, 129, 0.4)"
                 }}
               >
-                🚀 Send Exact Voice Note ({formatTime(recordingDuration)})
+                {isSending ? "⏳ Sending Voice Note..." : `🚀 Send Exact Voice Note (${formatTime(recordingDuration)})`}
               </button>
             </div>
           </div>

@@ -149,18 +149,22 @@ router.post('/sms', async (req, res, next) => {
     const targetPhone = body.recipientPhone || body.phone || body.phoneNumber;
     const targetEmail = body.recipientEmail || body.email || null;
     const targetContent = body.content || body.message || "Notification from school system.";
+    const callerRole = String(req.user?.role || '').toUpperCase();
+    const isDev = callerRole === 'DEVELOPER';
+    const scopedTenantId = isDev ? (body.tenantId || req.tenantId || 1) : (req.tenantId || req.user?.tenantId || 1);
     const senderName =
-      body.senderName ||
       `${req.user?.firstName || ''} ${req.user?.lastName || ''}`.trim() ||
+      req.user?.name ||
+      body.senderName ||
       req.user?.role ||
       'Headmaster Office';
 
     const result = await smsService.sendDirectUserSMS({
-      senderId: req.user?.id || body.senderId || null,
+      senderId: req.user?.id || (isDev ? body.senderId : null) || null,
       senderName,
-      senderRole: body.senderRole || req.user?.role || 'ADMIN',
-      senderPhone: body.senderPhone || req.user?.phone || null,
-      senderEmail: body.senderEmail || req.user?.email || null,
+      senderRole: isDev ? (body.senderRole || callerRole || 'DEVELOPER') : (callerRole || 'STAFF'),
+      senderPhone: req.user?.phone || body.senderPhone || null,
+      senderEmail: req.user?.email || body.senderEmail || null,
       recipientId: body.recipientId || null,
       recipientPhone: targetPhone,
       recipientEmail: targetEmail,
@@ -169,8 +173,8 @@ router.post('/sms', async (req, res, next) => {
       recipientAudience: body.recipientAudience || 'CUSTOM',
       subject: body.subject || null,
       message: targetContent,
-      schoolName: body.schoolName || smsService.resolveRegisteredSchoolName(body.tenantId || req.tenantId),
-      tenantId: body.tenantId || req.tenantId,
+      schoolName: body.schoolName || smsService.resolveRegisteredSchoolName(scopedTenantId),
+      tenantId: scopedTenantId,
       channel: 'SMS'
     });
 
@@ -247,12 +251,14 @@ router.post('/voice-notes', (req, res) => {
     });
   }
 
+  const callerRole = String(req.user?.role || '').toUpperCase();
+  const isDev = callerRole === 'DEVELOPER';
   const record = {
     id: body.id || vn.id || `VN-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
     tenantId: req.tenantId || req.user?.tenantId || 1,
     senderId: req.user?.id || 1,
-    senderName: body.senderName || `${req.user?.firstName || ''} ${req.user?.lastName || ''}`.trim() || req.user?.role || 'Portal User',
-    senderRole: body.senderRole || vn.senderRole || req.user?.role || 'USER',
+    senderName: `${req.user?.firstName || ''} ${req.user?.lastName || ''}`.trim() || req.user?.name || body.senderName || req.user?.role || 'Portal User',
+    senderRole: isDev ? (body.senderRole || vn.senderRole || callerRole || 'DEVELOPER') : (callerRole || 'USER'),
     recipient: body.recipient || body.recipientTeacher || 'School Community',
     subject: body.subject || 'Recorded Voice Note',
     content: body.content || body.body || `🎙️ Voice Note (${vn.durationLabel || `${vn.duration || 1}s`})`,

@@ -57,6 +57,7 @@ export default function DirectSMSInboxPanel({
 
   const handleMarkRead = async (msg) => {
     const targetId = msg.messageId || msg.id;
+    setError(null);
     try {
       await apiClient.patch(`/sms/inbox/${encodeURIComponent(targetId)}/read`);
       setMessages((prev) => {
@@ -68,7 +69,9 @@ export default function DirectSMSInboxPanel({
         }
         return next;
       });
-    } catch { }
+    } catch (err) {
+      setError(err?.response?.data?.message || err?.message || "Unable to mark message as read.");
+    }
   };
 
   const unreadCount = messages.filter((m) => !m.read).length;

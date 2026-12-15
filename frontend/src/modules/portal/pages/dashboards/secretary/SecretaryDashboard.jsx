@@ -43,7 +43,15 @@ function formatDateTimeSafe(value) {
   return d.toLocaleString();
 }
 
-export default function SecretaryDashboard() {
+function toDatetimeLocalValue(value) {
+  if (!value) return "";
+  const d = new Date(value);
+  if (Number.isNaN(d.getTime())) return "";
+  const pad = (n) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+export default function SecretaryDashboard({ initialTab = null } = {}) {
   const navigate = useNavigate();
   const [showGuideModal, setShowGuideModal] = useState(false);
   const [showMyIdCardModal, setShowMyIdCardModal] = useState(false);
@@ -91,7 +99,8 @@ export default function SecretaryDashboard() {
   const { activeTab, setActiveTab } = useDashboardTabSync(
     "visitors",
     "gbs_secretary_active_tab",
-    normalizeSecretaryTab
+    normalizeSecretaryTab,
+    { initialTab }
   );
   const [isNavyMode, setIsNavyMode] = useState(() => getDashboardTheme() === "navy");
   const [schoolName, setSchoolName] = useState(() => getActiveSchoolName({ isDeveloperContext: false }));
@@ -104,6 +113,14 @@ export default function SecretaryDashboard() {
   const [rescheduleTargetId, setRescheduleTargetId] = useState(null);
   const [rescheduleDateInput, setRescheduleDateInput] = useState("");
   const [rescheduleSaving, setRescheduleSaving] = useState(false);
+  const [confirmDeleteId, setConfirmDeleteId] = useState(null);
+  const [deletingRecordId, setDeletingRecordId] = useState(null);
+  const [editingFollowupId, setEditingFollowupId] = useState(null);
+  const [savingVisitor, setSavingVisitor] = useState(false);
+  const [savingLetter, setSavingLetter] = useState(false);
+  const [savingAppointment, setSavingAppointment] = useState(false);
+  const [voiceNotes, setVoiceNotes] = useState([]);
+  const [voiceRecipient, setVoiceRecipient] = useState("Headmaster & Academic Staff");
 
   const [overview, setOverview] = useState({
     activeVisitors: 0,
@@ -161,19 +178,44 @@ export default function SecretaryDashboard() {
     const tabHandler = (e) => {
       if (e?.detail?.tab) setActiveTab(e.detail.tab);
     };
+    const guideTabHandler = (e) => {
+      const targetRole = String(e?.detail?.role || "").toUpperCase();
+      if ((!targetRole || targetRole === "SECRETARY") && e?.detail?.tabId) {
+        setActiveTab(e.detail.tabId);
+      }
+    };
     window.addEventListener("gbs_theme_changed", syncTheme);
     window.addEventListener("gbs_ui_theme_changed", syncTheme);
     window.addEventListener("gbs_school_branding_updated", syncBranding);
+    window.addEventListener("gbs_school_name_updated", syncBranding);
+    window.addEventListener("gbs_school_logo_updated", syncBranding);
+    window.addEventListener("storage", syncBranding);
     window.addEventListener("gbs_open_dashboard_tab", tabHandler);
+    window.addEventListener("gbs_guide_switch_tab", guideTabHandler);
     return () => {
       window.removeEventListener("gbs_theme_changed", syncTheme);
       window.removeEventListener("gbs_ui_theme_changed", syncTheme);
       window.removeEventListener("gbs_school_branding_updated", syncBranding);
+      window.removeEventListener("gbs_school_name_updated", syncBranding);
+      window.removeEventListener("gbs_school_logo_updated", syncBranding);
+      window.removeEventListener("storage", syncBranding);
       window.removeEventListener("gbs_open_dashboard_tab", tabHandler);
+      window.removeEventListener("gbs_guide_switch_tab", guideTabHandler);
     };
   }, [setActiveTab]);
 
-  const handleLogout = () => {
+  const handleSessionExpired = useCallback(() => {
+    try {
+      clearAuthStorage();
+      sessionStorage.clear();
+    } catch { }
+    navigate("/login/secretary", { replace: true });
+  }, [navigate]);
+
+  const handleLogout = async () => {
+    try {
+      await apiClient.post("/auth/logout").catch(() => { });
+    } catch { }
     try {
       clearAuthStorage();
       sessionStorage.clear();
@@ -184,10 +226,11 @@ export default function SecretaryDashboard() {
   const fetchSecretaryData = useCallback(async () => {
     setLoading(true);
     try {
-      const [ovRes, recRes, fupRes] = await Promise.allSettled([
+      const [ovRes, recRes, fupRes, vnRes] = await Promise.allSettled([
         apiClient.get("/secretary/overview"),
         apiClient.get("/secretary/records"),
-        apiClient.get("/academic/defaulters-followups")
+        apiClient.get("/academic/defaulters-followups"),
+        apiClient.get("/communication/voice-notes")
       ]);
 
       const errors = [];
@@ -214,9 +257,14 @@ export default function SecretaryDashboard() {
         errors.push(fupRes.reason?.response?.data?.message || "Failed to load Headmaster defaulter checkup directives.");
       }
 
+      if (vnRes.status === "fulfilled" && Array.isArray(vnRes.value?.data?.data?.voiceNotes)) {
+        setVoiceNotes(vnRes.value.data.data.voiceNotes);
+      } else if (vnRes.status === "rejected" && vnRes.reason?.response?.status === 401) {
+        hitUnauthorized = true;
+      }
+
       if (hitUnauthorized) {
-        clearAuthStorage();
-        navigate("/login/secretary", { replace: true });
+        handleSessionExpired();
         return;
       }
 
@@ -231,7 +279,7 @@ export default function SecretaryDashboard() {
     } finally {
       setLoading(false);
     }
-  }, [navigate]);
+  }, [handleSessionExpired]);
 
   useEffect(() => {
     fetchSecretaryData();
@@ -271,6 +319,7 @@ export default function SecretaryDashboard() {
         message: res?.data?.message || `SMS dispatched cleanly to ${smsForm.recipientName || cleanPhone} (${cleanPhone}).`
       });
       setSmsForm({ recipientName: "", phone: "", recipientRole: "PARENT", message: "" });
+      window.dispatchEvent(new Event("gbs_direct_sms_updated"));
     } catch (err) {
       setFeedback({
         type: "error",
@@ -278,6 +327,34 @@ export default function SecretaryDashboard() {
       });
     } finally {
       setSendingSms(false);
+    }
+  };
+
+  const handleSendSecretaryVoiceNote = async (voiceNoteData) => {
+    setFeedback(null);
+    const payload = {
+      id: voiceNoteData.id,
+      senderName: secretaryDisplayName,
+      senderRole: "SECRETARY",
+      recipient: voiceRecipient.trim() || "Headmaster & Academic Staff",
+      subject: `Secretariat Voice Dispatch (${schoolName})`,
+      content: `🎙️ Secretariat Voice Note (${voiceNoteData.durationLabel || `${voiceNoteData.duration || 1}s`})`,
+      voiceNote: voiceNoteData,
+      timestamp: voiceNoteData.timestamp
+    };
+    try {
+      const res = await apiClient.post("/communication/voice-notes", payload);
+      const saved = res?.data?.data || { ...payload, sentAt: new Date().toISOString() };
+      setVoiceNotes((prev) => [saved, ...prev.filter((n) => n.id !== saved.id)].slice(0, 60));
+      setFeedback({
+        type: "success",
+        message: res?.data?.message || `Voice note (${voiceNoteData.durationLabel}) saved and dispatched to ${payload.recipient}.`
+      });
+      return true;
+    } catch (err) {
+      const msg = err?.response?.data?.message || err?.message || "Failed to save voice note on server.";
+      setFeedback({ type: "error", message: msg });
+      throw err;
     }
   };
 
@@ -306,6 +383,7 @@ export default function SecretaryDashboard() {
         type: "success",
         message: res?.data?.message || `Checkup report for ${followupItem.studentName} sent back to Headmaster!`
       });
+      setEditingFollowupId(null);
       await fetchSecretaryData();
     } catch (err) {
       setFeedback({
@@ -319,12 +397,14 @@ export default function SecretaryDashboard() {
 
   const handleCheckInVisitor = async (e) => {
     e.preventDefault();
+    if (savingVisitor) return;
     setFeedback(null);
     const demoCheck = checkDemoEntryLimit("secretary", "Front Office Records", records.length);
     if (!demoCheck.allowed) {
       setFeedback({ type: "error", message: demoCheck.message });
       return;
     }
+    setSavingVisitor(true);
     try {
       const res = await apiClient.post("/secretary/records", {
         recordType: "VISITOR_LOG",
@@ -341,17 +421,21 @@ export default function SecretaryDashboard() {
       fetchSecretaryData();
     } catch (err) {
       setFeedback({ type: "error", message: err?.response?.data?.message || "Failed to log visitor." });
+    } finally {
+      setSavingVisitor(false);
     }
   };
 
   const handleSaveLetter = async (e) => {
     e.preventDefault();
+    if (savingLetter) return;
     setFeedback(null);
     const demoCheck = checkDemoEntryLimit("secretary", "Front Office Records", records.length);
     if (!demoCheck.allowed) {
       setFeedback({ type: "error", message: demoCheck.message });
       return;
     }
+    setSavingLetter(true);
     try {
       const res = await apiClient.post("/secretary/records", {
         recordType: letterForm.recordType,
@@ -383,17 +467,21 @@ export default function SecretaryDashboard() {
       fetchSecretaryData();
     } catch (err) {
       setFeedback({ type: "error", message: err?.response?.data?.message || "Failed to dispatch letter/circular." });
+    } finally {
+      setSavingLetter(false);
     }
   };
 
   const handleCreateAppointment = async (e) => {
     e.preventDefault();
+    if (savingAppointment) return;
     setFeedback(null);
     const demoCheck = checkDemoEntryLimit("secretary", "Front Office Records", records.length);
     if (!demoCheck.allowed) {
       setFeedback({ type: "error", message: demoCheck.message });
       return;
     }
+    setSavingAppointment(true);
     try {
       const res = await apiClient.post("/secretary/records", {
         recordType: "APPOINTMENT",
@@ -411,6 +499,8 @@ export default function SecretaryDashboard() {
       fetchSecretaryData();
     } catch (err) {
       setFeedback({ type: "error", message: err?.response?.data?.message || "Failed to save appointment." });
+    } finally {
+      setSavingAppointment(false);
     }
   };
 
@@ -449,16 +539,21 @@ export default function SecretaryDashboard() {
   };
 
   const handleDeleteRecord = async (record) => {
-    if (!window.confirm(`Permanently delete ${record.recordType.replace(/_/g, " ")} "${record.title}" (${record.referenceCode})?`)) {
+    if (confirmDeleteId !== record.id) {
+      setConfirmDeleteId(record.id);
       return;
     }
+    setDeletingRecordId(record.id);
     setFeedback(null);
     try {
       const res = await apiClient.delete(`/secretary/records/${encodeURIComponent(record.id)}`);
+      setConfirmDeleteId(null);
       setFeedback({ type: "success", message: res.data?.message || `Record ${record.referenceCode} deleted.` });
       fetchSecretaryData();
     } catch (err) {
       setFeedback({ type: "error", message: err?.response?.data?.message || "Unable to delete record." });
+    } finally {
+      setDeletingRecordId(null);
     }
   };
 
@@ -643,16 +738,16 @@ export default function SecretaryDashboard() {
               id: v.id || `sv_${i}`,
               icon: "🪪",
               tone: "green",
-              text: `Visitor: ${v.visitorName || v.fullName || "Campus Guest"} (${v.purpose || "Front Desk"})`,
-              time: v.checkInTime || "Logged",
+              text: `Visitor: ${v.counterpartyName || v.title || "Campus Guest"} (${v.purpose || "Front Desk"})`,
+              time: formatDateTimeSafe(v.checkedInAt || v.createdAt),
               targetTab: "visitors"
             }))),
             ...(letterRecords.slice(0, 2).map((l, i) => ({
               id: l.id || `sl_${i}`,
               icon: "✉️",
               tone: "blue",
-              text: `Circular/Letter: ${l.subject || l.title || "Official Dispatch"}`,
-              time: l.date || "Recorded",
+              text: `${String(l.recordType || "CIRCULAR").replace(/_/g, " ")}: ${l.title || l.subject || "Official Dispatch"}`,
+              time: formatDateTimeSafe(l.createdAt),
               targetTab: "letters"
             }))),
             ...(visitorRecords.length === 0 && letterRecords.length === 0
@@ -663,8 +758,8 @@ export default function SecretaryDashboard() {
           calendarItems: (appointmentRecords.length > 0
             ? appointmentRecords.slice(0, 3).map((a, i) => ({
                 id: a.id || `sapp_${i}`,
-                time: a.time || a.scheduledAt || "Scheduled",
-                title: `${a.visitorName || a.guestName || "Stakeholder"} — ${a.purpose || "Headmaster Office"}`,
+                time: formatDateTimeSafe(a.scheduledAt || a.createdAt),
+                title: `${a.counterpartyName || a.title || "Stakeholder"} — ${a.purpose || a.title || "Headmaster Office"}`,
                 dotColor: i === 0 ? "#DC2626" : i === 1 ? "#2563EB" : "#D97706",
                 targetTab: "appointments"
               }))
@@ -848,8 +943,8 @@ export default function SecretaryDashboard() {
                   value={visitorForm.purpose}
                   onChange={(e) => setVisitorForm({ ...visitorForm, purpose: e.target.value })}
                 />
-                <button type="submit" className="btn-primary">
-                  + Check In Visitor
+                <button type="submit" className="btn-primary" disabled={savingVisitor}>
+                  {savingVisitor ? "Checking In..." : "+ Check In Visitor"}
                 </button>
               </form>
 
@@ -914,15 +1009,36 @@ export default function SecretaryDashboard() {
                                   📲 SMS
                                 </button>
                               )}
-                              <button
-                                type="button"
-                                className="btn-secondary"
-                                style={{ borderColor: "#DC2626", color: "#B91C1C" }}
-                                aria-label={`Delete visitor record ${v.referenceCode}`}
-                                onClick={() => handleDeleteRecord(v)}
-                              >
-                                🗑️
-                              </button>
+                              {confirmDeleteId === v.id ? (
+                                <>
+                                  <button
+                                    type="button"
+                                    className="btn-secondary"
+                                    disabled={deletingRecordId === v.id}
+                                    style={{ borderColor: "#DC2626", background: "#DC2626", color: "#FFFFFF" }}
+                                    onClick={() => handleDeleteRecord(v)}
+                                  >
+                                    {deletingRecordId === v.id ? "Deleting..." : "Confirm Delete"}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="btn-secondary"
+                                    onClick={() => setConfirmDeleteId(null)}
+                                  >
+                                    Cancel
+                                  </button>
+                                </>
+                              ) : (
+                                <button
+                                  type="button"
+                                  className="btn-secondary"
+                                  style={{ borderColor: "#DC2626", color: "#B91C1C" }}
+                                  aria-label={`Delete visitor record ${v.referenceCode}`}
+                                  onClick={() => handleDeleteRecord(v)}
+                                >
+                                  🗑️
+                                </button>
+                              )}
                             </div>
                           </td>
                         </tr>
@@ -1019,8 +1135,8 @@ export default function SecretaryDashboard() {
                   </label>
                 )}
                 <div>
-                  <button type="submit" className="btn-primary">
-                    Publish &amp; Archive Correspondence
+                  <button type="submit" className="btn-primary" disabled={savingLetter}>
+                    {savingLetter ? "Publishing..." : "Publish & Archive Correspondence"}
                   </button>
                 </div>
               </form>
@@ -1074,15 +1190,36 @@ export default function SecretaryDashboard() {
                                   📦 Archive
                                 </button>
                               )}
-                              <button
-                                type="button"
-                                className="btn-secondary"
-                                style={{ borderColor: "#DC2626", color: "#B91C1C" }}
-                                aria-label={`Delete correspondence ${l.referenceCode}`}
-                                onClick={() => handleDeleteRecord(l)}
-                              >
-                                🗑️
-                              </button>
+                              {confirmDeleteId === l.id ? (
+                                <>
+                                  <button
+                                    type="button"
+                                    className="btn-secondary"
+                                    disabled={deletingRecordId === l.id}
+                                    style={{ borderColor: "#DC2626", background: "#DC2626", color: "#FFFFFF" }}
+                                    onClick={() => handleDeleteRecord(l)}
+                                  >
+                                    {deletingRecordId === l.id ? "Deleting..." : "Confirm Delete"}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="btn-secondary"
+                                    onClick={() => setConfirmDeleteId(null)}
+                                  >
+                                    Cancel
+                                  </button>
+                                </>
+                              ) : (
+                                <button
+                                  type="button"
+                                  className="btn-secondary"
+                                  style={{ borderColor: "#DC2626", color: "#B91C1C" }}
+                                  aria-label={`Delete correspondence ${l.referenceCode}`}
+                                  onClick={() => handleDeleteRecord(l)}
+                                >
+                                  🗑️
+                                </button>
+                              )}
                             </div>
                           </td>
                         </tr>
@@ -1160,8 +1297,8 @@ export default function SecretaryDashboard() {
                   value={appointmentForm.purpose}
                   onChange={(e) => setAppointmentForm({ ...appointmentForm, purpose: e.target.value })}
                 />
-                <button type="submit" className="btn-primary">
-                  + Schedule Appointment
+                <button type="submit" className="btn-primary" disabled={savingAppointment}>
+                  {savingAppointment ? "Scheduling..." : "+ Schedule Appointment"}
                 </button>
               </form>
 
@@ -1258,9 +1395,7 @@ export default function SecretaryDashboard() {
                                     className="btn-secondary"
                                     onClick={() => {
                                       setRescheduleTargetId(a.id);
-                                      setRescheduleDateInput(
-                                        a.scheduledAt ? new Date(a.scheduledAt).toISOString().slice(0, 16) : ""
-                                      );
+                                      setRescheduleDateInput(toDatetimeLocalValue(a.scheduledAt));
                                     }}
                                   >
                                     🗓️ Reschedule
@@ -1297,15 +1432,36 @@ export default function SecretaryDashboard() {
                                   📲 SMS
                                 </button>
                               )}
-                              <button
-                                type="button"
-                                className="btn-secondary"
-                                style={{ borderColor: "#DC2626", color: "#B91C1C" }}
-                                aria-label={`Delete appointment ${a.referenceCode}`}
-                                onClick={() => handleDeleteRecord(a)}
-                              >
-                                🗑️
-                              </button>
+                              {confirmDeleteId === a.id ? (
+                                <>
+                                  <button
+                                    type="button"
+                                    className="btn-secondary"
+                                    disabled={deletingRecordId === a.id}
+                                    style={{ borderColor: "#DC2626", background: "#DC2626", color: "#FFFFFF" }}
+                                    onClick={() => handleDeleteRecord(a)}
+                                  >
+                                    {deletingRecordId === a.id ? "Deleting..." : "Confirm Delete"}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="btn-secondary"
+                                    onClick={() => setConfirmDeleteId(null)}
+                                  >
+                                    Cancel
+                                  </button>
+                                </>
+                              ) : (
+                                <button
+                                  type="button"
+                                  className="btn-secondary"
+                                  style={{ borderColor: "#DC2626", color: "#B91C1C" }}
+                                  aria-label={`Delete appointment ${a.referenceCode}`}
+                                  onClick={() => handleDeleteRecord(a)}
+                                >
+                                  🗑️
+                                </button>
+                              )}
                             </div>
                           </td>
                         </tr>
@@ -1324,6 +1480,7 @@ export default function SecretaryDashboard() {
                 currentUser={currentUser}
                 mode="SECRETARY"
                 isDark={isNavyMode}
+                externalSearchQuery={searchQuery}
                 onExpenseRecorded={() => fetchSecretaryData()}
               />
             </div>
@@ -1461,11 +1618,34 @@ export default function SecretaryDashboard() {
                           )}
                         </div>
 
-                        {isReported && item.secretaryReport ? (
+                        {isReported && item.secretaryReport && editingFollowupId !== item.id ? (
                           <div style={{ background: "#ECFDF5", border: "1.5px solid #047857", borderRadius: "8px", padding: "10px 12px", fontSize: "0.84rem", color: "#064E3B" }}>
-                            <strong>
-                              ✓ Checkup Report Submitted to Headmaster ({item.secretaryReport.contactCalled} • {item.secretaryReport.phoneDialed} • {String(item.secretaryReport.callOutcome || "").replace(/_/g, " ")}):
-                            </strong>
+                            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: "8px", flexWrap: "wrap" }}>
+                              <strong>
+                                ✓ Checkup Report Submitted to Headmaster ({item.secretaryReport.contactCalled} • {item.secretaryReport.phoneDialed} • {String(item.secretaryReport.callOutcome || "").replace(/_/g, " ")}):
+                              </strong>
+                              <button
+                                type="button"
+                                className="btn-secondary"
+                                style={{ padding: "4px 10px", fontSize: "0.75rem" }}
+                                onClick={() => {
+                                  setFollowupDrafts((p) => ({
+                                    ...p,
+                                    [item.id]: {
+                                      contactCalled: item.secretaryReport.contactCalled || (item.parentPhone ? "PARENT" : "STUDENT"),
+                                      phoneDialed: item.secretaryReport.phoneDialed || defaultPhone,
+                                      callOutcome: item.secretaryReport.callOutcome || "REACHED_VERIFIED",
+                                      verifiedReason: item.secretaryReport.verifiedReason || "",
+                                      expectedReturnDate: item.secretaryReport.expectedReturnDate || "",
+                                      secretaryNotes: item.secretaryReport.secretaryNotes || ""
+                                    }
+                                  }));
+                                  setEditingFollowupId(item.id);
+                                }}
+                              >
+                                ✏️ Update Report
+                              </button>
+                            </div>
                             <div style={{ marginTop: "4px", fontWeight: 700 }}>{item.secretaryReport.verifiedReason}</div>
                             {item.secretaryReport.secretaryNotes && (
                               <div style={{ marginTop: "3px", fontSize: "0.8rem" }}>Notes: {item.secretaryReport.secretaryNotes}</div>
@@ -1636,15 +1816,84 @@ export default function SecretaryDashboard() {
                 </form>
               </div>
 
-              <DirectSMSInboxPanel currentUser={currentUser} />
-              <VoiceNoteRecorder currentUser={currentUser} />
+              <DirectSMSInboxPanel
+                currentUser={currentUser}
+                onReplyToSender={(msg) =>
+                  openPrefilledSms(
+                    msg.senderName || "Institutional Contact",
+                    msg.senderPhone || "",
+                    msg.senderRole || "STAFF",
+                    ""
+                  )
+                }
+              />
+
+              {/* Secretariat Live Voice Note Recorder & Persisted Audio Feed */}
+              <div style={{ border: "1.5px solid #D4AF37", borderRadius: "12px", padding: "16px", background: isNavyMode ? "rgba(15, 23, 42, 0.85)" : "#FFFFFF", display: "flex", flexDirection: "column", gap: "12px" }}>
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "8px" }}>
+                  <h3 style={{ margin: 0, color: isNavyMode ? "#FDE68A" : "#4A0404", fontSize: "1.02rem", fontWeight: 900 }}>
+                    🎙️ Official Secretariat Voice Notes Dispatch &amp; Archive
+                  </h3>
+                  <select
+                    className="filter-select"
+                    aria-label="Voice Note Recipient Audience"
+                    value={voiceRecipient}
+                    onChange={(e) => setVoiceRecipient(e.target.value)}
+                  >
+                    <option value="Headmaster & Academic Staff">To: Headmaster &amp; Academic Staff</option>
+                    <option value="All Parents & Guardians">To: All Parents &amp; Guardians</option>
+                    <option value="All Faculty & Teaching Staff">To: All Faculty &amp; Teaching Staff</option>
+                    <option value="School Operations & Clinic Team">To: School Operations &amp; Clinic Team</option>
+                  </select>
+                </div>
+                <VoiceNoteRecorder
+                  role="SECRETARY"
+                  currentUser={currentUser}
+                  onSendVoiceNote={handleSendSecretaryVoiceNote}
+                />
+                {voiceNotes.length > 0 && (
+                  <div style={{ display: "flex", flexDirection: "column", gap: "8px", marginTop: "4px" }}>
+                    <div style={{ fontSize: "0.8rem", fontWeight: 800, color: isNavyMode ? "#CBD5E1" : "#334155" }}>
+                      Recent Persisted School Voice Notes ({voiceNotes.length})
+                    </div>
+                    {voiceNotes.slice(0, 6).map((vn) => (
+                      <div
+                        key={vn.id}
+                        style={{
+                          padding: "10px 12px",
+                          borderRadius: "10px",
+                          border: "1px solid #CBD5E1",
+                          background: isNavyMode ? "rgba(2, 6, 23, 0.65)" : "#F8FAFC",
+                          display: "flex",
+                          flexDirection: "column",
+                          gap: "6px"
+                        }}
+                      >
+                        <div style={{ display: "flex", justifyContent: "space-between", flexWrap: "wrap", gap: "6px", fontSize: "0.8rem" }}>
+                          <strong>{vn.senderName || "School Office"} ({vn.senderRole || "STAFF"}) → {vn.recipient || "School Community"}</strong>
+                          <span style={{ color: "#64748B" }}>{formatDateTimeSafe(vn.sentAt)}</span>
+                        </div>
+                        {vn.voiceNote?.audioUrl && (
+                          <audio controls preload="none" src={vn.voiceNote.audioUrl} style={{ width: "100%", height: "34px" }} />
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
             </div>
           )}
 
           {/* TAB 6: OWN PERSONAL HEALTH & CLINIC DOSSIER (STRICT CONFIDENTIALITY) */}
           {activeTab === "clinic" && (
             <div className="role-workspace-card">
-              <SchoolClinicHubPanel currentUser={currentUser} mode="SELF" />
+              <SchoolClinicHubPanel
+                currentUser={currentUser}
+                mode="SELF"
+                searchQuery={searchQuery}
+                onUnauthorized={handleSessionExpired}
+                onFeedback={(msg, isErr) => setFeedback({ type: isErr ? "error" : "success", message: msg })}
+              />
             </div>
           )}
         </main>

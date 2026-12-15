@@ -166,7 +166,6 @@
 
 .role-action-btn:hover {
   background: rgba(255, 255, 255, 0.16);
-  transform: translateY(-1px);
 }
 
 .role-action-btn.logout {
@@ -187,7 +186,6 @@
 .role-action-btn.logout:hover {
   background: linear-gradient(135deg, #dc2626, #991b1b) !important;
   box-shadow: 0 6px 20px rgba(239, 68, 68, 0.6) !important;
-  transform: translateY(-2px) scale(1.02) !important;
 }
 
 /* Main Container */
@@ -255,7 +253,6 @@
 }
 
 .role-kpi-box:hover {
-  transform: translateY(-2px);
   border-color: #fbbf24;
   box-shadow: 0 12px 28px rgba(0, 0, 0, 0.55), 0 0 18px rgba(212, 175, 55, 0.28);
 }
@@ -403,7 +400,6 @@
   background: linear-gradient(135deg, rgba(74, 21, 27, 0.9), rgba(30, 41, 59, 0.92));
   border-color: #fbbf24;
   color: #fbbf24;
-  transform: translateY(-1px);
 }
 
 .role-tab-btn.active {
@@ -610,7 +606,6 @@
 
 .item-card:hover {
   border-color: rgba(255, 255, 255, 0.2);
-  transform: translateY(-2px);
 }
 
 .btn-primary {
@@ -629,8 +624,7 @@
 }
 
 .btn-primary:hover {
-  filter: brightness(1.1);
-  transform: translateY(-1px);
+  filter: brightness(1.08);
 }
 
 .btn-secondary {
@@ -765,7 +759,6 @@
 .class-popup-card:hover {
   border-color: #3b82f6;
   background: rgba(59, 130, 246, 0.1);
-  transform: translateY(-2px);
 }
 
 .class-popup-card.active-class {
@@ -986,7 +979,6 @@
 .btn-delete-meeting:hover {
   background: rgba(239, 68, 68, 0.3);
   color: #fecaca;
-  transform: translateY(-1px);
 }
 
 /* Responsive */
