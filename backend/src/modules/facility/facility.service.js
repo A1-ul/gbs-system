@@ -145,8 +145,17 @@ class FacilityService {
     const assignedStaff = data.assignedStaff ? String(data.assignedStaff).trim() : undefined;
 
     let updatedRecord = null;
-    const parsedId = parseInt(id, 10);
-    if (!Number.isNaN(parsedId)) {
+    const rawIdStr = String(id ?? '').trim();
+    const isNumericId = /^\d+$/.test(rawIdStr);
+    const list = getStoreTickets(tid);
+    const storeIdx = list.findIndex((t) => String(t.id) === rawIdStr);
+
+    if (!isNumericId && storeIdx < 0) {
+      throw new AppError(`Valid facility ticket ID is required (received "${rawIdStr}").`, 400);
+    }
+
+    const parsedId = isNumericId ? parseInt(rawIdStr, 10) : NaN;
+    if (!Number.isNaN(parsedId) && parsedId > 0) {
       try {
         let updateQuery = `UPDATE facility_tickets SET status = $1, updated_at = NOW()`;
         const params = [status];
@@ -178,8 +187,6 @@ class FacilityService {
       }
     }
 
-    const list = getStoreTickets(tid);
-    const storeIdx = list.findIndex((t) => String(t.id) === String(id));
     if (storeIdx >= 0) {
       list[storeIdx] = {
         ...list[storeIdx],
@@ -214,49 +221,22 @@ class FacilityService {
 
   async getStats(tenantId = 1) {
     const tid = parseInt(tenantId, 10) || 1;
-    try {
-      const counts = await prisma.$queryRawUnsafe(`
-        SELECT 
-          COUNT(*)::int AS total,
-          COUNT(CASE WHEN status = 'PENDING' THEN 1 END)::int AS pending,
-          COUNT(CASE WHEN status = 'APPROVED' THEN 1 END)::int AS approved,
-          COUNT(CASE WHEN status = 'IN_PROGRESS' THEN 1 END)::int AS in_progress,
-          COUNT(CASE WHEN status = 'RESOLVED' THEN 1 END)::int AS resolved,
-          COUNT(CASE WHEN status = 'REJECTED' THEN 1 END)::int AS rejected,
-          COALESCE(SUM(estimated_cost), 0)::float AS total_estimated_cost,
-          COALESCE(SUM(actual_cost), 0)::float AS total_actual_cost
-        FROM facility_tickets
-        WHERE tenant_id = $1
-      `, tid);
-
-      const storeTickets = getStoreTickets(tid);
-      if (counts[0] && storeTickets.length === 0) return counts[0];
-      if (storeTickets.length > 0 && (!counts[0] || counts[0].total === 0)) {
-        return {
-          total: storeTickets.length,
-          pending: storeTickets.filter((t) => t.status === 'PENDING').length,
-          approved: storeTickets.filter((t) => t.status === 'APPROVED').length,
-          in_progress: storeTickets.filter((t) => t.status === 'IN_PROGRESS').length,
-          resolved: storeTickets.filter((t) => t.status === 'RESOLVED').length,
-          rejected: storeTickets.filter((t) => t.status === 'REJECTED').length,
-          total_estimated_cost: storeTickets.reduce((s, t) => s + (Number(t.estimated_cost) || 0), 0),
-          total_actual_cost: storeTickets.reduce((s, t) => s + (Number(t.actual_cost) || 0), 0)
-        };
-      }
-      return counts[0];
-    } catch (_) {
-      const storeTickets = getStoreTickets(tid);
-      return {
-        total: storeTickets.length,
-        pending: storeTickets.filter((t) => t.status === 'PENDING').length,
-        approved: storeTickets.filter((t) => t.status === 'APPROVED').length,
-        in_progress: storeTickets.filter((t) => t.status === 'IN_PROGRESS').length,
-        resolved: storeTickets.filter((t) => t.status === 'RESOLVED').length,
-        rejected: storeTickets.filter((t) => t.status === 'REJECTED').length,
-        total_estimated_cost: storeTickets.reduce((s, t) => s + (Number(t.estimated_cost) || 0), 0),
-        total_actual_cost: storeTickets.reduce((s, t) => s + (Number(t.actual_cost) || 0), 0)
-      };
-    }
+    const allTickets = await this.getTickets(tid);
+    const normStatus = (t) => String(t.status || '').trim().toUpperCase();
+    return {
+      total: allTickets.length,
+      pending: allTickets.filter((t) => ['PENDING', 'OPEN'].includes(normStatus(t))).length,
+      approved: allTickets.filter((t) => normStatus(t) === 'APPROVED').length,
+      in_progress: allTickets.filter((t) => normStatus(t) === 'IN_PROGRESS').length,
+      resolved: allTickets.filter((t) => ['RESOLVED', 'COMPLETED'].includes(normStatus(t))).length,
+      rejected: allTickets.filter((t) => normStatus(t) === 'REJECTED').length,
+      total_estimated_cost: Number(
+        allTickets.reduce((s, t) => s + (Number(t.estimated_cost) || 0), 0).toFixed(2)
+      ),
+      total_actual_cost: Number(
+        allTickets.reduce((s, t) => s + (Number(t.actual_cost) || 0), 0).toFixed(2)
+      )
+    };
   }
 }
 

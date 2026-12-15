@@ -15,12 +15,20 @@ function success(data = null, message = null) {
   };
 }
 
-function failure(message) {
+function failure(message, statusCode = 400) {
   return {
     success: false,
+    statusCode,
     message,
     data: null
   };
+}
+
+function parseStrictPositiveInt(val) {
+  const s = String(val ?? '').trim();
+  if (!/^\d+$/.test(s)) return 0;
+  const parsed = parseInt(s, 10);
+  return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : 0;
 }
 
 function toSafeInt(val, fallback = 1) {
@@ -239,7 +247,7 @@ async function seedDemoTransportIfEmpty(tenantId = 1) {
         model: 'Toyota Coaster 32-Seater',
         capacity: 32,
         driver_name: 'Mr. Emmanuel Tetteh',
-        driver_phone: '+233 24 111 2233',
+        driver_phone: 'On file (Demo)',
         assigned_route_id: allRoutes[0]?.id || null,
         status: 'OPERATIONAL'
       },
@@ -248,7 +256,7 @@ async function seedDemoTransportIfEmpty(tenantId = 1) {
         model: 'Nissan Civilian 28-Seater',
         capacity: 28,
         driver_name: 'Mr. Isaac Mensah',
-        driver_phone: '+233 20 222 3344',
+        driver_phone: 'On file (Demo)',
         assigned_route_id: allRoutes[2]?.id || allRoutes[0]?.id || null,
         status: 'OPERATIONAL'
       },
@@ -257,7 +265,7 @@ async function seedDemoTransportIfEmpty(tenantId = 1) {
         model: 'Mercedes Sprinter 22-Seater',
         capacity: 22,
         driver_name: 'Mr. Samuel Darko',
-        driver_phone: '+233 24 999 0011',
+        driver_phone: 'On file (Demo)',
         assigned_route_id: allRoutes[4]?.id || allRoutes[0]?.id || null,
         status: 'OPERATIONAL'
       }
@@ -350,19 +358,28 @@ async function createRoute(payload, tenantId = 1) {
     const cleanEnd = String(endLocation || 'GBS Main Campus').trim();
 
     if (!cleanCode || !cleanName || !cleanStart || !cleanEnd) {
-      return failure('Route code, name, start location, and end location are required');
+      return failure('Route code, name, start location, and end location are required', 400);
+    }
+
+    if (monthlyFare !== undefined && monthlyFare !== null && String(monthlyFare).trim() !== '') {
+      const parsedFare = Number(monthlyFare);
+      if (!Number.isFinite(parsedFare) || parsedFare < 0) {
+        return failure('Monthly fare must be a valid non-negative number', 400);
+      }
     }
 
     const existing = await prisma.transportRoute.findFirst({
       where: { tenant_id: tid, route_code: cleanCode }
     });
     if (existing) {
-      return failure(`Route code "${cleanCode}" already exists for your school`);
+      return failure(`Route code "${cleanCode}" already exists for your school`, 409);
     }
 
     const parsedStops = parseStops(stops);
     const stopsJson = JSON.stringify(parsedStops);
-    const fare = parseFloat(monthlyFare);
+    const fare = monthlyFare !== undefined && monthlyFare !== null && String(monthlyFare).trim() !== ''
+      ? Number(monthlyFare)
+      : 150.0;
     const safeFare = Number.isFinite(fare) && fare >= 0 ? fare : 150.0;
 
     emptiedTenantsByDelete.delete(tid);
@@ -389,19 +406,20 @@ async function createRoute(payload, tenantId = 1) {
     );
   } catch (error) {
     if (logger.error) logger.error('TRANSPORT_CREATE_ROUTE_ERROR', { error: error.message });
-    return failure(String(error.message || '').toLowerCase().includes('unique') ? 'Route code already exists' : 'Failed to create route');
+    const isDup = String(error.message || '').toLowerCase().includes('unique') || error?.code === 'P2002';
+    return failure(isDup ? 'Route code already exists' : 'Failed to create route', isDup ? 409 : 500);
   }
 }
 
 async function deleteRoute(routeId, tenantId = 1) {
   try {
     const tid = toSafeInt(tenantId, 1);
-    const rid = toSafeInt(routeId, 0);
-    if (!rid) return failure('Valid route ID is required');
+    const rid = parseStrictPositiveInt(routeId);
+    if (!rid) return failure('Valid numeric route ID is required', 400);
 
     await ensureTransportTables();
     const existing = await prisma.transportRoute.findFirst({ where: { id: rid, tenant_id: tid } });
-    if (!existing) return failure('Transport route not found for this institution');
+    if (!existing) return failure('Transport route not found for this institution', 404);
 
     await prisma.transportAssignment.deleteMany({ where: { route_id: rid, tenant_id: tid } });
     await prisma.transportVehicle.updateMany({
@@ -462,22 +480,36 @@ async function createVehicle(payload, tenantId = 1) {
     const cleanPhone = String(driverPhone || '').trim();
 
     if (!cleanReg || !cleanModel || !cleanDriver || !cleanPhone) {
-      return failure('Registration number, vehicle model, driver name, and phone are required');
+      return failure('Registration number, vehicle model, driver name, and phone are required', 400);
+    }
+
+    if (capacity !== undefined && capacity !== null && String(capacity).trim() !== '') {
+      const parsedCap = Number(capacity);
+      if (!Number.isInteger(parsedCap) || parsedCap <= 0 || parsedCap > 120) {
+        return failure('Vehicle seating capacity must be an integer between 1 and 120', 400);
+      }
     }
 
     const existing = await prisma.transportVehicle.findFirst({
       where: { tenant_id: tid, registration_number: cleanReg }
     });
     if (existing) {
-      return failure(`Vehicle registration "${cleanReg}" is already registered`);
+      return failure(`Vehicle registration "${cleanReg}" is already registered`, 409);
     }
 
-    const cap = parseInt(capacity, 10) || 32;
-    let routeId = assignedRouteId ? toSafeInt(assignedRouteId, 0) : null;
+    const cap = capacity !== undefined && capacity !== null && String(capacity).trim() !== ''
+      ? parseInt(capacity, 10)
+      : 32;
+    let routeId = assignedRouteId !== undefined && assignedRouteId !== null && String(assignedRouteId).trim() !== ''
+      ? parseStrictPositiveInt(assignedRouteId)
+      : null;
+    if (assignedRouteId !== undefined && assignedRouteId !== null && String(assignedRouteId).trim() !== '' && !routeId) {
+      return failure('Assigned route ID must be a valid positive integer', 400);
+    }
     if (routeId) {
       const matchedRoute = await prisma.transportRoute.findFirst({ where: { id: routeId, tenant_id: tid } });
       if (!matchedRoute) {
-        return failure('Selected assigned route does not exist for this institution');
+        return failure('Selected assigned route does not exist for this institution', 404);
       }
       routeId = matchedRoute.id;
     } else {
@@ -500,13 +532,27 @@ async function createVehicle(payload, tenantId = 1) {
     return success(created, `Vehicle ${cleanReg} registered into transport fleet`);
   } catch (error) {
     if (logger.error) logger.error('TRANSPORT_CREATE_VEHICLE_ERROR', { error: error.message });
-    return failure(String(error.message || '').toLowerCase().includes('unique') ? 'Registration number already exists' : 'Failed to add vehicle');
+    const isDup = String(error.message || '').toLowerCase().includes('unique') || error?.code === 'P2002';
+    return failure(isDup ? 'Registration number already exists' : 'Failed to add vehicle', isDup ? 409 : 500);
   }
 }
 
-async function getAssignments(tenantId = 1) {
+async function getAssignments(tenantId = 1, actorUser = null) {
   try {
     const tid = toSafeInt(tenantId, 1);
+    const role = String(actorUser?.role || '').trim().toUpperCase();
+    const FULL_ROSTER_ROLES = [
+      'ADMIN', 'SUPER_ADMIN', 'HEADMASTER', 'PRINCIPAL', 'CHANCELLOR',
+      'HR', 'STAFF', 'SECRETARY', 'TEACHER', 'ACCOUNTANT', 'DEVELOPER'
+    ];
+
+    if (actorUser && !FULL_ROSTER_ROLES.includes(role) && role !== 'STUDENT' && role !== 'PARENT') {
+      return failure(
+        'Access denied: student commuter manifests are restricted to authorized campus staff and linked families.',
+        403
+      );
+    }
+
     await seedDemoTransportIfEmpty(tid);
 
     const [assignments, routes] = await Promise.all([
@@ -514,8 +560,80 @@ async function getAssignments(tenantId = 1) {
       prisma.transportRoute.findMany({ where: { tenant_id: tid } })
     ]);
 
+    let scopedAssignments = assignments;
+
+    if (actorUser && role === 'STUDENT') {
+      const allowedIds = new Set();
+      const allowedNames = new Set();
+      const rawSelfId = parseStrictPositiveInt(actorUser.id);
+      if (rawSelfId) allowedIds.add(rawSelfId);
+      const actorFullName = `${actorUser.firstName || ''} ${actorUser.lastName || ''}`.trim().toLowerCase();
+      if (actorFullName) allowedNames.add(actorFullName);
+
+      if (actorUser.email) {
+        try {
+          const dbStudent = await prisma.user.findFirst({
+            where: { tenantId: tid, email: String(actorUser.email).trim().toLowerCase(), isDeleted: false },
+            select: { id: true, firstName: true, lastName: true }
+          });
+          if (dbStudent) {
+            allowedIds.add(toSafeInt(dbStudent.id, 0));
+            const dbFull = `${dbStudent.firstName || ''} ${dbStudent.lastName || ''}`.trim().toLowerCase();
+            if (dbFull) allowedNames.add(dbFull);
+          }
+        } catch (_) {}
+      }
+
+      scopedAssignments = assignments.filter((a) => {
+        const sid = toSafeInt(a.student_id, -1);
+        const sname = String(a.student_name || '').trim().toLowerCase();
+        return allowedIds.has(sid) || (sname && allowedNames.has(sname));
+      });
+    } else if (actorUser && role === 'PARENT') {
+      const parentIds = new Set();
+      const rawPid = parseStrictPositiveInt(actorUser.id);
+      if (rawPid) parentIds.add(rawPid);
+
+      if (actorUser.email) {
+        try {
+          const dbParent = await prisma.user.findFirst({
+            where: { tenantId: tid, email: String(actorUser.email).trim().toLowerCase(), isDeleted: false },
+            select: { id: true }
+          });
+          if (dbParent?.id) parentIds.add(toSafeInt(dbParent.id, 0));
+        } catch (_) {}
+      }
+
+      const wardIds = new Set();
+      const wardNames = new Set();
+      if (parentIds.size > 0) {
+        try {
+          const links = await prisma.parentStudentLink.findMany({
+            where: { tenantId: tid, parentId: { in: Array.from(parentIds) } },
+            include: {
+              student: { select: { id: true, firstName: true, lastName: true } }
+            }
+          });
+          for (const link of links) {
+            if (link.studentId) wardIds.add(toSafeInt(link.studentId, 0));
+            if (link.student) {
+              wardIds.add(toSafeInt(link.student.id, 0));
+              const full = `${link.student.firstName || ''} ${link.student.lastName || ''}`.trim().toLowerCase();
+              if (full) wardNames.add(full);
+            }
+          }
+        } catch (_) {}
+      }
+
+      scopedAssignments = assignments.filter((a) => {
+        const sid = toSafeInt(a.student_id, -1);
+        const sname = String(a.student_name || '').trim().toLowerCase();
+        return wardIds.has(sid) || (sname && wardNames.has(sname));
+      });
+    }
+
     const routeById = new Map(routes.map((r) => [toSafeInt(r.id, 0), r]));
-    const formatted = assignments.map((a) => {
+    const formatted = scopedAssignments.map((a) => {
       const route = routeById.get(toSafeInt(a.route_id, 0));
       return {
         ...a,
@@ -528,7 +646,7 @@ async function getAssignments(tenantId = 1) {
     return success({ count: formatted.length, records: formatted });
   } catch (error) {
     if (logger.error) logger.error('TRANSPORT_GET_ASSIGNMENTS_ERROR', { error: error.message });
-    return failure('Failed to retrieve student transport assignments');
+    return failure('Failed to retrieve student transport assignments', 500);
   }
 }
 
@@ -585,7 +703,11 @@ async function assignStudent(payload, tenantId = 1) {
     }
 
     if (!targetRoute) {
-      return failure('Selected commuter route does not exist for this institution. Please select or create a route first.');
+      const hasExplicitRoute = routeId !== undefined && routeId !== null && String(routeId).trim() !== '';
+      return failure(
+        'Selected commuter route does not exist for this institution. Please select or create a route first.',
+        hasExplicitRoute ? 404 : 400
+      );
     }
 
     // Resolve real student record if available
@@ -617,7 +739,7 @@ async function assignStudent(payload, tenantId = 1) {
       (a) => String(a.status || 'ACTIVE').toUpperCase() === 'ACTIVE' && String(a.student_name || '').trim().toLowerCase() === finalStudentName.toLowerCase()
     );
     if (activeDuplicate) {
-      return failure(`${finalStudentName} is already assigned to route ${targetRoute.route_code} - ${targetRoute.name}`);
+      return failure(`${finalStudentName} is already assigned to route ${targetRoute.route_code} - ${targetRoute.name}`, 409);
     }
 
     const created = await prisma.transportAssignment.create({
@@ -650,17 +772,17 @@ async function assignStudent(payload, tenantId = 1) {
 async function removeAssignment(assignmentId, tenantId = 1) {
   try {
     const tid = toSafeInt(tenantId, 1);
-    const aid = toSafeInt(assignmentId, 0);
-    if (!aid) return failure('Valid assignment ID is required');
+    const aid = parseStrictPositiveInt(assignmentId);
+    if (!aid) return failure('Valid numeric assignment ID is required', 400);
 
     const existing = await prisma.transportAssignment.findFirst({ where: { id: aid, tenant_id: tid } });
-    if (!existing) return failure('Student bus assignment not found');
+    if (!existing) return failure('Student bus assignment not found', 404);
 
     await prisma.transportAssignment.delete({ where: { id: aid } });
     return success({ deletedId: aid }, `Removed ${existing.student_name} from bus commuter roster`);
   } catch (error) {
     if (logger.error) logger.error('TRANSPORT_REMOVE_ASSIGNMENT_ERROR', { error: error.message });
-    return failure('Failed to remove student transport assignment');
+    return failure('Failed to remove student transport assignment', 500);
   }
 }
 

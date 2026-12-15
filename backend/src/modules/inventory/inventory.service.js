@@ -23,6 +23,7 @@ function failure(message, statusCode = 400) {
 
 async function getItems(tenantId = 1, category = '', search = '') {
   const tid = parseInt(tenantId, 10) || 1;
+  let pgItems = [];
   try {
     let query = 'SELECT * FROM inventory_items WHERE tenant_id = $1';
     const params = [tid];
@@ -40,24 +41,22 @@ async function getItems(tenantId = 1, category = '', search = '') {
     query += ' ORDER BY id ASC';
 
     const items = await prisma.$queryRawUnsafe(query, ...params);
-    if (items && items.length > 0) {
-      return success({ count: items.length, records: items });
-    }
+    if (Array.isArray(items)) pgItems = items;
   } catch (error) {
     if (logger.warn) logger.warn('INVENTORY_GET_ITEMS_PRISMA_FALLBACK', { error: error.message });
   }
 
-  // Resilient fallback to persistent JSON store (strictly tenant-scoped)
+  // Merge strictly tenant-scoped store items (deduplicated against PG by item_code)
   const store = readStore();
-  let filtered = store.items.filter((item) => parseInt(item.tenant_id, 10) === tid);
+  let storeFiltered = store.items.filter((item) => parseInt(item.tenant_id, 10) === tid);
 
   if (category && category !== 'ALL') {
-    filtered = filtered.filter((i) => String(i.category).toUpperCase() === String(category).toUpperCase());
+    storeFiltered = storeFiltered.filter((i) => String(i.category).toUpperCase() === String(category).toUpperCase());
   }
 
   if (search && search.trim()) {
     const q = search.trim().toLowerCase();
-    filtered = filtered.filter(
+    storeFiltered = storeFiltered.filter(
       (i) =>
         (i.name && i.name.toLowerCase().includes(q)) ||
         (i.item_code && i.item_code.toLowerCase().includes(q)) ||
@@ -65,7 +64,13 @@ async function getItems(tenantId = 1, category = '', search = '') {
     );
   }
 
-  return success({ count: filtered.length, records: filtered });
+  const seenCodes = new Set(pgItems.map((i) => String(i.item_code || '').trim().toLowerCase()));
+  const merged = [
+    ...pgItems,
+    ...storeFiltered.filter((i) => !seenCodes.has(String(i.item_code || '').trim().toLowerCase()))
+  ];
+
+  return success({ count: merged.length, records: merged });
 }
 
 async function createItem(payload = {}, tenantId = 1, actor = null) {
@@ -83,7 +88,11 @@ async function createItem(payload = {}, tenantId = 1, actor = null) {
     purchaserDept
   } = payload;
 
-  if (!String(itemCode || '').trim() || !String(name || '').trim() || !String(category || '').trim()) {
+  const cleanCode = String(itemCode || '').trim();
+  const cleanName = String(name || '').trim();
+  const cleanCategory = String(category || '').trim();
+
+  if (!cleanCode || !cleanName || !cleanCategory) {
     return failure('Item code, name, and category are required', 400);
   }
 
@@ -99,7 +108,25 @@ async function createItem(payload = {}, tenantId = 1, actor = null) {
   const staff = String(purchasedByStaff || actorName || 'Procurement Office').trim();
   const dept = String(purchaserDept || 'Procurement & Logistics').trim();
 
+  // Enforce tenant-scoped item_code uniqueness upfront across PostgreSQL & JSON store
+  const store = readStore();
+  const existsInStore = store.items.some(
+    (i) => String(i.item_code || '').trim().toLowerCase() === cleanCode.toLowerCase() && parseInt(i.tenant_id, 10) === tid
+  );
+  if (existsInStore) {
+    return failure('Item code already exists in catalog', 409);
+  }
+
   try {
+    const existingPg = await prisma.$queryRawUnsafe(
+      'SELECT id FROM inventory_items WHERE tenant_id = $1 AND LOWER(item_code) = LOWER($2) LIMIT 1',
+      tid,
+      cleanCode
+    );
+    if (Array.isArray(existingPg) && existingPg.length > 0) {
+      return failure('Item code already exists in catalog', 409);
+    }
+
     const result = await prisma.$queryRawUnsafe(
       `
       INSERT INTO inventory_items (tenant_id, item_code, name, category, unit, quantity_on_hand, reorder_level, unit_price, location, status, purchased_by_staff, purchaser_dept)
@@ -107,9 +134,9 @@ async function createItem(payload = {}, tenantId = 1, actor = null) {
       RETURNING *;
     `,
       tid,
-      itemCode,
-      name,
-      category,
+      cleanCode,
+      cleanName,
+      cleanCategory,
       unit || 'PIECES',
       qty,
       reorder,
@@ -124,24 +151,20 @@ async function createItem(payload = {}, tenantId = 1, actor = null) {
       return success(result[0], 'Inventory item registered successfully');
     }
   } catch (error) {
+    const msg = String(error?.message || '').toLowerCase();
+    if (error?.code === '23505' || error?.code === 'P2002' || msg.includes('unique') || msg.includes('duplicate')) {
+      return failure('Item code already exists in catalog', 409);
+    }
     if (logger.warn) logger.warn('INVENTORY_CREATE_ITEM_PRISMA_FALLBACK', { error: error.message });
   }
 
   // Resilient fallback save
-  const store = readStore();
-  const exists = store.items.some(
-    (i) => i.item_code.toLowerCase() === itemCode.toLowerCase() && parseInt(i.tenant_id, 10) === tid
-  );
-  if (exists) {
-    return failure('Item code already exists in catalog', 409);
-  }
-
   const newItem = {
     id: store.items.length > 0 ? Math.max(...store.items.map((i) => i.id || 0)) + 1 : 1,
     tenant_id: tid,
-    item_code: itemCode,
-    name,
-    category,
+    item_code: cleanCode,
+    name: cleanName,
+    category: cleanCategory,
     unit: unit || 'PIECES',
     quantity_on_hand: qty,
     reorder_level: reorder,
@@ -161,7 +184,8 @@ async function createItem(payload = {}, tenantId = 1, actor = null) {
 
 async function adjustStock(itemId, payload = {}, tenantId = 1, actor = null) {
   const tid = parseInt(tenantId, 10) || 1;
-  const iid = parseInt(itemId, 10);
+  const rawItemId = String(itemId ?? '').trim();
+  const iid = /^\d+$/.test(rawItemId) ? parseInt(rawItemId, 10) : NaN;
   if (Number.isNaN(iid) || iid <= 0) {
     return failure('Valid inventory item ID is required', 400);
   }
@@ -235,36 +259,55 @@ async function adjustStock(itemId, payload = {}, tenantId = 1, actor = null) {
 
 async function getRequests(tenantId = 1) {
   const tid = parseInt(tenantId, 10) || 1;
+  let pgRequests = [];
   try {
     const requests = await prisma.$queryRawUnsafe(
       `
-      SELECT r.*, i.unit_price, (r.quantity_requested * i.unit_price)::numeric(10,2) as total_estimated_cost
+      SELECT r.*, COALESCE(i.unit_price, 0)::numeric(10,2) as unit_price,
+             (r.quantity_requested * COALESCE(i.unit_price, 0))::numeric(10,2) as total_estimated_cost
       FROM inventory_requests r
-      JOIN inventory_items i ON r.item_id = i.id
+      LEFT JOIN inventory_items i ON r.item_id = i.id AND i.tenant_id = r.tenant_id
       WHERE r.tenant_id = $1
       ORDER BY r.id DESC;
     `,
       tid
     );
 
-    if (requests && requests.length > 0) {
-      return success({ count: requests.length, records: requests });
-    }
+    if (Array.isArray(requests)) pgRequests = requests;
   } catch (error) {
     if (logger.warn) logger.warn('INVENTORY_GET_REQUESTS_PRISMA_FALLBACK', { error: error.message });
   }
 
-  // Resilient fallback (strictly tenant-scoped)
+  // Merge strictly tenant-scoped store requisitions (e.g. custom free-text staff requests)
   const store = readStore();
-  const list = store.requests.filter((r) => parseInt(r.tenant_id, 10) === tid);
-  return success({ count: list.length, records: list });
+  const storeRequests = store.requests.filter((r) => parseInt(r.tenant_id, 10) === tid);
+  const seenNumbers = new Set(pgRequests.map((r) => String(r.request_number || `PG-${r.id}`).trim().toUpperCase()));
+  const merged = [
+    ...pgRequests,
+    ...storeRequests.filter((r) => !seenNumbers.has(String(r.request_number || `ST-${r.id}`).trim().toUpperCase()))
+  ].sort((a, b) => {
+    const ta = new Date(a.created_at || 0).getTime() || 0;
+    const tb = new Date(b.created_at || 0).getTime() || 0;
+    return tb - ta || (Number(b.id) || 0) - (Number(a.id) || 0);
+  });
+
+  return success({ count: merged.length, records: merged });
 }
 
 async function createRequest(payload = {}, tenantId = 1, actor = null) {
   const tid = parseInt(tenantId, 10) || 1;
   const { itemId, itemName, requesterId, requesterName, department, quantityRequested, quantity, urgency, notes } = payload;
 
-  const iid = itemId !== undefined && itemId !== null && itemId !== '' ? parseInt(itemId, 10) : null;
+  const hasRawItemId = itemId !== undefined && itemId !== null && String(itemId).trim() !== '';
+  const rawItemStr = String(itemId ?? '').trim();
+  if (hasRawItemId && !/^\d+$/.test(rawItemStr)) {
+    return failure('Item ID must be a valid positive integer', 400);
+  }
+  const iid = hasRawItemId ? parseInt(rawItemStr, 10) : null;
+  if (hasRawItemId && (!Number.isSafeInteger(iid) || iid <= 0)) {
+    return failure('Item ID must be a valid positive integer', 400);
+  }
+
   const uid = parseInt(actor?.id ?? requesterId, 10) || 1;
   const actorName = actor ? `${actor.firstName || ''} ${actor.lastName || ''}`.trim() : '';
   const resolvedRequesterName = actorName || actor?.email || String(requesterName || 'Staff Requester').trim();
@@ -273,17 +316,13 @@ async function createRequest(payload = {}, tenantId = 1, actor = null) {
     return failure('Quantity requested must be a positive integer between 1 and 100,000', 400);
   }
 
-  const store = readStore();
-  const matchedItem = iid
-    ? store.items.find((i) => i.id === iid && parseInt(i.tenant_id, 10) === tid)
-    : null;
-  const cleanItemName = String(itemName || matchedItem?.name || '').trim();
-  if (!cleanItemName) {
-    return failure('Either a valid itemId or itemName is required for a requisition', 400);
-  }
-  const reqNum = `REQ-2026-${Math.floor(1000 + Math.random() * 9000)}`;
+  const reqNum = `REQ-2026-${Date.now().toString().slice(-4)}${Math.floor(10 + Math.random() * 90)}`;
+  const cleanDepartment = String(department || 'FACILITY_OPS').trim();
+  const cleanUrgency = String(urgency || 'MEDIUM').trim().toUpperCase();
+  const cleanNotes = String(notes || '').trim();
 
-  if (iid && !Number.isNaN(iid)) {
+  // 1. If itemId is provided, resolve directly against PostgreSQL inventory_items FIRST
+  if (iid) {
     try {
       const item = await prisma.$queryRawUnsafe(
         'SELECT * FROM inventory_items WHERE id = $1 AND tenant_id = $2',
@@ -303,14 +342,22 @@ async function createRequest(payload = {}, tenantId = 1, actor = null) {
           item[0].name,
           uid,
           resolvedRequesterName,
-          String(department || 'FACILITY_OPS').trim(),
+          cleanDepartment,
           qty,
-          String(urgency || 'MEDIUM').trim().toUpperCase(),
-          String(notes || '').trim()
+          cleanUrgency,
+          cleanNotes
         );
 
         if (result && result.length > 0) {
-          return success(result[0], 'Purchase requisition submitted successfully');
+          const unitPrice = Number(item[0].unit_price || 0);
+          return success(
+            {
+              ...result[0],
+              unit_price: unitPrice,
+              total_estimated_cost: (unitPrice * qty).toFixed(2)
+            },
+            'Purchase requisition submitted successfully'
+          );
         }
       }
     } catch (error) {
@@ -318,7 +365,21 @@ async function createRequest(payload = {}, tenantId = 1, actor = null) {
     }
   }
 
-  // Resilient tenant-scoped fallback
+  // 2. Resilient tenant-scoped store path (for custom free-text staff requisitions or store-only SKUs)
+  const store = readStore();
+  const matchedItem = iid
+    ? store.items.find((i) => i.id === iid && parseInt(i.tenant_id, 10) === tid)
+    : null;
+  const cleanItemName = String(itemName || matchedItem?.name || '').trim();
+  if (!cleanItemName) {
+    return failure(
+      iid
+        ? `Inventory item ID ${iid} was not found in this institution's catalog`
+        : 'Either a valid itemId or itemName is required for a requisition',
+      iid ? 404 : 400
+    );
+  }
+
   const unitPrice = Number(matchedItem?.unit_price || 0);
   const newReq = {
     id: store.requests.length > 0 ? Math.max(...store.requests.map((r) => r.id || 0)) + 1 : 1,
@@ -328,13 +389,13 @@ async function createRequest(payload = {}, tenantId = 1, actor = null) {
     item_name: cleanItemName,
     requester_id: uid,
     requester_name: resolvedRequesterName,
-    department: String(department || 'FACILITY_OPS').trim(),
+    department: cleanDepartment,
     quantity_requested: qty,
-    urgency: String(urgency || 'MEDIUM').trim().toUpperCase(),
+    urgency: cleanUrgency,
     status: 'PENDING',
     unit_price: unitPrice,
     total_estimated_cost: (unitPrice * qty).toFixed(2),
-    notes: String(notes || '').trim(),
+    notes: cleanNotes,
     created_at: new Date().toISOString(),
     updated_at: new Date().toISOString()
   };
@@ -346,7 +407,8 @@ async function createRequest(payload = {}, tenantId = 1, actor = null) {
 
 async function updateRequestStatus(requestId, payload = {}, tenantId = 1, actor = null) {
   const tid = parseInt(tenantId, 10) || 1;
-  const rid = parseInt(requestId, 10);
+  const rawIdStr = String(requestId ?? '').trim();
+  const rid = /^\d+$/.test(rawIdStr) ? parseInt(rawIdStr, 10) : NaN;
   if (Number.isNaN(rid) || rid <= 0) {
     return failure('Valid requisition ID is required', 400);
   }
@@ -359,37 +421,46 @@ async function updateRequestStatus(requestId, payload = {}, tenantId = 1, actor 
   }
 
   try {
-    const updated = await prisma.$queryRawUnsafe(
-      `
-      UPDATE inventory_requests
-      SET status = $1,
-          notes = COALESCE($2, notes),
-          updated_at = NOW()
-      WHERE id = $3 AND tenant_id = $4
-      RETURNING *;
-    `,
-      status,
-      notes || null,
+    const existingPg = await prisma.$queryRawUnsafe(
+      'SELECT * FROM inventory_requests WHERE id = $1 AND tenant_id = $2 LIMIT 1',
       rid,
       tid
     );
 
-    if (updated && updated.length > 0) {
-      if (status === 'FULFILLED') {
-        await prisma.$executeRawUnsafe(
-          `
-          UPDATE inventory_items
-          SET quantity_on_hand = quantity_on_hand + $1,
-              status = CASE WHEN (quantity_on_hand + $1) > reorder_level THEN 'IN_STOCK' ELSE 'LOW_STOCK' END,
-              updated_at = NOW()
-          WHERE id = $2 AND tenant_id = $3;
-        `,
-          updated[0].quantity_requested,
-          updated[0].item_id,
-          tid
-        );
+    if (existingPg && existingPg.length > 0) {
+      const prevStatus = String(existingPg[0].status || '').toUpperCase();
+      const updated = await prisma.$queryRawUnsafe(
+        `
+        UPDATE inventory_requests
+        SET status = $1,
+            notes = COALESCE($2, notes),
+            updated_at = NOW()
+        WHERE id = $3 AND tenant_id = $4
+        RETURNING *;
+      `,
+        status,
+        notes || null,
+        rid,
+        tid
+      );
+
+      if (updated && updated.length > 0) {
+        if (status === 'FULFILLED' && prevStatus !== 'FULFILLED' && updated[0].item_id) {
+          await prisma.$executeRawUnsafe(
+            `
+            UPDATE inventory_items
+            SET quantity_on_hand = quantity_on_hand + $1,
+                status = CASE WHEN (quantity_on_hand + $1) > reorder_level THEN 'IN_STOCK' ELSE 'LOW_STOCK' END,
+                updated_at = NOW()
+            WHERE id = $2 AND tenant_id = $3;
+          `,
+            updated[0].quantity_requested,
+            updated[0].item_id,
+            tid
+          );
+        }
+        return success(updated[0], `Requisition status updated to ${status}`);
       }
-      return success(updated[0], `Requisition status updated to ${status}`);
     }
   } catch (error) {
     if (logger.warn) logger.warn('INVENTORY_UPDATE_REQUEST_PRISMA_FALLBACK', { error: error.message });
@@ -402,6 +473,7 @@ async function updateRequestStatus(requestId, payload = {}, tenantId = 1, actor 
     return failure('Request not found', 404);
   }
 
+  const prevStoreStatus = String(store.requests[reqIdx].status || '').toUpperCase();
   store.requests[reqIdx] = {
     ...store.requests[reqIdx],
     status,
@@ -409,7 +481,7 @@ async function updateRequestStatus(requestId, payload = {}, tenantId = 1, actor 
     updated_at: new Date().toISOString()
   };
 
-  if (status === 'FULFILLED') {
+  if (status === 'FULFILLED' && prevStoreStatus !== 'FULFILLED' && store.requests[reqIdx].item_id) {
     const itemIdx = store.items.findIndex(
       (i) => i.id === store.requests[reqIdx].item_id && parseInt(i.tenant_id, 10) === tid
     );
@@ -427,61 +499,27 @@ async function updateRequestStatus(requestId, payload = {}, tenantId = 1, actor 
 
 async function getStats(tenantId = 1) {
   const tid = parseInt(tenantId, 10) || 1;
-  try {
-    const itemStats = await prisma.$queryRawUnsafe(
-      `
-      SELECT 
-        COUNT(*)::int as total_skus,
-        COALESCE(SUM(quantity_on_hand), 0)::int as total_units,
-        COALESCE(SUM(quantity_on_hand * unit_price), 0)::float as total_valuation,
-        COUNT(CASE WHEN status = 'LOW_STOCK' OR status = 'OUT_OF_STOCK' THEN 1 END)::int as low_stock_alerts
-      FROM inventory_items
-      WHERE tenant_id = $1;
-    `,
-      tid
-    );
-
-    const reqStats = await prisma.$queryRawUnsafe(
-      `
-      SELECT 
-        COUNT(*)::int as total_requests,
-        COUNT(CASE WHEN status = 'PENDING' THEN 1 END)::int as pending_requests
-      FROM inventory_requests
-      WHERE tenant_id = $1;
-    `,
-      tid
-    );
-
-    if (itemStats && itemStats[0]?.total_skus > 0) {
-      return success({
-        totalSkus: itemStats[0]?.total_skus || 0,
-        totalUnits: itemStats[0]?.total_units || 0,
-        totalValuation: itemStats[0]?.total_valuation || 0,
-        lowStockAlerts: itemStats[0]?.low_stock_alerts || 0,
-        totalRequests: reqStats[0]?.total_requests || 0,
-        pendingRequests: reqStats[0]?.pending_requests || 0
-      });
-    }
-  } catch (error) {
-    if (logger.warn) logger.warn('INVENTORY_GET_STATS_PRISMA_FALLBACK', { error: error.message });
-  }
-
-  // Resilient fallback (strictly tenant-scoped)
-  const store = readStore();
-  const items = store.items.filter((i) => parseInt(i.tenant_id, 10) === tid);
-  const requests = store.requests.filter((r) => parseInt(r.tenant_id, 10) === tid);
+  const [itemsRes, reqsRes] = await Promise.all([getItems(tid), getRequests(tid)]);
+  const items = itemsRes?.data?.records || [];
+  const requests = reqsRes?.data?.records || [];
 
   const totalSkus = items.length;
-  const totalUnits = items.reduce((sum, i) => sum + (i.quantity_on_hand || 0), 0);
-  const totalValuation = items.reduce((sum, i) => sum + (i.quantity_on_hand || 0) * (i.unit_price || 0), 0);
-  const lowStockAlerts = items.filter((i) => i.status === 'LOW_STOCK' || i.status === 'OUT_OF_STOCK').length;
+  const totalUnits = items.reduce((sum, i) => sum + (Number(i.quantity_on_hand) || 0), 0);
+  const totalValuation = items.reduce(
+    (sum, i) => sum + (Number(i.quantity_on_hand) || 0) * (Number(i.unit_price) || 0),
+    0
+  );
+  const lowStockAlerts = items.filter((i) => {
+    const st = String(i.status || '').toUpperCase();
+    return st === 'LOW_STOCK' || st === 'OUT_OF_STOCK' || Number(i.quantity_on_hand || 0) <= Number(i.reorder_level || 0);
+  }).length;
   const totalRequests = requests.length;
-  const pendingRequests = requests.filter((r) => r.status === 'PENDING').length;
+  const pendingRequests = requests.filter((r) => String(r.status || '').toUpperCase() === 'PENDING').length;
 
   return success({
     totalSkus,
     totalUnits,
-    totalValuation,
+    totalValuation: Number(totalValuation.toFixed(2)),
     lowStockAlerts,
     totalRequests,
     pendingRequests

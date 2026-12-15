@@ -119,10 +119,15 @@ export default function StaffDashboard() {
 
   useEffect(() => {
     const onVoiceTab = (e) => {
-      if (e?.detail?.tab) setActiveTab(e.detail.tab);
+      const nextTab = e?.detail?.tab || e?.detail?.tabId;
+      if (nextTab) setActiveTab(nextTab);
     };
     window.addEventListener("gbs_open_dashboard_tab", onVoiceTab);
-    return () => window.removeEventListener("gbs_open_dashboard_tab", onVoiceTab);
+    window.addEventListener("gbs_guide_switch_tab", onVoiceTab);
+    return () => {
+      window.removeEventListener("gbs_open_dashboard_tab", onVoiceTab);
+      window.removeEventListener("gbs_guide_switch_tab", onVoiceTab);
+    };
   }, [setActiveTab]);
 
   useEffect(() => {
@@ -144,11 +149,13 @@ export default function StaffDashboard() {
     window.addEventListener("gbs_school_name_updated", handleUpdate);
     window.addEventListener("gbs_school_logo_updated", handleUpdate);
     window.addEventListener("gbs_custom_logo_updated", handleUpdate);
+    window.addEventListener("gbs_school_branding_updated", handleUpdate);
     window.addEventListener("storage", handleUpdate);
     return () => {
       window.removeEventListener("gbs_school_name_updated", handleUpdate);
       window.removeEventListener("gbs_school_logo_updated", handleUpdate);
       window.removeEventListener("gbs_custom_logo_updated", handleUpdate);
+      window.removeEventListener("gbs_school_branding_updated", handleUpdate);
       window.removeEventListener("storage", handleUpdate);
     };
   }, [currentUser]);
@@ -463,9 +470,29 @@ export default function StaffDashboard() {
     }
   };
 
-  const handleLogout = () => {
+  const handleChildFeedback = useCallback((msgOrObj, isErr = false) => {
+    if (!msgOrObj) return;
+    if (typeof msgOrObj === "object") {
+      setFeedback({
+        type: msgOrObj.type === "error" || isErr ? "error" : "success",
+        message: msgOrObj.message || msgOrObj.text || "Operations update completed."
+      });
+      return;
+    }
+    const text = String(msgOrObj);
+    const looksLikeError = Boolean(isErr) || /\b(error|failed|denied|forbidden|unable|invalid|unauthorized)\b/i.test(text);
+    setFeedback({ type: looksLikeError ? "error" : "success", message: text });
+  }, []);
+
+  const handleLogout = async () => {
+    try {
+      await apiClient.post("/auth/logout");
+    } catch {
+      // Proceed with local cleanup even if session already expired
+    }
     clearAuthStorage();
-    navigate("/login/staff");
+    sessionStorage.clear();
+    navigate("/login/staff", { replace: true });
   };
 
   // Search-filtered views
@@ -505,6 +532,15 @@ export default function StaffDashboard() {
         .some((v) => String(v).toLowerCase().includes(q))
     );
   }, [applications, q]);
+
+  const filteredIncidents = useMemo(() => {
+    if (!q) return incidentHistory;
+    return incidentHistory.filter((m) =>
+      [m.content, m.body, m.subject, m.priority]
+        .filter(Boolean)
+        .some((v) => String(v).toLowerCase().includes(q))
+    );
+  }, [incidentHistory, q]);
 
   const openTasksCount = tasks.filter((t) => t.status !== "COMPLETED" && t.status !== "RESOLVED").length;
   const lowStockCount = inventoryItems.filter((it) => it.status === "LOW_STOCK" || it.status === "OUT_OF_STOCK").length;
@@ -598,7 +634,7 @@ export default function StaffDashboard() {
               id: r.id || `stfr_${i}`,
               icon: "📋",
               tone: "blue",
-              text: `Requisition: ${r.itemName || "Campus Supply"} × ${r.quantityRequested ?? r.quantity ?? 1} (${r.status || "PENDING"})`,
+              text: `Requisition: ${r.item_name || r.itemName || "Campus Supply"} × ${r.quantity_requested ?? r.quantityRequested ?? r.quantity ?? 1} (${r.status || "PENDING"})`,
               time: "Store",
               targetTab: "inventory"
             }))),
@@ -622,7 +658,7 @@ export default function StaffDashboard() {
         }}
         activeTab={activeTab}
         onSelectTab={(id) => setActiveTab(id)}
-        searchValue={searchQuery}
+        searchQuery={searchQuery}
         onSearchChange={setSearchQuery}
         searchPlaceholder="Search duties, inventory SKUs, requisitions, admissions files, maintenance..."
         notificationCount={openTasksCount + lowStockCount}
@@ -655,11 +691,54 @@ export default function StaffDashboard() {
             variant="GLOBAL_RECEIVER"
             userRole="STAFF"
             currentUser={currentUser}
-            onFeedback={(msg, isErr) => setFeedback({ type: isErr ? "error" : "success", message: msg })}
+            onFeedback={handleChildFeedback}
           />
         }
       >
         <main className="role-main" style={{ padding: 0, maxWidth: "100%" }}>
+          {q && (
+            <div
+              role="region"
+              aria-label="Global Staff Operations Search Matches"
+              style={{
+                padding: "12px 16px",
+                borderRadius: "12px",
+                marginBottom: "14px",
+                background: "#fffbeb",
+                border: "1.5px solid #d97706",
+                color: "#78350f",
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "space-between",
+                flexWrap: "wrap",
+                gap: "10px"
+              }}
+            >
+              <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap", fontSize: "0.9rem", fontWeight: 700 }}>
+                <span>🔎 Search &ldquo;{searchQuery.trim()}&rdquo;:</span>
+                <button type="button" className="gbs-bp-btn-outline" style={{ padding: "4px 10px", minHeight: "32px" }} onClick={() => setActiveTab("duties")}>
+                  📌 Duties ({filteredTasks.length})
+                </button>
+                <button type="button" className="gbs-bp-btn-outline" style={{ padding: "4px 10px", minHeight: "32px" }} onClick={() => setActiveTab("inventory")}>
+                  📦 Stock ({filteredInventory.length}) • Reqs ({filteredRequisitions.length})
+                </button>
+                <button type="button" className="gbs-bp-btn-outline" style={{ padding: "4px 10px", minHeight: "32px" }} onClick={() => setActiveTab("admissions")}>
+                  📂 Admissions ({filteredApplications.length})
+                </button>
+                <button type="button" className="gbs-bp-btn-outline" style={{ padding: "4px 10px", minHeight: "32px" }} onClick={() => setActiveTab("incidents")}>
+                  🚨 Incidents ({filteredIncidents.length})
+                </button>
+              </div>
+              <button
+                type="button"
+                className="gbs-bp-btn-outline"
+                style={{ padding: "4px 10px", minHeight: "32px" }}
+                onClick={() => setSearchQuery("")}
+              >
+                ✕ Clear Search
+              </button>
+            </div>
+          )}
           {loadError && (
             <div
               role="alert"
@@ -732,7 +811,7 @@ export default function StaffDashboard() {
             <StaffAttendanceClockWidget
               roleOverride="STAFF"
               currentUser={currentUser}
-              onFeedback={(msg, isErr) => setFeedback({ type: isErr ? "error" : "success", message: msg })}
+              onFeedback={handleChildFeedback}
             />
           </div>
 
@@ -797,8 +876,8 @@ export default function StaffDashboard() {
                       onChange={(e) => setNewTaskInput({ ...newTaskInput, location: e.target.value })}
                     />
                   </div>
-                  <button type="submit" className="gbs-bp-btn-primary">
-                    💾 Save to Campus Roster
+                  <button type="submit" className="gbs-bp-btn-primary" disabled={loading}>
+                    {loading ? "Saving Duty..." : "💾 Save to Campus Roster"}
                   </button>
                 </form>
               )}
@@ -1149,7 +1228,7 @@ export default function StaffDashboard() {
                 </button>
               </form>
 
-              <h3 style={{ margin: "0 0 10px" }}>Recent Escalated Safety Reports ({incidentHistory.length})</h3>
+              <h3 style={{ margin: "0 0 10px" }}>Recent Escalated Safety Reports ({filteredIncidents.length})</h3>
               <div className="gbs-bp-table-wrap">
                 <table>
                   <thead>
@@ -1160,14 +1239,14 @@ export default function StaffDashboard() {
                     </tr>
                   </thead>
                   <tbody>
-                    {incidentHistory.length === 0 ? (
+                    {filteredIncidents.length === 0 ? (
                       <tr>
                         <td colSpan="3" style={{ textAlign: "center", padding: "1.25rem" }}>
-                          No safety escalations recorded for this campus session.
+                          {q ? `No safety escalations match "${searchQuery}".` : "No safety escalations recorded for this campus session."}
                         </td>
                       </tr>
                     ) : (
-                      incidentHistory.map((m, idx) => (
+                      filteredIncidents.map((m, idx) => (
                         <tr key={m.id || idx}>
                           <td>{m.createdAt ? new Date(m.createdAt).toLocaleString() : "Recent"}</td>
                           <td>{m.content || m.body}</td>
@@ -1270,8 +1349,8 @@ export default function StaffDashboard() {
                       onChange={(e) => setNewRequisitionItem({ ...newRequisitionItem, notes: e.target.value })}
                     />
                   </div>
-                  <button type="submit" className="gbs-bp-btn-primary">
-                    📤 Submit Requisition to Bursar
+                  <button type="submit" className="gbs-bp-btn-primary" disabled={loading}>
+                    {loading ? "Submitting..." : "📤 Submit Requisition to Bursar"}
                   </button>
                 </form>
               )}
@@ -1378,7 +1457,11 @@ export default function StaffDashboard() {
 
           {activeTab === "stationery" && (
             <div className="role-workspace-card">
-              <SchoolStationeryHubPanel mode="STAFF" currentUser={currentUser} />
+              <SchoolStationeryHubPanel
+                mode="STAFF"
+                currentUser={currentUser}
+                externalSearchQuery={searchQuery}
+              />
             </div>
           )}
 
@@ -1388,16 +1471,18 @@ export default function StaffDashboard() {
                 variant="FULL_STUDIO"
                 userRole="STAFF"
                 currentUser={currentUser}
-                onFeedback={(msg, isErr) => setFeedback({ type: isErr ? "error" : "success", message: msg })}
+                onFeedback={handleChildFeedback}
               />
             </div>
           )}
 
           {activeTab === "clinic" && (
             <SchoolClinicHubPanel
-              mode="SELF"
+              mode="STAFF"
               currentUser={currentUser}
-              onFeedback={(msg) => setFeedback({ type: "success", message: msg })}
+              searchQuery={searchQuery}
+              onFeedback={handleChildFeedback}
+              onUnauthorized={handleAuthEvictionIf401}
             />
           )}
         </main>

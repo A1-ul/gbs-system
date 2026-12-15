@@ -370,19 +370,19 @@ export default function AppRouter() {
           <Route path="/admin/communication" element={<CommunicationDashboardPage />} />
 
           {/* Enterprise Recommended Modules: Library, Transport, Inventory & HR */}
-          <Route path="/library" element={<LibraryManagementPage />} />
-          <Route path="/library/catalog" element={<LibraryManagementPage />} />
-          <Route path="/admin/library" element={<LibraryManagementPage />} />
+          <Route path="/library" element={<ProtectedPortalRoute loginPath="/login/student" allowedRoles={["STUDENT", "TEACHER", "STAFF", "SECRETARY", "HR", "ACCOUNTANT", "PARENT", "ALUMNI", "DOCTOR", "NURSE", "ADMIN", "SUPER_ADMIN", "HEADMASTER", "PRINCIPAL", "CHANCELLOR", "DEVELOPER"]}><LibraryManagementPage /></ProtectedPortalRoute>} />
+          <Route path="/library/catalog" element={<ProtectedPortalRoute loginPath="/login/student" allowedRoles={["STUDENT", "TEACHER", "STAFF", "SECRETARY", "HR", "ACCOUNTANT", "PARENT", "ALUMNI", "DOCTOR", "NURSE", "ADMIN", "SUPER_ADMIN", "HEADMASTER", "PRINCIPAL", "CHANCELLOR", "DEVELOPER"]}><LibraryManagementPage /></ProtectedPortalRoute>} />
+          <Route path="/admin/library" element={<ProtectedPortalRoute loginPath="/login/admin" allowedRoles={["STAFF", "SECRETARY", "TEACHER", "HR", "ADMIN", "SUPER_ADMIN", "HEADMASTER", "PRINCIPAL", "CHANCELLOR", "DEVELOPER"]}><LibraryManagementPage /></ProtectedPortalRoute>} />
 
-          <Route path="/transport" element={<TransportManagementPage />} />
-          <Route path="/transport/fleet" element={<TransportManagementPage />} />
-          <Route path="/admin/transport" element={<TransportManagementPage />} />
+          <Route path="/transport" element={<ProtectedPortalRoute loginPath="/login/staff" allowedRoles={["STAFF", "HR", "SECRETARY", "ADMIN", "SUPER_ADMIN", "HEADMASTER", "PRINCIPAL", "CHANCELLOR", "DEVELOPER"]}><TransportManagementPage /></ProtectedPortalRoute>} />
+          <Route path="/transport/fleet" element={<ProtectedPortalRoute loginPath="/login/staff" allowedRoles={["STAFF", "HR", "SECRETARY", "ADMIN", "SUPER_ADMIN", "HEADMASTER", "PRINCIPAL", "CHANCELLOR", "DEVELOPER"]}><TransportManagementPage /></ProtectedPortalRoute>} />
+          <Route path="/admin/transport" element={<ProtectedPortalRoute loginPath="/login/admin" allowedRoles={["STAFF", "HR", "SECRETARY", "ADMIN", "SUPER_ADMIN", "HEADMASTER", "PRINCIPAL", "CHANCELLOR", "DEVELOPER"]}><TransportManagementPage /></ProtectedPortalRoute>} />
 
-          <Route path="/inventory" element={<InventoryManagementPage />} />
-          <Route path="/inventory/dashboard" element={<InventoryDashboard />} />
-          <Route path="/inventory/stock" element={<InventoryManagementPage />} />
-          <Route path="/procurement" element={<InventoryManagementPage />} />
-          <Route path="/admin/inventory" element={<InventoryManagementPage />} />
+          <Route path="/inventory" element={<ProtectedPortalRoute loginPath="/login/staff" allowedRoles={["STAFF", "ACCOUNTANT", "HR", "SECRETARY", "TEACHER", "ADMIN", "SUPER_ADMIN", "HEADMASTER", "PRINCIPAL", "CHANCELLOR", "DEVELOPER"]}><InventoryManagementPage /></ProtectedPortalRoute>} />
+          <Route path="/inventory/dashboard" element={<ProtectedPortalRoute loginPath="/login/staff" allowedRoles={["STAFF", "ACCOUNTANT", "HR", "SECRETARY", "TEACHER", "ADMIN", "SUPER_ADMIN", "HEADMASTER", "PRINCIPAL", "CHANCELLOR", "DEVELOPER"]}><InventoryDashboard /></ProtectedPortalRoute>} />
+          <Route path="/inventory/stock" element={<ProtectedPortalRoute loginPath="/login/staff" allowedRoles={["STAFF", "ACCOUNTANT", "HR", "SECRETARY", "TEACHER", "ADMIN", "SUPER_ADMIN", "HEADMASTER", "PRINCIPAL", "CHANCELLOR", "DEVELOPER"]}><InventoryManagementPage /></ProtectedPortalRoute>} />
+          <Route path="/procurement" element={<ProtectedPortalRoute loginPath="/login/staff" allowedRoles={["STAFF", "ACCOUNTANT", "HR", "SECRETARY", "TEACHER", "ADMIN", "SUPER_ADMIN", "HEADMASTER", "PRINCIPAL", "CHANCELLOR", "DEVELOPER"]}><InventoryManagementPage /></ProtectedPortalRoute>} />
+          <Route path="/admin/inventory" element={<ProtectedPortalRoute loginPath="/login/admin" allowedRoles={["STAFF", "ACCOUNTANT", "HR", "SECRETARY", "TEACHER", "ADMIN", "SUPER_ADMIN", "HEADMASTER", "PRINCIPAL", "CHANCELLOR", "DEVELOPER"]}><InventoryManagementPage /></ProtectedPortalRoute>} />
 
           <Route path="/hr" element={<ProtectedPortalRoute loginPath="/login/hr" allowedRoles={["HR", "ADMIN", "SUPER_ADMIN", "HEADMASTER", "PRINCIPAL", "CHANCELLOR", "DEVELOPER"]}><HRStaffManagementPage /></ProtectedPortalRoute>} />
           <Route path="/hr/staff" element={<ProtectedPortalRoute loginPath="/login/hr" allowedRoles={["HR", "ADMIN", "SUPER_ADMIN", "HEADMASTER", "PRINCIPAL", "CHANCELLOR", "DEVELOPER"]}><HRStaffManagementPage /></ProtectedPortalRoute>} />
@@ -393,9 +393,9 @@ export default function AppRouter() {
           <Route path="/admin/exam-scanner" element={<ExamScannerDashboard />} />
 
           {/* Procedure 3: Facility, Digital Twin, CCTV & Migration Hubs */}
-          <Route path="/facility" element={<FacilityManagementPage />} />
-          <Route path="/admin/facility" element={<FacilityManagementPage />} />
-          <Route path="/maintenance" element={<FacilityManagementPage />} />
+          <Route path="/facility" element={<ProtectedPortalRoute loginPath="/login/staff" allowedRoles={["STAFF", "HR", "ADMIN", "SUPER_ADMIN", "HEADMASTER", "PRINCIPAL", "CHANCELLOR", "DEVELOPER"]}><FacilityManagementPage /></ProtectedPortalRoute>} />
+          <Route path="/admin/facility" element={<ProtectedPortalRoute loginPath="/login/admin" allowedRoles={["STAFF", "HR", "ADMIN", "SUPER_ADMIN", "HEADMASTER", "PRINCIPAL", "CHANCELLOR", "DEVELOPER"]}><FacilityManagementPage /></ProtectedPortalRoute>} />
+          <Route path="/maintenance" element={<ProtectedPortalRoute loginPath="/login/staff" allowedRoles={["STAFF", "HR", "ADMIN", "SUPER_ADMIN", "HEADMASTER", "PRINCIPAL", "CHANCELLOR", "DEVELOPER"]}><FacilityManagementPage /></ProtectedPortalRoute>} />
 
           <Route path="/digital-twin" element={<DigitalTwinCampusPage />} />
           <Route path="/campus/digital-twin" element={<DigitalTwinCampusPage />} />

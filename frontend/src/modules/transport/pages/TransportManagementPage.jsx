@@ -1,20 +1,46 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import apiClient from '../../../api/client/apiClient';
 import { getActiveSchoolName } from '../../../utils/schoolBranding';
-import { isDemoSandboxMode } from '../../../utils/tokenStorage';
+import { isDemoSandboxMode, clearAuthStorage, getUser } from '../../../utils/tokenStorage';
+import { getActiveCurrency, syncTenantCurrencyFromServer } from '../../../utils/currencyEngine';
 import GBSLiveMapMobileTracker from '../../../components/common/GBSLiveMapMobileTracker';
 import '../pages/TransportManagement.css';
 import '../../library/pages/LibraryManagement.css';
 
+function getRoleCockpitPath(role) {
+  const r = String(role || '').toUpperCase();
+  if (r === 'STAFF') return '/portal/staff/dashboard';
+  if (r === 'HR') return '/portal/hr/dashboard';
+  if (r === 'SECRETARY') return '/portal/secretary/dashboard';
+  if (r === 'ACCOUNTANT') return '/portal/accountant/dashboard';
+  if (r === 'TEACHER') return '/portal/teacher/dashboard';
+  if (r === 'DEVELOPER') return '/developer-control-center/dashboard';
+  return '/portal/admin/dashboard';
+}
+
+function getRoleLoginPath(role) {
+  const r = String(role || '').toUpperCase();
+  if (r === 'STAFF') return '/login/staff';
+  if (r === 'HR') return '/login/hr';
+  if (r === 'SECRETARY') return '/login/secretary';
+  if (r === 'ACCOUNTANT') return '/login/accountant';
+  if (r === 'DEVELOPER') return '/developer-control-center/login';
+  return '/login/admin';
+}
+
 export default function TransportManagementPage() {
   const navigate = useNavigate();
+  const currentUser = getUser() || {};
+  const tenantCacheKey = `gbs_transport_assigned_students_t${currentUser.tenantId || 'default'}`;
 
   const [activeTab, setActiveTab] = useState('routes'); // 'routes', 'vehicles', 'assignments', 'newRoute'
   const [routes, setRoutes] = useState([]);
   const [vehicles, setVehicles] = useState([]);
   const [assignments, setAssignments] = useState([]);
   const [students, setStudents] = useState([]);
+  const [activeCurrency, setActiveCurrency] = useState(() => getActiveCurrency());
+  const [submitting, setSubmitting] = useState(false);
   const [stats, setStats] = useState({
     totalRoutes: 0,
     totalVehicles: 0,
@@ -27,10 +53,10 @@ export default function TransportManagementPage() {
   const [selectedDriverProfile, setSelectedDriverProfile] = useState(null);
   const [selectedDriverForGpsMap, setSelectedDriverForGpsMap] = useState(null);
 
-  // Headmaster Created & Uploaded Bus Commuter Enrollments
+  // Headmaster Created & Uploaded Bus Commuter Enrollments (strictly tenant-scoped key)
   const [headmasterAssignedStudents, setHeadmasterAssignedStudents] = useState(() => {
     try {
-      const saved = localStorage.getItem('gbs_transport_assigned_students');
+      const saved = localStorage.getItem(tenantCacheKey);
       if (saved) {
         const parsed = JSON.parse(saved);
         if (Array.isArray(parsed)) return parsed;
@@ -48,10 +74,10 @@ export default function TransportManagementPage() {
         busRoute: "Route 01 - East Legon Corridor",
         assignedBus: "Bus #04 (Mercedes Sprinter 32-Seater, GT-4421-22)",
         driverName: "Kofi Owusu",
-        driverPhone: "+233 24 555 0192",
+        driverPhone: "On file (Demo)",
         termlyFare: 450,
         status: "APPROVED_AND_UPLOADED",
-        assignedBy: "Arthur Pendleton (Headmaster)",
+        assignedBy: "Headmaster",
         assignedAt: new Date(Date.now() - 3600000).toISOString()
       },
       {
@@ -64,20 +90,44 @@ export default function TransportManagementPage() {
         busRoute: "Route 02 - Airport / Ridge / Roman Ridge",
         assignedBus: "Bus #02 (Toyota Coaster 30-Seater, GN-8819-21)",
         driverName: "Emmanuel Mensah",
-        driverPhone: "+233 20 888 1234",
+        driverPhone: "On file (Demo)",
         termlyFare: 600,
         status: "APPROVED_AND_UPLOADED",
-        assignedBy: "Arthur Pendleton (Headmaster)",
+        assignedBy: "Headmaster",
         assignedAt: new Date(Date.now() - 7200000).toISOString()
       }
     ];
   });
 
   useEffect(() => {
+    let mounted = true;
+    syncTenantCurrencyFromServer()
+      .then((c) => {
+        if (mounted && c) {
+          setActiveCurrency({
+            ...c,
+            code: c.currencyCode || c.code || 'GHS',
+            symbol: c.currencySymbol || c.symbol || 'GH₵'
+          });
+        }
+      })
+      .catch(() => {});
+    const onCur = () => setActiveCurrency(getActiveCurrency());
+    window.addEventListener('gbs_currency_changed', onCur);
+    return () => {
+      mounted = false;
+      window.removeEventListener('gbs_currency_changed', onCur);
+    };
+  }, []);
+
+  useEffect(() => {
     const handleSyncTransport = () => {
       try {
-        const saved = localStorage.getItem('gbs_transport_assigned_students');
-        if (saved) setHeadmasterAssignedStudents(JSON.parse(saved));
+        const saved = localStorage.getItem(tenantCacheKey);
+        if (saved) {
+          const parsed = JSON.parse(saved);
+          if (Array.isArray(parsed)) setHeadmasterAssignedStudents(parsed);
+        }
       } catch { }
     };
 
@@ -87,12 +137,27 @@ export default function TransportManagementPage() {
       window.removeEventListener('gbs_transport_student_assigned', handleSyncTransport);
       window.removeEventListener('storage', handleSyncTransport);
     };
-  }, []);
+  }, [tenantCacheKey]);
 
-  const handleLogout = () => {
-    localStorage.removeItem('gbs_token');
-    localStorage.removeItem('gbs_user');
-    navigate('/login/admin');
+  const handleAuthEvictionIf401 = useCallback((err) => {
+    if (err?.response?.status === 401) {
+      clearAuthStorage();
+      sessionStorage.clear();
+      navigate(getRoleLoginPath(currentUser.role), { replace: true });
+      return true;
+    }
+    return false;
+  }, [navigate, currentUser.role]);
+
+  const handleLogout = async () => {
+    try {
+      await apiClient.post('/auth/logout');
+    } catch {
+      // Proceed with local cleanup
+    }
+    clearAuthStorage();
+    sessionStorage.clear();
+    navigate(getRoleLoginPath(currentUser.role), { replace: true });
   };
 
   // New Route Form
@@ -171,7 +236,8 @@ export default function TransportManagementPage() {
       const res = await apiClient.get('/transport/stats');
       if (res.data?.success) setStats(res.data.data);
     } catch (err) {
-      console.warn('Failed to load transport stats:', err.message);
+      if (handleAuthEvictionIf401(err)) return;
+      showToast(err?.response?.data?.message || 'Failed to load transport statistics', 'error');
     }
   };
 
@@ -197,7 +263,8 @@ export default function TransportManagementPage() {
         }
       }
     } catch (err) {
-      console.warn('Failed to load routes:', err.message);
+      if (handleAuthEvictionIf401(err)) return;
+      showToast(err?.response?.data?.message || 'Failed to load transport routes', 'error');
     }
   };
 
@@ -206,7 +273,8 @@ export default function TransportManagementPage() {
       const res = await apiClient.get('/transport/vehicles');
       if (res.data?.success) setVehicles(res.data.data.records || []);
     } catch (err) {
-      console.warn('Failed to load vehicles:', err.message);
+      if (handleAuthEvictionIf401(err)) return;
+      showToast(err?.response?.data?.message || 'Failed to load fleet vehicles', 'error');
     }
   };
 
@@ -215,7 +283,8 @@ export default function TransportManagementPage() {
       const res = await apiClient.get('/transport/assignments');
       if (res.data?.success) setAssignments(res.data.data.records || []);
     } catch (err) {
-      console.warn('Failed to load assignments:', err.message);
+      if (handleAuthEvictionIf401(err)) return;
+      showToast(err?.response?.data?.message || 'Failed to load commuter assignments', 'error');
     }
   };
 
@@ -224,7 +293,7 @@ export default function TransportManagementPage() {
       const res = await apiClient.get('/transport/students');
       if (res.data?.success) setStudents(res.data.data.records || []);
     } catch (err) {
-      console.warn('Failed to load enrolled students list:', err.message);
+      if (handleAuthEvictionIf401(err)) return;
     }
   };
 
@@ -243,6 +312,7 @@ export default function TransportManagementPage() {
       return;
     }
 
+    setSubmitting(true);
     try {
       const stopsArray = newRoute.stops
         .split(',')
@@ -266,13 +336,15 @@ export default function TransportManagementPage() {
           monthlyFare: 160.0
         });
         setActiveTab('routes');
-        fetchRoutes();
-        fetchStats();
+        await Promise.all([fetchRoutes(), fetchStats()]);
       } else {
         showToast(res.data?.message || 'Failed to create route', 'error');
       }
     } catch (err) {
+      if (handleAuthEvictionIf401(err)) return;
       showToast(err.response?.data?.message || 'Error creating route', 'error');
+    } finally {
+      setSubmitting(false);
     }
   };
 
@@ -283,6 +355,7 @@ export default function TransportManagementPage() {
       return;
     }
 
+    setSubmitting(true);
     try {
       const res = await apiClient.post('/transport/vehicles', newVehicle);
       if (res.data?.success) {
@@ -296,13 +369,15 @@ export default function TransportManagementPage() {
           assignedRouteId: ''
         });
         setActiveTab('vehicles');
-        fetchVehicles();
-        fetchStats();
+        await Promise.all([fetchVehicles(), fetchStats()]);
       } else {
         showToast(res.data?.message || 'Failed to register vehicle', 'error');
       }
     } catch (err) {
+      if (handleAuthEvictionIf401(err)) return;
       showToast(err.response?.data?.message || 'Error creating vehicle', 'error');
+    } finally {
+      setSubmitting(false);
     }
   };
 
@@ -316,19 +391,21 @@ export default function TransportManagementPage() {
       showToast('Please select or enter a student.', 'error');
       return;
     }
+    setSubmitting(true);
     try {
       const res = await apiClient.post('/transport/assignments', assignForm);
       if (res.data?.success) {
         showToast(res.data?.message || `Student ${assignForm.studentName} assigned to route!`, 'success');
         setAssignModalOpen(false);
-        fetchAssignments();
-        fetchRoutes();
-        fetchStats();
+        await Promise.all([fetchAssignments(), fetchRoutes(), fetchStats()]);
       } else {
         showToast(res.data?.message || 'Assignment failed', 'error');
       }
     } catch (err) {
+      if (handleAuthEvictionIf401(err)) return;
       showToast(err.response?.data?.message || 'Error assigning student to commuter route', 'error');
+    } finally {
+      setSubmitting(false);
     }
   };
 
@@ -337,13 +414,12 @@ export default function TransportManagementPage() {
       const res = await apiClient.delete(`/transport/assignments/${assignment.id}`);
       if (res.data?.success) {
         showToast(res.data?.message || `Removed ${assignment.student_name} from bus roster.`, 'success');
-        fetchAssignments();
-        fetchRoutes();
-        fetchStats();
+        await Promise.all([fetchAssignments(), fetchRoutes(), fetchStats()]);
       } else {
         showToast(res.data?.message || 'Failed to remove bus assignment', 'error');
       }
     } catch (err) {
+      if (handleAuthEvictionIf401(err)) return;
       showToast(err.response?.data?.message || 'Error removing bus assignment', 'error');
     }
   };
@@ -362,7 +438,7 @@ export default function TransportManagementPage() {
           <button className="btn-secondary" onClick={() => navigate(-1)}>
             ← Return / Back
           </button>
-          <button className="btn-secondary" onClick={() => navigate('/portal/admin/dashboard')}>
+          <button className="btn-secondary" onClick={() => navigate(getRoleCockpitPath(currentUser.role))}>
             🏠 Cockpit
           </button>
           <button className="btn-secondary" onClick={handleLogout} style={{ borderColor: '#ef4444', color: '#f87171' }}>
@@ -518,7 +594,7 @@ export default function TransportManagementPage() {
                         </td>
                         <td style={{ fontWeight: 700, textAlign: 'center' }}>{r.vehicles_count || 0}</td>
                         <td style={{ fontWeight: 700, textAlign: 'center', color: '#34d399' }}>{r.enrolled_students || 0}</td>
-                        <td style={{ fontWeight: 700 }}>GHS {parseFloat(r.monthly_fare || 0).toFixed(2)}</td>
+                        <td style={{ fontWeight: 700 }}>{activeCurrency.symbol} {parseFloat(r.monthly_fare || 0).toFixed(2)}</td>
                         <td>
                           <span className="status-badge status-available">{r.status}</span>
                         </td>
@@ -583,7 +659,7 @@ export default function TransportManagementPage() {
                               license: 'CDL-GH-' + (200000 + (v.id || 1) * 1423),
                               experience: '8+ Years Professional Commercial Driving',
                               medicalStatus: 'Cleared & Certified Active',
-                              emergencyContact: '+233-24-999-0011'
+                              emergencyContact: 'Campus Transport Dispatch Desk'
                             })}
                           >
                             🪪 Profile
@@ -695,7 +771,7 @@ export default function TransportManagementPage() {
                         </td>
                         <td>
                           <div style={{ fontWeight: 900, color: '#34d399', fontSize: '0.95rem' }}>
-                            GHS {parseFloat(h.termlyFare || 450).toFixed(2)}
+                            {activeCurrency.symbol} {parseFloat(h.termlyFare || 450).toFixed(2)}
                           </div>
                           <div style={{ fontSize: '0.7rem', color: '#94a3b8' }}>per Academic Term</div>
                         </td>
@@ -767,7 +843,7 @@ export default function TransportManagementPage() {
                         </td>
                         <td>📍 {a.pickup_stop}</td>
                         <td>🏫 {a.dropoff_stop}</td>
-                        <td style={{ fontWeight: 700 }}>GHS {parseFloat(a.monthly_fare || 0).toFixed(2)}</td>
+                        <td style={{ fontWeight: 700 }}>{activeCurrency.symbol} {parseFloat(a.monthly_fare || 0).toFixed(2)}</td>
                         <td>
                           <span className="status-badge status-available">{a.status}</span>
                         </td>
@@ -850,16 +926,17 @@ export default function TransportManagementPage() {
                   />
                 </div>
                 <div className="form-group">
-                  <label className="form-label">Monthly Fare (GHS)</label>
+                  <label className="form-label">Monthly Fare ({activeCurrency.code})</label>
                   <input
                     type="number"
+                    min="0"
                     className="form-control"
                     value={newRoute.monthlyFare}
                     onChange={(e) => setNewRoute({ ...newRoute, monthlyFare: parseFloat(e.target.value) || 0 })}
                   />
                 </div>
-                <button type="submit" className="btn-primary" style={{ width: '100%', marginTop: '12px' }}>
-                  🗺️ Save Route to Database
+                <button type="submit" className="btn-primary" style={{ width: '100%', marginTop: '12px' }} disabled={submitting}>
+                  {submitting ? 'Saving Route...' : '🗺️ Save Route to Database'}
                 </button>
               </form>
             </div>
@@ -935,8 +1012,8 @@ export default function TransportManagementPage() {
                     ))}
                   </select>
                 </div>
-                <button type="submit" className="btn-primary" style={{ width: '100%', marginTop: '12px' }}>
-                  🚌 Ingest Vehicle into Fleet
+                <button type="submit" className="btn-primary" style={{ width: '100%', marginTop: '12px' }} disabled={submitting}>
+                  {submitting ? 'Registering Vehicle...' : '🚌 Ingest Vehicle into Fleet'}
                 </button>
               </form>
             </div>
@@ -1017,7 +1094,7 @@ export default function TransportManagementPage() {
                     <option value="">-- Select a Bus Route --</option>
                     {routes.map(r => (
                       <option key={r.id} value={String(r.id)}>
-                        {r.route_code} - {r.name} (GHS {Number(r.monthly_fare || 0).toFixed(2)}/mo)
+                        {r.route_code} - {r.name} ({activeCurrency.symbol} {Number(r.monthly_fare || 0).toFixed(2)}/mo)
                       </option>
                     ))}
                   </select>
@@ -1080,8 +1157,8 @@ export default function TransportManagementPage() {
                 </div>
 
                 <div style={{ marginTop: '24px', display: 'flex', gap: '12px' }}>
-                  <button type="submit" className="btn-primary" style={{ flex: 1 }}>
-                    Confirm Transit Allocation
+                  <button type="submit" className="btn-primary" style={{ flex: 1 }} disabled={submitting}>
+                    {submitting ? 'Assigning...' : 'Confirm Transit Allocation'}
                   </button>
                   <button type="button" className="btn-secondary" onClick={() => setAssignModalOpen(false)}>
                     Cancel
@@ -1269,7 +1346,7 @@ export default function TransportManagementPage() {
             {/* Google Map Embedded Frame */}
             <div style={{ borderRadius: '10px', overflow: 'hidden', border: '1.5px solid rgba(56, 189, 248, 0.3)', marginBottom: '14px' }}>
               <iframe
-                title="Driver Live Google Map Location"
+                aria-label="Driver Live Google Map Location"
                 width="100%"
                 height="300"
                 style={{ border: 0, display: 'block' }}

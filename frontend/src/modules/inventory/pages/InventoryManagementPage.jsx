@@ -1,17 +1,37 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import apiClient from '../../../api/client/apiClient';
 import { getActiveSchoolName } from '../../../utils/schoolBranding';
+import { clearAuthStorage, getUser } from '../../../utils/tokenStorage';
+import { getActiveCurrency, syncTenantCurrencyFromServer } from '../../../utils/currencyEngine';
 import '../pages/InventoryManagement.css';
 import '../../library/pages/LibraryManagement.css';
 
+function getLoginPathForRole(role) {
+  const r = String(role || '').toUpperCase();
+  if (r === 'STAFF') return '/login/staff';
+  if (r === 'ACCOUNTANT') return '/login/accountant';
+  if (r === 'HR') return '/login/hr';
+  if (r === 'SECRETARY') return '/login/secretary';
+  if (r === 'TEACHER') return '/login/teacher';
+  if (r === 'DEVELOPER') return '/developer-control-center/login';
+  return '/login/admin';
+}
+
 export default function InventoryManagementPage() {
   const navigate = useNavigate();
+  const currentUser = getUser() || {};
+  const actorDisplayName =
+    `${currentUser.firstName || ''} ${currentUser.lastName || ''}`.trim() ||
+    currentUser.email ||
+    'Campus Procurement Staff';
 
   const [activeTab, setActiveTab] = useState('inventory'); // 'inventory', 'requisitions', 'newItem'
   const [selectedCategory, setSelectedCategory] = useState('ALL');
   const [items, setItems] = useState([]);
   const [requests, setRequests] = useState([]);
+  const [activeCurrency, setActiveCurrency] = useState(() => getActiveCurrency());
+  const [submitting, setSubmitting] = useState(false);
   const [stats, setStats] = useState({
     totalSkus: 0,
     totalUnits: 0,
@@ -34,8 +54,8 @@ export default function InventoryManagementPage() {
     reorderLevel: 10,
     unitPrice: 25.0,
     location: 'Science Storeroom B1',
-    purchasedByStaff: 'Dr. Evelyn Reed (Head of Sciences)',
-    purchaserDept: 'Faculty of Sciences'
+    purchasedByStaff: actorDisplayName,
+    purchaserDept: 'Procurement & Logistics'
   });
 
   // Adjust Stock Modal State
@@ -48,29 +68,61 @@ export default function InventoryManagementPage() {
   const [reqModalOpen, setReqModalOpen] = useState(false);
   const [newRequisition, setNewRequisition] = useState({
     itemId: '',
-    requesterId: '1',
-    requesterName: 'Dr. Evelyn Reed',
-    department: 'SCIENCE_LAB',
+    requesterId: String(currentUser.id || '1'),
+    requesterName: actorDisplayName,
+    department: 'OPERATIONS_STORES',
     quantityRequested: 10,
     urgency: 'MEDIUM',
-    notes: 'Urgent for Grade 11 Chemistry Mid-Term practicals'
+    notes: ''
   });
 
-  const showToast = (message, type = 'success') => {
+  const showToast = useCallback((message, type = 'success') => {
     setFeedback({ message, type });
     setTimeout(() => setFeedback(null), 5000);
-  };
+  }, []);
 
-  const fetchStats = async () => {
+  const handleAuthEvictionIf401 = useCallback((err) => {
+    if (err?.response?.status === 401) {
+      clearAuthStorage();
+      sessionStorage.clear();
+      navigate(getLoginPathForRole(currentUser.role), { replace: true });
+      return true;
+    }
+    return false;
+  }, [navigate, currentUser.role]);
+
+  useEffect(() => {
+    let mounted = true;
+    syncTenantCurrencyFromServer()
+      .then((c) => {
+        if (mounted && c) {
+          setActiveCurrency({
+            ...c,
+            code: c.currencyCode || c.code || 'GHS',
+            symbol: c.currencySymbol || c.symbol || 'GH₵'
+          });
+        }
+      })
+      .catch(() => {});
+    const onCur = () => setActiveCurrency(getActiveCurrency());
+    window.addEventListener('gbs_currency_changed', onCur);
+    return () => {
+      mounted = false;
+      window.removeEventListener('gbs_currency_changed', onCur);
+    };
+  }, []);
+
+  const fetchStats = useCallback(async () => {
     try {
       const res = await apiClient.get('/inventory/stats');
       if (res.data?.success) setStats(res.data.data);
     } catch (err) {
-      console.warn('Failed to load inventory stats:', err.message);
+      if (handleAuthEvictionIf401(err)) return;
+      showToast(err?.response?.data?.message || 'Failed to load inventory statistics', 'error');
     }
-  };
+  }, [handleAuthEvictionIf401, showToast]);
 
-  const fetchItems = async (cat = selectedCategory, q = searchQuery) => {
+  const fetchItems = useCallback(async (cat = selectedCategory, q = searchQuery) => {
     try {
       let url = `/inventory/items?category=${cat}`;
       if (q) url += `&search=${encodeURIComponent(q)}`;
@@ -82,18 +134,20 @@ export default function InventoryManagementPage() {
         }
       }
     } catch (err) {
-      console.warn('Failed to load inventory items:', err.message);
+      if (handleAuthEvictionIf401(err)) return;
+      showToast(err?.response?.data?.message || 'Failed to load inventory items', 'error');
     }
-  };
+  }, [selectedCategory, searchQuery, newRequisition.itemId, handleAuthEvictionIf401, showToast]);
 
-  const fetchRequests = async () => {
+  const fetchRequests = useCallback(async () => {
     try {
       const res = await apiClient.get('/inventory/requests');
       if (res.data?.success) setRequests(res.data.data.records || []);
     } catch (err) {
-      console.warn('Failed to load purchase requests:', err.message);
+      if (handleAuthEvictionIf401(err)) return;
+      showToast(err?.response?.data?.message || 'Failed to load purchase requisitions', 'error');
     }
-  };
+  }, [handleAuthEvictionIf401, showToast]);
 
   useEffect(() => {
     fetchStats();
@@ -101,13 +155,25 @@ export default function InventoryManagementPage() {
     fetchRequests();
   }, [selectedCategory]);
 
+  const handleLogout = async () => {
+    try {
+      await apiClient.post('/auth/logout');
+    } catch {
+      // Clear local session regardless
+    }
+    clearAuthStorage();
+    sessionStorage.clear();
+    navigate(getLoginPathForRole(currentUser.role), { replace: true });
+  };
+
   const handleCreateItem = async (e) => {
     e.preventDefault();
-    if (!newItem.itemCode || !newItem.name) {
+    if (!newItem.itemCode.trim() || !newItem.name.trim()) {
       showToast('Item code and name are required', 'error');
       return;
     }
 
+    setSubmitting(true);
     try {
       const res = await apiClient.post('/inventory/items', newItem);
       if (res.data?.success) {
@@ -120,16 +186,20 @@ export default function InventoryManagementPage() {
           quantityOnHand: 20,
           reorderLevel: 10,
           unitPrice: 25.0,
-          location: 'Science Storeroom B1'
+          location: 'Science Storeroom B1',
+          purchasedByStaff: actorDisplayName,
+          purchaserDept: 'Procurement & Logistics'
         });
         setActiveTab('inventory');
-        fetchItems();
-        fetchStats();
+        await Promise.all([fetchItems(), fetchStats()]);
       } else {
         showToast(res.data?.message || 'Failed to add item', 'error');
       }
     } catch (err) {
+      if (handleAuthEvictionIf401(err)) return;
       showToast(err.response?.data?.message || 'Error creating item', 'error');
+    } finally {
+      setSubmitting(false);
     }
   };
 
@@ -143,6 +213,7 @@ export default function InventoryManagementPage() {
     e.preventDefault();
     if (!selectedItemForAdjust) return;
 
+    setSubmitting(true);
     try {
       const res = await apiClient.post(`/inventory/items/${selectedItemForAdjust.id}/adjust`, {
         adjustmentAmount: parseInt(adjustmentDelta, 10),
@@ -152,30 +223,35 @@ export default function InventoryManagementPage() {
       if (res.data?.success) {
         showToast(res.data.message || 'Stock adjusted successfully', 'success');
         setAdjustModalOpen(false);
-        fetchItems();
-        fetchStats();
+        await Promise.all([fetchItems(), fetchStats()]);
       } else {
         showToast(res.data?.message || 'Failed to adjust stock', 'error');
       }
     } catch (err) {
+      if (handleAuthEvictionIf401(err)) return;
       showToast(err.response?.data?.message || 'Error adjusting stock', 'error');
+    } finally {
+      setSubmitting(false);
     }
   };
 
   const handleCreateRequisition = async (e) => {
     e.preventDefault();
+    setSubmitting(true);
     try {
       const res = await apiClient.post('/inventory/requests', newRequisition);
       if (res.data?.success) {
         showToast('Purchase requisition submitted successfully!', 'success');
         setReqModalOpen(false);
-        fetchRequests();
-        fetchStats();
+        await Promise.all([fetchRequests(), fetchStats()]);
       } else {
         showToast(res.data?.message || 'Submission failed', 'error');
       }
     } catch (err) {
+      if (handleAuthEvictionIf401(err)) return;
       showToast(err.response?.data?.message || 'Error submitting requisition', 'error');
+    } finally {
+      setSubmitting(false);
     }
   };
 
@@ -184,13 +260,12 @@ export default function InventoryManagementPage() {
       const res = await apiClient.patch(`/inventory/requests/${requestId}/status`, { status });
       if (res.data?.success) {
         showToast(res.data.message || `Requisition updated to ${status}`, 'success');
-        fetchRequests();
-        fetchItems();
-        fetchStats();
+        await Promise.all([fetchRequests(), fetchItems(), fetchStats()]);
       } else {
         showToast(res.data?.message || 'Status update failed', 'error');
       }
     } catch (err) {
+      if (handleAuthEvictionIf401(err)) return;
       showToast(err.response?.data?.message || 'Error updating status', 'error');
     }
   };
@@ -214,12 +289,7 @@ export default function InventoryManagementPage() {
             ← Return / Back
           </button>
           <button
-            onClick={() => {
-              localStorage.removeItem('token');
-              localStorage.removeItem('user');
-              sessionStorage.clear();
-              navigate('/login');
-            }}
+            onClick={handleLogout}
             style={{
               background: '#dc2626',
               border: 'none',
@@ -269,9 +339,9 @@ export default function InventoryManagementPage() {
           <span className="stat-desc">Stocked items in depots</span>
         </div>
         <div className="stat-card">
-          <span className="stat-label">Asset Valuation</span>
+          <span className="stat-label">Asset Valuation ({activeCurrency.code})</span>
           <span className="stat-value" style={{ color: '#60a5fa' }}>
-            ${parseFloat(stats.totalValuation || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+            {activeCurrency.symbol} {parseFloat(stats.totalValuation || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
           </span>
           <span className="stat-desc">Total inventory value</span>
         </div>
@@ -389,7 +459,7 @@ export default function InventoryManagementPage() {
                         </td>
                         <td>
                           <div style={{ fontWeight: 600, color: '#ffffff', fontSize: '0.85rem' }}>
-                            👤 {item.purchased_by_staff || 'Mr. Samuel Adjei (Procurement Officer)'}
+                            👤 {item.purchased_by_staff || 'Campus Procurement Office'}
                           </div>
                           <div style={{ fontSize: '0.75rem', color: '#94a3b8' }}>
                             Dept: {item.purchaser_dept || 'Procurement & Logistics'}
@@ -402,7 +472,7 @@ export default function InventoryManagementPage() {
                           <span style={{ fontSize: '0.8rem', color: '#94a3b8' }}>{item.unit}</span>
                         </td>
                         <td>{item.reorder_level}</td>
-                        <td style={{ fontWeight: 700 }}>${parseFloat(item.unit_price || 0).toFixed(2)}</td>
+                        <td style={{ fontWeight: 700 }}>{activeCurrency.symbol} {parseFloat(item.unit_price || 0).toFixed(2)}</td>
                         <td>📍 {item.location}</td>
                         <td>
                           <span className={`status-badge ${item.status === 'IN_STOCK' ? 'status-available' : (item.status === 'LOW_STOCK' ? 'status-borrowed' : 'status-overdue')}`}>
@@ -456,7 +526,7 @@ export default function InventoryManagementPage() {
                       <td>{req.department}</td>
                       <td style={{ fontWeight: 700 }}>{req.quantity_requested}</td>
                       <td style={{ fontWeight: 700, color: '#60a5fa' }}>
-                        ${parseFloat(req.total_estimated_cost || 0).toFixed(2)}
+                        {activeCurrency.symbol} {parseFloat(req.total_estimated_cost || 0).toFixed(2)}
                       </td>
                       <td>
                         <span style={{
@@ -584,9 +654,10 @@ export default function InventoryManagementPage() {
                   />
                 </div>
                 <div className="form-group">
-                  <label className="form-label">Unit Valuation (USD) *</label>
+                  <label className="form-label">Unit Valuation ({activeCurrency.code}) *</label>
                   <input
                     type="number"
+                    min="0"
                     step="0.01"
                     className="form-control"
                     value={newItem.unitPrice}
@@ -604,11 +675,11 @@ export default function InventoryManagementPage() {
                   />
                 </div>
                 <div className="form-group">
-                  <label className="form-label">Purchased By (Staff Name & Title) *</label>
+                  <label className="form-label">Purchased By (Staff Name &amp; Title) *</label>
                   <input
                     type="text"
                     className="form-control"
-                    placeholder="e.g. Dr. Evelyn Reed (Head of Sciences)"
+                    placeholder="e.g. Campus Procurement Officer"
                     value={newItem.purchasedByStaff}
                     onChange={(e) => setNewItem({ ...newItem, purchasedByStaff: e.target.value })}
                     required
@@ -628,8 +699,8 @@ export default function InventoryManagementPage() {
               </div>
 
               <div style={{ marginTop: '20px', display: 'flex', gap: '12px' }}>
-                <button type="submit" className="btn-primary">
-                  💾 Confirm Item Ingestion
+                <button type="submit" className="btn-primary" disabled={submitting}>
+                  {submitting ? 'Saving...' : '💾 Confirm Item Ingestion'}
                 </button>
                 <button type="button" className="btn-secondary" onClick={() => setActiveTab('inventory')}>
                   Cancel
@@ -681,8 +752,8 @@ export default function InventoryManagementPage() {
               </div>
 
               <div style={{ marginTop: '24px', display: 'flex', gap: '12px' }}>
-                <button type="submit" className="btn-primary" style={{ flex: 1 }}>
-                  Confirm Stock Update
+                <button type="submit" className="btn-primary" style={{ flex: 1 }} disabled={submitting}>
+                  {submitting ? 'Updating...' : 'Confirm Stock Update'}
                 </button>
                 <button type="button" className="btn-secondary" onClick={() => setAdjustModalOpen(false)}>
                   Cancel
@@ -764,8 +835,8 @@ export default function InventoryManagementPage() {
               </div>
 
               <div style={{ marginTop: '24px', display: 'flex', gap: '12px' }}>
-                <button type="submit" className="btn-primary" style={{ flex: 1 }}>
-                  Submit Requisition
+                <button type="submit" className="btn-primary" style={{ flex: 1 }} disabled={submitting}>
+                  {submitting ? 'Submitting...' : 'Submit Requisition'}
                 </button>
                 <button type="button" className="btn-secondary" onClick={() => setReqModalOpen(false)}>
                   Cancel

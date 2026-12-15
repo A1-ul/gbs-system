@@ -1,12 +1,25 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import apiClient from '../../../api/client/apiClient';
 import WindowControlsBar from '../../../components/common/WindowControlsBar';
 import TopCenterSystemBanner from '../../../components/common/TopCenterSystemBanner';
 import UniversalRoleGuideModal from '../../../components/common/UniversalRoleGuideModal';
 import { navigateToDetail } from '../../../utils/universalNavigation';
+import { clearAuthStorage, getUser } from '../../../utils/tokenStorage';
+import { getActiveCurrency, syncTenantCurrencyFromServer } from '../../../utils/currencyEngine';
 import './InventoryManagement.css';
 import '../../library/pages/LibraryManagement.css';
+
+function getLoginPathForRole(role) {
+  const r = String(role || '').toUpperCase();
+  if (r === 'STAFF') return '/login/staff';
+  if (r === 'ACCOUNTANT') return '/login/accountant';
+  if (r === 'HR') return '/login/hr';
+  if (r === 'SECRETARY') return '/login/secretary';
+  if (r === 'TEACHER') return '/login/teacher';
+  if (r === 'DEVELOPER') return '/developer-control-center/login';
+  return '/login/admin';
+}
 
 const CATEGORIES = [
   { id: 'ALL', label: 'All Inventory' },
@@ -21,19 +34,26 @@ const CATEGORIES = [
 
 export default function InventoryDashboard() {
   const navigate = useNavigate();
+  const currentUser = getUser() || {};
+  const actorDisplayName =
+    `${currentUser.firstName || ''} ${currentUser.lastName || ''}`.trim() ||
+    currentUser.email ||
+    'Campus Procurement Staff';
 
   const [activeTab, setActiveTab] = useState('inventory'); // 'inventory', 'requisitions', 'newItem', 'audits'
   const [showRoleGuide, setShowRoleGuide] = useState(false);
   const [selectedCategory, setSelectedCategory] = useState('ALL');
   const [items, setItems] = useState([]);
   const [requests, setRequests] = useState([]);
+  const [activeCurrency, setActiveCurrency] = useState(() => getActiveCurrency());
+  const [submitting, setSubmitting] = useState(false);
   const [stats, setStats] = useState({
-    totalSkus: 7,
-    totalUnits: 312,
-    totalValuation: 16840.0,
-    lowStockAlerts: 2,
-    totalRequests: 2,
-    pendingRequests: 1
+    totalSkus: 0,
+    totalUnits: 0,
+    totalValuation: 0,
+    lowStockAlerts: 0,
+    totalRequests: 0,
+    pendingRequests: 0
   });
 
   const [searchQuery, setSearchQuery] = useState('');
@@ -50,7 +70,7 @@ export default function InventoryDashboard() {
     reorderLevel: 10,
     unitPrice: 35.0,
     location: 'Science Storeroom B1',
-    purchasedByStaff: 'Mr. Samuel Adjei (Procurement Officer)',
+    purchasedByStaff: actorDisplayName,
     purchaserDept: 'Procurement & Logistics'
   });
 
@@ -64,34 +84,62 @@ export default function InventoryDashboard() {
   const [reqModalOpen, setReqModalOpen] = useState(false);
   const [newRequisition, setNewRequisition] = useState({
     itemId: '',
-    requesterName: 'Dr. Evelyn Reed (Faculty Head)',
-    department: 'SCIENCE_LAB',
+    requesterName: actorDisplayName,
+    department: 'OPERATIONS_STORES',
     quantityRequested: 10,
     urgency: 'MEDIUM',
-    notes: 'Required for term assessment practicals'
+    notes: ''
   });
 
-  const showToast = (message, type = 'success') => {
+  const showToast = useCallback((message, type = 'success') => {
     setFeedback({ message, type });
     setTimeout(() => setFeedback(null), 4500);
-  };
+  }, []);
 
-  const fetchStats = async () => {
+  const handleAuthEvictionIf401 = useCallback((err) => {
+    if (err?.response?.status === 401) {
+      clearAuthStorage();
+      sessionStorage.clear();
+      navigate(getLoginPathForRole(currentUser.role), { replace: true });
+      return true;
+    }
+    return false;
+  }, [navigate, currentUser.role]);
+
+  useEffect(() => {
+    let mounted = true;
+    syncTenantCurrencyFromServer()
+      .then((c) => {
+        if (mounted && c) {
+          setActiveCurrency({
+            ...c,
+            code: c.currencyCode || c.code || 'GHS',
+            symbol: c.currencySymbol || c.symbol || 'GH₵'
+          });
+        }
+      })
+      .catch(() => {});
+    const onCur = () => setActiveCurrency(getActiveCurrency());
+    window.addEventListener('gbs_currency_changed', onCur);
+    return () => {
+      mounted = false;
+      window.removeEventListener('gbs_currency_changed', onCur);
+    };
+  }, []);
+
+  const fetchStats = useCallback(async () => {
     try {
       const res = await apiClient.get('/inventory/stats');
       if (res.data?.success && res.data.data) {
         setStats(res.data.data);
-        localStorage.setItem('gbs_inventory_stats', JSON.stringify(res.data.data));
       }
-    } catch {
-      try {
-        const cached = JSON.parse(localStorage.getItem('gbs_inventory_stats') || 'null');
-        if (cached) setStats(cached);
-      } catch (_) {}
+    } catch (err) {
+      if (handleAuthEvictionIf401(err)) return;
+      showToast(err?.response?.data?.message || 'Failed to load inventory telemetry from server', 'error');
     }
-  };
+  }, [handleAuthEvictionIf401, showToast]);
 
-  const fetchItems = async (cat = selectedCategory, q = searchQuery) => {
+  const fetchItems = useCallback(async (cat = selectedCategory, q = searchQuery) => {
     setLoading(true);
     try {
       let url = `/inventory/items?category=${cat}`;
@@ -99,49 +147,26 @@ export default function InventoryDashboard() {
       const res = await apiClient.get(url);
       if (res.data?.success && Array.isArray(res.data.data?.records)) {
         setItems(res.data.data.records);
-        localStorage.setItem('gbs_inventory_items', JSON.stringify(res.data.data.records));
-      } else {
-        throw new Error('Fallback to local');
       }
-    } catch {
-      try {
-        const cached = JSON.parse(localStorage.getItem('gbs_inventory_items') || '[]');
-        if (Array.isArray(cached) && cached.length > 0) {
-          let filtered = cached;
-          if (cat !== 'ALL') {
-            filtered = filtered.filter((i) => String(i.category).toUpperCase() === String(cat).toUpperCase());
-          }
-          if (q.trim()) {
-            const query = q.trim().toLowerCase();
-            filtered = filtered.filter(
-              (i) =>
-                (i.name && i.name.toLowerCase().includes(query)) ||
-                (i.item_code && i.item_code.toLowerCase().includes(query)) ||
-                (i.location && i.location.toLowerCase().includes(query))
-            );
-          }
-          setItems(filtered);
-        }
-      } catch (_) {}
+    } catch (err) {
+      if (handleAuthEvictionIf401(err)) return;
+      showToast(err?.response?.data?.message || 'Failed to load inventory items from server', 'error');
     } finally {
       setLoading(false);
     }
-  };
+  }, [selectedCategory, searchQuery, handleAuthEvictionIf401, showToast]);
 
-  const fetchRequests = async () => {
+  const fetchRequests = useCallback(async () => {
     try {
       const res = await apiClient.get('/inventory/requests');
       if (res.data?.success && Array.isArray(res.data.data?.records)) {
         setRequests(res.data.data.records);
-        localStorage.setItem('gbs_inventory_requests', JSON.stringify(res.data.data.records));
       }
-    } catch {
-      try {
-        const cached = JSON.parse(localStorage.getItem('gbs_inventory_requests') || '[]');
-        if (Array.isArray(cached) && cached.length > 0) setRequests(cached);
-      } catch (_) {}
+    } catch (err) {
+      if (handleAuthEvictionIf401(err)) return;
+      showToast(err?.response?.data?.message || 'Failed to load purchase requisitions from server', 'error');
     }
-  };
+  }, [handleAuthEvictionIf401, showToast]);
 
   useEffect(() => {
     fetchStats();
@@ -151,11 +176,12 @@ export default function InventoryDashboard() {
 
   const handleCreateItem = async (e) => {
     e.preventDefault();
-    if (!newItem.itemCode || !newItem.name) {
+    if (!newItem.itemCode.trim() || !newItem.name.trim()) {
       showToast('Item code and name are required', 'error');
       return;
     }
 
+    setSubmitting(true);
     try {
       const res = await apiClient.post('/inventory/items', newItem);
       if (res.data?.success) {
@@ -169,17 +195,19 @@ export default function InventoryDashboard() {
           reorderLevel: 10,
           unitPrice: 35.0,
           location: 'Science Storeroom B1',
-          purchasedByStaff: 'Mr. Samuel Adjei (Procurement Officer)',
+          purchasedByStaff: actorDisplayName,
           purchaserDept: 'Procurement & Logistics'
         });
         setActiveTab('inventory');
-        fetchItems(selectedCategory, searchQuery);
-        fetchStats();
+        await Promise.all([fetchItems(selectedCategory, searchQuery), fetchStats()]);
       } else {
         showToast(res.data?.message || 'Failed to register item', 'error');
       }
     } catch (err) {
+      if (handleAuthEvictionIf401(err)) return;
       showToast(err.response?.data?.message || 'Error saving item', 'error');
+    } finally {
+      setSubmitting(false);
     }
   };
 
@@ -194,6 +222,7 @@ export default function InventoryDashboard() {
     e.preventDefault();
     if (!selectedItemForAdjust) return;
 
+    setSubmitting(true);
     try {
       const res = await apiClient.post(`/inventory/items/${selectedItemForAdjust.id}/adjust`, {
         adjustmentAmount: parseInt(adjustmentDelta, 10),
@@ -203,34 +232,39 @@ export default function InventoryDashboard() {
       if (res.data?.success) {
         showToast(res.data.message || '✓ Stock adjusted successfully', 'success');
         setAdjustModalOpen(false);
-        fetchItems(selectedCategory, searchQuery);
-        fetchStats();
+        await Promise.all([fetchItems(selectedCategory, searchQuery), fetchStats()]);
       } else {
         showToast(res.data?.message || 'Failed to adjust stock', 'error');
       }
     } catch (err) {
+      if (handleAuthEvictionIf401(err)) return;
       showToast(err.response?.data?.message || 'Error adjusting stock', 'error');
+    } finally {
+      setSubmitting(false);
     }
   };
 
   const handleCreateRequisition = async (e) => {
     e.preventDefault();
+    setSubmitting(true);
     try {
-      const targetId = newRequisition.itemId || (items[0] ? items[0].id : 1);
+      const targetId = newRequisition.itemId || (items[0] ? items[0].id : '');
       const res = await apiClient.post('/inventory/requests', {
         ...newRequisition,
-        itemId: targetId
+        itemId: targetId || undefined
       });
       if (res.data?.success) {
         showToast('✓ Purchase requisition submitted for review!', 'success');
         setReqModalOpen(false);
-        fetchRequests();
-        fetchStats();
+        await Promise.all([fetchRequests(), fetchStats()]);
       } else {
         showToast(res.data?.message || 'Submission failed', 'error');
       }
     } catch (err) {
+      if (handleAuthEvictionIf401(err)) return;
       showToast(err.response?.data?.message || 'Error submitting requisition', 'error');
+    } finally {
+      setSubmitting(false);
     }
   };
 
@@ -239,13 +273,12 @@ export default function InventoryDashboard() {
       const res = await apiClient.patch(`/inventory/requests/${requestId}/status`, { status });
       if (res.data?.success) {
         showToast(res.data.message || `✓ Requisition status updated to ${status}`, 'success');
-        fetchRequests();
-        fetchItems(selectedCategory, searchQuery);
-        fetchStats();
+        await Promise.all([fetchRequests(), fetchItems(selectedCategory, searchQuery), fetchStats()]);
       } else {
         showToast(res.data?.message || 'Status update failed', 'error');
       }
     } catch (err) {
+      if (handleAuthEvictionIf401(err)) return;
       showToast(err.response?.data?.message || 'Error updating status', 'error');
     }
   };
@@ -353,9 +386,9 @@ export default function InventoryDashboard() {
           </div>
 
           <div style={{ background: 'rgba(15, 23, 42, 0.8)', border: '1px solid rgba(245, 158, 11, 0.3)', borderRadius: '12px', padding: '16px' }}>
-            <span style={{ fontSize: '0.75rem', color: '#94a3b8', textTransform: 'uppercase', fontWeight: 800 }}>Depot Valuation</span>
+            <span style={{ fontSize: '0.75rem', color: '#94a3b8', textTransform: 'uppercase', fontWeight: 800 }}>Depot Valuation ({activeCurrency.code})</span>
             <div style={{ fontSize: '1.8rem', fontWeight: 900, color: '#fbbf24', marginTop: '4px' }}>
-              GHS {Number(stats.totalValuation || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+              {activeCurrency.symbol} {Number(stats.totalValuation || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
             </div>
             <span style={{ fontSize: '0.72rem', color: '#64748b' }}>Cumulative replacement asset value</span>
           </div>
@@ -558,10 +591,10 @@ export default function InventoryDashboard() {
                             <div style={{ fontSize: '0.7rem', color: '#64748b' }}>Reorder at: {item.reorder_level}</div>
                           </td>
                           <td style={{ padding: '12px 16px', color: '#cbd5e1' }}>
-                            GHS {parseFloat(item.unit_price || 0).toFixed(2)}
+                            {activeCurrency.symbol} {parseFloat(item.unit_price || 0).toFixed(2)}
                           </td>
                           <td style={{ padding: '12px 16px', color: '#fbbf24', fontWeight: 700 }}>
-                            GHS {Number(totalItemValue).toLocaleString(undefined, { minimumFractionDigits: 2 })}
+                            {activeCurrency.symbol} {Number(totalItemValue).toLocaleString(undefined, { minimumFractionDigits: 2 })}
                           </td>
                           <td style={{ padding: '12px 16px', color: '#94a3b8', fontSize: '0.8rem' }}>
                             📍 {item.location || 'Depot'}
@@ -688,7 +721,7 @@ export default function InventoryDashboard() {
                           {req.quantity_requested} units
                         </td>
                         <td style={{ padding: '12px 16px', color: '#fbbf24', fontWeight: 700 }}>
-                          GHS {req.total_estimated_cost ? Number(req.total_estimated_cost).toLocaleString() : '—'}
+                          {req.total_estimated_cost ? `${activeCurrency.symbol} ${Number(req.total_estimated_cost).toLocaleString()}` : '—'}
                         </td>
                         <td style={{ padding: '12px 16px' }}>
                           <span
@@ -901,7 +934,7 @@ export default function InventoryDashboard() {
 
                 <div>
                   <label style={{ display: 'block', fontSize: '0.78rem', color: '#94a3b8', marginBottom: '4px', fontWeight: 700 }}>
-                    Unit Purchase Price (GHS)
+                    Unit Purchase Price ({activeCurrency.code})
                   </label>
                   <input
                     type="number"
@@ -961,9 +994,10 @@ export default function InventoryDashboard() {
                 </button>
                 <button
                   type="submit"
+                  disabled={submitting}
                   style={{ background: 'linear-gradient(135deg, #10b981, #059669)', border: 'none', color: '#fff', padding: '9px 24px', borderRadius: '8px', fontWeight: 800, cursor: 'pointer', boxShadow: '0 4px 14px rgba(16, 185, 129, 0.35)' }}
                 >
-                  💾 Save Item to Database
+                  {submitting ? 'Saving...' : '💾 Save Item to Database'}
                 </button>
               </div>
             </form>
@@ -1031,9 +1065,10 @@ export default function InventoryDashboard() {
                 </button>
                 <button
                   type="submit"
+                  disabled={submitting}
                   style={{ background: 'linear-gradient(135deg, #0284c7, #06b6d4)', border: 'none', color: '#fff', padding: '8px 20px', borderRadius: '8px', fontWeight: 800, cursor: 'pointer' }}
                 >
-                  Commit Adjustment
+                  {submitting ? 'Updating...' : 'Commit Adjustment'}
                 </button>
               </div>
             </form>
@@ -1137,9 +1172,10 @@ export default function InventoryDashboard() {
                 </button>
                 <button
                   type="submit"
+                  disabled={submitting}
                   style={{ background: 'linear-gradient(135deg, #a855f7, #7e22ce)', border: 'none', color: '#fff', padding: '8px 20px', borderRadius: '8px', fontWeight: 800, cursor: 'pointer' }}
                 >
-                  Submit Order
+                  {submitting ? 'Submitting...' : 'Submit Order'}
                 </button>
               </div>
             </form>

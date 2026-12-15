@@ -1,29 +1,85 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useCallback } from "react";
 import { useNavigate } from "react-router-dom";
 import apiClient from "../../../api/client/apiClient";
+import { clearAuthStorage, getUser } from "../../../utils/tokenStorage";
+import { getActiveCurrency, syncTenantCurrencyFromServer } from "../../../utils/currencyEngine";
 import "./FacilityManagement.css";
+
+function getLoginPathForRole(role) {
+  const r = String(role || "").toUpperCase();
+  if (r === "STAFF") return "/login/staff";
+  if (r === "HR") return "/login/hr";
+  if (r === "DEVELOPER") return "/developer-control-center/login";
+  return "/login/admin";
+}
 
 export default function FacilityManagementPage() {
   const navigate = useNavigate();
+  const currentUser = getUser() || {};
+  const defaultReporterName =
+    `${currentUser.firstName || ""} ${currentUser.lastName || ""}`.trim() ||
+    currentUser.email ||
+    "Campus Operations Lead";
+
   const [tickets, setTickets] = useState([]);
   const [stats, setStats] = useState(null);
   const [loading, setLoading] = useState(true);
   const [statusFilter, setStatusFilter] = useState("ALL");
   const [categoryFilter, setCategoryFilter] = useState("ALL");
+  const [activeCurrency, setActiveCurrency] = useState(() => getActiveCurrency());
 
   // Form State
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [selectedReferenceTicket, setSelectedReferenceTicket] = useState(null);
+  const [resolvingTicket, setResolvingTicket] = useState(null);
+  const [resolveActualCost, setResolveActualCost] = useState("");
+  const [updatingTicketId, setUpdatingTicketId] = useState(null);
   const [title, setTitle] = useState("");
   const [category, setCategory] = useState("ELECTRICAL");
   const [location, setLocation] = useState("");
   const [priority, setPriority] = useState("MEDIUM");
   const [estimatedCost, setEstimatedCost] = useState("");
   const [assignedStaff, setAssignedStaff] = useState("");
-  const [reportedBy, setReportedBy] = useState("Campus Operations Lead");
+  const [reportedBy] = useState(defaultReporterName);
   const [formSubmitting, setFormSubmitting] = useState(false);
-  const [actionMessage, setActionMessage] = useState("");
+  const [actionNotice, setActionNotice] = useState(null);
   const [slaCountdown, setSlaCountdown] = useState(5340); // 1h 29m live countdown
+
+  const showNotice = useCallback((text, type = "success") => {
+    setActionNotice({ text, type });
+    setTimeout(() => setActionNotice(null), 5000);
+  }, []);
+
+  const handleAuthEvictionIf401 = useCallback((err) => {
+    if (err?.response?.status === 401) {
+      clearAuthStorage();
+      sessionStorage.clear();
+      navigate(getLoginPathForRole(currentUser.role), { replace: true });
+      return true;
+    }
+    return false;
+  }, [navigate, currentUser.role]);
+
+  useEffect(() => {
+    let mounted = true;
+    syncTenantCurrencyFromServer()
+      .then((c) => {
+        if (mounted && c) {
+          setActiveCurrency({
+            ...c,
+            code: c.currencyCode || c.code || "GHS",
+            symbol: c.currencySymbol || c.symbol || "GH₵"
+          });
+        }
+      })
+      .catch(() => {});
+    const onCur = () => setActiveCurrency(getActiveCurrency());
+    window.addEventListener("gbs_currency_changed", onCur);
+    return () => {
+      mounted = false;
+      window.removeEventListener("gbs_currency_changed", onCur);
+    };
+  }, []);
 
   useEffect(() => {
     const timer = setInterval(() => {
@@ -32,106 +88,125 @@ export default function FacilityManagementPage() {
     return () => clearInterval(timer);
   }, []);
 
-  const fetchTickets = async () => {
+  const fetchTickets = useCallback(async () => {
     try {
       setLoading(true);
-      let query = "/facility/tickets?tenantId=1";
-      if (statusFilter !== "ALL") query += `&status=${statusFilter}`;
-      if (categoryFilter !== "ALL") query += `&category=${categoryFilter}`;
-      const res = await apiClient.get(query);
-      if (res.data?.success) {
-        setTickets(res.data.data);
+      const params = new URLSearchParams();
+      if (statusFilter !== "ALL") params.set("status", statusFilter);
+      if (categoryFilter !== "ALL") params.set("category", categoryFilter);
+      const qs = params.toString();
+      const query = qs ? `/facility/tickets?${qs}` : "/facility/tickets";
+      const [ticketsRes, statsRes] = await Promise.all([
+        apiClient.get(query),
+        apiClient.get("/facility/stats")
+      ]);
+      if (ticketsRes.data?.success) {
+        setTickets(ticketsRes.data.data || []);
       }
-      const statsRes = await apiClient.get("/facility/stats?tenantId=1");
       if (statsRes.data?.success) {
         setStats(statsRes.data.data);
       }
     } catch (err) {
-      console.error("Failed to load facility tickets:", err);
+      if (handleAuthEvictionIf401(err)) return;
+      showNotice(err?.response?.data?.message || "Failed to load facility work orders from server.", "error");
     } finally {
       setLoading(false);
     }
-  };
+  }, [statusFilter, categoryFilter, handleAuthEvictionIf401, showNotice]);
 
   useEffect(() => {
     fetchTickets();
-  }, [statusFilter, categoryFilter]);
+  }, [fetchTickets]);
 
   const handleCreateTicket = async (e) => {
     e.preventDefault();
-    if (!title || !location) {
-      alert("Please provide ticket title and physical location.");
+    if (!title.trim() || !location.trim()) {
+      showNotice("Please provide a ticket title and physical campus location.", "error");
       return;
     }
     setFormSubmitting(true);
     try {
       const res = await apiClient.post("/facility/tickets", {
-        tenantId: 1,
-        title,
+        title: title.trim(),
         category,
-        location,
+        location: location.trim(),
         priority,
         estimatedCost: parseFloat(estimatedCost) || 0,
-        assignedStaff: assignedStaff || "Engineering Services",
+        assignedStaff: assignedStaff.trim() || "Engineering Services",
         reportedBy
       });
       if (res.data?.success) {
-        setActionMessage(`Work order ${res.data.data.ticket_number} created successfully.`);
+        showNotice(`Work order ${res.data.data.ticket_number} created successfully.`, "success");
         setShowCreateModal(false);
         setTitle("");
         setLocation("");
         setEstimatedCost("");
         setAssignedStaff("");
-        fetchTickets();
-        setTimeout(() => setActionMessage(""), 5000);
+        await fetchTickets();
+      } else {
+        showNotice(res.data?.message || "Unable to create work order.", "error");
       }
     } catch (err) {
-      alert(err.response?.data?.message || err.message);
+      if (handleAuthEvictionIf401(err)) return;
+      showNotice(err?.response?.data?.message || err.message || "Error creating facility work order.", "error");
     } finally {
       setFormSubmitting(false);
     }
   };
 
-  const handleStatusUpdate = async (id, newStatus, currentEstimated) => {
-    let actualCost = currentEstimated;
-    if (newStatus === "RESOLVED") {
-      const input = prompt("Enter final actual expenditure cost ($):", currentEstimated);
-      if (input !== null) actualCost = parseFloat(input) || currentEstimated;
-    }
-
-    // Optimistically update ticket and stats in local state immediately!
-    setTickets((prev) =>
-      prev.map((t) => (t.id === id ? { ...t, status: newStatus, actual_cost: actualCost } : t))
-    );
-
-    setStats((prev) => {
-      const cur = prev || { total: tickets.length, pending: 0, in_progress: 0, resolved: 0, total_actual_cost: 0 };
-      const updated = { ...cur };
-      if (newStatus === "RESOLVED") {
-        updated.resolved = (updated.resolved || 0) + 1;
-        if (updated.in_progress > 0) updated.in_progress -= 1;
-        else if (updated.pending > 0) updated.pending -= 1;
-        updated.total_actual_cost = (Number(updated.total_actual_cost) || 0) + Number(actualCost);
-      } else if (newStatus === "IN_PROGRESS") {
-        updated.in_progress = (updated.in_progress || 0) + 1;
-        if (updated.pending > 0) updated.pending -= 1;
-      }
-      return updated;
-    });
-
-    setActionMessage(`✓ Work Order #${id} updated to ${newStatus}. Command Center live telemetry recalculated.`);
-    setTimeout(() => setActionMessage(""), 4500);
-
+  const commitStatusUpdate = async (id, newStatus, actualCostValue) => {
+    setUpdatingTicketId(id);
     try {
-      await apiClient.patch(`/facility/tickets/${id}/status`, {
-        tenantId: 1,
+      const res = await apiClient.patch(`/facility/tickets/${id}/status`, {
         status: newStatus,
-        actualCost,
-        resolutionNotes: `Status changed to ${newStatus} by Operations Command.`
+        actualCost: Number.isFinite(Number(actualCostValue)) ? Number(actualCostValue) : 0,
+        resolutionNotes: `Status changed to ${newStatus} by ${defaultReporterName}.`
       });
+      if (res.data?.success) {
+        showNotice(`✓ Work Order #${id} updated to ${newStatus}. Live telemetry refreshed.`, "success");
+        await fetchTickets();
+      } else {
+        showNotice(res.data?.message || "Failed to update work order status.", "error");
+      }
     } catch (err) {
-      console.warn("Backend status patch notice (offline or demo mode):", err.message);
+      if (handleAuthEvictionIf401(err)) return;
+      showNotice(err?.response?.data?.message || "Server rejected work order status update.", "error");
+    } finally {
+      setUpdatingTicketId(null);
     }
+  };
+
+  const handleStatusUpdate = (ticket, newStatus, currentEstimated) => {
+    if (newStatus === "RESOLVED") {
+      setResolvingTicket(ticket);
+      setResolveActualCost(String(Number(currentEstimated || 0)));
+      return;
+    }
+    commitStatusUpdate(ticket.id, newStatus, Number(currentEstimated || 0));
+  };
+
+  const handleConfirmResolution = async (e) => {
+    e.preventDefault();
+    if (!resolvingTicket) return;
+    const parsedCost = parseFloat(resolveActualCost);
+    if (!Number.isFinite(parsedCost) || parsedCost < 0) {
+      showNotice("Actual maintenance expenditure must be a valid non-negative amount.", "error");
+      return;
+    }
+    const target = resolvingTicket;
+    setResolvingTicket(null);
+    await commitStatusUpdate(target.id, "RESOLVED", parsedCost);
+  };
+
+  const handleLogout = async () => {
+    try {
+      await apiClient.post("/auth/logout");
+    } catch {
+      // Proceed with local cleanup
+    }
+    clearAuthStorage();
+    sessionStorage.clear();
+    navigate(getLoginPathForRole(currentUser.role), { replace: true });
   };
 
   return (
@@ -152,12 +227,7 @@ export default function FacilityManagementPage() {
             ← Return / Back
           </button>
           <button
-            onClick={() => {
-              localStorage.removeItem('token');
-              localStorage.removeItem('user');
-              sessionStorage.clear();
-              navigate('/login');
-            }}
+            onClick={handleLogout}
             style={{
               background: '#dc2626',
               border: 'none',
@@ -214,7 +284,19 @@ export default function FacilityManagementPage() {
       </section>
 
       {/* Action Notification */}
-      {actionMessage && <div className="facility-alert-banner">{actionMessage}</div>}
+      {actionNotice && (
+        <div
+          className="facility-alert-banner"
+          role={actionNotice.type === "error" ? "alert" : "status"}
+          style={
+            actionNotice.type === "error"
+              ? { background: "rgba(220, 38, 38, 0.2)", borderColor: "#ef4444", color: "#fecaca" }
+              : undefined
+          }
+        >
+          {actionNotice.text}
+        </div>
+      )}
 
       {/* Command Center Live SLA Countdown & Real-Time Queue Telemetry */}
       <div style={{
@@ -295,8 +377,10 @@ export default function FacilityManagementPage() {
         <div className="kpi-card cost">
           <div className="kpi-icon">💵</div>
           <div className="kpi-data">
-            <span className="kpi-num">${Number(stats?.total_actual_cost || 0).toLocaleString()}</span>
-            <span className="kpi-label">Actual Maintenance Spend</span>
+            <span className="kpi-num">
+              {activeCurrency.symbol} {Number(stats?.total_actual_cost || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+            </span>
+            <span className="kpi-label">Actual Maintenance Spend ({activeCurrency.code})</span>
           </div>
         </div>
       </section>
@@ -389,10 +473,10 @@ export default function FacilityManagementPage() {
                         {t.priority}
                       </span>
                     </td>
-                    <td>${Number(t.estimated_cost).toFixed(2)}</td>
+                    <td>{activeCurrency.symbol} {Number(t.estimated_cost || 0).toFixed(2)}</td>
                     <td>
                       <strong className={Number(t.actual_cost) > 0 ? "has-cost" : ""}>
-                        ${Number(t.actual_cost).toFixed(2)}
+                        {activeCurrency.symbol} {Number(t.actual_cost || 0).toFixed(2)}
                       </strong>
                     </td>
                     <td>👤 {t.assigned_staff || "Unassigned"}</td>
@@ -415,7 +499,8 @@ export default function FacilityManagementPage() {
                           <button
                             className="btn-action approve"
                             aria-label="Approve & Dispatch Work Order"
-                            onClick={() => handleStatusUpdate(t.id, "APPROVED", t.estimated_cost)}
+                            disabled={updatingTicketId === t.id}
+                            onClick={() => handleStatusUpdate(t, "APPROVED", t.estimated_cost)}
                           >
                             Approve
                           </button>
@@ -424,7 +509,8 @@ export default function FacilityManagementPage() {
                           <button
                             className="btn-action progress"
                             aria-label="Start Servicing"
-                            onClick={() => handleStatusUpdate(t.id, "IN_PROGRESS", t.estimated_cost)}
+                            disabled={updatingTicketId === t.id}
+                            onClick={() => handleStatusUpdate(t, "IN_PROGRESS", t.estimated_cost)}
                           >
                             Start
                           </button>
@@ -433,16 +519,18 @@ export default function FacilityManagementPage() {
                           <button
                             className="btn-action resolve"
                             aria-label="Complete & Resolve Work Order"
-                            onClick={() => handleStatusUpdate(t.id, "RESOLVED", t.estimated_cost)}
+                            disabled={updatingTicketId === t.id}
+                            onClick={() => handleStatusUpdate(t, "RESOLVED", t.estimated_cost)}
                           >
                             Resolve
                           </button>
                         )}
-                        {t.status !== "RESOLVED" && t.status !== "REJECTED" && (
+                        {t.status !== "RESOLVED" && t.status !== "COMPLETED" && t.status !== "REJECTED" && (
                           <button
                             className="btn-action reject"
                             aria-label="Reject Work Order"
-                            onClick={() => handleStatusUpdate(t.id, "REJECTED", 0)}
+                            disabled={updatingTicketId === t.id}
+                            onClick={() => handleStatusUpdate(t, "REJECTED", 0)}
                           >
                             Reject
                           </button>
@@ -514,9 +602,10 @@ export default function FacilityManagementPage() {
 
               <div className="form-row">
                 <div className="form-group">
-                  <label>Estimated Cost ($)</label>
+                  <label>Estimated Cost ({activeCurrency.code})</label>
                   <input
                     type="number"
+                    min="0"
                     step="0.01"
                     placeholder="e.g. 250.00"
                     value={estimatedCost}
@@ -588,11 +677,11 @@ export default function FacilityManagementPage() {
               </div>
               <div style={{ background: 'rgba(255,255,255,0.04)', padding: '12px', borderRadius: '8px' }}>
                 <span style={{ fontSize: '0.75rem', color: '#94a3b8', display: 'block' }}>Estimated Cost</span>
-                <strong style={{ color: '#60a5fa' }}>${Number(selectedReferenceTicket.estimated_cost).toFixed(2)}</strong>
+                <strong style={{ color: '#60a5fa' }}>{activeCurrency.symbol} {Number(selectedReferenceTicket.estimated_cost || 0).toFixed(2)}</strong>
               </div>
               <div style={{ background: 'rgba(255,255,255,0.04)', padding: '12px', borderRadius: '8px' }}>
                 <span style={{ fontSize: '0.75rem', color: '#94a3b8', display: 'block' }}>Actual Expenditure Spend</span>
-                <strong style={{ color: '#34d399' }}>${Number(selectedReferenceTicket.actual_cost).toFixed(2)}</strong>
+                <strong style={{ color: '#34d399' }}>{activeCurrency.symbol} {Number(selectedReferenceTicket.actual_cost || 0).toFixed(2)}</strong>
               </div>
               <div style={{ gridColumn: 'span 2', background: 'rgba(255,255,255,0.04)', padding: '12px', borderRadius: '8px' }}>
                 <span style={{ fontSize: '0.75rem', color: '#94a3b8', display: 'block' }}>Resolution Notes / Progress Logs</span>
@@ -608,6 +697,41 @@ export default function FacilityManagementPage() {
                 Close Reference
               </button>
             </div>
+          </div>
+        </div>
+      )}
+      {/* Inline Modal: Confirm Resolution & Final Expenditure (Zero window.prompt) */}
+      {resolvingTicket && (
+        <div className="facility-modal-backdrop" onClick={() => setResolvingTicket(null)}>
+          <div className="facility-modal-card" onClick={(e) => e.stopPropagation()} style={{ maxWidth: "460px" }}>
+            <div className="modal-header">
+              <h3>Resolve Work Order #{resolvingTicket.ticket_number || resolvingTicket.id}</h3>
+              <button type="button" className="close-btn" onClick={() => setResolvingTicket(null)}>✕</button>
+            </div>
+            <form onSubmit={handleConfirmResolution} className="modal-form">
+              <p style={{ margin: "0 0 12px", color: "#cbd5e1", fontSize: "0.9rem" }}>
+                Confirm completion for <strong>{resolvingTicket.title}</strong> and record final maintenance expenditure.
+              </p>
+              <div className="form-group">
+                <label>Final Actual Expenditure ({activeCurrency.code} — {activeCurrency.symbol}) *</label>
+                <input
+                  type="number"
+                  min="0"
+                  step="0.01"
+                  required
+                  value={resolveActualCost}
+                  onChange={(e) => setResolveActualCost(e.target.value)}
+                />
+              </div>
+              <div className="modal-actions">
+                <button type="button" className="btn-secondary" onClick={() => setResolvingTicket(null)}>
+                  Cancel
+                </button>
+                <button type="submit" className="btn-primary" disabled={updatingTicketId === resolvingTicket.id}>
+                  ✓ Confirm Resolution
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}
