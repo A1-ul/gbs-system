@@ -114,15 +114,15 @@ async function createMeeting(tenantIdOrPayload, hostUserOrPayload, optionalPaylo
     }
   }
 
-  // Verify subject if provided
+  // Verify subject belongs to this tenant if provided
   let sid = null;
   if (subjectId) {
     sid = parseInt(subjectId, 10);
     const targetSubject = await prisma.subject.findFirst({
-      where: { id: sid }
+      where: { id: sid, class: { tenantId: tid } }
     });
     if (!targetSubject) {
-      throw new AppError(`Subject ID ${subjectId} not found.`, 404);
+      throw new AppError(`Subject ID ${subjectId} not found in this organization.`, 404);
     }
   }
 
@@ -512,31 +512,46 @@ async function batchDeleteMeetings(tenantIdOrIds, meetingIdsOrTenant, user) {
   if (!Array.isArray(idsArray) || idsArray.length === 0) {
     throw new AppError('No meeting IDs provided for batch deletion.', 400);
   }
-  const ids = idsArray.map(id => parseInt(id, 10)).filter(id => !isNaN(id));
-
-  let auditUserId = operatorUser?.id;
-  const userExists = auditUserId ? await prisma.user.findUnique({ where: { id: auditUserId } }) : null;
-  if (!userExists) {
-    const anyUser = await prisma.user.findFirst();
-    auditUserId = anyUser ? anyUser.id : 17;
+  const ids = idsArray.map(id => parseInt(id, 10)).filter(id => !isNaN(id) && id > 0);
+  if (ids.length === 0) {
+    throw new AppError('Please provide at least one valid numeric meeting ID for batch deletion.', 400);
   }
 
-  await prisma.$transaction(async (tx) => {
-    await tx.meetingAttendance.deleteMany({ where: { meetingId: { in: ids } } });
-    await tx.onlineMeeting.deleteMany({ where: { id: { in: ids }, tenantId: tid } });
+  let auditUserId = operatorUser?.id;
+  const userExists = auditUserId ? await prisma.user.findFirst({ where: { id: auditUserId, tenantId: tid } }) : null;
+  if (!userExists) {
+    const anyUser = await prisma.user.findFirst({ where: { tenantId: tid } });
+    auditUserId = anyUser ? anyUser.id : null;
+  }
 
-    await tx.auditLog.create({
-      data: {
-        tenantId: tid,
-        userId: auditUserId,
-        module: 'ONLINE_MEETING',
-        action: 'ONLINE_MEETINGS_BATCH_DELETED',
-        details: `Batch deleted ${ids.length} online meetings.`
-      }
+  const deletedCount = await prisma.$transaction(async (tx) => {
+    const owned = await tx.onlineMeeting.findMany({
+      where: { id: { in: ids }, tenantId: tid },
+      select: { id: true }
     });
+    const ownedIds = owned.map((m) => m.id);
+    if (ownedIds.length === 0) {
+      throw new AppError('No matching meetings were found in this institution for batch deletion.', 404);
+    }
+
+    await tx.meetingAttendance.deleteMany({ where: { meetingId: { in: ownedIds } } });
+    await tx.onlineMeeting.deleteMany({ where: { id: { in: ownedIds }, tenantId: tid } });
+
+    if (auditUserId) {
+      await tx.auditLog.create({
+        data: {
+          tenantId: tid,
+          userId: auditUserId,
+          module: 'ONLINE_MEETING',
+          action: 'ONLINE_MEETINGS_BATCH_DELETED',
+          details: `Batch deleted ${ownedIds.length} online meetings.`
+        }
+      });
+    }
+    return ownedIds.length;
   });
 
-  return { success: true, count: ids.length, message: `${ids.length} meetings deleted successfully.` };
+  return { success: true, count: deletedCount, message: `${deletedCount} meeting(s) deleted successfully.` };
 }
 
 module.exports = {

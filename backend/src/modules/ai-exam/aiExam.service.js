@@ -703,10 +703,10 @@ const submitAnswerSheet = async (
   let sid = parseInt(studentId, 10);
   if (isNaN(sid)) {
     const student = await prisma.user.findFirst({ where: { tenantId: tid, role: 'STUDENT' } });
-    sid = student ? student.id : 1;
+    sid = student ? student.id : null;
   }
 
-  if (Number.isInteger(numericExamId) && numericExamId > 0) {
+  if (Number.isInteger(numericExamId) && numericExamId > 0 && Number.isInteger(sid) && sid > 0) {
     try {
       answerSheetRecord = await prisma.answerSheet.create({
         data: {
@@ -1580,12 +1580,20 @@ const getProctorEvidence = async (tenantId = 1, filters = {}) => {
 
 const deleteProctorEvidence = async (tenantId = 1, evidenceId) => {
   const tid = parseInt(tenantId, 10) || 1;
+  let removed = false;
   writePersistentStore((curr) => {
     const proctoringEvidenceArchive = { ...(curr.proctoringEvidenceArchive || {}) };
     const prev = Array.isArray(proctoringEvidenceArchive[String(tid)]) ? proctoringEvidenceArchive[String(tid)] : [];
-    proctoringEvidenceArchive[String(tid)] = prev.filter((item) => String(item.id) !== String(evidenceId));
+    const next = prev.filter((item) => String(item.id) !== String(evidenceId));
+    if (next.length < prev.length) {
+      removed = true;
+      proctoringEvidenceArchive[String(tid)] = next;
+    }
     return { ...curr, proctoringEvidenceArchive };
   });
+  if (!removed) {
+    throw new AppError(`Proctoring evidence record "${evidenceId}" was not found for this institution.`, 404);
+  }
   return { deleted: true, id: evidenceId };
 };
 
@@ -1772,8 +1780,9 @@ const listExamVettingSubmissions = async (tenantId = 1, filters = {}, user = nul
 const reviewExamVettingSubmission = async (tenantId = 1, submissionId, payload = {}, user = null) => {
   const tid = parseInt(tenantId, 10) || 1;
   const actorRole = String(user?.role || '').toUpperCase();
-  if (user && !['ADMIN', 'SUPER_ADMIN', 'DEVELOPER', 'HEADMASTER', 'PRINCIPAL'].includes(actorRole)) {
-    throw new AppError('Only the Headmaster, Principal, or Authorized Institution Administrator can vet and confirm examinations for ongoing exams.', 403);
+  const hasDelegatedVetting = Array.isArray(user?.delegatedCapabilities) && user.delegatedCapabilities.includes('EXAM_VETTING');
+  if (user && !['ADMIN', 'SUPER_ADMIN', 'DEVELOPER', 'HEADMASTER', 'PRINCIPAL', 'CHANCELLOR'].includes(actorRole) && !hasDelegatedVetting) {
+    throw new AppError('Only the Headmaster, Principal, Chancellor, or Authorized Exam Vetting Officer can vet and confirm examinations for ongoing exams.', 403);
   }
 
   const rawDecision = String(payload.decision || payload.vettingStatus || '').trim().toUpperCase();

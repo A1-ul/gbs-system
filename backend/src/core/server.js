@@ -652,7 +652,7 @@ app.get('/api/v1/topic-videos', protect, (req, res) => {
 app.post(
   '/api/v1/topic-videos/upload-binary',
   protect,
-  restrictTo('TEACHER', 'ADMIN', 'SUPER_ADMIN', 'HEADMASTER', 'PRINCIPAL', 'DEVELOPER'),
+  restrictTo('TEACHER', 'ADMIN', 'SUPER_ADMIN', 'HEADMASTER', 'PRINCIPAL', 'CHANCELLOR', 'DEVELOPER'),
   express.raw({ type: ['video/*', 'application/octet-stream'], limit: '80mb' }),
   (req, res, next) => {
     try {
@@ -696,7 +696,7 @@ app.post(
   }
 );
 
-app.post('/api/v1/topic-videos', protect, restrictTo('TEACHER', 'ADMIN', 'SUPER_ADMIN', 'HEADMASTER', 'PRINCIPAL', 'DEVELOPER'), (req, res, next) => {
+app.post('/api/v1/topic-videos', protect, restrictTo('TEACHER', 'ADMIN', 'SUPER_ADMIN', 'HEADMASTER', 'PRINCIPAL', 'CHANCELLOR', 'DEVELOPER'), (req, res, next) => {
   try {
     const body = req.body || {};
     const tid = parseInt(req.tenantId || req.user?.tenantId || 1, 10) || 1;
@@ -857,9 +857,11 @@ app.post('/api/v1/topic-videos/:id/watch', protect, (req, res, next) => {
   const { id } = req.params;
   const tid = parseInt(req.tenantId || req.user?.tenantId || 1, 10) || 1;
   const isDev = String(req.user?.role || '').toUpperCase() === 'DEVELOPER';
+  const isStudentCaller = String(req.user?.role || '').toUpperCase() === 'STUDENT';
+  const authFullName = `${req.user?.firstName || ''} ${req.user?.lastName || ''}`.trim() || req.user?.email || 'Enrolled Student';
   const { studentName, studentEmail, comment, studentQuestion } = req.body || {};
-  const resolvedName = String(studentName || `${req.user?.firstName || ''} ${req.user?.lastName || ''}`.trim() || 'Enrolled Student').trim();
-  const resolvedEmail = String(studentEmail || req.user?.email || '').trim();
+  const resolvedName = isStudentCaller ? authFullName : String(studentName || authFullName).trim();
+  const resolvedEmail = isStudentCaller ? String(req.user?.email || '').trim() : String(studentEmail || req.user?.email || '').trim();
   const commentClean = String(comment || studentQuestion || '').trim();
 
   let targetVideo = null;
@@ -907,7 +909,7 @@ app.post('/api/v1/topic-videos/:id/watch', protect, (req, res, next) => {
   });
 });
 
-app.delete('/api/v1/topic-videos/:id', protect, restrictTo('TEACHER', 'ADMIN', 'SUPER_ADMIN', 'HEADMASTER', 'PRINCIPAL', 'DEVELOPER'), (req, res, next) => {
+app.delete('/api/v1/topic-videos/:id', protect, restrictTo('TEACHER', 'ADMIN', 'SUPER_ADMIN', 'HEADMASTER', 'PRINCIPAL', 'CHANCELLOR', 'DEVELOPER'), (req, res, next) => {
   const { id } = req.params;
   const tid = parseInt(req.tenantId || req.user?.tenantId || 1, 10) || 1;
   const isDev = String(req.user?.role || '').toUpperCase() === 'DEVELOPER';

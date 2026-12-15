@@ -42,13 +42,13 @@ router.post('/students/update-class', restrictTo(...LEADERSHIP_ROLES), academicC
 // 5. Teacher Lesson Plans & Notes Vetting (NaCCA Learner-Centred Suite: Yearly, Termly, Weekly, Lesson Notes)
 router.get('/lesson-plans/templates', restrictTo(...LEADERSHIP_ROLES, 'TEACHER'), academicController.getLessonPlanTemplates);
 router.post('/lesson-plans/quality-check', restrictTo(...LEADERSHIP_ROLES, 'TEACHER'), academicController.evaluateLessonPlanQuality);
-router.get('/lesson-plans', academicController.getTeacherLessonPlans);
+router.get('/lesson-plans', restrictTo(...LEADERSHIP_ROLES, 'TEACHER'), academicController.getTeacherLessonPlans);
 router.post('/lesson-plans', restrictTo(...LEADERSHIP_ROLES, 'TEACHER'), academicController.submitTeacherLessonPlan);
 router.put('/lesson-plans/:id', restrictTo(...LEADERSHIP_ROLES, 'TEACHER'), academicController.updateTeacherLessonPlan);
 router.delete('/lesson-plans/:id', restrictTo(...LEADERSHIP_ROLES, 'TEACHER'), academicController.deleteTeacherLessonPlan);
 router.put('/lesson-plans/:id/vet', restrictTo(...LEADERSHIP_ROLES), academicController.vetTeacherLessonPlan);
 router.post('/lesson-plans/directive', restrictTo(...LEADERSHIP_ROLES), academicController.broadcastFacultyDirective);
-router.get('/lesson-plans/directives', academicController.getFacultyDirectives);
+router.get('/lesson-plans/directives', restrictTo(...LEADERSHIP_ROLES, 'TEACHER'), academicController.getFacultyDirectives);
 
 // 6. Student Compliance & Non-Participants Ledger (Missed Exams, Missing Assignments, Chronic Absentees + Headmaster->Secretary Phone Checkup Loop)
 router.get('/defaulters-report', restrictTo(...LEADERSHIP_ROLES, 'TEACHER', 'SECRETARY', 'HR'), academicController.getDefaultersReport);

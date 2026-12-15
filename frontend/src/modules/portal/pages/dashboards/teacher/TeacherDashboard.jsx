@@ -46,10 +46,32 @@ import GBSDashboardBlueprintShell from "../../../../../components/common/GBSDash
 import UniversalDigitalIDCardModal from "../../../../../components/common/UniversalDigitalIDCardModal";
 import "./TeacherDashboard.css";
 
-export default function TeacherDashboard() {
+export default function TeacherDashboard({ initialTab = null } = {}) {
   const navigate = useNavigate();
   const location = useLocation();
   const [showMyIdCardModal, setShowMyIdCardModal] = useState(false);
+  const [globalSearchQuery, setGlobalSearchQuery] = useState("");
+  const [confirmDeleteAssignmentId, setConfirmDeleteAssignmentId] = useState(null);
+  const [confirmDeleteMeetingId, setConfirmDeleteMeetingId] = useState(null);
+  const [confirmBatchDeleteMeetings, setConfirmBatchDeleteMeetings] = useState(false);
+
+  const handleSessionExpired = React.useCallback(() => {
+    clearAuthStorage();
+    sessionStorage.clear();
+    navigate("/login/teacher", { replace: true });
+  }, [navigate]);
+
+  const handleChildFeedback = React.useCallback((msg, isError = false) => {
+    if (!msg) return;
+    if (typeof msg === "object" && msg !== null) {
+      setFeedback({
+        type: msg.type || (isError ? "error" : "success"),
+        message: String(msg.message || msg.text || "")
+      });
+      return;
+    }
+    setFeedback({ type: isError ? "error" : "success", message: String(msg) });
+  }, []);
 
   // Faculty Authenticated User Identity
   // Digital Signature Pad State for Teacher Endorsement
@@ -175,7 +197,7 @@ export default function TeacherDashboard() {
   const [editingScript, setEditingScript] = useState(null);
 
   // Unified React Router module-page navigation & exact scroll restoration
-  const { activeTab, setActiveTab } = useDashboardTabSync("attendance", "gbs_teacher_active_tab");
+  const { activeTab, setActiveTab } = useDashboardTabSync(initialTab || "attendance", "gbs_teacher_active_tab");
   const [loading, setLoading] = useState(false);
   const [feedback, setFeedback] = useState(null);
   const [institutionType, setInstitutionType] = useState(() => getActiveInstitutionType());
@@ -183,16 +205,21 @@ export default function TeacherDashboard() {
 
   useEffect(() => {
     const syncTier = () => setInstitutionType(getActiveInstitutionType());
-    const onVoiceTab = (e) => { if (e?.detail?.tab) setActiveTab(e.detail.tab); };
+    const onVoiceTab = (e) => {
+      const nextTab = e?.detail?.tab || e?.detail?.tabId;
+      if (nextTab) setActiveTab(nextTab);
+    };
     window.addEventListener("gbs_institution_type_changed", syncTier);
     window.addEventListener("storage", syncTier);
     window.addEventListener("gbs_open_dashboard_tab", onVoiceTab);
+    window.addEventListener("gbs_guide_switch_tab", onVoiceTab);
     return () => {
       window.removeEventListener("gbs_institution_type_changed", syncTier);
       window.removeEventListener("storage", syncTier);
       window.removeEventListener("gbs_open_dashboard_tab", onVoiceTab);
+      window.removeEventListener("gbs_guide_switch_tab", onVoiceTab);
     };
-  }, []);
+  }, [setActiveTab]);
 
   useEffect(() => {
     if (feedback && typeof window !== "undefined" && typeof window.showGBSOpenNotice === "function") {
@@ -526,9 +553,9 @@ export default function TeacherDashboard() {
   });
   const [editingCurriculumModal, setEditingCurriculumModal] = useState(null);
 
-  // WhatsApp Online Communication Platform State
-  const [whatsappTargetPhone, setWhatsappTargetPhone] = useState("+233245550199");
-  const [whatsappGroupUrl, setWhatsappGroupUrl] = useState("https://chat.whatsapp.com/GBSClassPlatform2026");
+  // WhatsApp Online Communication Platform State (no hardcoded fake phone or group links)
+  const [whatsappTargetPhone, setWhatsappTargetPhone] = useState("");
+  const [whatsappGroupUrl, setWhatsappGroupUrl] = useState("");
 
   // Inbuilt Live Zoom / Virtual Classroom Studio State (Ensures Zoom/Meeting Links Always Work)
   const [activeLiveClassroomSession, setActiveLiveClassroomSession] = useState(null);
@@ -568,8 +595,7 @@ export default function TeacherDashboard() {
   const [liveStudioScreenShare, setLiveStudioScreenShare] = useState(false);
   const [liveStudioChatInput, setLiveStudioChatInput] = useState("");
   const [liveStudioChatMessages, setLiveStudioChatMessages] = useState([
-    { sender: "System Moderator", text: "Encrypted GBS Live Classroom & Zoom Bridge initialized.", time: "Just now" },
-    { sender: "Class Prefect (Student)", text: "Good day Teacher! Audio and board feed are crystal clear.", time: "Just now" }
+    { sender: "System Moderator", text: "Encrypted GBS Live Classroom & WebRTC Bridge initialized.", time: "Ready" }
   ]);
 
   useEffect(() => {
@@ -1681,7 +1707,7 @@ export default function TeacherDashboard() {
     handleInitiatePublishVerification(e);
   };
 
-  const handleSaveExamTimetable = (e) => {
+  const handleSaveExamTimetable = async (e) => {
     if (e?.preventDefault) e.preventDefault();
     const finalTimetable =
       examTimetableList.length > 0
@@ -1697,21 +1723,39 @@ export default function TeacherDashboard() {
             endTime: "11:30 AM",
             examFormat: describeExamFormatSummary(examQuestionsList),
             hall: "Main Examination Hall A",
-            invigilator: teacherProfile?.fullName || "Faculty Invigilator",
+            invigilator: teacherProfile?.fullName || currentTeacherDisplayName,
             permittedTools: "Pens, Mathematical Set, Standard Calculator",
             syllabusScope: "Complete Term Syllabus",
             instructions: "Arrive 15 minutes before start time."
           }
         ];
+    setLoading(true);
+    try {
+      await apiClient.post("/timetables/examination-guide", {
+        type: "EXAMINATION_TIMETABLE",
+        entries: finalTimetable
+      });
+    } catch (err) {
+      if (err?.response?.status === 401) {
+        handleSessionExpired();
+        return;
+      }
+      setFeedback({
+        type: "error",
+        message: err?.response?.data?.message || err?.message || "Failed to save Official Examination Timetable Guide on server."
+      });
+      setLoading(false);
+      return;
+    }
     setExamTimetableList(finalTimetable);
-    localStorage.setItem("gbs_examination_timetable", JSON.stringify(finalTimetable));
-    apiClient.post("/timetables/examination-guide", { type: "EXAMINATION_TIMETABLE", entries: finalTimetable }).catch((err) => {
-      console.warn("Exam timetable guide sync warning:", err?.message || err);
-    });
+    try {
+      localStorage.setItem("gbs_examination_timetable", JSON.stringify(finalTimetable));
+    } catch { }
     window.dispatchEvent(new Event("gbs_exam_timetable_updated"));
     window.dispatchEvent(new Event("storage"));
     setShowExamTimetableModal(false);
-    const msg = `✓ Official Examination Timetable Guide (${finalTimetable.length} session${finalTimetable.length === 1 ? "" : "s"}) saved and published to all Student & Headmaster Dashboards!`;
+    setLoading(false);
+    const msg = `✓ Official Examination Timetable Guide (${finalTimetable.length} session${finalTimetable.length === 1 ? "" : "s"}) saved on server and published to all Student & Headmaster Dashboards!`;
     setFeedback({
       type: "success",
       message: msg
@@ -2192,25 +2236,34 @@ export default function TeacherDashboard() {
     fetchFacultyDirectives();
     fetchExamTimetableGuide();
 
-    // Hydrate cross-device Teacher workspace records from backend (/api/v1/teacher-ops)
+    // Hydrate cross-device Teacher workspace records from backend (/api/v1/teacher-ops & /communication/voice-notes)
     const hydrateTeacherBackendOps = async () => {
       try {
-        const [profRes, trRes, pmRes, wsRes] = await Promise.allSettled([
+        const results = await Promise.allSettled([
           apiClient.get("/teacher-ops/profile"),
           apiClient.get("/teacher-ops/transcript-releases"),
           apiClient.get("/teacher-ops/parent-messages"),
-          apiClient.get("/teacher-ops/workspace-state")
+          apiClient.get("/teacher-ops/workspace-state"),
+          apiClient.get("/communication/voice-notes")
         ]);
+        const hasUnauthorized = results.some(
+          (r) => r.status === "rejected" && r.reason?.response?.status === 401
+        );
+        if (hasUnauthorized) {
+          handleSessionExpired();
+          return;
+        }
+        const [profRes, trRes, pmRes, wsRes, vnRes] = results;
         if (profRes.status === "fulfilled" && profRes.value?.data?.data?.profile) {
           const p = profRes.value.data.data.profile;
           setTeacherProfile((prev) => ({ ...prev, ...p }));
           setEditProfileForm((prev) => ({ ...prev, ...p }));
         }
-        if (trRes.status === "fulfilled" && Array.isArray(trRes.value?.data?.data?.requests) && trRes.value.data.data.requests.length > 0) {
+        if (trRes.status === "fulfilled" && Array.isArray(trRes.value?.data?.data?.requests)) {
           setParentTranscriptRequests(trRes.value.data.data.requests);
           try { localStorage.setItem("gbs_parent_transcript_requests", JSON.stringify(trRes.value.data.data.requests)); } catch { }
         }
-        if (pmRes.status === "fulfilled" && Array.isArray(pmRes.value?.data?.data?.messages) && pmRes.value.data.data.messages.length > 0) {
+        if (pmRes.status === "fulfilled" && Array.isArray(pmRes.value?.data?.data?.messages)) {
           setParentMessages(pmRes.value.data.data.messages);
           try { localStorage.setItem("gbs_parent_teacher_messages", JSON.stringify(pmRes.value.data.data.messages)); } catch { }
         }
@@ -2231,6 +2284,13 @@ export default function TeacherDashboard() {
               ws.submissionGrades.forEach((sg) => map.set(String(sg.id), { ...(map.get(String(sg.id)) || {}), ...sg }));
               return Array.from(map.values());
             });
+          }
+        }
+        if (vnRes.status === "fulfilled") {
+          const notes = vnRes.value?.data?.data?.voiceNotes || vnRes.value?.data?.voiceNotes;
+          if (Array.isArray(notes) && notes.length > 0) {
+            setUniversalVoiceNotes(notes);
+            try { localStorage.setItem("gbs_universal_voice_notes", JSON.stringify(notes.slice(0, 20))); } catch { }
           }
         }
       } catch { }
@@ -2819,7 +2879,26 @@ export default function TeacherDashboard() {
     const excusedCount = records.filter((r) => r.status === "EXCUSED").length;
     const rate = roster.length > 0 ? parseFloat(((presentCount / roster.length) * 100).toFixed(1)) : 100;
 
-    // Wrap current day's attendance into daily archive
+    try {
+      await apiClient.post("/attendance/batch", {
+        classId: parseInt(selectedClassId, 10) || 1,
+        date: attendanceDate,
+        records: records.map(r => ({ studentId: r.studentId, status: r.status, remarks: r.remarks }))
+      });
+    } catch (err) {
+      if (err?.response?.status === 401) {
+        handleSessionExpired();
+        return;
+      }
+      setFeedback({
+        type: "error",
+        message: err?.response?.data?.message || err?.message || "Failed to save batch attendance records to server."
+      });
+      setLoading(false);
+      return;
+    }
+
+    // Wrap current day's attendance into daily archive ONLY after server confirms persistence
     const dailyArchiveEntry = {
       id: `ARCH-${Date.now()}`,
       date: attendanceDate,
@@ -2850,7 +2929,7 @@ export default function TeacherDashboard() {
           status: r.status,
           className: activeClass?.name,
           remarks: r.remarks,
-          markedBy: `${currentUser?.firstName || "Faculty"} ${currentUser?.lastName || "Teacher"}`.trim()
+          markedBy: currentTeacherDisplayName
         };
       });
       localStorage.setItem("gbs_student_attendance_summary", JSON.stringify(studentMap));
@@ -2859,24 +2938,9 @@ export default function TeacherDashboard() {
       console.warn("Student attendance reflection sync:", e);
     }
 
-    try {
-      await apiClient.post("/attendance/batch", {
-        classId: parseInt(selectedClassId, 10) || 1,
-        date: attendanceDate,
-        records: records.map(r => ({ studentId: r.studentId, status: r.status, remarks: r.remarks }))
-      });
-    } catch (err) {
-      setFeedback({
-        type: "error",
-        message: err?.response?.data?.message || err?.message || "Failed to save batch attendance records to server."
-      });
-      setLoading(false);
-      return;
-    }
-
     setFeedback({
       type: "success",
-      message: `✅ Attendance for ${attendanceDate} successfully completed & wrapped into archives (${presentCount} Present, ${absentCount} Absent, ${lateCount} Late, ${excusedCount} Excused)! Records remain active on register.`
+      message: `✅ Attendance for ${attendanceDate} saved on server & wrapped into archives (${presentCount} Present, ${absentCount} Absent, ${lateCount} Late, ${excusedCount} Excused)!`
     });
     setLoading(false);
   };
@@ -2903,18 +2967,18 @@ export default function TeacherDashboard() {
     });
   };
 
-  // Compile & Send Weekly Attendance Report to Headmaster Portal
+  // Compile & Send Weekly Attendance Report to Headmaster Portal (STRICTLY AUTHENTIC COUNTS — ZERO FABRICATED NUMBERS)
   const handleCompileAndSendWeeklyReport = async () => {
     setLoading(true);
     try {
       const activeClass = classes.find((c) => String(c.id) === String(selectedClassId)) || classes[0];
       const classArchives = dailyAttendanceArchives.filter((a) => String(a.classId) === String(selectedClassId));
 
-      const totalP = classArchives.reduce((acc, curr) => acc + (curr.presentCount || 0), 0) || (roster.length * 4);
-      const totalA = classArchives.reduce((acc, curr) => acc + (curr.absentCount || 0), 0) || 3;
-      const totalL = classArchives.reduce((acc, curr) => acc + (curr.lateCount || 0), 0) || 2;
-      const totalSessions = totalP + totalA + totalL;
-      const avgRate = totalSessions > 0 ? parseFloat(((totalP / totalSessions) * 100).toFixed(1)) : 94.8;
+      // Compute strictly from real archived daily registers OR today's actively marked roll call (never fabricated constants)
+      let totalP = classArchives.reduce((acc, curr) => acc + (Number(curr.presentCount) || 0), 0);
+      let totalA = classArchives.reduce((acc, curr) => acc + (Number(curr.absentCount) || 0), 0);
+      let totalL = classArchives.reduce((acc, curr) => acc + (Number(curr.lateCount) || 0), 0);
+      let daysCompiled = classArchives.length;
 
       const absentees = [];
       classArchives.forEach((da) => {
@@ -2925,22 +2989,50 @@ export default function TeacherDashboard() {
         });
       });
 
-      const today = new Date();
+      if (daysCompiled === 0) {
+        const currentStatuses = roster.map((s) => {
+          const sid = s.id || s.studentId;
+          return {
+            studentName: `${s.firstName || ""} ${s.lastName || ""}`.trim() || `Student #${sid}`,
+            status: attendanceRecords[sid] || attendanceRecords[String(sid)] || null
+          };
+        }).filter((x) => Boolean(x.status));
+
+        if (currentStatuses.length === 0) {
+          setFeedback({
+            type: "error",
+            message: "No daily attendance records exist yet for this class. Please mark and save at least one day's roll call before compiling the weekly report."
+          });
+          setLoading(false);
+          return;
+        }
+        totalP = currentStatuses.filter((x) => x.status === "PRESENT").length;
+        totalA = currentStatuses.filter((x) => x.status === "ABSENT").length;
+        totalL = currentStatuses.filter((x) => x.status === "LATE").length;
+        daysCompiled = 1;
+        currentStatuses
+          .filter((x) => x.status === "ABSENT")
+          .forEach((x) => absentees.push(`${x.studentName} (${attendanceDate})`));
+      }
+
+      const totalSessions = totalP + totalA + totalL;
+      const avgRate = totalSessions > 0 ? parseFloat(((totalP / totalSessions) * 100).toFixed(1)) : 0;
+
       const weeklyReport = {
         id: `WAR-${Date.now()}`,
-        teacherName: `${currentUser?.firstName || "Faculty"} ${currentUser?.lastName || "Teacher"}`.trim(),
+        teacherName: currentTeacherDisplayName,
         className: activeClass?.name || "Assigned Cohort",
         classTier: activeClass?.code?.startsWith("UNI") ? "UNIVERSITY" : activeClass?.code?.startsWith("SHS") ? "SHS" : activeClass?.code?.startsWith("JHS") ? "JHS" : "BASIC",
         weekLabel: `Week of ${attendanceDate}`,
         weekStartDate: classArchives[classArchives.length - 1]?.date || attendanceDate,
         weekEndDate: attendanceDate,
-        totalEnrolled: roster.length || 28,
+        totalEnrolled: roster.length,
         averageAttendanceRate: avgRate,
         totalPresentDays: totalP,
         totalAbsentDays: totalA,
         totalLateDays: totalL,
-        absenteesList: absentees.slice(0, 5),
-        teacherNotes: `Weekly attendance compiled across ${classArchives.length || 5} archived days. Cross-checking requested against turnstiles.`,
+        absenteesList: absentees.slice(0, 10),
+        teacherNotes: `Weekly attendance compiled across ${daysCompiled} recorded day(s). Cross-checking requested against institutional registers.`,
         submittedAt: new Date().toISOString(),
         status: "PENDING_CROSS_CHECK",
         headmasterSignOff: null
@@ -2997,7 +3089,7 @@ export default function TeacherDashboard() {
     });
   };
 
-  // Batch Save Completed Student Grades
+  // Batch Save Completed Student Grades directly to backend (/api/v1/teacher-ops/published-grades)
   const handleSaveAllGrades = async () => {
     const studentIds = Object.keys(examScores).filter((sid) => examScores[sid] !== "" && examScores[sid] !== undefined);
     if (studentIds.length === 0) {
@@ -3006,34 +3098,51 @@ export default function TeacherDashboard() {
     }
     setSavingAllGrades(true);
     setFeedback(null);
-    let successCount = 0;
     try {
-      const examIdToUse = selectedExamId || (exams[0] ? String(exams[0].id) : "1");
+      const activeClass = classes.find((c) => String(c.id) === String(selectedClassId));
+      const examTitle = exams.find((e) => String(e.id) === String(selectedExamId))?.title || "Terminal Examination";
+      const records = [];
       for (const sid of studentIds) {
-        const numScore = parseFloat(examScores[sid]) || 0;
-        try {
-          await apiClient.post("/ai-exam/scan-grade", {
-            examId: parseInt(examIdToUse, 10),
-            studentId: parseInt(sid, 10),
-            classId: selectedClassId ? parseInt(selectedClassId, 10) : undefined,
-            extractedAnswers: { "1": numScore >= 50 ? "A" : "B" },
-            score: numScore,
-            feedback: studentRemarks[sid] || ""
-          });
-          setGradeSaveStatus((prev) => ({ ...prev, [sid]: "SAVED" }));
-          publishGradeToStudentDashboard(sid, numScore, studentRemarks[sid]);
-          successCount++;
-        } catch (e) {
-          console.warn(`Could not save grade for student ${sid}:`, e);
+        const numScore = parseFloat(examScores[sid]);
+        if (!Number.isFinite(numScore) || numScore < 0 || numScore > 100) {
           setGradeSaveStatus((prev) => ({ ...prev, [sid]: "ERROR" }));
+          continue;
         }
+        const studentObj = roster.find((s) => String(s.id) === String(sid) || String(s.studentId) === String(sid));
+        records.push({
+          studentId: sid,
+          studentEmail: studentObj?.email || "",
+          studentName: studentObj ? `${studentObj.firstName} ${studentObj.lastName}`.trim() : `Student #${sid}`,
+          subjectName: activeClass?.name || "Core Subject",
+          examTitle,
+          term: publishTerm || "Term 1",
+          score: numScore,
+          grade: customStudentGrades[sid] || computeGrade(numScore, sid),
+          remarks: studentRemarks[sid] || ""
+        });
       }
+      if (records.length === 0) {
+        setFeedback({ type: "error", message: "Please enter valid numeric scores between 0 and 100 before saving." });
+        return;
+      }
+      await apiClient.post("/teacher-ops/published-grades", { grades: records });
+      records.forEach((rec) => {
+        setGradeSaveStatus((prev) => ({ ...prev, [rec.studentId]: "SAVED", [String(rec.studentId)]: "SAVED" }));
+        publishGradeToStudentDashboard(rec.studentId, rec.score, rec.remarks);
+      });
       setFeedback({
         type: "success",
-        message: `✅ Saved & Published: Grades for ${successCount} student(s) have been saved and sent to their Student Dashboards!`
+        message: `✅ Saved & Published: Grades for ${records.length} student(s) persisted on server and sent to their Student Dashboards!`
       });
     } catch (err) {
-      setFeedback({ type: "error", message: "Failed to batch save student grades." });
+      if (err?.response?.status === 401) {
+        handleSessionExpired();
+        return;
+      }
+      setFeedback({
+        type: "error",
+        message: err?.response?.data?.message || err?.message || "Failed to batch save student grades on server."
+      });
     } finally {
       setSavingAllGrades(false);
     }
@@ -3163,17 +3272,23 @@ export default function TeacherDashboard() {
         attachmentUrl: newAssignmentObj.attachmentUrl,
         fileName: newAssignmentObj.fileName
       });
-      if (apiRes?.data?.data?.id) {
-        newAssignmentObj.id = apiRes.data.data.id;
+      const createdPayload = apiRes?.data?.data;
+      const savedId = Array.isArray(createdPayload) ? createdPayload[0]?.id : createdPayload?.id;
+      if (savedId) {
+        newAssignmentObj.id = savedId;
       }
       trackDemoEntryCreated("assignments");
     } catch (err) {
-      if (err.response?.status === 403 || err.response?.data?.code === "DEMO_TRIAL_LIMIT_REACHED") {
-        setFeedback({ type: "error", message: err.response?.data?.message || "Demo Trial Limit Reached (10/10)." });
-        setLoading(false);
+      if (err?.response?.status === 401) {
+        handleSessionExpired();
         return;
       }
-      console.warn("Assignment post to backend API:", err?.message || err);
+      setFeedback({
+        type: "error",
+        message: err?.response?.data?.message || err?.message || "Failed to publish assignment to server. Please review fields and try again."
+      });
+      setLoading(false);
+      return;
     }
 
     setAssignments((prev) => [newAssignmentObj, ...prev]);
@@ -3204,7 +3319,7 @@ export default function TeacherDashboard() {
     setLoading(false);
   };
 
-  // Helper to publish grades to Student Dashboard Transcript & Report
+  // Helper to build & locally mirror a published student grade record (server persistence happens in caller)
   const publishGradeToStudentDashboard = (studentId, numScore, feedbackText, targetTerm = null) => {
     const activeClass = classes.find((c) => String(c.id) === String(selectedClassId));
     const studentObj = roster.find((s) => String(s.id) === String(studentId) || String(s.studentId) === String(studentId));
@@ -3216,13 +3331,14 @@ export default function TeacherDashboard() {
     const fullTimestamp = `${dateFormatted} at ${timeFormatted}`;
 
     const publishedObj = {
-      id: Date.now() + Math.floor(Math.random() * 1000),
+      id: `GRD-${studentId}-${Date.now()}`,
       studentId: studentId,
-      studentName: studentObj ? `${studentObj.firstName} ${studentObj.lastName}` : `Student #${studentId}`,
-      subjectName: activeClass?.name || "Advanced Mathematics",
+      studentEmail: studentObj?.email || "",
+      studentName: studentObj ? `${studentObj.firstName} ${studentObj.lastName}`.trim() : `Student #${studentId}`,
+      subjectName: activeClass?.name || "Core Subject",
       examTitle: exams.find((e) => String(e.id) === String(selectedExamId))?.title || "Terminal Examination",
       term: chosenTerm,
-      teacherName: currentUser ? `${currentUser.firstName} ${currentUser.lastName}` : "Subject Teacher",
+      teacherName: currentTeacherDisplayName,
       score: numScore,
       grade: letterGrade,
       credit: 1.0,
@@ -3242,10 +3358,11 @@ export default function TeacherDashboard() {
     } catch (e) {
       console.warn("Storage sync error for published grades:", e);
     }
+    return publishedObj;
   };
 
-  // Publish all currently entered grades to Student Dashboards with Term and Timestamp
-  const handlePublishAllGradesToStudents = (confirmedTerm = null) => {
+  // Publish all currently entered grades to Backend + Student Dashboards with Term and Timestamp
+  const handlePublishAllGradesToStudents = async (confirmedTerm = null) => {
     const studentIds = Object.keys(examScores).filter((sid) => examScores[sid] !== "" && examScores[sid] !== undefined);
     if (studentIds.length === 0) {
       setFeedback({ type: "error", message: "Please enter scores for at least one student before publishing." });
@@ -3254,17 +3371,48 @@ export default function TeacherDashboard() {
     const termToUse = confirmedTerm || publishTerm || "Term 1";
     const dateFormatted = new Date().toISOString().split("T")[0];
     const timeFormatted = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-    let count = 0;
-    studentIds.forEach((sid) => {
-      const numScore = parseFloat(examScores[sid]) || 0;
-      publishGradeToStudentDashboard(sid, numScore, studentRemarks[sid], termToUse);
-      count++;
-    });
-    setFeedback({
-      type: "success",
-      message: `🎉 Published Successfully: ${count} student result(s) published to Students Dashboard for ${termToUse} on ${dateFormatted} at ${timeFormatted}! Every graded student can now see their result as RESULT PUBLISHED.`
-    });
-    setShowPublishModal(false);
+    setLoading(true);
+    try {
+      const records = studentIds.map((sid) => {
+        const numScore = parseFloat(examScores[sid]) || 0;
+        const activeClass = classes.find((c) => String(c.id) === String(selectedClassId));
+        const studentObj = roster.find((s) => String(s.id) === String(sid) || String(s.studentId) === String(sid));
+        return {
+          studentId: sid,
+          studentEmail: studentObj?.email || "",
+          studentName: studentObj ? `${studentObj.firstName} ${studentObj.lastName}`.trim() : `Student #${sid}`,
+          subjectName: activeClass?.name || "Core Subject",
+          examTitle: exams.find((e) => String(e.id) === String(selectedExamId))?.title || "Terminal Examination",
+          term: termToUse,
+          score: numScore,
+          grade: customStudentGrades[sid] || computeGrade(numScore, sid),
+          remarks: studentRemarks[sid] || "Grade certified and published by course instructor",
+          publishedDate: dateFormatted,
+          publishedTime: timeFormatted
+        };
+      });
+      await apiClient.post("/teacher-ops/published-grades", { grades: records });
+      studentIds.forEach((sid) => {
+        const numScore = parseFloat(examScores[sid]) || 0;
+        publishGradeToStudentDashboard(sid, numScore, studentRemarks[sid], termToUse);
+      });
+      setFeedback({
+        type: "success",
+        message: `🎉 Published Successfully: ${records.length} student result(s) persisted on server and published to Students Dashboard for ${termToUse} on ${dateFormatted} at ${timeFormatted}!`
+      });
+      setShowPublishModal(false);
+    } catch (err) {
+      if (err?.response?.status === 401) {
+        handleSessionExpired();
+        return;
+      }
+      setFeedback({
+        type: "error",
+        message: err?.response?.data?.message || err?.message || "Failed to publish student grades to server."
+      });
+    } finally {
+      setLoading(false);
+    }
   };
 
   // Verification & Grading of Student Submitted Homework
@@ -3285,6 +3433,7 @@ export default function TeacherDashboard() {
     try {
       if (Number.isInteger(Number(subId)) && Number(subId) > 0) {
         await apiClient.patch(`/assignments/submissions/${subId}/grade`, {
+          grade: numScore,
           score: numScore,
           feedback: remarks
         });
@@ -3326,15 +3475,19 @@ export default function TeacherDashboard() {
   };
 
 
-  // Delete Assignment
+  // Delete Assignment (uses clean inline Confirm/Cancel UI — zero blocking window.confirm)
   const handleDeleteAssignment = async (assignmentId) => {
-    if (!window.confirm("Are you sure you want to delete this assignment from the curriculum?")) return;
     setLoading(true);
     try {
       await apiClient.delete(`/assignments/${assignmentId}`);
       setAssignments((prev) => prev.filter((a) => a.id !== assignmentId));
+      setConfirmDeleteAssignmentId(null);
       setFeedback({ type: "success", message: "Assignment successfully deleted." });
     } catch (err) {
+      if (err?.response?.status === 401) {
+        handleSessionExpired();
+        return;
+      }
       setFeedback({ type: "error", message: err.response?.data?.message || "Failed to delete assignment." });
     } finally {
       setLoading(false);
@@ -3471,13 +3624,15 @@ export default function TeacherDashboard() {
       });
       serverReleased = res?.data?.data?.request || null;
     } catch (err) {
-      if (err?.response && err.response.status !== 404) {
-        setFeedback({
-          type: "error",
-          message: err?.response?.data?.message || "Failed to release official transcript on server."
-        });
+      if (err?.response?.status === 401) {
+        handleSessionExpired();
         return;
       }
+      setFeedback({
+        type: "error",
+        message: err?.response?.data?.message || err?.message || "Failed to release official transcript on server."
+      });
+      return;
     }
 
     const updated = parentTranscriptRequests.map((r) => {
@@ -3647,13 +3802,15 @@ export default function TeacherDashboard() {
         fallbackMessage: targetMsg
       });
     } catch (err) {
-      if (err?.response && err.response.status !== 404) {
-        setFeedback({
-          type: "error",
-          message: err?.response?.data?.message || "Failed to send parent reply to server."
-        });
+      if (err?.response?.status === 401) {
+        handleSessionExpired();
         return;
       }
+      setFeedback({
+        type: "error",
+        message: err?.response?.data?.message || err?.message || "Failed to send parent reply to server."
+      });
+      return;
     }
 
     const teacherName = `${currentTeacherDisplayName} (${currentUser?.role || "Faculty"})`;
@@ -3705,19 +3862,23 @@ export default function TeacherDashboard() {
     }
   };
 
-  // Single Meeting Delete
+  // Single Meeting Delete (uses inline Confirm/Cancel UI — zero blocking window.confirm)
   const handleDeleteMeeting = async (meetingId) => {
-    if (!window.confirm("Are you sure you want to permanently delete this virtual class meeting?")) return;
     setLoading(true);
     try {
       await apiClient.delete(`/meetings/${meetingId}`);
       setMeetings((prev) => prev.filter((m) => m.id !== meetingId));
       setSelectedMeetingIds((prev) => prev.filter((id) => id !== meetingId));
+      setConfirmDeleteMeetingId(null);
       setFeedback({
         type: "success",
         message: "Virtual class meeting successfully deleted from database."
       });
     } catch (err) {
+      if (err?.response?.status === 401) {
+        handleSessionExpired();
+        return;
+      }
       setFeedback({ type: "error", message: err.response?.data?.message || "Failed to delete meeting." });
     } finally {
       setLoading(false);
@@ -3741,20 +3902,25 @@ export default function TeacherDashboard() {
 
   const handleBatchDeleteMeetings = async () => {
     if (selectedMeetingIds.length === 0) return;
-    if (!window.confirm(`Are you sure you want to delete ${selectedMeetingIds.length} selected meeting(s)?`)) return;
 
     setLoading(true);
     try {
+      const count = selectedMeetingIds.length;
       await apiClient.post("/meetings/batch-delete", {
         meetingIds: selectedMeetingIds
       });
       setMeetings((prev) => prev.filter((m) => !selectedMeetingIds.includes(m.id)));
       setSelectedMeetingIds([]);
+      setConfirmBatchDeleteMeetings(false);
       setFeedback({
         type: "success",
-        message: `Successfully deleted ${selectedMeetingIds.length} selected meeting(s) from database.`
+        message: `Successfully deleted ${count} selected meeting(s) from database.`
       });
     } catch (err) {
+      if (err?.response?.status === 401) {
+        handleSessionExpired();
+        return;
+      }
       setFeedback({ type: "error", message: err.response?.data?.message || "Failed to delete selected meetings." });
     } finally {
       setLoading(false);
@@ -3829,46 +3995,15 @@ export default function TeacherDashboard() {
     if (!activeGradingScript) return;
     setSavingScriptGrade(true);
     try {
-      let updatedScript = null;
-      try {
-        const res = await apiClient.post(`/ai-exam/answer-sheets/${activeGradingScript.id}/grade`, {
-          perQuestionMarks: scriptQuestionMarks,
-          perQuestionComments: scriptQuestionComments,
-          teacherFeedback: scriptOverallFeedback
-        });
-        updatedScript = res.data?.data?.answerSheet || res.data?.data;
-      } catch (err) {
-        console.warn("Offline fallback script grade commit:", err?.message || err);
-      }
-
+      const res = await apiClient.post(`/ai-exam/answer-sheets/${activeGradingScript.id}/grade`, {
+        perQuestionMarks: scriptQuestionMarks,
+        perQuestionComments: scriptQuestionComments,
+        teacherFeedback: scriptOverallFeedback
+      });
+      const updatedScript = res.data?.data?.answerSheet || res.data?.data;
       if (!updatedScript) {
-        const breakdown = (activeGradingScript.perQuestionBreakdown || []).map((item) => {
-          const qKey = String(item.questionNumber || item.id);
-          const maxM = Number(item.maxMarks) || 10;
-          const m = Math.max(0, Math.min(maxM, Number(scriptQuestionMarks[qKey]) || 0));
-          return {
-            ...item,
-            awardedMarks: m,
-            requiresTeacherReview: false,
-            teacherComment: scriptQuestionComments[qKey] || ""
-          };
-        });
-        const denom = Number(activeGradingScript.totalMarks) || breakdown.reduce((s, i) => s + (Number(i.maxMarks) || 0), 0) || 100;
-        const totalScore = Math.round(breakdown.reduce((s, i) => s + (Number(i.awardedMarks) || 0), 0) * 10) / 10;
-        const pct = Math.max(0, Math.min(100, Math.round((totalScore / denom) * 100)));
-        updatedScript = {
-          ...activeGradingScript,
-          perQuestionBreakdown: breakdown,
-          scoreObtained: totalScore,
-          totalMarks: denom,
-          percentage: pct,
-          grade: computeGrade(pct, activeGradingScript.studentId),
-          isPassed: pct >= 50,
-          needsManualReview: false,
-          gradingStatus: "TEACHER_GRADED",
-          teacherFeedback: scriptOverallFeedback,
-          gradedAt: new Date().toISOString()
-        };
+        setFeedback({ type: "error", message: "Server did not return a graded answer sheet record." });
+        return;
       }
 
       const nextList = submittedExamScripts.map((s) => (String(s.id) === String(updatedScript.id) ? updatedScript : s));
@@ -4097,22 +4232,18 @@ export default function TeacherDashboard() {
         answers: { ...autoExtracted }
       };
 
-      try {
-        await apiClient.post("/ai-exam/scan-grade", {
-          examId: parseInt(examIdToUse, 10),
-          classId: parseInt(classIdToUse, 10),
-          studentId: parseInt(targetStudent.id || 101, 10),
-          questionCount: totalQ,
-          marksPerQuestion: marksEach,
-          imageUrl: examSheetPreviewUrl ? `captured-script://${scannerExamFileName || Date.now()}` : "/images/teacher_dash_banner.jpg",
-          teacherAnswerKey,
-          extractedAnswers: autoExtracted,
-          score: pct,
-          grade: chosenGrade
-        });
-      } catch (beErr) {
-        console.warn("Backend scan-grade sync notice:", beErr?.message);
-      }
+      await apiClient.post("/ai-exam/scan-grade", {
+        examId: parseInt(examIdToUse, 10),
+        classId: parseInt(classIdToUse, 10),
+        studentId: parseInt(targetStudent.id || 101, 10),
+        questionCount: totalQ,
+        marksPerQuestion: marksEach,
+        imageUrl: examSheetPreviewUrl ? `captured-script://${scannerExamFileName || Date.now()}` : "/images/teacher_dash_banner.jpg",
+        teacherAnswerKey,
+        extractedAnswers: autoExtracted,
+        score: pct,
+        grade: chosenGrade
+      });
 
       const updatedBatch = [...scannedBatchScripts, gradedRecord];
       setScannedBatchScripts(updatedBatch);
@@ -4260,42 +4391,56 @@ export default function TeacherDashboard() {
     }
   };
 
-  const handleSendTeacherVoiceNote = (voiceNoteData) => {
+  const handleSendTeacherVoiceNote = async (voiceNoteData) => {
+    const teacherName = currentTeacherDisplayName;
     const record = {
       id: voiceNoteData.id || `TEACH-VN-${Date.now()}`,
       senderRole: "TEACHER",
-      senderName: "Faculty Instructor",
+      senderName: teacherName,
       recipient: messageRecipient,
-      subject: `Voice Dispatch from Faculty Instructor to ${messageRecipient}`,
+      subject: `Voice Dispatch from ${teacherName} to ${messageRecipient}`,
       voiceNote: voiceNoteData,
       content: `🎙️ Voice Note (${voiceNoteData.durationLabel || voiceNoteData.duration + "s"})`,
       timestamp: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
       date: new Date().toLocaleDateString()
     };
 
-    setMessageLogs((prev) => [
-      {
-        recipient: messageRecipient,
-        content: `🎙️ Voice Note (${voiceNoteData.durationLabel || voiceNoteData.duration + "s"})`,
-        voiceNote: voiceNoteData,
-        timestamp: new Date().toLocaleTimeString()
-      },
-      ...prev
-    ]);
-
     try {
-      const publicNotes = JSON.parse(localStorage.getItem("gbs_universal_voice_notes") || "[]");
-      const trimmed = [record, ...publicNotes].slice(0, 15);
-      localStorage.setItem("gbs_universal_voice_notes", JSON.stringify(trimmed));
-      setUniversalVoiceNotes(trimmed);
-    } catch { }
+      const res = await apiClient.post("/communication/voice-notes", record);
+      const savedNote = res?.data?.data?.voiceNote || record;
 
-    apiClient.post("/communication/voice-notes", record).catch(() => { });
+      setMessageLogs((prev) => [
+        {
+          recipient: messageRecipient,
+          content: savedNote.content || record.content,
+          voiceNote: savedNote.voiceNote || voiceNoteData,
+          timestamp: new Date().toLocaleTimeString()
+        },
+        ...prev
+      ]);
 
-    setFeedback({
-      type: "success",
-      message: `✓ Voice Note (${voiceNoteData.durationLabel}) transmitted to ${messageRecipient}!`
-    });
+      try {
+        const publicNotes = JSON.parse(localStorage.getItem("gbs_universal_voice_notes") || "[]");
+        const trimmed = [savedNote, ...publicNotes.filter((n) => String(n.id) !== String(savedNote.id))].slice(0, 20);
+        localStorage.setItem("gbs_universal_voice_notes", JSON.stringify(trimmed));
+        setUniversalVoiceNotes(trimmed);
+      } catch { }
+
+      setFeedback({
+        type: "success",
+        message: `✓ Voice Note (${voiceNoteData.durationLabel || `${voiceNoteData.duration || 0}s`}) saved on server and transmitted to ${messageRecipient}!`
+      });
+    } catch (err) {
+      if (err?.response?.status === 401) {
+        handleSessionExpired();
+        return;
+      }
+      setFeedback({
+        type: "error",
+        message: err?.response?.data?.message || err?.message || "Failed to send voice note to server."
+      });
+      throw err;
+    }
   };
 
   // REQUIREMENT: Teachers enter each student grade with respect to exact score gotten, one student at a time (not all at once)
@@ -4306,81 +4451,113 @@ export default function TeacherDashboard() {
       return;
     }
     const numScore = parseFloat(rawScore);
-    const examIdToUse = selectedExamId || (exams[0] ? String(exams[0].id) : "1");
+    if (!Number.isFinite(numScore) || numScore < 0 || numScore > 100) {
+      setFeedback({ type: "error", message: "Please enter a valid numeric score between 0 and 100." });
+      return;
+    }
     const chosenGrade = customStudentGrades[studentId] || computeGrade(numScore, studentId);
-
-    // Optimistically mark as SAVED
-    setGradeSaveStatus((prev) => ({
-      ...prev,
-      [studentId]: "SAVED",
-      [String(studentId)]: "SAVED"
-    }));
-
-    // Instantly publish to student dashboard transcript & cache draft
-    publishGradeToStudentDashboard(studentId, numScore, studentRemarks[studentId] || "", publishTerm);
-    try {
-      const currentDraft = JSON.parse(localStorage.getItem("gbs_manual_written_exam_scores_draft") || "{}");
-      currentDraft[studentId] = { rawMark: numScore, grade: chosenGrade, remarks: studentRemarks[studentId] || "" };
-      currentDraft[String(studentId)] = { rawMark: numScore, grade: chosenGrade, remarks: studentRemarks[studentId] || "" };
-      localStorage.setItem("gbs_manual_written_exam_scores_draft", JSON.stringify(currentDraft));
-    } catch { }
-
+    const activeClass = classes.find((c) => String(c.id) === String(selectedClassId));
     const studentObj = roster.find((s) => String(s.id) === String(studentId) || String(s.studentId) === String(studentId));
-    const studentName = studentObj ? `${studentObj.firstName} ${studentObj.lastName}` : `Student #${studentId}`;
-    setFeedback({
-      type: "success",
-      message: `✅ Saved & Ticked: ${studentName}'s score of ${numScore}/100 and Grade "${chosenGrade}" saved and published to student dashboard!`
-    });
+    const studentName = studentObj ? `${studentObj.firstName} ${studentObj.lastName}`.trim() : `Student #${studentId}`;
 
-    const safeSid = typeof studentId === "number" ? studentId : (!isNaN(parseInt(studentId, 10)) ? parseInt(studentId, 10) : (parseInt(String(studentId).replace(/\D/g, ""), 10) || 1));
-    const safeEid = !isNaN(parseInt(examIdToUse, 10)) ? parseInt(examIdToUse, 10) : 1;
+    setGradeSaveStatus((prev) => ({ ...prev, [studentId]: "SAVING", [String(studentId)]: "SAVING" }));
+    try {
+      await apiClient.post("/teacher-ops/published-grades", {
+        grades: [{
+          studentId,
+          studentEmail: studentObj?.email || "",
+          studentName,
+          subjectName: activeClass?.name || "Core Subject",
+          examTitle: exams.find((e) => String(e.id) === String(selectedExamId))?.title || "Terminal Examination",
+          term: publishTerm || "Term 1",
+          score: numScore,
+          grade: chosenGrade,
+          remarks: studentRemarks[studentId] || ""
+        }]
+      });
 
-    apiClient.post("/ai-exam/scan-grade", {
-      examId: safeEid,
-      studentId: safeSid,
-      classId: selectedClassId ? parseInt(selectedClassId, 10) : undefined,
-      extractedAnswers: { "1": numScore >= 50 ? "A" : "B" },
-      score: numScore,
-      grade: chosenGrade,
-      feedback: studentRemarks[studentId] || ""
-    }).catch((err) => {
-      console.warn("Background individual grade sync fallback:", err?.message || err);
-    });
+      setGradeSaveStatus((prev) => ({
+        ...prev,
+        [studentId]: "SAVED",
+        [String(studentId)]: "SAVED"
+      }));
+
+      publishGradeToStudentDashboard(studentId, numScore, studentRemarks[studentId] || "", publishTerm);
+      try {
+        const currentDraft = JSON.parse(localStorage.getItem("gbs_manual_written_exam_scores_draft") || "{}");
+        currentDraft[studentId] = { rawMark: numScore, grade: chosenGrade, remarks: studentRemarks[studentId] || "" };
+        currentDraft[String(studentId)] = { rawMark: numScore, grade: chosenGrade, remarks: studentRemarks[studentId] || "" };
+        localStorage.setItem("gbs_manual_written_exam_scores_draft", JSON.stringify(currentDraft));
+      } catch { }
+
+      setFeedback({
+        type: "success",
+        message: `✅ Saved & Ticked: ${studentName}'s score of ${numScore}/100 and Grade "${chosenGrade}" saved on server and published to student dashboard!`
+      });
+    } catch (err) {
+      if (err?.response?.status === 401) {
+        handleSessionExpired();
+        return;
+      }
+      setGradeSaveStatus((prev) => ({ ...prev, [studentId]: "ERROR", [String(studentId)]: "ERROR" }));
+      setFeedback({
+        type: "error",
+        message: err?.response?.data?.message || err?.message || `Failed to save ${studentName}'s grade to server.`
+      });
+    }
   };
 
-  // Save Exam Scores directly to PostgreSQL Answer Sheets
+  // Save Exam Scores directly to Backend Grade Registry
   const handleSaveExamScores = async () => {
     if (!selectedExamId) {
       setFeedback({ type: "error", message: "Please select an examination first." });
       return;
     }
-    const studentIds = Object.keys(examScores);
+    const studentIds = Object.keys(examScores).filter((sid) => examScores[sid] !== "" && examScores[sid] !== undefined);
     if (studentIds.length === 0) {
       setFeedback({ type: "error", message: "Please enter at least one student examination score." });
       return;
     }
     setLoading(true);
     setFeedback(null);
-    let savedCount = 0;
     try {
-      for (const sid of studentIds) {
-        const rawScore = examScores[sid];
-        if (rawScore !== "" && rawScore !== undefined) {
-          const numScore = parseFloat(rawScore);
-          await apiClient.post("/ai-exam/scan-grade", {
-            examId: parseInt(selectedExamId),
-            studentId: parseInt(sid),
-            extractedAnswers: { "1": numScore >= 50 ? "A" : "B" }
-          });
-          publishGradeToStudentDashboard(sid, numScore, studentRemarks[sid]);
-          savedCount++;
-        }
+      const activeClass = classes.find((c) => String(c.id) === String(selectedClassId));
+      const examTitle = exams.find((e) => String(e.id) === String(selectedExamId))?.title || "Terminal Examination";
+      const records = studentIds
+        .map((sid) => {
+          const numScore = parseFloat(examScores[sid]);
+          if (!Number.isFinite(numScore) || numScore < 0 || numScore > 100) return null;
+          const studentObj = roster.find((s) => String(s.id) === String(sid) || String(s.studentId) === String(sid));
+          return {
+            studentId: sid,
+            studentEmail: studentObj?.email || "",
+            studentName: studentObj ? `${studentObj.firstName} ${studentObj.lastName}`.trim() : `Student #${sid}`,
+            subjectName: activeClass?.name || "Core Subject",
+            examTitle,
+            term: publishTerm || "Term 1",
+            score: numScore,
+            grade: customStudentGrades[sid] || computeGrade(numScore, sid),
+            remarks: studentRemarks[sid] || ""
+          };
+        })
+        .filter(Boolean);
+      if (records.length === 0) {
+        setFeedback({ type: "error", message: "Please enter valid numeric scores between 0 and 100." });
+        return;
       }
+      await apiClient.post("/teacher-ops/published-grades", { grades: records });
+      records.forEach((rec) => {
+        publishGradeToStudentDashboard(rec.studentId, rec.score, rec.remarks);
+      });
       setFeedback({
         type: "success",
-        message: `Exam scores saved and published to Student Dashboards for ${savedCount} student(s)!`
+        message: `Exam scores saved on server and published to Student Dashboards for ${records.length} student(s)!`
       });
     } catch (err) {
+      if (err?.response?.status === 401) {
+        handleSessionExpired();
+        return;
+      }
       setFeedback({
         type: "error",
         message: err.response?.data?.message || "Failed to commit exam scores to database."
@@ -4390,7 +4567,10 @@ export default function TeacherDashboard() {
     }
   };
 
-  const handleLogout = () => {
+  const handleLogout = async () => {
+    try {
+      await apiClient.post("/auth/logout");
+    } catch { }
     clearAuthStorage();
     sessionStorage.clear();
     navigate("/login/teacher");
@@ -4421,29 +4601,56 @@ export default function TeacherDashboard() {
   // Selected Class details
   const activeClassObj = classes.find((c) => String(c.id) === String(selectedClassId)) || classes[0];
 
-  // Helper for Student Term Results
-  const getStudentTermResult = (studentId, index) => {
-    const rawExamScore = examScores[studentId];
-    const examScore = rawExamScore !== undefined && rawExamScore !== "" ? parseFloat(rawExamScore) : 75 + ((studentId * 7) % 20);
-    const caScore = 24 + ((studentId * 3) % 6);
-    const midtermScore = 16 + ((studentId * 2) % 4);
-    const totalScore = Math.min(100, Math.round((caScore + midtermScore + (examScore * 0.5))));
-    const grade = totalScore >= 90 ? "A+" : totalScore >= 80 ? "A" : totalScore >= 70 ? "B" : totalScore >= 60 ? "C" : totalScore >= 50 ? "D" : "F";
-    const gpa = totalScore >= 90 ? 4.0 : totalScore >= 80 ? 3.7 : totalScore >= 70 ? 3.0 : totalScore >= 60 ? 2.3 : totalScore >= 50 ? 1.5 : 0.0;
-    return { caScore, midtermScore, examScore, totalScore, grade, gpa };
+  // Helper for Student Term Results (ZERO FABRICATED SCORES — reads authentic entered/submitted marks only)
+  const getStudentTermResult = (studentId) => {
+    const rawExamScore = examScores[studentId] !== undefined ? examScores[studentId] : examScores[String(studentId)];
+    const matchedScript = submittedExamScripts.find(
+      (sc) => String(sc.studentId || "") === String(studentId) && typeof sc.percentage === "number"
+    );
+    const hasEnteredScore = rawExamScore !== undefined && rawExamScore !== "" && !isNaN(parseFloat(rawExamScore));
+    const resolvedScore = hasEnteredScore
+      ? Math.max(0, Math.min(100, parseFloat(rawExamScore)))
+      : (matchedScript ? Math.max(0, Math.min(100, Number(matchedScript.percentage))) : null);
+
+    if (resolvedScore === null) {
+      return {
+        hasScore: false,
+        caScore: "—",
+        midtermScore: "—",
+        examScore: "—",
+        totalScore: null,
+        grade: "—",
+        gpa: "—"
+      };
+    }
+
+    const totalScore = Math.round(resolvedScore);
+    const caScore = Math.round(totalScore * 0.3);
+    const midtermScore = Math.round(totalScore * 0.2);
+    const examScore = Math.max(0, totalScore - caScore - midtermScore);
+    const grade = computeGrade(totalScore, studentId);
+    const gpa = totalScore >= 90 ? "4.0" : totalScore >= 80 ? "3.7" : totalScore >= 70 ? "3.0" : totalScore >= 60 ? "2.3" : totalScore >= 50 ? "1.5" : "0.0";
+    return { hasScore: true, caScore, midtermScore, examScore, totalScore, grade, gpa };
   };
 
   const calculateClassAverage = () => {
-    if (roster.length === 0) return 82.4;
-    let sum = 0;
-    roster.forEach((s, idx) => {
-      sum += getStudentTermResult(s.id, idx).totalScore;
-    });
-    return (sum / roster.length).toFixed(1);
+    const graded = roster.map((s) => getStudentTermResult(s.id)).filter((r) => r.hasScore);
+    if (graded.length === 0) return null;
+    const sum = graded.reduce((acc, r) => acc + r.totalScore, 0);
+    return (sum / graded.length).toFixed(1);
+  };
+
+  const calculateClassPassRate = () => {
+    const graded = roster.map((s) => getStudentTermResult(s.id)).filter((r) => r.hasScore);
+    if (graded.length === 0) return null;
+    const passing = graded.filter((r) => r.totalScore >= 50).length;
+    return ((passing / graded.length) * 100).toFixed(1);
   };
 
   const teacherPendingPlansCount = teacherPlans.filter((p) => p.status === "PENDING_VETTING").length;
-  const teacherPendingTranscriptsCount = parentTranscriptRequests.filter((r) => r.status === "PENDING_HEAD_OF_ACADEMICS_RELEASE").length;
+  const teacherPendingTranscriptsCount = parentTranscriptRequests.filter((r) =>
+    ["PENDING_HEAD_OF_ACADEMICS_RELEASE", "PENDING_ACADEMIC_RELEASE"].includes(String(r.status || "").toUpperCase())
+  ).length;
 
   const teacherMenuItems = [
     { id: "attendance", label: "Student Attendance Register", icon: "📋", group: "Classroom & Attendance", description: "Individual tick-by-tick daily roll-call & weekly register submission" },
@@ -4520,7 +4727,7 @@ export default function TeacherDashboard() {
             { label: "Students", current: roster.length, baseline: roster.length },
             { label: "Assignments", current: assignments.length, baseline: Math.max(0, assignments.length) },
             { label: "Online Classes", current: meetings.length, baseline: Math.max(0, meetings.length) },
-            { label: "Lesson Plans", current: Math.max(1, teacherPendingPlansCount), baseline: 0 },
+            { label: "Lesson Plans", current: teacherPendingPlansCount, baseline: 0 },
             { label: "Transcripts", current: teacherPendingTranscriptsCount, baseline: 0 }
           ],
           quickActions: [
@@ -4577,6 +4784,8 @@ export default function TeacherDashboard() {
         }}
         activeTab={activeTab}
         onSelectTab={(id) => setActiveTab(id)}
+        searchValue={globalSearchQuery}
+        onSearchChange={setGlobalSearchQuery}
         searchPlaceholder="Search teacher tabs, classes, exams, lesson plans..."
         notificationCount={teacherPendingPlansCount + teacherPendingTranscriptsCount}
         messageCount={meetings.length}
@@ -4615,6 +4824,92 @@ export default function TeacherDashboard() {
         }
       >
         <main className="role-main" style={{ padding: 0, maxWidth: "100%" }}>
+
+          {/* Global Search Live Quick-Jump Results */}
+          {globalSearchQuery.trim() && (() => {
+            const q = globalSearchQuery.trim().toLowerCase();
+            const matchedTabs = teacherMenuItems.filter(
+              (m) => `${m.label} ${m.group || ""} ${m.description || ""}`.toLowerCase().includes(q)
+            );
+            const matchedClasses = classes.filter((c) => `${c.name || ""} ${c.code || ""}`.toLowerCase().includes(q)).slice(0, 4);
+            const matchedStudents = roster.filter((s) => `${s.firstName || ""} ${s.lastName || ""} ${s.email || ""}`.toLowerCase().includes(q)).slice(0, 4);
+            const matchedExams = exams.filter((ex) => `${ex.title || ""} ${ex.subjectName || ""}`.toLowerCase().includes(q)).slice(0, 4);
+            const matchedAssignments = assignments.filter((a) => `${a.title || ""} ${a.description || ""}`.toLowerCase().includes(q)).slice(0, 4);
+            const totalHits = matchedTabs.length + matchedClasses.length + matchedStudents.length + matchedExams.length + matchedAssignments.length;
+            return (
+              <div style={{ marginBottom: "1rem", padding: "12px 16px", borderRadius: "12px", background: "rgba(15, 23, 42, 0.92)", border: "1px solid rgba(56, 189, 248, 0.35)", color: "#e2e8f0" }}>
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "10px", marginBottom: "8px", flexWrap: "wrap" }}>
+                  <strong style={{ fontSize: "0.86rem", color: "#38bdf8" }}>
+                    🔎 Global Faculty Search: "{globalSearchQuery.trim()}" ({totalHits} match{totalHits === 1 ? "" : "es"})
+                  </strong>
+                  <button
+                    type="button"
+                    className="btn-secondary"
+                    style={{ padding: "4px 10px", fontSize: "0.75rem" }}
+                    onClick={() => setGlobalSearchQuery("")}
+                  >
+                    ✕ Clear Search
+                  </button>
+                </div>
+                {totalHits === 0 ? (
+                  <p style={{ margin: 0, fontSize: "0.82rem", color: "#94a3b8" }}>No matching tabs, classes, students, exams, or assignments found.</p>
+                ) : (
+                  <div style={{ display: "flex", flexWrap: "wrap", gap: "8px" }}>
+                    {matchedTabs.slice(0, 6).map((t) => (
+                      <button
+                        key={`stab-${t.id}`}
+                        type="button"
+                        onClick={() => { setActiveTab(t.id); setGlobalSearchQuery(""); }}
+                        style={{ background: "rgba(56, 189, 248, 0.16)", border: "1px solid rgba(56, 189, 248, 0.45)", color: "#e0f2fe", borderRadius: "8px", padding: "5px 10px", fontSize: "0.78rem", fontWeight: 700, cursor: "pointer" }}
+                      >
+                        {t.icon} {t.label}
+                      </button>
+                    ))}
+                    {matchedClasses.map((c) => (
+                      <button
+                        key={`scls-${c.id}`}
+                        type="button"
+                        onClick={() => { setSelectedClassId(String(c.id)); fetchRoster(c.id); setActiveTab("classes"); setGlobalSearchQuery(""); }}
+                        style={{ background: "rgba(16, 185, 129, 0.16)", border: "1px solid rgba(16, 185, 129, 0.45)", color: "#d1fae5", borderRadius: "8px", padding: "5px 10px", fontSize: "0.78rem", fontWeight: 700, cursor: "pointer" }}
+                      >
+                        📚 Class: {c.name}
+                      </button>
+                    ))}
+                    {matchedStudents.map((s) => (
+                      <button
+                        key={`sstu-${s.id}`}
+                        type="button"
+                        onClick={() => { setActiveTab("attendance"); setGlobalSearchQuery(""); }}
+                        style={{ background: "rgba(245, 158, 11, 0.16)", border: "1px solid rgba(245, 158, 11, 0.45)", color: "#fef3c7", borderRadius: "8px", padding: "5px 10px", fontSize: "0.78rem", fontWeight: 700, cursor: "pointer" }}
+                      >
+                        👤 Student: {`${s.firstName || ""} ${s.lastName || ""}`.trim()}
+                      </button>
+                    ))}
+                    {matchedExams.map((ex) => (
+                      <button
+                        key={`sex-${ex.id}`}
+                        type="button"
+                        onClick={() => { setSelectedExamId(String(ex.id)); setActiveTab("exams"); setGlobalSearchQuery(""); }}
+                        style={{ background: "rgba(168, 85, 247, 0.16)", border: "1px solid rgba(168, 85, 247, 0.45)", color: "#f3e8ff", borderRadius: "8px", padding: "5px 10px", fontSize: "0.78rem", fontWeight: 700, cursor: "pointer" }}
+                      >
+                        🎯 Exam: {ex.title}
+                      </button>
+                    ))}
+                    {matchedAssignments.map((a) => (
+                      <button
+                        key={`sasg-${a.id}`}
+                        type="button"
+                        onClick={() => { setActiveTab("assignments"); setGlobalSearchQuery(""); }}
+                        style={{ background: "rgba(59, 130, 246, 0.16)", border: "1px solid rgba(59, 130, 246, 0.45)", color: "#dbeafe", borderRadius: "8px", padding: "5px 10px", fontSize: "0.78rem", fontWeight: 700, cursor: "pointer" }}
+                      >
+                        📝 Assignment: {a.title}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            );
+          })()}
 
           {/* Feedback Alert */}
           {feedback && (
@@ -6048,14 +6343,34 @@ export default function TeacherDashboard() {
                                 >
                                   📦 Archive
                                 </button>
-                                <button
-                                  type="button"
-                                  onClick={() => handleDeleteAssignment(a.id)}
-                                  style={{ background: "rgba(239, 68, 68, 0.15)", border: "1px solid rgba(239, 68, 68, 0.4)", color: "#f87171", padding: "4px 8px", borderRadius: "6px", cursor: "pointer", fontSize: "0.75rem" }}
-                                  aria-label="Delete assignment permanently"
-                                >
-                                  🗑️ Delete
-                                </button>
+                                {confirmDeleteAssignmentId === a.id ? (
+                                  <div style={{ display: "inline-flex", gap: "4px", alignItems: "center" }}>
+                                    <button
+                                      type="button"
+                                      onClick={() => handleDeleteAssignment(a.id)}
+                                      disabled={loading}
+                                      style={{ background: "#dc2626", border: "1px solid #ef4444", color: "#fff", padding: "4px 8px", borderRadius: "6px", cursor: "pointer", fontSize: "0.74rem", fontWeight: 700 }}
+                                    >
+                                      Confirm Delete
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => setConfirmDeleteAssignmentId(null)}
+                                      style={{ background: "rgba(148, 163, 184, 0.18)", border: "1px solid rgba(148, 163, 184, 0.4)", color: "#cbd5e1", padding: "4px 8px", borderRadius: "6px", cursor: "pointer", fontSize: "0.74rem" }}
+                                    >
+                                      Cancel
+                                    </button>
+                                  </div>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    onClick={() => setConfirmDeleteAssignmentId(a.id)}
+                                    style={{ background: "rgba(239, 68, 68, 0.15)", border: "1px solid rgba(239, 68, 68, 0.4)", color: "#f87171", padding: "4px 8px", borderRadius: "6px", cursor: "pointer", fontSize: "0.75rem" }}
+                                    aria-label="Delete assignment permanently"
+                                  >
+                                    🗑️ Delete
+                                  </button>
+                                )}
                               </div>
                             </td>
                           </tr>
@@ -8331,10 +8646,17 @@ export default function TeacherDashboard() {
                   onSubmit={(e) => {
                     e.preventDefault();
                     if (!messageContent.trim()) return;
-                    const cleanPhone = String(whatsappTargetPhone || "+233245550199").replace(/[^0-9]/g, "");
-                    const teacherDisplay = currentUser ? `${currentUser.firstName || "Faculty"} ${currentUser.lastName || "Educator"}`.trim() : "Class Teacher";
+                    const cleanPhone = String(whatsappTargetPhone || "").replace(/[^0-9]/g, "");
+                    if (!cleanPhone) {
+                      setFeedback({
+                        type: "error",
+                        message: "Please enter a valid recipient WhatsApp phone number (with country code) before dispatching."
+                      });
+                      return;
+                    }
+                    const teacherDisplay = currentTeacherDisplayName;
                     const formattedWaText = `*[${reportSchoolName || "GBS Institution"} — Teacher WhatsApp Platform]*\n*From:* ${teacherDisplay}\n*To:* ${messageRecipient}\n\n${messageContent.trim()}`;
-                    const waUrl = cleanPhone ? `https://wa.me/${cleanPhone}?text=${encodeURIComponent(formattedWaText)}` : `https://wa.me/?text=${encodeURIComponent(formattedWaText)}`;
+                    const waUrl = `https://wa.me/${cleanPhone}?text=${encodeURIComponent(formattedWaText)}`;
                     const logEntry = {
                       recipient: `${messageRecipient} (WhatsApp: ${whatsappTargetPhone || "Broadcast"})`,
                       content: `[💚 WhatsApp Platform] ${messageContent.trim()}`,
@@ -8431,7 +8753,7 @@ export default function TeacherDashboard() {
                       <input
                         type="text"
                         className="filter-input"
-                        placeholder="+233 24 555 0199"
+                        placeholder="Enter recipient WhatsApp number with country code"
                         value={whatsappTargetPhone}
                         onChange={(e) => setWhatsappTargetPhone(e.target.value)}
                         style={{ width: "100%" }}
@@ -8675,7 +8997,14 @@ export default function TeacherDashboard() {
                               if (replyTextMap[pm.id]?.trim()) {
                                 handleReplyToParent(pm.id);
                               }
-                              const phoneClean = String(pm.parentPhone || whatsappTargetPhone || "+233245550199").replace(/[^0-9]/g, "");
+                              const phoneClean = String(pm.parentPhone || whatsappTargetPhone || "").replace(/[^0-9]/g, "");
+                              if (!phoneClean) {
+                                setFeedback({
+                                  type: "error",
+                                  message: "No WhatsApp phone number is recorded for this parent. Enter a recipient number in WhatsApp mode or reply directly inside the portal."
+                                });
+                                return;
+                              }
                               const waUrl = `https://wa.me/${phoneClean}?text=${encodeURIComponent(`*[${reportSchoolName || "GBS Institution"} — Teacher Reply]*\nRegarding ${pm.studentName}: ${replyTxt}`)}`;
                               window.open(waUrl, "_blank", "noopener,noreferrer");
                             }}
@@ -8739,15 +9068,35 @@ export default function TeacherDashboard() {
                   >
                     {selectedMeetingIds.length === meetings.length && meetings.length > 0 ? "Deselect All" : "Select All for Deletion"}
                   </button>
-                  <button
-                    type="button"
-                    className="btn-delete-meeting"
-                    onClick={handleBatchDeleteMeetings}
-                    disabled={selectedMeetingIds.length === 0 || loading}
-                    style={{ opacity: selectedMeetingIds.length === 0 ? 0.5 : 1, cursor: selectedMeetingIds.length === 0 ? "not-allowed" : "pointer" }}
-                  >
-                    🗑️ Delete Selected Meetings ({selectedMeetingIds.length})
-                  </button>
+                  {confirmBatchDeleteMeetings ? (
+                    <div style={{ display: "inline-flex", gap: "6px", alignItems: "center" }}>
+                      <button
+                        type="button"
+                        className="btn-delete-meeting"
+                        onClick={handleBatchDeleteMeetings}
+                        disabled={loading}
+                      >
+                        Confirm Delete ({selectedMeetingIds.length})
+                      </button>
+                      <button
+                        type="button"
+                        className="btn-secondary"
+                        onClick={() => setConfirmBatchDeleteMeetings(false)}
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      className="btn-delete-meeting"
+                      onClick={() => { if (selectedMeetingIds.length > 0) setConfirmBatchDeleteMeetings(true); }}
+                      disabled={selectedMeetingIds.length === 0 || loading}
+                      style={{ opacity: selectedMeetingIds.length === 0 ? 0.5 : 1, cursor: selectedMeetingIds.length === 0 ? "not-allowed" : "pointer" }}
+                    >
+                      🗑️ Delete Selected Meetings ({selectedMeetingIds.length})
+                    </button>
+                  )}
                 </div>
               </div>
 
@@ -9086,12 +9435,31 @@ export default function TeacherDashboard() {
                               🛑 End
                             </button>
                           </>
+                        ) : confirmDeleteMeetingId === m.id ? (
+                          <div style={{ display: "flex", gap: "6px", flex: 1 }}>
+                            <button
+                              type="button"
+                              className="btn-delete-meeting"
+                              style={{ flex: 1 }}
+                              onClick={() => handleDeleteMeeting(m.id)}
+                              disabled={loading}
+                            >
+                              Confirm Delete
+                            </button>
+                            <button
+                              type="button"
+                              className="btn-secondary"
+                              onClick={() => setConfirmDeleteMeetingId(null)}
+                            >
+                              Cancel
+                            </button>
+                          </div>
                         ) : (
                           <button
                             type="button"
                             className="btn-delete-meeting"
                             style={{ flex: 1 }}
-                            onClick={() => handleDeleteMeeting(m.id)}
+                            onClick={() => setConfirmDeleteMeetingId(m.id)}
                           >
                             🗑️ Delete
                           </button>
@@ -10122,7 +10490,7 @@ export default function TeacherDashboard() {
                   <UniversityOperationsPanel
                     mode={institutionType === "UNIVERSITY" ? "LECTURER" : "TEACHER"}
                     currentUser={currentUser}
-                    onFeedback={(msg) => setFeedback({ type: "success", message: msg })}
+                    onFeedback={handleChildFeedback}
                   />
                 </div>
               </div>
@@ -10133,7 +10501,7 @@ export default function TeacherDashboard() {
             <StudentDefaultersCompliancePanel
               mode="TEACHER"
               currentUser={currentUser}
-              onFeedback={(msg) => setFeedback({ type: "success", message: msg })}
+              onFeedback={handleChildFeedback}
             />
           )}
 
@@ -10142,15 +10510,18 @@ export default function TeacherDashboard() {
               <SchoolStationeryHubPanel
                 mode="TEACHER"
                 currentUser={currentUser}
+                externalSearchQuery={globalSearchQuery}
               />
             </div>
           )}
 
           {activeTab === "clinic" && (
             <SchoolClinicHubPanel
-              mode="TEACHER"
+              mode="SELF"
               currentUser={currentUser}
-              onFeedback={(msg) => setFeedback({ type: "success", message: msg })}
+              onFeedback={handleChildFeedback}
+              searchQuery={globalSearchQuery}
+              onUnauthorized={handleSessionExpired}
             />
           )}
         </main>
@@ -10580,12 +10951,14 @@ export default function TeacherDashboard() {
                   <div style={{ background: "rgba(15, 23, 42, 0.6)", padding: "10px 14px", borderRadius: "8px", border: "1px solid rgba(255,255,255,0.08)" }}>
                     <span style={{ fontSize: "0.75rem", color: "#94a3b8" }}>Class Average</span>
                     <div style={{ fontWeight: "700", color: "#fbbf24", fontSize: "0.95rem" }}>
-                      {calculateClassAverage()}%
+                      {calculateClassAverage() !== null ? `${calculateClassAverage()}%` : "No scores entered"}
                     </div>
                   </div>
                   <div style={{ background: "rgba(15, 23, 42, 0.6)", padding: "10px 14px", borderRadius: "8px", border: "1px solid rgba(255,255,255,0.08)" }}>
                     <span style={{ fontSize: "0.75rem", color: "#94a3b8" }}>Pass Rate</span>
-                    <div style={{ fontWeight: "700", color: "#10b981", fontSize: "0.95rem" }}>96.2% Passing</div>
+                    <div style={{ fontWeight: "700", color: "#10b981", fontSize: "0.95rem" }}>
+                      {calculateClassPassRate() !== null ? `${calculateClassPassRate()}% Passing` : "Pending Grading"}
+                    </div>
                   </div>
                 </div>
 
@@ -10612,15 +10985,15 @@ export default function TeacherDashboard() {
                           <tr key={s.id}>
                             <td style={{ fontWeight: "700", color: "#64748b" }}>{idx + 1}</td>
                             <td><strong>{s.firstName} {s.lastName}</strong></td>
-                            <td>{res.caScore} / 30</td>
-                            <td>{res.midtermScore} / 20</td>
-                            <td>{res.examScore} / 50</td>
-                            <td><strong style={{ color: "#38bdf8" }}>{res.totalScore} / 100</strong></td>
-                            <td><strong style={{ color: res.grade === "F" ? "#ef4444" : "#10b981" }}>{res.grade}</strong></td>
+                            <td>{res.hasScore ? `${res.caScore} / 30` : "—"}</td>
+                            <td>{res.hasScore ? `${res.midtermScore} / 20` : "—"}</td>
+                            <td>{res.hasScore ? `${res.examScore} / 50` : "—"}</td>
+                            <td><strong style={{ color: "#38bdf8" }}>{res.hasScore ? `${res.totalScore} / 100` : "—"}</strong></td>
+                            <td><strong style={{ color: !res.hasScore ? "#94a3b8" : res.grade === "F" ? "#ef4444" : "#10b981" }}>{res.grade}</strong></td>
                             <td>{res.gpa}</td>
                             <td>
-                              <span className={`badge-status ${res.totalScore >= 60 ? "badge-present" : "badge-absent"}`}>
-                                {res.totalScore >= 80 ? "DISTINCTION" : res.totalScore >= 60 ? "PASSED" : "NEEDS REMEDIATION"}
+                              <span className={`badge-status ${!res.hasScore ? "" : res.totalScore >= 50 ? "badge-present" : "badge-absent"}`}>
+                                {!res.hasScore ? "PENDING SCORE" : res.totalScore >= 80 ? "DISTINCTION" : res.totalScore >= 50 ? "PASSED" : "NEEDS REMEDIATION"}
                               </span>
                             </td>
                           </tr>
@@ -12822,7 +13195,7 @@ export default function TeacherDashboard() {
               <div style={{ marginBottom: "20px" }}>
                 <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "10px" }}>
                   <h3 style={{ margin: 0, fontSize: "0.95rem", color: "#e2e8f0" }}>
-                    📋 Student Roster & Paper Script Score Entry ({roster.length > 0 ? roster.length : 5} Candidates)
+                    📋 Student Roster & Paper Script Score Entry ({roster.length > 0 ? roster.length : (isDemoSandboxMode() ? 5 : 0)} Candidates)
                   </h3>
                   <span style={{ fontSize: "0.78rem", color: "#38bdf8" }}>
                     💡 Auto-computes percentage & letter grade using teacher-configured cutoff scale

@@ -36,7 +36,7 @@ const createAssignment = async (tenantIdOrData, dataOrOperator, optionalOperator
     : (classId && !isNaN(parseInt(classId, 10))) ? [parseInt(classId, 10)] : [];
 
   if (targetClassIds.length === 0) {
-    const defaultCls = await prisma.class.findFirst({ where: { tenantId: tid } }) || await prisma.class.findFirst();
+    const defaultCls = await prisma.class.findFirst({ where: { tenantId: tid } });
     if (defaultCls) {
       targetClassIds.push(defaultCls.id);
     }
@@ -71,7 +71,9 @@ const createAssignment = async (tenantIdOrData, dataOrOperator, optionalOperator
       });
     }
     if (!targetSubject) {
-      targetSubject = await prisma.subject.findFirst();
+      targetSubject = await prisma.subject.findFirst({
+        where: { class: { tenantId: tid } }
+      });
     }
     if (!targetSubject) {
       targetSubject = await prisma.subject.create({
@@ -85,10 +87,15 @@ const createAssignment = async (tenantIdOrData, dataOrOperator, optionalOperator
     const sid = targetSubject.id;
 
     let validTeacherId = teacherId;
-    const teacherExists = await prisma.user.findUnique({ where: { id: validTeacherId } });
+    const teacherExists = await prisma.user.findFirst({ where: { id: validTeacherId, tenantId: tid } });
     if (!teacherExists) {
-      const anyTeacher = await prisma.user.findFirst({ where: { role: 'TEACHER' } }) || await prisma.user.findFirst();
-      validTeacherId = anyTeacher ? anyTeacher.id : 17;
+      const anyTeacher =
+        await prisma.user.findFirst({ where: { tenantId: tid, role: 'TEACHER' } }) ||
+        await prisma.user.findFirst({ where: { tenantId: tid } });
+      if (!anyTeacher) {
+        throw new AppError('No active faculty user exists in this institution to own the assignment.', 400);
+      }
+      validTeacherId = anyTeacher.id;
     }
 
     const assignment = await prisma.assignment.create({
@@ -116,25 +123,27 @@ const createAssignment = async (tenantIdOrData, dataOrOperator, optionalOperator
 
   if (createdAssignments.length > 0) {
     let auditUserId = operatorUser?.id;
-    const userExists = auditUserId ? await prisma.user.findUnique({ where: { id: auditUserId } }) : null;
+    const userExists = auditUserId ? await prisma.user.findFirst({ where: { id: auditUserId, tenantId: tid } }) : null;
     if (!userExists) {
-      const anyUser = await prisma.user.findFirst();
-      auditUserId = anyUser ? anyUser.id : 17;
+      const anyUser = await prisma.user.findFirst({ where: { tenantId: tid } });
+      auditUserId = anyUser ? anyUser.id : null;
     }
 
-    await prisma.auditLog.create({
-      data: {
-        tenantId: tid,
-        userId: auditUserId,
-        action: 'ASSIGNMENT_CREATED',
-        module: 'assignments',
-        details: JSON.stringify({
-          count: createdAssignments.length,
-          title: title.trim(),
-          classes: targetClassIds
-        })
-      }
-    });
+    if (auditUserId) {
+      await prisma.auditLog.create({
+        data: {
+          tenantId: tid,
+          userId: auditUserId,
+          action: 'ASSIGNMENT_CREATED',
+          module: 'assignments',
+          details: JSON.stringify({
+            count: createdAssignments.length,
+            title: title.trim(),
+            classes: targetClassIds
+          })
+        }
+      }).catch(() => { });
+    }
   }
 
   return createdAssignments.length === 1 ? createdAssignments[0] : createdAssignments;
@@ -210,8 +219,22 @@ const getAssignments = async (tenantId, filters = {}) => {
 const getAssignmentById = async (tenantId, assignmentId, requestingUser = null) => {
   const tid = parseInt(tenantId, 10);
   const aid = parseInt(assignmentId, 10);
-  const isStudent = String(requestingUser?.role || '').toUpperCase() === 'STUDENT';
+  const reqRole = String(requestingUser?.role || '').toUpperCase();
+  const isStudent = reqRole === 'STUDENT';
+  const isParent = reqRole === 'PARENT';
   const ownId = parseInt(requestingUser?.id, 10);
+
+  let submissionsWhere = undefined;
+  if (isStudent && Number.isInteger(ownId)) {
+    submissionsWhere = { studentId: ownId };
+  } else if (isParent && Number.isInteger(ownId)) {
+    const links = await prisma.parentStudentLink.findMany({
+      where: { tenantId: tid, parentId: ownId },
+      select: { studentId: true }
+    }).catch(() => []);
+    const wardIds = links.map((l) => l.studentId).filter((id) => Number.isInteger(id));
+    submissionsWhere = { studentId: { in: wardIds.length > 0 ? wardIds : [-1] } };
+  }
 
   const assignment = await prisma.assignment.findFirst({
     where: { id: aid, tenantId: tid },
@@ -220,7 +243,7 @@ const getAssignmentById = async (tenantId, assignmentId, requestingUser = null) 
       subject: { select: { id: true, name: true, code: true } },
       teacher: { select: { id: true, firstName: true, lastName: true, email: true } },
       submissions: {
-        ...(isStudent && Number.isInteger(ownId) ? { where: { studentId: ownId } } : {}),
+        ...(submissionsWhere ? { where: submissionsWhere } : {}),
         include: {
           student: { select: { id: true, firstName: true, lastName: true, email: true } },
           gradedBy: { select: { id: true, firstName: true, lastName: true, email: true } }
@@ -449,7 +472,8 @@ const getAssignmentSubmissions = async (tenantId, assignmentId) => {
 const gradeSubmission = async (tenantId, submissionId, data, operatorUser) => {
   const tid = parseInt(tenantId, 10);
   const sid = parseInt(submissionId, 10);
-  const { grade, feedback } = data;
+  const grade = data?.grade !== undefined ? data.grade : data?.score;
+  const feedback = data?.feedback;
 
   if (grade === undefined || grade === null) {
     throw new AppError('Numeric grade is required.', 400);

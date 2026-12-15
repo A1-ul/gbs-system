@@ -9,7 +9,7 @@ const { readPersistentStore, writePersistentStore } = require('../../core/databa
 const prisma = require('../../core/database/prisma.client');
 const { AppError } = require('../../middleware/error.middleware');
 
-const TEACHER_WRITE_ROLES = ['TEACHER', 'ADMIN', 'SUPER_ADMIN', 'HEADMASTER', 'PRINCIPAL', 'DEVELOPER'];
+const TEACHER_WRITE_ROLES = ['TEACHER', 'ADMIN', 'SUPER_ADMIN', 'HEADMASTER', 'PRINCIPAL', 'CHANCELLOR', 'DEVELOPER'];
 const SCHOOL_READ_ROLES = [...TEACHER_WRITE_ROLES, 'STUDENT', 'PARENT', 'SECRETARY', 'HR', 'ACCOUNTANT', 'STAFF'];
 const PARENT_TEACHER_ROLES = [...TEACHER_WRITE_ROLES, 'PARENT'];
 
@@ -124,14 +124,21 @@ router.put('/profile', restrictTo(...TEACHER_WRITE_ROLES), async (req, res, next
     try {
       const cleanFull = String(body.fullName || '').trim();
       const parts = cleanFull ? cleanFull.split(/\s+/) : [];
-      await prisma.user.update({
-        where: { id: numericId },
-        data: {
-          ...(parts.length > 0 ? { firstName: parts[0] } : {}),
-          ...(parts.length > 1 ? { lastName: parts.slice(1).join(' ') } : {}),
-          ...(body.phone !== undefined ? { phone: String(body.phone || '').trim() } : {})
-        }
-      });
+      if (parts.length > 0) {
+        await prisma.user.update({
+          where: { id: numericId },
+          data: {
+            firstName: parts[0],
+            ...(parts.length > 1 ? { lastName: parts.slice(1).join(' ') } : {})
+          }
+        });
+      }
+      if (body.phone !== undefined && prisma.userRegistrationProfile) {
+        await prisma.userRegistrationProfile.updateMany({
+          where: { userId: numericId },
+          data: { phone: String(body.phone || '').trim() }
+        }).catch(() => { });
+      }
     } catch { }
   }
 
@@ -322,7 +329,9 @@ router.get('/published-grades', restrictTo(...SCHOOL_READ_ROLES), async (req, re
 });
 
 router.post('/published-grades', restrictTo(...TEACHER_WRITE_ROLES), (req, res, next) => {
-  const grades = Array.isArray(req.body?.grades) ? req.body.grades : [];
+  const grades = Array.isArray(req.body?.grades)
+    ? req.body.grades
+    : (req.body?.grade && typeof req.body.grade === 'object' ? [req.body.grade] : []);
   if (grades.length === 0) {
     return next(new AppError('At least one graded student entry is required to publish grades.', 400));
   }
@@ -451,14 +460,23 @@ router.post('/transcript-releases', restrictTo(...PARENT_TEACHER_ROLES), (req, r
     return next(new AppError('Student name is required for transcript request.', 400));
   }
   const now = new Date().toISOString();
+  const isParentCaller = String(req.user?.role || '').toUpperCase() === 'PARENT';
+  const safeBody = { ...body };
+  if (isParentCaller) {
+    // STRICT ANTI-FORGERY: Parents cannot forge released status, verification seals, or Head of Academics sign-off
+    delete safeBody.status;
+    delete safeBody.releasedBy;
+    delete safeBody.releasedAt;
+    delete safeBody.verificationSeal;
+  }
   const request = {
-    ...body,
-    id: body.id || `TRQ-${Date.now().toString().slice(-6)}`,
+    ...safeBody,
+    id: safeBody.id || `TRQ-${Date.now().toString().slice(-6)}`,
     tenantId: req.tenantId,
     studentName,
     parentUserId: req.user?.id || null,
-    parentEmail: body.parentEmail || req.user?.email || '',
-    status: body.status || 'PENDING_ACADEMIC_RELEASE',
+    parentEmail: isParentCaller ? (req.user?.email || '') : (safeBody.parentEmail || req.user?.email || ''),
+    status: isParentCaller ? 'PENDING_HEAD_OF_ACADEMICS_RELEASE' : (safeBody.status || 'PENDING_HEAD_OF_ACADEMICS_RELEASE'),
     createdAt: now,
     updatedAt: now
   };
@@ -534,16 +552,26 @@ router.post('/parent-messages', restrictTo(...PARENT_TEACHER_ROLES), (req, res, 
     return next(new AppError('Message content is required.', 400));
   }
   const now = new Date().toISOString();
+  const isParentCaller = String(req.user?.role || '').toUpperCase() === 'PARENT';
+  const safeBody = { ...body };
+  if (isParentCaller) {
+    // STRICT ANTI-FORGERY: Parents cannot forge faculty replies or replied status on creation
+    delete safeBody.replies;
+    delete safeBody.teacherReply;
+    delete safeBody.repliedBy;
+    delete safeBody.repliedAt;
+    delete safeBody.status;
+  }
   const msg = {
-    ...body,
-    id: body.id || `PMSG-${Date.now().toString().slice(-6)}`,
+    ...safeBody,
+    id: safeBody.id || `PMSG-${Date.now().toString().slice(-6)}`,
     tenantId: req.tenantId,
     parentUserId: req.user?.id || null,
-    parentName: String(body.parentName || resolveActorName(req.user)).trim(),
-    parentEmail: String(body.parentEmail || req.user?.email || '').trim(),
+    parentName: String((isParentCaller ? resolveActorName(req.user) : safeBody.parentName) || resolveActorName(req.user)).trim(),
+    parentEmail: String((isParentCaller ? req.user?.email : safeBody.parentEmail) || req.user?.email || '').trim(),
     message: content,
     status: 'UNREAD',
-    replies: Array.isArray(body.replies) ? body.replies : [],
+    replies: isParentCaller ? [] : (Array.isArray(safeBody.replies) ? safeBody.replies : []),
     createdAt: now,
     updatedAt: now
   };
@@ -648,11 +676,17 @@ router.post('/assignment-archives', restrictTo(...TEACHER_WRITE_ROLES), (req, re
   });
 });
 
-router.delete('/assignment-archives/:id', restrictTo(...TEACHER_WRITE_ROLES), (req, res) => {
+router.delete('/assignment-archives/:id', restrictTo(...TEACHER_WRITE_ROLES), (req, res, next) => {
   const { id } = req.params;
+  let removed = false;
   mutateTenantBucket(req.tenantId, (bucket) => {
+    const before = bucket.archivedAssignments.length;
     bucket.archivedAssignments = bucket.archivedAssignments.filter((a) => String(a.id) !== String(id));
+    removed = bucket.archivedAssignments.length < before;
   });
+  if (!removed) {
+    return next(new AppError(`Archived assignment '${id}' was not found in this institution's archive vault.`, 404));
+  }
   return res.status(200).json({
     status: 'success',
     message: 'Assignment restored from archive vault.'

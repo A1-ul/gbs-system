@@ -2,7 +2,7 @@ import React, { useState, useEffect, useRef, useCallback } from "react";
 import { useNavigate, useLocation, useInRouterContext } from "react-router-dom";
 import apiClient from "../../api/client/apiClient";
 import { getServerBaseUrl } from "../../api/client/apiConfig";
-import { getActiveAuthToken } from "../../utils/tokenStorage";
+import { getActiveAuthToken, isDemoSandboxMode } from "../../utils/tokenStorage";
 import { acquireCameraStream, attachStreamToVideo } from "../../utils/universalCameraEngine";
 import { performSmartBack } from "../../utils/globalNavigationScrollManager";
 
@@ -191,17 +191,21 @@ export default function ClassTopicVideoPlatform({
   const userFullName =
     `${currentUser?.firstName || ""} ${currentUser?.lastName || ""}`.trim() ||
     currentUser?.name ||
-    (isTeacher ? "Sarah Teacher" : "Alex Student");
+    currentUser?.email ||
+    (isTeacher ? "Faculty Educator" : "Enrolled Student");
 
   const [videos, setVideos] = useState(() => {
+    const isDemo = isDemoSandboxMode();
     try {
       const saved = JSON.parse(localStorage.getItem("gbs_class_topic_videos") || "null");
-      if (Array.isArray(saved) && saved.length > 0) return saved;
+      if (Array.isArray(saved) && saved.length > 0) {
+        return isDemo ? saved : saved.filter((v) => !String(v?.id || "").startsWith("VID-TOPIC-"));
+      }
     } catch { }
-    return DEFAULT_TOPIC_VIDEOS;
+    return isDemo ? DEFAULT_TOPIC_VIDEOS : [];
   });
 
-  const [selectedVideo, setSelectedVideo] = useState(() => videos[0] || DEFAULT_TOPIC_VIDEOS[0]);
+  const [selectedVideo, setSelectedVideo] = useState(() => videos[0] || (isDemoSandboxMode() ? DEFAULT_TOPIC_VIDEOS[0] : null));
   const [playbackRate, setPlaybackRate] = useState(1);
   const [filterClass, setFilterClass] = useState("ALL");
   const [searchQuery, setSearchQuery] = useState("");
@@ -281,11 +285,13 @@ export default function ClassTopicVideoPlatform({
     try {
       const res = await apiClient.get("/topic-videos");
       const serverVideos = res.data?.data?.videos;
-      if (Array.isArray(serverVideos) && serverVideos.length > 0) {
+      if (Array.isArray(serverVideos)) {
         const merged = [...serverVideos];
-        for (const defVid of DEFAULT_TOPIC_VIDEOS) {
-          if (!merged.some((v) => v.id === defVid.id)) {
-            merged.push(defVid);
+        if (isDemoSandboxMode()) {
+          for (const defVid of DEFAULT_TOPIC_VIDEOS) {
+            if (!merged.some((v) => v.id === defVid.id)) {
+              merged.push(defVid);
+            }
           }
         }
         setVideos(merged);
@@ -295,7 +301,9 @@ export default function ClassTopicVideoPlatform({
           setSelectedVideo(merged[0]);
         } else if (currentSelId) {
           const updatedSelected = merged.find((v) => v.id === currentSelId);
-          if (updatedSelected) setSelectedVideo(updatedSelected);
+          setSelectedVideo(updatedSelected || merged[0] || null);
+        } else if (merged.length === 0) {
+          setSelectedVideo(null);
         }
         return;
       }

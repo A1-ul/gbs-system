@@ -1,13 +1,22 @@
 'use strict';
 
 const aiExamService = require('./aiExam.service');
+const prisma = require('../../core/database/prisma.client');
 const { resolveTenantId } = require('../../utils/resolveTenantId');
+
+const EXAM_STAFF_ROLES = ['TEACHER', 'ADMIN', 'SUPER_ADMIN', 'HEADMASTER', 'PRINCIPAL', 'CHANCELLOR', 'DEVELOPER'];
+
+const isAuthorizedExamStaff = (user) => {
+  const role = String(user?.role || '').toUpperCase();
+  if (EXAM_STAFF_ROLES.includes(role)) return true;
+  return Array.isArray(user?.delegatedCapabilities) && user.delegatedCapabilities.includes('EXAM_VETTING');
+};
 
 const getExams = async (req, res, next) => {
   try {
     const tenantId = resolveTenantId(req, 1);
     const forStudent =
-      String(req.user?.role || '').toUpperCase() === 'STUDENT' ||
+      !isAuthorizedExamStaff(req.user) ||
       String(req.query?.studentOnly || '').toLowerCase() === 'true';
     const exams = await aiExamService.getExams(tenantId, { forStudent });
     res.status(200).json({
@@ -37,10 +46,34 @@ const createExam = async (req, res, next) => {
 const submitAnswerSheet = async (req, res, next) => {
   try {
     const tenantId = resolveTenantId(req, 1);
-    const isStudent = String(req.user?.role || '').toUpperCase() === 'STUDENT';
+    const role = String(req.user?.role || '').toUpperCase();
+    const isStudent = role === 'STUDENT';
+    const isStaff = isAuthorizedExamStaff(req.user);
+    if (!isStudent && !isStaff) {
+      return res.status(403).json({
+        success: false,
+        status: 'fail',
+        code: 'AUTH_FORBIDDEN',
+        message: 'Only enrolled students or authorized examination staff may submit examination scripts.'
+      });
+    }
+    const rawBody = req.body && typeof req.body === 'object' ? { ...req.body } : {};
+    if (isStudent) {
+      // STRICT ANTI-TAMPERING: Students may NEVER supply teacherAnswerKey, questionCount, or marksPerQuestion to override official questionBank answers
+      delete rawBody.teacherAnswerKey;
+      delete rawBody.questionCount;
+      delete rawBody.marksPerQuestion;
+      delete rawBody.score;
+      delete rawBody.scoreObtained;
+      delete rawBody.grade;
+      delete rawBody.isPassed;
+    }
+    const ownName = `${req.user?.firstName || ''} ${req.user?.lastName || ''}`.trim() || req.user?.email || 'Student';
     const payload = {
-      ...req.body,
-      studentId: isStudent ? req.user?.id : (req.body?.studentId || req.user?.id)
+      ...rawBody,
+      studentId: isStudent ? req.user?.id : (rawBody.studentId || req.user?.id),
+      studentName: isStudent ? ownName : (rawBody.studentName || ownName),
+      studentEmail: isStudent ? (req.user?.email || '') : (rawBody.studentEmail || '')
     };
     const result = await aiExamService.submitAnswerSheet(payload, tenantId);
     res.status(201).json({
@@ -55,17 +88,52 @@ const submitAnswerSheet = async (req, res, next) => {
 const getAnswerSheets = async (req, res, next) => {
   try {
     const tenantId = resolveTenantId(req, 1);
+    const role = String(req.user?.role || '').toUpperCase();
+    const isStaff = isAuthorizedExamStaff(req.user);
+    const isStudent = role === 'STUDENT';
+    const isParent = role === 'PARENT';
+
+    if (!isStaff && !isStudent && !isParent) {
+      return res.status(403).json({
+        success: false,
+        status: 'fail',
+        code: 'AUTH_FORBIDDEN',
+        message: 'Access denied: Examination answer sheets are restricted to faculty, leadership, the examinee, or linked guardians.'
+      });
+    }
+
     const allSheets = await aiExamService.getAnswerSheets(req.query.examId, tenantId);
-    const isStudent = String(req.user?.role || '').toUpperCase() === 'STUDENT';
-    const myId = String(req.user?.id || '');
-    const myEmail = String(req.user?.email || '').trim().toLowerCase();
-    const sheets = isStudent
-      ? (Array.isArray(allSheets) ? allSheets : []).filter((s) => {
-          const sid = String(s?.studentId ?? s?.student?.id ?? '');
-          const semail = String(s?.studentEmail || s?.student?.email || '').trim().toLowerCase();
-          return (myId && sid === myId) || (myEmail && semail === myEmail);
-        })
-      : allSheets;
+    let sheets = Array.isArray(allSheets) ? allSheets : [];
+
+    if (isStudent) {
+      const myId = String(req.user?.id || '');
+      const myEmail = String(req.user?.email || '').trim().toLowerCase();
+      sheets = sheets.filter((s) => {
+        const sid = String(s?.studentId ?? s?.student?.id ?? '');
+        const semail = String(s?.studentEmail || s?.student?.email || '').trim().toLowerCase();
+        return (myId && sid === myId) || (myEmail && semail === myEmail);
+      });
+    } else if (isParent) {
+      const pid = parseInt(req.user?.id, 10);
+      const linkedIds = new Set();
+      const linkedEmails = new Set();
+      if (Number.isInteger(pid) && pid > 0) {
+        const links = await prisma.parentStudentLink.findMany({
+          where: { tenantId, parentId: pid },
+          include: { student: { select: { id: true, email: true } } }
+        }).catch(() => []);
+        for (const link of links) {
+          if (link.studentId) linkedIds.add(String(link.studentId));
+          if (link.student?.email) linkedEmails.add(String(link.student.email).trim().toLowerCase());
+        }
+      }
+      sheets = sheets.filter((s) => {
+        const sid = String(s?.studentId ?? s?.student?.id ?? '');
+        const semail = String(s?.studentEmail || s?.student?.email || '').trim().toLowerCase();
+        return (sid && linkedIds.has(sid)) || (semail && linkedEmails.has(semail));
+      });
+    }
+
     res.status(200).json({
       status: 'success',
       results: sheets.length,
@@ -192,7 +260,7 @@ const streamProctorLiveEvents = async (req, res, next) => {
     const tenantId = resolveTenantId(req, 1);
     const examFilter = String(req.query?.examId || '').trim();
     const role = String(req.user?.role || '').toUpperCase();
-    const isStaffInvigilator = ['TEACHER', 'ADMIN', 'SUPER_ADMIN', 'HEADMASTER', 'PRINCIPAL', 'DEVELOPER'].includes(role);
+    const isStaffInvigilator = isAuthorizedExamStaff(req.user);
     const myId = String(req.user?.id || '');
 
     res.setHeader('Content-Type', 'text/event-stream');

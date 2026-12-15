@@ -7,7 +7,7 @@ const { tenantStatusGuard, tenantIsolationGuard } = require('../../middleware/te
 const { restrictTo } = require('../../middleware/rbac.middleware');
 
 const router = express.Router();
-const EXAM_STAFF_ROLES = ['TEACHER', 'ADMIN', 'SUPER_ADMIN', 'HEADMASTER', 'PRINCIPAL', 'DEVELOPER'];
+const EXAM_STAFF_ROLES = ['TEACHER', 'ADMIN', 'SUPER_ADMIN', 'HEADMASTER', 'PRINCIPAL', 'CHANCELLOR', 'DEVELOPER'];
 
 // EventSource SSE streams pass JWT via ?token=...; normalize before protect
 router.get('/proctor/stream', (req, res, next) => {
@@ -22,7 +22,7 @@ router.use(protect, tenantStatusGuard, tenantIsolationGuard);
 // Cross-Institution End-of-Term / Semester Exam Vetting & Headmaster Confirmation Workflow
 router.get('/vetting', restrictTo(...EXAM_STAFF_ROLES), aiExamController.listExamVettingSubmissions);
 router.post('/vetting/submit', restrictTo(...EXAM_STAFF_ROLES), aiExamController.submitExamForHeadmasterVetting);
-router.put('/vetting/:id/review', restrictTo('ADMIN', 'SUPER_ADMIN', 'HEADMASTER', 'PRINCIPAL', 'DEVELOPER'), aiExamController.reviewExamVettingSubmission);
+router.put('/vetting/:id/review', restrictTo('ADMIN', 'SUPER_ADMIN', 'HEADMASTER', 'PRINCIPAL', 'CHANCELLOR', 'DEVELOPER'), aiExamController.reviewExamVettingSubmission);
 router.put('/vetting/:id/resubmit', restrictTo(...EXAM_STAFF_ROLES), aiExamController.resubmitExamForHeadmasterVetting);
 
 router.get('/exams', aiExamController.getExams);
