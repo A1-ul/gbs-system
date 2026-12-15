@@ -411,6 +411,14 @@ async function getStudentFeeStatement({ tenantId, studentIdentifier, requestingU
     `STU-${tid}-${student.id}`;
 
   const accessClearance = await getStudentAccessClearance({ tenantId: tid, studentId: student.id });
+  let activeTenantCurrency = openInvoice?.currency || 'GHS';
+  try {
+    const currencyService = require('../currency/currency.service');
+    const tenantCur = await currencyService.getTenantCurrency(tid);
+    if (tenantCur?.currencyCode || tenantCur?.code) {
+      activeTenantCurrency = tenantCur.currencyCode || tenantCur.code;
+    }
+  } catch { }
 
   return {
     institution: {
@@ -428,7 +436,7 @@ async function getStudentFeeStatement({ tenantId, studentIdentifier, requestingU
       academicYear: '2026-2027',
       term: openInvoice?.academicTerm || '2026-2027 Term 2',
       feeDescription: openInvoice?.title || 'School Tuition & Facility Fees',
-      currency: 'GHS',
+      currency: activeTenantCurrency,
       totalBilled,
       totalPaid,
       outstandingBalance,

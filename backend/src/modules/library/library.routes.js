@@ -8,7 +8,7 @@ const { restrictTo } = require('../../middleware/rbac.middleware');
 const { tenantStatusGuard, tenantIsolationGuard } = require('../../middleware/tenant.middleware');
 
 const LIBRARY_OPERATOR_ROLES = [
-  'ADMIN', 'SUPER_ADMIN', 'HEADMASTER', 'PRINCIPAL',
+  'ADMIN', 'SUPER_ADMIN', 'HEADMASTER', 'PRINCIPAL', 'CHANCELLOR',
   'TEACHER', 'STAFF', 'SECRETARY', 'HR', 'DEVELOPER'
 ];
 

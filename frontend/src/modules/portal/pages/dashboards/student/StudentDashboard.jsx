@@ -211,16 +211,47 @@ export function StudentDashboard({ initialTab } = {}) {
   const [institutionType, setInstitutionType] = useState(() => getActiveInstitutionType());
   const institutionProfile = getInstitutionRoleProfile(institutionType);
 
+  const handleSessionExpired = React.useCallback(() => {
+    clearAuthStorage();
+    sessionStorage.clear();
+    navigate("/login/student", { replace: true });
+  }, [navigate]);
+
+  const handleChildFeedback = React.useCallback((msg, isError = false) => {
+    if (!msg) return;
+    if (typeof msg === "object" && msg !== null) {
+      setFeedback({
+        type: msg.type || (isError ? "error" : "success"),
+        message: String(msg.message || msg.text || "")
+      });
+      return;
+    }
+    setFeedback({ type: isError ? "error" : "success", message: String(msg) });
+  }, []);
+
   useEffect(() => {
     const syncTier = () => setInstitutionType(getActiveInstitutionType());
-    const onVoiceTab = (e) => { if (e?.detail?.tab) setActiveTab(e.detail.tab); };
+    const syncBranding = () => {
+      setSchoolOfficialName(getActiveSchoolName(studentProfile));
+      setCustomSchoolLogo(getActiveSchoolLogo());
+    };
+    const onVoiceTab = (e) => {
+      const nextTab = e?.detail?.tab || e?.detail?.tabId;
+      if (nextTab) setActiveTab(nextTab);
+    };
     window.addEventListener("gbs_institution_type_changed", syncTier);
+    window.addEventListener("gbs_school_branding_updated", syncBranding);
     window.addEventListener("storage", syncTier);
+    window.addEventListener("storage", syncBranding);
     window.addEventListener("gbs_open_dashboard_tab", onVoiceTab);
+    window.addEventListener("gbs_guide_switch_tab", onVoiceTab);
     return () => {
       window.removeEventListener("gbs_institution_type_changed", syncTier);
+      window.removeEventListener("gbs_school_branding_updated", syncBranding);
       window.removeEventListener("storage", syncTier);
+      window.removeEventListener("storage", syncBranding);
       window.removeEventListener("gbs_open_dashboard_tab", onVoiceTab);
+      window.removeEventListener("gbs_guide_switch_tab", onVoiceTab);
     };
   }, []);
 
@@ -1034,18 +1065,20 @@ export function StudentDashboard({ initialTab } = {}) {
     };
   }, [examStarted, examSubmitted, activeExam?.id]);
 
+  const autoSubmitExamRef = useRef(null);
+
   useEffect(() => {
     if (!examStarted || examSubmitted) return;
     const timer = setInterval(() => {
       setExamTimeLeftSeconds((prev) => {
         if (prev <= 1) {
           clearInterval(timer);
-          stopProctoringSession();
-          setFeedback({
-            type: "warning",
-            message: "⏱️ Examination time expired! Your written responses are saved and proctoring session closed."
-          });
-          setExamStarted(false);
+          if (typeof autoSubmitExamRef.current === "function") {
+            autoSubmitExamRef.current();
+          } else {
+            stopProctoringSession();
+            setExamStarted(false);
+          }
           return 0;
         }
         return prev - 1;
@@ -1604,6 +1637,13 @@ export function StudentDashboard({ initialTab } = {}) {
   };
 
   useEffect(() => {
+    return () => {
+      stopProctoringSession();
+      stopLocalPeerCamera();
+    };
+  }, []);
+
+  useEffect(() => {
     let timer = null;
     if (activePeerVideoCall) {
       timer = setInterval(() => {
@@ -1627,18 +1667,18 @@ export function StudentDashboard({ initialTab } = {}) {
       {
         id: "BK-01",
         title: "Core Mathematics for Senior High Schools",
-        author: "Prof. J. K. Mensah",
+        author: "Department of Mathematics",
         isbn: "978-0-19-842718-6",
         borrowDate: "2026-11-01",
         dueDate: "2026-11-15",
         status: "BORROWED",
         daysRemaining: 8,
-        cover: "https://images.unsplash.com/photo-1544716278-ca5e3f4abd8c?w=200&h=260&fit=crop"
+        cover: "/assets/gbs_crest_badge.jpg"
       },
       {
         id: "BK-02",
         title: "Integrated Science & Biology Laboratory Practical",
-        author: "Dr. Kwabena Asante",
+        author: "Department of Natural Sciences",
         isbn: "978-0-14-312774-1",
         borrowDate: "2026-11-03",
         dueDate: "2026-11-17",
@@ -1650,12 +1690,12 @@ export function StudentDashboard({ initialTab } = {}) {
   });
 
   const DEMO_LIBRARY_CATALOG = [
-    { id: "CAT-1", title: "Comprehensive Chemistry for Secondary Schools", author: "Dr. Evelyn Addo", category: "General Science", pages: 420, cover: "/assets/gbs_crest_badge.jpg" },
-    { id: "CAT-2", title: "Physics Fundamentals: Mechanics & Electromagnetism", author: "Prof. Arthur Sterling", category: "Physical Sciences", pages: 512, cover: "https://images.unsplash.com/photo-1509228468518-180dd4864904?w=200&h=260&fit=crop" },
-    { id: "CAT-3", title: "African & World History: Pre-Colonial to Modern Era", author: "Dr. Nana Osei-Tutu", category: "Arts & Humanities", pages: 380, cover: "https://images.unsplash.com/photo-1461360370896-922624d12aa1?w=200&h=260&fit=crop" },
-    { id: "CAT-4", title: "Advanced Python Programming & Machine Learning", author: "Chief Dev. Gabriel Osei", category: "Computer Science", pages: 460, cover: "https://images.unsplash.com/photo-1526374965328-7f61d4dc18c5?w=200&h=260&fit=crop" },
-    { id: "CAT-5", title: "Economics: Principles, Markets & Macro Policy", author: "Mrs. Beatrice Arthur", category: "Business Studies", pages: 395, cover: "https://images.unsplash.com/photo-1554224155-8d04cb21cd6c?w=200&h=260&fit=crop" },
-    { id: "CAT-6", title: "English Language, Rhetoric & Literature Anthology", author: "Rev. Grace Osei", category: "Languages", pages: 340, cover: "https://images.unsplash.com/photo-1497633762265-9d179a990aa6?w=200&h=260&fit=crop" }
+    { id: "CAT-1", title: "Comprehensive Chemistry for Secondary Schools", author: "Department of Chemistry", category: "General Science", pages: 420, cover: "/assets/gbs_crest_badge.jpg" },
+    { id: "CAT-2", title: "Physics Fundamentals: Mechanics & Electromagnetism", author: "Department of Physics", category: "Physical Sciences", pages: 512, cover: "/assets/gbs_crest_badge.jpg" },
+    { id: "CAT-3", title: "African & World History: Pre-Colonial to Modern Era", author: "Department of Humanities", category: "Arts & Humanities", pages: 380, cover: "/assets/gbs_crest_badge.jpg" },
+    { id: "CAT-4", title: "Advanced Python Programming & Machine Learning", author: "Department of Computer Science", category: "Computer Science", pages: 460, cover: "/assets/gbs_crest_badge.jpg" },
+    { id: "CAT-5", title: "Economics: Principles, Markets & Macro Policy", author: "Department of Business Studies", category: "Business Studies", pages: 395, cover: "/assets/gbs_crest_badge.jpg" },
+    { id: "CAT-6", title: "English Language, Rhetoric & Literature Anthology", author: "Department of Languages", category: "Languages", pages: 340, cover: "/assets/gbs_crest_badge.jpg" }
   ];
   const [libraryCatalog, setLibraryCatalog] = useState(() => (isDemoTenant ? DEMO_LIBRARY_CATALOG : []));
 
@@ -1743,7 +1783,11 @@ export function StudentDashboard({ initialTab } = {}) {
         await fetchLibraryData();
         setFeedback({ type: "success", message: res?.data?.message || `📖 Textbook "${book.title}" checked out successfully! Return due in 14 days.` });
       } catch (err) {
-        setFeedback({ type: "error", message: err?.response?.data?.message || "Failed to borrow book from library server." });
+        if (err?.response?.status === 401) {
+        handleSessionExpired();
+        return;
+      }
+      setFeedback({ type: "error", message: err?.response?.data?.message || "Failed to borrow book from library server." });
       } finally {
         setLoading(false);
       }
@@ -1784,7 +1828,11 @@ export function StudentDashboard({ initialTab } = {}) {
         await fetchLibraryData();
         setFeedback({ type: "success", message: res?.data?.message || "📥 Textbook returned to school library successfully." });
       } catch (err) {
-        setFeedback({ type: "error", message: err?.response?.data?.message || "Failed to return book to library server." });
+        if (err?.response?.status === 401) {
+        handleSessionExpired();
+        return;
+      }
+      setFeedback({ type: "error", message: err?.response?.data?.message || "Failed to return book to library server." });
       } finally {
         setLoading(false);
       }
@@ -1822,11 +1870,11 @@ export function StudentDashboard({ initialTab } = {}) {
     } catch { }
     if (!isDemoTenant) return [];
     return [
-      { id: "101", studentId: "STU-2026-001", indexNumber: "STU-2026-001", firstName: "Emmanuel", lastName: "Mensah", registeredMobile: "+233-24-411-9201", currentClass: "JHS 2 (Junior High - Grade 8)", classCode: "JHS-02", photo: "https://images.unsplash.com/photo-1539571696357-5a69c17a67c6?w=200&h=200&fit=crop" },
-      { id: "102", studentId: "STU-2026-002", indexNumber: "STU-2026-002", firstName: "Ama", lastName: "Serwaa", registeredMobile: "+233-20-882-3490", currentClass: "SHS 1 / Grade 10 - STEM & Arts", classCode: "SHS-01", photo: "https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=200&h=200&fit=crop" },
-      { id: "103", studentId: "STU-2026-003", indexNumber: "STU-2026-003", firstName: "Julian", lastName: "Bramwell", registeredMobile: "+233-55-901-4478", currentClass: "Primary 4 (Upper Primary)", classCode: "PRI-04", photo: "https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=200&h=200&fit=crop" },
-      { id: "104", studentId: "STU-2026-004", indexNumber: "STU-2026-004", firstName: "Sophia", lastName: "Chen", registeredMobile: "+233-27-312-5509", currentClass: "University Level 200 - Sophomore Year", classCode: "UNI-200", photo: "https://images.unsplash.com/photo-1517841905240-472988babdf9?w=200&h=200&fit=crop" },
-      { id: "105", studentId: "STU-2026-005", indexNumber: "STU-2026-005", firstName: "Kofi", lastName: "Boateng", registeredMobile: "+233-24-998-1123", currentClass: "JHS 3 (BECE Candidates - Grade 9)", classCode: "JHS-03", photo: "https://images.unsplash.com/photo-1500648767791-00dcc994a43e?w=200&h=200&fit=crop" }
+      { id: "101", studentId: "STU-2026-001", indexNumber: "STU-2026-001", firstName: "Demo", lastName: "Scholar A", registeredMobile: "", currentClass: "JHS 2 (Junior High - Grade 8)", classCode: "JHS-02", photo: "/assets/gbs_crest_badge.jpg" },
+      { id: "102", studentId: "STU-2026-002", indexNumber: "STU-2026-002", firstName: "Demo", lastName: "Scholar B", registeredMobile: "", currentClass: "SHS 1 / Grade 10 - STEM & Arts", classCode: "SHS-01", photo: "/assets/gbs_crest_badge.jpg" },
+      { id: "103", studentId: "STU-2026-003", indexNumber: "STU-2026-003", firstName: "Demo", lastName: "Scholar C", registeredMobile: "", currentClass: "Primary 4 (Upper Primary)", classCode: "PRI-04", photo: "/assets/gbs_crest_badge.jpg" },
+      { id: "104", studentId: "STU-2026-004", indexNumber: "STU-2026-004", firstName: "Demo", lastName: "Scholar D", registeredMobile: "", currentClass: "University Level 200 - Sophomore Year", classCode: "UNI-200", photo: "/assets/gbs_crest_badge.jpg" },
+      { id: "105", studentId: "STU-2026-005", indexNumber: "STU-2026-005", firstName: "Demo", lastName: "Scholar E", registeredMobile: "", currentClass: "JHS 3 (BECE Candidates - Grade 9)", classCode: "JHS-03", photo: "/assets/gbs_crest_badge.jpg" }
     ];
   });
 
@@ -1935,8 +1983,12 @@ export function StudentDashboard({ initialTab } = {}) {
         return;
       }
     } catch (err) {
-      if (err?.response) {
-        setFeedback({ type: "error", message: err.response.data?.message || "Failed to send message." });
+      if (err?.response?.status === 401) {
+        handleSessionExpired();
+        return;
+      }
+      if (err?.response || !isDemoTenant) {
+        setFeedback({ type: "error", message: err?.response?.data?.message || err?.message || "Failed to deliver peer message to server." });
         return;
       }
     }
@@ -2012,8 +2064,12 @@ export function StudentDashboard({ initialTab } = {}) {
         setArchivedPeerChats((prev) => [archiveItem, ...prev]);
       }
     } catch (err) {
-      if (err?.response) {
-        setFeedback({ type: "error", message: err.response.data?.message || "Failed to archive conversation on server." });
+      if (err?.response?.status === 401) {
+        handleSessionExpired();
+        return;
+      }
+      if (err?.response || !isDemoTenant) {
+        setFeedback({ type: "error", message: err?.response?.data?.message || err?.message || "Failed to archive conversation on server." });
         return;
       }
       const updated = [archiveItem, ...archivedPeerChats];
@@ -2461,12 +2517,19 @@ export function StudentDashboard({ initialTab } = {}) {
     };
   }, []);
 
-  const formatMeetingUrl = (url, passcode = "GBS2026", meetingId = "84939201849") => {
-    const cleanPass = (passcode || "GBS2026").trim();
-    const cleanId = String(meetingId || "84939201849").replace(/[^0-9]/g, "") || "84939201849";
-    const userName = `${currentUser.firstName} ${currentUser.lastName} (Student)`.trim();
-    // Direct zero-prompt 1-click web client join URL with pre-filled password and attendee name
-    return `https://zoom.us/wc/${cleanId}/join?prefer=1&pwd=${encodeURIComponent(cleanPass)}&uname=${encodeURIComponent(userName)}`;
+  const formatMeetingUrl = (url, passcode = "", meetingId = "") => {
+    const rawUrl = String(url || "").trim();
+    if (rawUrl.startsWith("/")) {
+      return `${window.location.origin}${rawUrl}`;
+    }
+    if (rawUrl.startsWith("http") && !rawUrl.includes("84939201849") && !rawUrl.includes("93029104928")) {
+      if (rawUrl.includes("zoom.us") && passcode && !rawUrl.includes("pwd=")) {
+        return `${rawUrl}${rawUrl.includes("?") ? "&" : "?"}pwd=${encodeURIComponent(String(passcode).trim())}`;
+      }
+      return rawUrl;
+    }
+    const cleanRoom = String(meetingId || "CLASS-LIVE").replace(/[^A-Za-z0-9_-]/g, "");
+    return `${window.location.origin}/online-learning?room=${encodeURIComponent(cleanRoom)}`;
   };
 
   const handlePhotoUpload = async (e) => {
@@ -2586,7 +2649,7 @@ export function StudentDashboard({ initialTab } = {}) {
         let changed = false;
         sheets.forEach((sheet) => {
           const sameStudent =
-            String(sheet.studentId || "") === String(currentUser.id || 10) ||
+            (currentUser.id && String(sheet.studentId || "") === String(currentUser.id)) ||
             (currentUser.email && sheet.studentEmail && sheet.studentEmail.toLowerCase() === currentUser.email.toLowerCase());
           if (!sameStudent || !sheet.examId) return;
           const prev = stored[sheet.examId];
@@ -2624,12 +2687,19 @@ export function StudentDashboard({ initialTab } = {}) {
         }
       }
     } catch (err) {
-      console.warn("Could not load exams from PostgreSQL:", err);
-      const teacherExams = JSON.parse(localStorage.getItem("gbs_teacher_published_exams") || "[]");
-      if (teacherExams.length > 0) {
-        setExams(teacherExams);
-        if (!activeExam) setActiveExam(teacherExams[0]);
+      if (err?.response?.status === 401) {
+        handleSessionExpired();
+        return { ok: false, error: "Session expired." };
       }
+      console.warn("Could not load exams from server:", err);
+      if (isDemoTenant) {
+        const teacherExams = JSON.parse(localStorage.getItem("gbs_teacher_published_exams") || "[]");
+        if (teacherExams.length > 0) {
+          setExams(teacherExams);
+          if (!activeExam) setActiveExam(teacherExams[0]);
+        }
+      }
+      return { ok: false, error: err?.response?.data?.message || err?.message || "Could not load examinations." };
     }
   };
 
@@ -2648,7 +2718,7 @@ export function StudentDashboard({ initialTab } = {}) {
   const fetchTimetable = async () => {
     try {
       const [gridRes, guideRes] = await Promise.all([
-        apiClient.get("/timetables/grid").catch(() => null),
+        apiClient.get("/timetables/grid"),
         apiClient.get("/timetables/examination-guide").catch(() => null)
       ]);
       if (gridRes) {
@@ -2662,8 +2732,13 @@ export function StudentDashboard({ initialTab } = {}) {
           localStorage.setItem("gbs_examination_timetable", JSON.stringify(guideEntries));
         }
       }
+      return { ok: true };
     } catch (err) {
-      console.warn("Could not load timetable:", err);
+      if (err?.response?.status === 401) {
+        handleSessionExpired();
+        return { ok: false, error: "Session expired." };
+      }
+      return { ok: false, error: err?.response?.data?.message || err?.message || "Could not load timetable." };
     }
   };
 
@@ -2708,8 +2783,13 @@ export function StudentDashboard({ initialTab } = {}) {
     try {
       const res = await apiClient.get("/communication/announcements");
       setAnnouncements(res.data?.data?.announcements || []);
+      return { ok: true };
     } catch (err) {
-      console.warn("Could not load announcements:", err);
+      if (err?.response?.status === 401) {
+        handleSessionExpired();
+        return { ok: false, error: "Session expired." };
+      }
+      return { ok: false, error: err?.response?.data?.message || err?.message || "Could not load announcements." };
     }
   };
 
@@ -2717,8 +2797,13 @@ export function StudentDashboard({ initialTab } = {}) {
     try {
       const res = await apiClient.get("/meetings");
       setMeetings(res.data?.data?.meetings || []);
+      return { ok: true };
     } catch (err) {
-      console.warn("Could not load meetings:", err);
+      if (err?.response?.status === 401) {
+        handleSessionExpired();
+        return { ok: false, error: "Session expired." };
+      }
+      return { ok: false, error: err?.response?.data?.message || err?.message || "Could not load online classes." };
     }
   };
 
@@ -2749,7 +2834,7 @@ export function StudentDashboard({ initialTab } = {}) {
         id: `sub-${Date.now()}`,
         assignmentId: assignmentId,
         assignmentTitle: targetAssignment?.title || "Lesson Assignment",
-        studentId: currentUser.id || "101",
+        studentId: currentUser.id || null,
         studentName: studentName,
         studentClass: academicLevel || "Grade 10A Mathematics",
         submittedContent: content.trim(),
@@ -2814,7 +2899,7 @@ export function StudentDashboard({ initialTab } = {}) {
       try {
         res = await apiClient.post("/ai-exam/scan-grade", {
           examId: activeExam.id,
-          studentId: currentUser.id || 10,
+          studentId: currentUser.id || undefined,
           studentName: studentDisplayName,
           studentEmail: currentUser.email || "",
           extractedAnswers: answersMap,
@@ -2978,7 +3063,7 @@ export function StudentDashboard({ initialTab } = {}) {
           examId: activeExam.id,
           examTitle: activeExam.title || data.examTitle || "Examination",
           answerSheetId: data.answerSheetId || Date.now(),
-          studentId: currentUser.id || 10,
+          studentId: currentUser.id || null,
           studentName: studentDisplayName,
           studentEmail: currentUser.email || "",
           rawScore: rawPct,
@@ -3063,6 +3148,8 @@ export function StudentDashboard({ initialTab } = {}) {
     }
   };
 
+  autoSubmitExamRef.current = handleSubmitExam;
+
   const handlePublishNewExamSession = () => {
     localStorage.setItem("gbs_new_exam_published", "true");
     setNewExamPublished(true);
@@ -3075,7 +3162,10 @@ export function StudentDashboard({ initialTab } = {}) {
     });
   };
 
-  const handleLogout = () => {
+  const handleLogout = async () => {
+    try {
+      await apiClient.post("/auth/logout");
+    } catch { }
     clearAuthStorage();
     sessionStorage.clear();
     navigate("/login/student");
@@ -3234,6 +3324,91 @@ export function StudentDashboard({ initialTab } = {}) {
         }
       >
         <main className="role-main" style={{ padding: 0, maxWidth: "100%" }}>
+          {/* Global Student Search Quick-Jump Panel */}
+          {normalizedQuery && (() => {
+            const matchedTabs = studentMenuItems.filter(
+              (m) => `${m.label} ${m.group || ""} ${m.description || ""}`.toLowerCase().includes(normalizedQuery)
+            );
+            const matchedAssignments = assignments.filter((a) => `${a.title || ""} ${a.description || ""}`.toLowerCase().includes(normalizedQuery)).slice(0, 4);
+            const matchedExams = exams.filter((ex) => `${ex.title || ""} ${ex.subjectName || ""}`.toLowerCase().includes(normalizedQuery)).slice(0, 4);
+            const matchedCourses = availableCourses.filter((c) => `${c.code || ""} ${c.title || ""}`.toLowerCase().includes(normalizedQuery)).slice(0, 4);
+            const matchedBooks = libraryCatalog.filter((b) => `${b.title || ""} ${b.author || ""} ${b.category || ""}`.toLowerCase().includes(normalizedQuery)).slice(0, 4);
+            const totalHits = matchedTabs.length + matchedAssignments.length + matchedExams.length + matchedCourses.length + matchedBooks.length;
+            return (
+              <div style={{ marginBottom: "1rem", padding: "12px 16px", borderRadius: "12px", background: "rgba(15, 23, 42, 0.92)", border: "1px solid rgba(56, 189, 248, 0.35)", color: "#e2e8f0" }}>
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "10px", marginBottom: "8px", flexWrap: "wrap" }}>
+                  <strong style={{ fontSize: "0.86rem", color: "#38bdf8" }}>
+                    🔎 Student Portal Search: "{studentSearchQuery.trim()}" ({totalHits} match{totalHits === 1 ? "" : "es"})
+                  </strong>
+                  <button
+                    type="button"
+                    className="btn-secondary"
+                    style={{ padding: "4px 10px", fontSize: "0.75rem" }}
+                    onClick={() => setStudentSearchQuery("")}
+                  >
+                    ✕ Clear Search
+                  </button>
+                </div>
+                {totalHits === 0 ? (
+                  <p style={{ margin: 0, fontSize: "0.82rem", color: "#94a3b8" }}>No matching tabs, courses, assignments, exams, or library books found.</p>
+                ) : (
+                  <div style={{ display: "flex", flexWrap: "wrap", gap: "8px" }}>
+                    {matchedTabs.slice(0, 6).map((t) => (
+                      <button
+                        key={`st-tab-${t.id}`}
+                        type="button"
+                        onClick={() => { setActiveTab(t.id); setStudentSearchQuery(""); }}
+                        style={{ background: "rgba(56, 189, 248, 0.16)", border: "1px solid rgba(56, 189, 248, 0.45)", color: "#e0f2fe", borderRadius: "8px", padding: "5px 10px", fontSize: "0.78rem", fontWeight: 700, cursor: "pointer" }}
+                      >
+                        {t.icon} {t.label}
+                      </button>
+                    ))}
+                    {matchedCourses.map((c) => (
+                      <button
+                        key={`st-crs-${c.id || c.code}`}
+                        type="button"
+                        onClick={() => { setActiveTab("courses"); setStudentSearchQuery(""); }}
+                        style={{ background: "rgba(16, 185, 129, 0.16)", border: "1px solid rgba(16, 185, 129, 0.45)", color: "#d1fae5", borderRadius: "8px", padding: "5px 10px", fontSize: "0.78rem", fontWeight: 700, cursor: "pointer" }}
+                      >
+                        📚 {c.code} — {c.title}
+                      </button>
+                    ))}
+                    {matchedAssignments.map((a) => (
+                      <button
+                        key={`st-asg-${a.id}`}
+                        type="button"
+                        onClick={() => { setActiveTab("assignments"); setStudentSearchQuery(""); }}
+                        style={{ background: "rgba(59, 130, 246, 0.16)", border: "1px solid rgba(59, 130, 246, 0.45)", color: "#dbeafe", borderRadius: "8px", padding: "5px 10px", fontSize: "0.78rem", fontWeight: 700, cursor: "pointer" }}
+                      >
+                        📝 {a.title}
+                      </button>
+                    ))}
+                    {matchedExams.map((ex) => (
+                      <button
+                        key={`st-ex-${ex.id}`}
+                        type="button"
+                        onClick={() => { setActiveTab("exams"); setStudentSearchQuery(""); }}
+                        style={{ background: "rgba(168, 85, 247, 0.16)", border: "1px solid rgba(168, 85, 247, 0.45)", color: "#f3e8ff", borderRadius: "8px", padding: "5px 10px", fontSize: "0.78rem", fontWeight: 700, cursor: "pointer" }}
+                      >
+                        🎯 {ex.title}
+                      </button>
+                    ))}
+                    {matchedBooks.map((b) => (
+                      <button
+                        key={`st-bk-${b.id}`}
+                        type="button"
+                        onClick={() => { setActiveTab("library"); setStudentSearchQuery(""); }}
+                        style={{ background: "rgba(245, 158, 11, 0.16)", border: "1px solid rgba(245, 158, 11, 0.45)", color: "#fef3c7", borderRadius: "8px", padding: "5px 10px", fontSize: "0.78rem", fontWeight: 700, cursor: "pointer" }}
+                      >
+                        📖 {b.title}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            );
+          })()}
+
           {/* Active Live Class Broadcast Sentinel from Faculty */}
           {activeLiveBroadcast && (
             <div style={{
@@ -5787,7 +5962,7 @@ export function StudentDashboard({ initialTab } = {}) {
                             {daysDiff <= 0 ? "⚡ HAPPENING TODAY — JOIN NOW" : `⏰ REMINDER: Starts in ${daysDiff} day(s) from Teacher Notice`}
                           </span>
                           <span style={{ display: "block", fontSize: "0.72rem", color: "#e2e8f0", marginTop: "2px" }}>
-                            Teacher Note: "Please review week 4 reading notes and prepare questions for the seminar."
+                            {m.description || "Join the live classroom session on time and keep your study notes ready."}
                           </span>
                         </div>
 
@@ -5858,7 +6033,7 @@ export function StudentDashboard({ initialTab } = {}) {
                         </span>
                         <div style={{ marginTop: "8px", display: "flex", gap: "8px" }}>
                           <a
-                            href={formatMeetingUrl(s.meetingUrl, "GBS2026")}
+                            href={formatMeetingUrl(s.meetingUrl, s.passcode || "", s.meetingId || s.id)}
                             target="_blank"
                             rel="noreferrer"
                             className="btn-primary"
@@ -6154,7 +6329,7 @@ export function StudentDashboard({ initialTab } = {}) {
                 <UniversityOperationsPanel
                   mode="STUDENT"
                   currentUser={studentProfile}
-                  onFeedback={(msg) => setFeedback({ type: "success", message: msg })}
+                  onFeedback={handleChildFeedback}
                 />
               </div>
             </div>
@@ -6951,7 +7126,7 @@ export function StudentDashboard({ initialTab } = {}) {
                   }}>
                     <div style={{ display: "flex", alignItems: "center", gap: "12px" }}>
                       <img
-                        src={activePeerChat.photo || "https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=100&h=100&fit=crop"}
+                        src={activePeerChat.photo || "/assets/gbs_crest_badge.jpg"}
                         alt={activePeerChat.firstName}
                         style={{ width: "48px", height: "48px", borderRadius: "10px", objectFit: "cover", border: "2px solid #06b6d4" }}
                       />
@@ -7586,6 +7761,7 @@ export function StudentDashboard({ initialTab } = {}) {
               <SchoolStationeryHubPanel
                 mode="STUDENT"
                 currentUser={studentProfile}
+                externalSearchQuery={studentSearchQuery}
               />
             </div>
           )}
@@ -7594,7 +7770,9 @@ export function StudentDashboard({ initialTab } = {}) {
             <SchoolClinicHubPanel
               mode="STUDENT"
               currentUser={studentProfile}
-              onFeedback={(msg) => setFeedback({ type: "success", message: msg })}
+              onFeedback={handleChildFeedback}
+              searchQuery={studentSearchQuery}
+              onUnauthorized={handleSessionExpired}
             />
           )}
         </main>
@@ -8389,7 +8567,7 @@ export function StudentDashboard({ initialTab } = {}) {
               marginBottom: "20px"
             }}>
               <img
-                src={candidatePeer.photo || "https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=100&h=100&fit=crop"}
+                src={candidatePeer.photo || "/assets/gbs_crest_badge.jpg"}
                 alt={candidatePeer.firstName}
                 style={{ width: "64px", height: "64px", borderRadius: "12px", objectFit: "cover", border: "2px solid #06b6d4" }}
               />
@@ -8404,7 +8582,7 @@ export function StudentDashboard({ initialTab } = {}) {
                   {candidatePeer.currentClass || candidatePeer.classCode}
                 </div>
                 <div style={{ fontSize: "0.75rem", color: "#34d399", marginTop: "3px" }}>
-                  📞 {candidatePeer.registeredMobile || candidatePeer.phone || "+233-24-000-0000"}
+                  🔒 {candidatePeer.registeredMobile || "Protected Institutional Study Peer"}
                 </div>
               </div>
             </div>
@@ -8738,7 +8916,7 @@ export function StudentDashboard({ initialTab } = {}) {
 
               <div style={{ display: "flex", gap: "10px", alignItems: "center" }}>
                 <a
-                  href={formatMeetingUrl(activeJoinedMeeting.meetingUrl, activeJoinedMeeting.passcode || "GBS2026", activeJoinedMeeting.meetingId || "84939201849")}
+                  href={formatMeetingUrl(activeJoinedMeeting.meetingUrl, activeJoinedMeeting.passcode || "", activeJoinedMeeting.meetingId || activeJoinedMeeting.id)}
                   target="_blank"
                   rel="noreferrer"
                   style={{
@@ -8922,7 +9100,7 @@ export function StudentDashboard({ initialTab } = {}) {
                 {/* Remote Peer Stream */}
                 <div style={{ background: "#020617", border: "1.5px solid rgba(255, 255, 255, 0.15)", borderRadius: "14px", position: "relative", overflow: "hidden", display: "flex", alignItems: "center", justifyContent: "center" }}>
                   <img
-                    src={activePeerVideoCall.photo || "https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=400&h=400&fit=crop"}
+                    src={activePeerVideoCall.photo || "/assets/gbs_crest_badge.jpg"}
                     alt={activePeerVideoCall.firstName}
                     style={{ width: "100%", height: "100%", objectFit: "cover", filter: isPeerCameraOff ? "none" : "none" }}
                   />
@@ -9362,8 +9540,8 @@ export function StudentDashboard({ initialTab } = {}) {
         amount={selectedFeeInvoiceTarget?.balanceDue || (feeBalance > 0 ? feeBalance : null)}
         currency={activeCurrency.code || "GHS"}
         title={selectedFeeInvoiceTarget?.title || studentFeeStatement?.feeSummary?.feeDescription || "Student School Fees & Bills Self-Payment"}
-        studentId={studentFeeStatement?.student?.id || currentUser?.id || "3"}
-        studentIdentifier={String(studentFeeStatement?.student?.studentCode || studentFeeStatement?.student?.id || currentUser?.id || "3")}
+        studentId={studentFeeStatement?.student?.id || currentUser?.id || null}
+        studentIdentifier={String(studentFeeStatement?.student?.studentCode || studentFeeStatement?.student?.id || currentUser?.id || "")}
         studentName={studentFeeStatement?.student?.fullName || `${currentUser?.firstName || ""} ${currentUser?.lastName || ""}`.trim() || "Student"}
         onSuccess={({ transaction, receipt }) => {
           loadVerifiedStudentFees();

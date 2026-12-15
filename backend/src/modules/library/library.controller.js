@@ -22,7 +22,7 @@ async function getById(req, res, next) {
   try {
     const tenantId = extractTenantId(req);
     const result = await libraryService.getBookById(req.params.id, tenantId);
-    return res.status(result.success ? 200 : 404).json(result);
+    return res.status(result.success ? 200 : (result.statusCode || 404)).json(result);
   } catch (error) {
     return next(error);
   }
@@ -32,7 +32,7 @@ async function create(req, res, next) {
   try {
     const tenantId = extractTenantId(req);
     const result = await libraryService.createBook(req.body, tenantId);
-    return res.status(result.success ? 201 : 400).json(result);
+    return res.status(result.success ? 201 : (result.statusCode || 400)).json(result);
   } catch (error) {
     return next(error);
   }
@@ -42,7 +42,7 @@ async function update(req, res, next) {
   try {
     const tenantId = extractTenantId(req);
     const result = await libraryService.updateBook(req.params.id, req.body, tenantId);
-    return res.status(result.success ? 200 : 400).json(result);
+    return res.status(result.success ? 200 : (result.statusCode || 400)).json(result);
   } catch (error) {
     return next(error);
   }
@@ -52,7 +52,7 @@ async function remove(req, res, next) {
   try {
     const tenantId = extractTenantId(req);
     const result = await libraryService.deleteBook(req.params.id, tenantId);
-    return res.status(result.success ? 200 : 400).json(result);
+    return res.status(result.success ? 200 : (result.statusCode || 400)).json(result);
   } catch (error) {
     return next(error);
   }
@@ -73,7 +73,7 @@ async function borrow(req, res, next) {
         }
       : (req.body || {});
     const result = await libraryService.borrowBook(payload, tenantId);
-    return res.status(result.success ? 201 : 400).json(result);
+    return res.status(result.success ? 201 : (result.statusCode || 400)).json(result);
   } catch (error) {
     return next(error);
   }

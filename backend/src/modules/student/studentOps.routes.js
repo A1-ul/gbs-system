@@ -9,7 +9,7 @@ const { readPersistentStore, writePersistentStore } = require('../../core/databa
 const prisma = require('../../core/database/prisma.client');
 const { AppError } = require('../../middleware/error.middleware');
 
-const STUDENT_OPS_ROLES = ['STUDENT', 'ADMIN', 'SUPER_ADMIN', 'HEADMASTER', 'PRINCIPAL', 'TEACHER', 'DEVELOPER'];
+const STUDENT_OPS_ROLES = ['STUDENT', 'ADMIN', 'SUPER_ADMIN', 'HEADMASTER', 'PRINCIPAL', 'CHANCELLOR', 'TEACHER', 'DEVELOPER'];
 
 function getTenantBucket(store, tenantId) {
   const map = store && typeof store.studentOpsByTenant === 'object' && store.studentOpsByTenant
@@ -120,8 +120,7 @@ router.get('/workspace', restrictTo(...STUDENT_OPS_ROLES), async (req, res, next
           id: true,
           firstName: true,
           lastName: true,
-          phone: true,
-          classEnrollments: {
+          studentEnrollments: {
             where: { status: 'ACTIVE' },
             include: { class: { select: { name: true, code: true } } },
             take: 1
@@ -135,7 +134,7 @@ router.get('/workspace', restrictTo(...STUDENT_OPS_ROLES), async (req, res, next
       classmates = dbStudents
         .filter((s) => Number(s.id) !== uid)
         .map((s) => {
-          const activeCls = s.classEnrollments?.[0]?.class || null;
+          const activeCls = s.studentEnrollments?.[0]?.class || null;
           const idxCode = `GBS-STU-${tid}-${s.id}`;
           return {
             id: String(s.id),
@@ -146,7 +145,8 @@ router.get('/workspace', restrictTo(...STUDENT_OPS_ROLES), async (req, res, next
             lastName: s.lastName || '',
             currentClass: activeCls?.name || 'Enrolled Cohort',
             classCode: activeCls?.code || 'COHORT',
-            registeredMobile: s.phone || '',
+            // Strict student privacy: never expose fellow minors' personal phone numbers in peer directory
+            registeredMobile: '',
             photo: photoMap[`${tid}_${s.id}`]?.photoDataUrl || null
           };
         });
@@ -155,7 +155,7 @@ router.get('/workspace', restrictTo(...STUDENT_OPS_ROLES), async (req, res, next
     try {
       const dbAlumni = await prisma.user.findMany({
         where: { tenantId: tid, role: 'ALUMNI', isDeleted: false },
-        select: { id: true, firstName: true, lastName: true, email: true, createdAt: true },
+        select: { id: true, firstName: true, lastName: true, createdAt: true },
         take: 60,
         orderBy: { id: 'desc' }
       });
@@ -163,7 +163,7 @@ router.get('/workspace', restrictTo(...STUDENT_OPS_ROLES), async (req, res, next
         id: String(a.id),
         userId: a.id,
         name: `${a.firstName || ''} ${a.lastName || ''}`.trim() || 'Graduate Alumnus',
-        email: a.email || '',
+        // Privacy-safe directory: do not broadcast personal alumni emails to students
         graduatingYear: new Date(a.createdAt || Date.now()).getFullYear(),
         degree: 'Institutional Graduate',
         program: 'Verified Alumni Member',
@@ -175,7 +175,7 @@ router.get('/workspace', restrictTo(...STUDENT_OPS_ROLES), async (req, res, next
     try {
       const dbSubjects = await prisma.subject.findMany({
         where: {
-          tenantId: tid,
+          class: { tenantId: tid },
           ...(enrolledClassId ? { classId: enrolledClassId } : {})
         },
         include: {
@@ -198,8 +198,9 @@ router.get('/workspace', restrictTo(...STUDENT_OPS_ROLES), async (req, res, next
     } catch { }
 
     const photoMap = store.userIdCardPhotos && typeof store.userIdCardPhotos === 'object' ? store.userIdCardPhotos : {};
-    const photoKey = `${tid}_${String(req.user?.email || req.user?.id || '').trim().toLowerCase()}`;
-    const savedPhoto = photoMap[photoKey]?.photoDataUrl || null;
+    const emailPhotoKey = `${tid}_${String(req.user?.email || '').trim().toLowerCase()}`;
+    const idPhotoKey = `${tid}_${String(req.user?.id || '').trim()}`;
+    const savedPhoto = photoMap[emailPhotoKey]?.photoDataUrl || photoMap[idPhotoKey]?.photoDataUrl || null;
 
     const myMentorshipRequests = tenantBucket.mentorshipRequests.filter(
       (r) => String(r.studentUserId || '') === String(req.user?.id || '')
@@ -278,64 +279,98 @@ router.put('/saved-meetings', restrictTo(...STUDENT_OPS_ROLES), (req, res, next)
 /* ============================================================================
    4. REAL STUDENT-TO-STUDENT PEER CHAT (TENANT-SCOPED, NO SIMULATED BOT)
 ============================================================================ */
-router.get('/peer-chats/:peerId', restrictTo(...STUDENT_OPS_ROLES), (req, res, next) => {
-  const peerId = String(req.params.peerId || '').trim();
-  if (!peerId) {
-    return next(new AppError('peerId is required.', 400));
+router.get('/peer-chats/:peerId', restrictTo(...STUDENT_OPS_ROLES), async (req, res, next) => {
+  try {
+    const peerId = String(req.params.peerId || '').trim();
+    if (!peerId) {
+      return next(new AppError('peerId is required.', 400));
+    }
+    if (String(req.user?.id || '') === peerId) {
+      return next(new AppError('Cannot open a peer chat thread with yourself.', 400));
+    }
+    const tid = parseInt(req.tenantId || req.user?.tenantId || 1, 10) || 1;
+    if (/^\d+$/.test(peerId)) {
+      const peerUser = await prisma.user.findFirst({
+        where: { id: parseInt(peerId, 10), tenantId: tid, isDeleted: false },
+        select: { id: true }
+      }).catch(() => null);
+      if (!peerUser) {
+        return next(new AppError(`Peer user '${peerId}' was not found in your institution.`, 404));
+      }
+    }
+    const store = readPersistentStore();
+    const bucket = getTenantBucket(store, tid);
+    const key = makePeerThreadKey(req.user?.id, peerId);
+    const messages = Array.isArray(bucket.peerThreads[key]) ? bucket.peerThreads[key] : [];
+    return res.status(200).json({
+      status: 'success',
+      results: messages.length,
+      data: { threadKey: key, messages }
+    });
+  } catch (err) {
+    return next(err);
   }
-  const store = readPersistentStore();
-  const bucket = getTenantBucket(store, req.tenantId);
-  const key = makePeerThreadKey(req.user?.id, peerId);
-  const messages = Array.isArray(bucket.peerThreads[key]) ? bucket.peerThreads[key] : [];
-  return res.status(200).json({
-    status: 'success',
-    results: messages.length,
-    data: { threadKey: key, messages }
-  });
 });
 
-router.post('/peer-chats/:peerId/messages', restrictTo(...STUDENT_OPS_ROLES), (req, res, next) => {
-  const peerId = String(req.params.peerId || '').trim();
-  const text = String(req.body?.text || '').trim();
-  const attachment = req.body?.attachment && typeof req.body.attachment === 'object' ? req.body.attachment : null;
-  if (!peerId) {
-    return next(new AppError('peerId is required.', 400));
+router.post('/peer-chats/:peerId/messages', restrictTo(...STUDENT_OPS_ROLES), async (req, res, next) => {
+  try {
+    const peerId = String(req.params.peerId || '').trim();
+    const text = String(req.body?.text || '').trim();
+    const attachment = req.body?.attachment && typeof req.body.attachment === 'object' ? req.body.attachment : null;
+    if (!peerId) {
+      return next(new AppError('peerId is required.', 400));
+    }
+    if (String(req.user?.id || '') === peerId) {
+      return next(new AppError('Cannot send a peer message to yourself.', 400));
+    }
+    if (!text && !attachment) {
+      return next(new AppError('Message text or attachment is required.', 400));
+    }
+    const tid = parseInt(req.tenantId || req.user?.tenantId || 1, 10) || 1;
+    if (/^\d+$/.test(peerId)) {
+      const peerUser = await prisma.user.findFirst({
+        where: { id: parseInt(peerId, 10), tenantId: tid, isDeleted: false },
+        select: { id: true }
+      }).catch(() => null);
+      if (!peerUser) {
+        return next(new AppError(`Peer user '${peerId}' was not found in your institution.`, 404));
+      }
+    }
+
+    const now = new Date();
+    const msg = {
+      id: `PCHAT-${Date.now()}-${Math.floor(100 + Math.random() * 899)}`,
+      tenantId: tid,
+      senderUserId: String(req.user?.id || ''),
+      senderName: resolveActorName(req.user),
+      recipientUserId: peerId,
+      text: text || (attachment ? `[Attached File: ${attachment.name || 'Document'}]` : ''),
+      attachment: attachment ? {
+        name: String(attachment.name || 'Attachment').slice(0, 180),
+        type: String(attachment.type || '').slice(0, 80),
+        size: attachment.size || null
+      } : null,
+      timestamp: now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+      createdAt: now.toISOString()
+    };
+
+    const key = makePeerThreadKey(req.user?.id, peerId);
+    let threadMessages = [];
+    mutateTenantBucket(tid, (bucket) => {
+      const prev = Array.isArray(bucket.peerThreads[key]) ? bucket.peerThreads[key] : [];
+      threadMessages = [...prev, msg].slice(-200);
+      bucket.peerThreads[key] = threadMessages;
+    });
+
+    emitTenantEvent(req, 'student:peer_chat_message', { threadKey: key, message: msg });
+    return res.status(201).json({
+      status: 'success',
+      message: 'Peer message sent and saved.',
+      data: { message: msg, messages: threadMessages }
+    });
+  } catch (err) {
+    return next(err);
   }
-  if (!text && !attachment) {
-    return next(new AppError('Message text or attachment is required.', 400));
-  }
-
-  const now = new Date();
-  const msg = {
-    id: `PCHAT-${Date.now()}-${Math.floor(100 + Math.random() * 899)}`,
-    tenantId: req.tenantId,
-    senderUserId: String(req.user?.id || ''),
-    senderName: resolveActorName(req.user),
-    recipientUserId: peerId,
-    text: text || (attachment ? `[Attached File: ${attachment.name || 'Document'}]` : ''),
-    attachment: attachment ? {
-      name: String(attachment.name || 'Attachment').slice(0, 180),
-      type: String(attachment.type || '').slice(0, 80),
-      size: attachment.size || null
-    } : null,
-    timestamp: now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-    createdAt: now.toISOString()
-  };
-
-  const key = makePeerThreadKey(req.user?.id, peerId);
-  let threadMessages = [];
-  mutateTenantBucket(req.tenantId, (bucket) => {
-    const prev = Array.isArray(bucket.peerThreads[key]) ? bucket.peerThreads[key] : [];
-    threadMessages = [...prev, msg].slice(-200);
-    bucket.peerThreads[key] = threadMessages;
-  });
-
-  emitTenantEvent(req, 'student:peer_chat_message', { threadKey: key, message: msg });
-  return res.status(201).json({
-    status: 'success',
-    message: 'Peer message sent and saved.',
-    data: { message: msg, messages: threadMessages }
-  });
 });
 
 router.post('/peer-chats/archive', restrictTo(...STUDENT_OPS_ROLES), (req, res, next) => {
@@ -416,8 +451,12 @@ router.post('/mentorship-requests', restrictTo(...STUDENT_OPS_ROLES), (req, res,
 router.post('/notify-parent-fees', restrictTo(...STUDENT_OPS_ROLES), async (req, res, next) => {
   try {
     const tid = parseInt(req.tenantId || req.user?.tenantId || 1, 10) || 1;
-    const outstandingAmount = Number(req.body?.outstandingAmount || 0);
-    const currencyCode = String(req.body?.currencyCode || 'GHS').trim();
+    const rawAmount = req.body?.outstandingAmount ?? 0;
+    const outstandingAmount = Number(rawAmount);
+    if (!Number.isFinite(outstandingAmount) || outstandingAmount < 0) {
+      return next(new AppError('outstandingAmount must be a valid non-negative number.', 400));
+    }
+    const currencyCode = String(req.body?.currencyCode || 'GHS').trim().toUpperCase();
     const stuName = resolveActorName(req.user);
     const now = new Date().toISOString();
 
@@ -426,7 +465,7 @@ router.post('/notify-parent-fees', restrictTo(...STUDENT_OPS_ROLES), async (req,
       try {
         const links = await prisma.parentStudentLink.findMany({
           where: { tenantId: tid, studentId: Number(req.user.id) },
-          include: { parent: { select: { id: true, firstName: true, lastName: true, email: true, phone: true } } }
+          include: { parent: { select: { id: true, firstName: true, lastName: true, email: true } } }
         });
         linkedParents = links.map((l) => l.parent).filter(Boolean);
       } catch { }

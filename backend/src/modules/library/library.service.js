@@ -123,6 +123,9 @@ async function getBookById(id, tenantId = 1) {
     await ensureLibraryTables();
     const tid = parseInt(tenantId, 10) || 1;
     const bid = parseInt(id, 10);
+    if (!Number.isInteger(bid) || bid <= 0) {
+      return { success: false, statusCode: 400, message: 'Valid numeric book ID is required.', data: null };
+    }
     const books = await prisma.$queryRawUnsafe(
       'SELECT * FROM library_books WHERE id = $1 AND tenant_id = $2',
       bid,
@@ -130,7 +133,7 @@ async function getBookById(id, tenantId = 1) {
     );
 
     if (!books || books.length === 0) {
-      return failure('Book not found');
+      return { success: false, statusCode: 404, message: 'Book not found', data: null };
     }
     return success(books[0]);
   } catch (error) {
@@ -171,6 +174,9 @@ async function updateBook(id, payload, tenantId = 1) {
     await ensureLibraryTables();
     const tid = parseInt(tenantId, 10) || 1;
     const bid = parseInt(id, 10);
+    if (!Number.isInteger(bid) || bid <= 0) {
+      return { success: false, statusCode: 400, message: 'Valid numeric book ID is required.', data: null };
+    }
     const { title, author, category, shelfLocation, totalCopies } = payload;
 
     const existing = await prisma.$queryRawUnsafe(
@@ -180,7 +186,7 @@ async function updateBook(id, payload, tenantId = 1) {
     );
 
     if (!existing || existing.length === 0) {
-      return failure('Book not found');
+      return { success: false, statusCode: 404, message: 'Book not found', data: null };
     }
 
     const updated = await prisma.$queryRawUnsafe(`
@@ -207,11 +213,17 @@ async function deleteBook(id, tenantId = 1) {
     await ensureLibraryTables();
     const tid = parseInt(tenantId, 10) || 1;
     const bid = parseInt(id, 10);
-    await prisma.$queryRawUnsafe(
-      'DELETE FROM library_books WHERE id = $1 AND tenant_id = $2',
+    if (!Number.isInteger(bid) || bid <= 0) {
+      return { success: false, statusCode: 400, message: 'Valid numeric book ID is required.', data: null };
+    }
+    const deleted = await prisma.$queryRawUnsafe(
+      'DELETE FROM library_books WHERE id = $1 AND tenant_id = $2 RETURNING id',
       bid,
       tid
     );
+    if (!deleted || deleted.length === 0) {
+      return { success: false, statusCode: 404, message: 'Book not found in this institution catalog.', data: null };
+    }
     return success({ id: bid }, 'Book removed from catalog');
   } catch (error) {
     if (logger.error) logger.error('LIBRARY_DELETE_BOOK_ERROR', { error: error.message });
@@ -226,8 +238,11 @@ async function borrowBook(payload, tenantId = 1) {
     const { bookId, borrowerId, borrowerName, borrowerRole, dueDays, studentIdCode, classLevel, contactPhone } = payload;
 
     const bid = parseInt(bookId, 10);
+    if (!Number.isInteger(bid) || bid <= 0) {
+      return { success: false, statusCode: 400, message: 'Valid numeric bookId is required.', data: null };
+    }
     const uid = parseInt(borrowerId, 10) || 1;
-    const days = parseInt(dueDays, 10) || 14;
+    const days = Math.max(1, Math.min(90, parseInt(dueDays, 10) || 14));
 
     const books = await prisma.$queryRawUnsafe(
       'SELECT * FROM library_books WHERE id = $1 AND tenant_id = $2',
@@ -236,12 +251,12 @@ async function borrowBook(payload, tenantId = 1) {
     );
 
     if (!books || books.length === 0) {
-      return failure('Book not found in catalog');
+      return { success: false, statusCode: 404, message: 'Book not found in catalog', data: null };
     }
 
     const book = books[0];
     if (book.available_copies <= 0) {
-      return failure('No copies currently available for borrow');
+      return { success: false, statusCode: 409, message: 'No copies currently available for borrow', data: null };
     }
 
     const dueDate = new Date();
@@ -254,8 +269,9 @@ async function borrowBook(payload, tenantId = 1) {
     `, tid, bid, uid, borrowerName || 'Student Borrower', borrowerRole || 'STUDENT', dueDate, studentIdCode || `GBS-STU-${uid}`, classLevel || 'General', contactPhone || '');
 
     await prisma.$executeRawUnsafe(
-      'UPDATE library_books SET available_copies = available_copies - 1, updated_at = NOW() WHERE id = $1',
-      bid
+      'UPDATE library_books SET available_copies = GREATEST(0, available_copies - 1), updated_at = NOW() WHERE id = $1 AND tenant_id = $2',
+      bid,
+      tid
     );
 
     return success(loan[0], 'Book checked out successfully');
@@ -310,11 +326,19 @@ async function returnBook(loanId, tenantId = 1, enforceBorrowerId = null) {
     `, fine, lid, tid);
 
     await prisma.$executeRawUnsafe(
-      'UPDATE library_books SET available_copies = available_copies + 1, updated_at = NOW() WHERE id = $1',
-      loan.book_id
+      'UPDATE library_books SET available_copies = available_copies + 1, updated_at = NOW() WHERE id = $1 AND tenant_id = $2',
+      loan.book_id,
+      tid
     );
 
-    return success(updated[0], fine > 0 ? `Book returned. Overdue fine calculated: GH₵ ${fine.toFixed(2)}` : 'Book returned successfully with zero fines');
+    let currencySymbol = 'GH₵';
+    try {
+      const currencyService = require('../currency/currency.service');
+      const cur = await currencyService.getTenantCurrency(tid);
+      if (cur?.currencySymbol || cur?.symbol) currencySymbol = cur.currencySymbol || cur.symbol;
+    } catch { }
+
+    return success(updated[0], fine > 0 ? `Book returned. Overdue fine calculated: ${currencySymbol} ${fine.toFixed(2)}` : 'Book returned successfully with zero fines');
   } catch (error) {
     if (logger.error) logger.error('LIBRARY_RETURN_BOOK_ERROR', { error: error.message });
     return failure('Failed to process return');
