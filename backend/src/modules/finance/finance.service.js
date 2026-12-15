@@ -934,7 +934,12 @@ const getLoanApplications = async (tenantId, actorUser = null) => {
   const fullReviewRoles = new Set(['SUPER_ADMIN', 'ADMIN', 'HEADMASTER', 'PRINCIPAL', 'CHANCELLOR', 'ACCOUNTANT', 'HR', 'DEVELOPER']);
   let whereBorrowerIds = userIds;
   if (!fullReviewRoles.has(role)) {
-    const ownId = parseInt(actorUser?.id, 10);
+    let ownId = parseInt(actorUser?.id, 10);
+    if ((!Number.isInteger(ownId) || !userIds.includes(ownId)) && actorUser?.email) {
+      const emailLower = String(actorUser.email).trim().toLowerCase();
+      const matched = tenantUsers.find((u) => String(u.email || '').trim().toLowerCase() === emailLower);
+      if (matched) ownId = matched.id;
+    }
     if (!Number.isInteger(ownId) || !userIds.includes(ownId)) return [];
     whereBorrowerIds = [ownId];
   }
@@ -953,20 +958,6 @@ const getLoanApplications = async (tenantId, actorUser = null) => {
 
 const createLoanApplication = async (tenantId, data, actorUser = null) => {
   const tid = parseInt(tenantId, 10) || 1;
-  const role = String(actorUser?.role || '').trim().toUpperCase();
-  const adminRoles = new Set(['SUPER_ADMIN', 'ADMIN', 'HEADMASTER', 'PRINCIPAL', 'CHANCELLOR', 'ACCOUNTANT', 'HR', 'DEVELOPER']);
-  const requestedBorrowerId = data.borrowerId ? parseInt(data.borrowerId, 10) : parseInt(actorUser?.id, 10);
-  const borrowerId = adminRoles.has(role) ? requestedBorrowerId : parseInt(actorUser?.id, 10);
-  if (!Number.isInteger(borrowerId) || borrowerId <= 0) {
-    throw new AppError('Valid borrowerId is required for loan application.', 400);
-  }
-  const borrower = await prisma.user.findFirst({
-    where: { id: borrowerId, tenantId: tid, isDeleted: false },
-    select: { id: true }
-  });
-  if (!borrower) {
-    throw new AppError(`Borrower #${borrowerId} does not belong to institution #${tid}.`, 403);
-  }
   const amountRequested = parseFloat(data.amountRequested);
   if (Number.isNaN(amountRequested) || amountRequested <= 0) {
     throw new AppError('Loan amountRequested must be a positive number.', 400);
@@ -978,6 +969,31 @@ const createLoanApplication = async (tenantId, data, actorUser = null) => {
   const interestRate = data.interestRate !== undefined ? parseFloat(data.interestRate) : 10.5;
   if (!Number.isFinite(interestRate) || interestRate < 0 || interestRate > 100) {
     throw new AppError('Loan interestRate must be between 0 and 100.', 400);
+  }
+
+  const role = String(actorUser?.role || '').trim().toUpperCase();
+  const adminRoles = new Set(['SUPER_ADMIN', 'ADMIN', 'HEADMASTER', 'PRINCIPAL', 'CHANCELLOR', 'ACCOUNTANT', 'HR', 'DEVELOPER']);
+  const requestedBorrowerId = data.borrowerId ? parseInt(data.borrowerId, 10) : parseInt(actorUser?.id, 10);
+  let borrowerId = adminRoles.has(role) ? requestedBorrowerId : parseInt(actorUser?.id, 10);
+  let borrower = null;
+  if (Number.isInteger(borrowerId) && borrowerId > 0) {
+    borrower = await prisma.user.findFirst({
+      where: { id: borrowerId, tenantId: tid, isDeleted: false },
+      select: { id: true }
+    });
+  }
+  if (!borrower && !data.borrowerId && actorUser?.email) {
+    borrower = await prisma.user.findFirst({
+      where: { tenantId: tid, email: { equals: String(actorUser.email).trim(), mode: 'insensitive' }, isDeleted: false },
+      select: { id: true }
+    });
+    if (borrower) borrowerId = borrower.id;
+  }
+  if (!Number.isInteger(borrowerId) || borrowerId <= 0) {
+    throw new AppError('Valid borrowerId is required for loan application.', 400);
+  }
+  if (!borrower) {
+    throw new AppError(`Borrower #${borrowerId} does not belong to institution #${tid}.`, 403);
   }
   return await prisma.loanApplication.create({
     data: {
