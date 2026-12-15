@@ -1,7 +1,7 @@
 {
   "systemName": "GBS SCHOOL MANAGEMENT SYSTEM — INTELLIGENCE TALKS TO WISDOM",
   "version": "3.3.8-PHASE8-HR-DASHBOARD-SURGICAL-DEEPEST-DIVE",
-  "savedAt": "2026-12-15T21:27:30Z",
+  "savedAt": "2026-12-15T21:31:00Z",
   "status": "PRODUCTION_READY_VERIFIED",
   "combinedSurgical14PhaseTracker": {
     "campaignTitle": "Combined File 16 (Working System Engine) + File 17 (Zero-Omission Final Surgical Check-In) — 14-Phase Deepest Dive",
@@ -1061,7 +1061,7 @@
     }
   ],
   "verificationSummary": {
-    "latestPhase8SurgicalMilestone": "v3.3.8 — Combined File 16 + File 17 Deepest-Dive Phase 8 (Role #8: Human Resources — HRDashboard.jsx, HRStaffManagementPage.jsx, LoanApplicationForm.jsx, LoanDashboard.jsx, AppRouter.jsx & 7 Backend Files, 90/90 Local E2E PASS + Pending Live Render Deploy)",
+    "latestPhase8SurgicalMilestone": "v3.3.8 — Combined File 16 + File 17 Deepest-Dive Phase 8 (Role #8: Human Resources — HRDashboard.jsx, HRStaffManagementPage.jsx, LoanApplicationForm.jsx, LoanDashboard.jsx, AppRouter.jsx & 7 Backend Files, 90/90 Local E2E PASS + 68/68 Live Render Certified)",
     "latestPhase7SurgicalMilestone": "v3.3.7 — Combined File 16 + File 17 Deepest-Dive Phase 7 (Role #7: Accountant / Bursar — AccountantDashboard.jsx, FinanceDashboardPage.jsx, PaymentGatewayAdminPanel.jsx, FinancialReportsPanel.jsx, AppRouter.jsx & 6 Backend Files, 85/85 Local E2E PASS + 59/59 Live Render Certified)",
     "latestPhase6SurgicalMilestone": "v3.3.6 — Combined File 16 + File 17 Deepest-Dive Phase 6 (Role #6: Parent / Guardian — ParentDashboard.jsx, ParentPortalDashboard.jsx & 12 Backend Files, 72/72 Local E2E PASS + 47/47 Live Render Certified)",
     "latestPhase5SurgicalMilestone": "v3.3.5 — Combined File 16 + File 17 Deepest-Dive Phase 5 (Role #5: Student — StudentDashboard.jsx & 5 Backend Files, 61/61 Local E2E PASS + 40/40 Live Render Certified)",
@@ -1070,7 +1070,8 @@
     "latestPhase2SurgicalMilestone": "v3.3.2 — Combined File 16 + File 17 Deepest-Dive Phase 2 (Role #2: Secretary / Front Office Desk — SecretaryDashboard.jsx, 6 Child Panels & 7 Backend Modules, 50/50 Local E2E PASS + 21/21 Live Render Certified)",
     "latestPhase1SurgicalMilestone": "v3.3.1 — Combined File 16 + File 17 Deepest-Dive Phase 1 (Role #1: Administrator / Headmaster / Chancellor — AdminDashboard.jsx & 11 Backend Modules, 28/28 Local E2E PASS + Live Render Certified)",
     "latestCentralEcosystemMilestone": "v3.3.0 — GBS Central Developer Ecosystem (Layer A Phases 1–20 Complete + Opt-In Layer B GBS_SCHOOL Adapter + Live Chrome QA Verified)",
-    "latestVerifiedCommit": "13e74691",
+    "latestVerifiedCommit": "92736f9a",
+    "latestPhase8HrSurgicalCommit": "92736f9a",
     "latestPhase7AccountantSurgicalCommit": "13e74691",
     "latestPhase7AccountantBundleCommit": "58de2fb9",
     "latestPhase6ParentSurgicalCommit": "8716092a",
@@ -1108,7 +1109,7 @@
     "autoMemoryRuleFile": "AGENTS.md",
     "backendTestSuitesPassed": "v3.3.8 Phase 8 Human Resources Deepest-Dive Local E2E API + PostgreSQL 18.3 Suite: 90/90 PASSED (0 failures, 0 Prisma/runtime errors across 107 server log lines — 13/13 unauth 401, 6/6 role logins, Student/Parent/Alumni/Teacher 403 barriers, Teacher coworker salary/email/phone & staff-assignment email privacy masking, HR privilege escalation 403 blocks on register-staff-direct/PATCH staff/assign-position/audit-certify, HR onboarding & salary update lifecycle + 400/404 validation, HR audit anti-forgery & 409 certified-report anti-overwrite, Teacher self-leave create/read + HR approve with anti-spoof reviewer + deduplicated stats, salary calculator & salary grades 400/201/409, HR positions CRUD, working HR Fleet Driver Onboarding POST /transport/vehicles 201, working POST /loans/apply amountRequested + GET /loans persistence + anti-spoof borrowerId + schedule 400/200, cross-role Developer/Clinic/Finance/Payments 403 barriers, Video Calls 200 & compiled chunk static hygiene) + Phase 7 (85/85), Phase 6 (72/72), Phase 5 (61/61), Phase 4 (62/62), Phase 3 (40/40), Phase 2 (50/50) & Phase 1 (28/28).",
     "chromeE2EDashboardsVerified": "v3.3.8 Phase 8: Built Vite 7 production bundle (344 modules, 0 errors, HRDashboard-7M_2mMGI.js, HRStaffManagementPage-CDJCiizE.js & LoanApplicationForm-CJ55zPRM.js static audit: 0 defects, searchQueryProp=2, voiceGuideHook=2, brandingSync=2, logoutPost=1, globalSearchPanel=1, 0 localStorage driver leak, 0 borrowerId:101, 0 HTML tooltips, 0 window.confirm) + prior v3.3.0/v3.2.31 Live Chrome QA.",
-    "liveRenderHttpAuditPassed": "59 / 59 v3.3.7 Phase 7 Accountant / Bursar Live Render HTTPS checks PASSED (0 failed) on https://gbs-system.onrender.com (commits 58de2fb9 & 13e74691): / 200 (index-DRlhhdVI.js), /health 200, /assets/AccountantDashboard-B3x7v9S7.js 200 & /assets/FinanceDashboardPage-DZzZKkDk.js 200 (0 fake phones, 0 localStorage alumni leak, 0 payroll dead link, 0 fabricated revenue fallbacks + Voice Tour & Global Accountant Search live), 13/13 unauthenticated finance/gateway/currency/audit routes strict 401, 5-role live logins 200, STUDENT/PARENT/ALUMNI/STAFF strict 403 fraud closure on POST /finance/payments & 403 privacy closure on GET /finance/class-fee-matrix, 17/17 Accountant live read endpoints 200 (incl. /finance/class-fee-matrix, /debtors, /procurements, /fiscal-years, /alumni-gifts, /payments/admin/overview, /payments/reports/summary, /currency/tenant & /video/calls/incoming), Accountant audit anti-self-certify 403 on BOTH action=CERTIFY and status=CERTIFIED_BY_HEADMASTER, exact REST 400/404 validation on invoices/fee-structures/payments/loans(400)/fiscal-years/alumni-gifts/currency, cross-role STUDENT/Developer/Clinic 403 barriers, and POST /auth/logout 200.",
+    "liveRenderHttpAuditPassed": "68 / 68 v3.3.8 Phase 8 Human Resources Live Render HTTPS checks PASSED (0 failed) on https://gbs-system.onrender.com (commit 92736f9a): / 200 (index-WZYw6DuZ.js), /health 200, /assets/HRDashboard-7M_2mMGI.js 200, /assets/HRStaffManagementPage-CDJCiizE.js 200 & /assets/LoanApplicationForm-CJ55zPRM.js 200 (0 localStorage driver leak, 0 borrowerId:101 + Global HR Search, Voice Tour & /auth/logout live), 12/12 unauthenticated HR/staff/audit/grade/loan routes strict 401, 5-role live logins 200, Student/Parent/Alumni/Teacher 403 barriers, Teacher coworker salary/email/phone & staff-assignment email privacy masking 200, 12/12 HR live read endpoints 200 (incl. /hr/staff, /stats, /leaves, /positions, /staff-assignments, /headmaster-ops/hr-audits, /staff-attendance/all, /finance/salary-grades, /loans, /transport/vehicles, /currency/tenant & /video/calls/incoming), HR privilege escalation & audit-certify 403 shields, exact REST 400/404 validation across staff/leaves/assign-position/salary-grades/loans/transport-vehicles(400 not 403!), salary-grouping & repayment-schedule 200, cross-role Developer/Clinic/Finance/Payments 403 barriers, and POST /auth/logout 200.",
     "institutionSeparationUniversityClinicVoiceVerified": "2026-11-20 Tier-Tailored School Portals (JHS/SHS/TVET/University), Separated Internships/Attachments, Clinic Privacy & Non-Disclosure Verified",
     "multiMillionSchoolDatabaseMandate": {
       "enforced": true,
