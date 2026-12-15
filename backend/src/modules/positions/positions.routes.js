@@ -7,7 +7,7 @@ const { protect } = require('../../middleware/auth.middleware');
 const { tenantStatusGuard, tenantIsolationGuard } = require('../../middleware/tenant.middleware');
 const { restrictTo } = require('../../middleware/rbac.middleware');
 
-const HEADMASTER_CHANCELLOR_ROLES = ['ADMIN', 'SUPER_ADMIN', 'HEADMASTER', 'PRINCIPAL', 'DEVELOPER'];
+const HEADMASTER_CHANCELLOR_ROLES = ['ADMIN', 'SUPER_ADMIN', 'HEADMASTER', 'PRINCIPAL', 'CHANCELLOR', 'DEVELOPER'];
 
 router.use(protect, tenantStatusGuard, tenantIsolationGuard);
 

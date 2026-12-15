@@ -163,6 +163,8 @@ const MODULE_TITLE_MAP = {
   overview: "Position Command Overview",
   directives: "Departmental Directives & Official Reports",
   staffApplications: "Staff Applications Review",
+  examVetting: "Examination Vetting Desk",
+  lessonVetting: "Lesson Notes & Schemes Vetting",
   // School Clinic (Doctors & Nurses Only)
   directory: "School Medical Profiles Directory",
   treat: "Consultations & Sickbay Treatment",
@@ -287,8 +289,8 @@ export function resolveSafeFallbackDashboardPath(pathname = "") {
     const user = rawUser ? JSON.parse(rawUser) : null;
     const role = String(user?.role || localStorage.getItem("gbs_auth_role") || "").toUpperCase();
     const portalRole = String(localStorage.getItem("gbs_auth_role") || "").toUpperCase();
-    if (portalRole === "POSITION" && user?.activePosition?.id) return "/portal/position/dashboard";
-    if (role === "ADMIN" || role === "SUPER_ADMIN" || role === "HEADMASTER") return "/portal/admin/dashboard";
+    if (portalRole === "POSITION" && (user?.activePosition?.positionId || user?.activePosition?.id)) return "/portal/position/dashboard";
+    if (role === "ADMIN" || role === "SUPER_ADMIN" || role === "HEADMASTER" || role === "PRINCIPAL" || role === "CHANCELLOR") return "/portal/admin/dashboard";
     if (role === "CLINIC_DOCTOR" || role === "CLINIC_NURSE" || role === "DOCTOR" || role === "NURSE" || role === "CLINIC") return "/portal/clinic/dashboard";
     if (role === "TEACHER") return "/portal/teacher/dashboard";
     if (role === "STUDENT") return "/portal/student/dashboard";

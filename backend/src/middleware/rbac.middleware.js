@@ -1,7 +1,7 @@
 const { AppError } = require('./error.middleware');
 const { isDemoSandboxRequest } = require('./demoLimit.middleware');
 
-const HEADMASTER_ADMIN_ROLES = ['ADMIN', 'SUPER_ADMIN', 'HEADMASTER', 'PRINCIPAL'];
+const HEADMASTER_ADMIN_ROLES = ['ADMIN', 'SUPER_ADMIN', 'HEADMASTER', 'PRINCIPAL', 'CHANCELLOR'];
 
 const normalizeRole = (role) => String(role || '').trim().toUpperCase();
 
@@ -32,7 +32,7 @@ const restrictTo = (...roles) => {
     // Strict Clinic medical operations (Doctor/Nurse exclusive) must not be bypassed by Headmaster demo walkthrough
     const isClinicExclusiveRoute =
       effectiveRoles.length > 0 &&
-      effectiveRoles.every((r) => ['CLINIC_DOCTOR', 'CLINIC_NURSE', 'DOCTOR', 'NURSE', 'DEVELOPER'].includes(r));
+      effectiveRoles.every((r) => ['CLINIC_DOCTOR', 'CLINIC_NURSE', 'DOCTOR', 'NURSE', 'CLINIC', 'DEVELOPER'].includes(r));
 
     // Demo Headmaster / Admin walkthrough users move freely across institutional walkthrough portals without permission popups
     if (HEADMASTER_ADMIN_ROLES.includes(userRole) && isDemoSandboxRequest(req) && !isClinicExclusiveRoute) {

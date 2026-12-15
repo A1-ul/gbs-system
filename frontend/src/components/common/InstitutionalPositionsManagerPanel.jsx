@@ -80,8 +80,10 @@ export default function InstitutionalPositionsManagerPanel({
   });
   const [lastProvisionedInfo, setLastProvisionedInfo] = useState(null);
 
-  // Work log review remarks state
+  // Work log review remarks & inline confirm states
   const [reviewRemarks, setReviewRemarks] = useState({});
+  const [confirmDeletePosId, setConfirmDeletePosId] = useState(null);
+  const [confirmRevokeId, setConfirmRevokeId] = useState(null);
 
   const notify = useCallback((message, type = "success") => {
     setBanner({ type, message });
@@ -98,20 +100,35 @@ export default function InstitutionalPositionsManagerPanel({
       setLoading(true);
     }
     try {
-      const [posRes, staffRes, logsRes] = await Promise.all([
+      const [posSettled, staffSettled, logsSettled] = await Promise.allSettled([
         apiClient.get("/positions"),
-        apiClient.get("/positions/assignable-staff").catch(() => ({ data: { data: { staff: [] } } })),
-        apiClient.get("/positions/work-logs").catch(() => ({ data: { data: { workLogs: [] } } }))
+        apiClient.get("/positions/assignable-staff"),
+        apiClient.get("/positions/work-logs")
       ]);
 
       if (!isMountedRef.current) return;
 
+      if (posSettled.status === "rejected") {
+        throw posSettled.reason;
+      }
+
+      const posRes = posSettled.value;
       const posList = Array.isArray(posRes?.data?.data?.positions) ? posRes.data.data.positions : [];
       setPositions(posList);
       setCapabilitiesCatalog(Array.isArray(posRes?.data?.data?.capabilitiesCatalog) ? posRes.data.data.capabilitiesCatalog : []);
       setPresets(Array.isArray(posRes?.data?.data?.presets) ? posRes.data.data.presets : []);
-      setAssignableStaff(Array.isArray(staffRes?.data?.data?.staff) ? staffRes.data.data.staff : []);
-      setWorkLogs(Array.isArray(logsRes?.data?.data?.workLogs) ? logsRes.data.data.workLogs : []);
+
+      if (staffSettled.status === "fulfilled") {
+        setAssignableStaff(Array.isArray(staffSettled.value?.data?.data?.staff) ? staffSettled.value.data.data.staff : []);
+      } else {
+        notify(staffSettled.reason?.response?.data?.message || "Unable to load assignable staff directory.", "error");
+      }
+
+      if (logsSettled.status === "fulfilled") {
+        setWorkLogs(Array.isArray(logsSettled.value?.data?.data?.workLogs) ? logsSettled.value.data.data.workLogs : []);
+      } else {
+        notify(logsSettled.reason?.response?.data?.message || "Unable to load position reports & directives.", "error");
+      }
 
       if (typeof onPositionsCountChangeRef.current === "function" && lastReportedCountRef.current !== posList.length) {
         lastReportedCountRef.current = posList.length;
@@ -239,8 +256,13 @@ export default function InstitutionalPositionsManagerPanel({
   };
 
   const handleDeletePosition = async (pos) => {
+    if (confirmDeletePosId !== pos.id) {
+      setConfirmDeletePosId(pos.id);
+      return;
+    }
     try {
       await apiClient.delete(`/positions/${pos.id}`);
+      setConfirmDeletePosId(null);
       notify(`Position "${pos.title}" deleted.`, "success");
       await fetchAll({ silent: true });
     } catch (err) {
@@ -308,8 +330,13 @@ export default function InstitutionalPositionsManagerPanel({
   };
 
   const handleRevokeAssignment = async (assignmentId, holderName) => {
+    if (confirmRevokeId !== assignmentId) {
+      setConfirmRevokeId(assignmentId);
+      return;
+    }
     try {
       await apiClient.delete(`/positions/assignments/${assignmentId}`);
+      setConfirmRevokeId(null);
       notify(`Revoked office appointment for ${holderName}.`, "success");
       await fetchAll({ silent: true });
     } catch (err) {
@@ -643,22 +670,41 @@ export default function InstitutionalPositionsManagerPanel({
                                 {h.userEmail} ({h.userBaseRole})
                               </div>
                             </div>
-                            <button
-                              type="button"
-                              onClick={() => handleRevokeAssignment(h.id, h.userName)}
-                              style={{
-                                background: "#FEF2F2",
-                                border: "1px solid #DC2626",
-                                color: "#991B1B",
-                                padding: "3px 8px",
-                                borderRadius: "6px",
-                                fontSize: "0.72rem",
-                                fontWeight: 800,
-                                cursor: "pointer"
-                              }}
-                            >
-                              Revoke
-                            </button>
+                            {confirmRevokeId === h.id ? (
+                              <div style={{ display: "flex", gap: "4px" }}>
+                                <button
+                                  type="button"
+                                  onClick={() => handleRevokeAssignment(h.id, h.userName)}
+                                  style={{ background: "#DC2626", border: "1px solid #DC2626", color: "#FFFFFF", padding: "3px 8px", borderRadius: "6px", fontSize: "0.72rem", fontWeight: 800, cursor: "pointer" }}
+                                >
+                                  Confirm
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setConfirmRevokeId(null)}
+                                  style={{ background: "#FFFFFF", border: "1px solid #CBD5E1", color: "#334155", padding: "3px 7px", borderRadius: "6px", fontSize: "0.72rem", fontWeight: 700, cursor: "pointer" }}
+                                >
+                                  Cancel
+                                </button>
+                              </div>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => handleRevokeAssignment(h.id, h.userName)}
+                                style={{
+                                  background: "#FEF2F2",
+                                  border: "1px solid #DC2626",
+                                  color: "#991B1B",
+                                  padding: "3px 8px",
+                                  borderRadius: "6px",
+                                  fontSize: "0.72rem",
+                                  fontWeight: 800,
+                                  cursor: "pointer"
+                                }}
+                              >
+                                Revoke
+                              </button>
+                            )}
                           </div>
                         ))}
                       </div>
@@ -732,22 +778,42 @@ export default function InstitutionalPositionsManagerPanel({
                     >
                       {pos.status === "ACTIVE" ? "⏸️ Suspend" : "▶️ Activate"}
                     </button>
-                    <button
-                      type="button"
-                      onClick={() => handleDeletePosition(pos)}
-                      style={{
-                        padding: "7px 10px",
-                        borderRadius: "8px",
-                        border: "1px solid #DC2626",
-                        background: "#FEF2F2",
-                        color: "#991B1B",
-                        fontWeight: 700,
-                        fontSize: "0.78rem",
-                        cursor: "pointer"
-                      }}
-                    >
-                      🗑️
-                    </button>
+                    {confirmDeletePosId === pos.id ? (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => handleDeletePosition(pos)}
+                          style={{ padding: "7px 10px", borderRadius: "8px", border: "1px solid #DC2626", background: "#DC2626", color: "#FFFFFF", fontWeight: 800, fontSize: "0.78rem", cursor: "pointer" }}
+                        >
+                          Confirm Delete
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDeletePosId(null)}
+                          style={{ padding: "7px 10px", borderRadius: "8px", border: "1px solid #CBD5E1", background: "#FFFFFF", color: "#1E293B", fontWeight: 700, fontSize: "0.78rem", cursor: "pointer" }}
+                        >
+                          Cancel
+                        </button>
+                      </>
+                    ) : (
+                      <button
+                        type="button"
+                        aria-label={`Delete position ${pos.title}`}
+                        onClick={() => handleDeletePosition(pos)}
+                        style={{
+                          padding: "7px 10px",
+                          borderRadius: "8px",
+                          border: "1px solid #DC2626",
+                          background: "#FEF2F2",
+                          color: "#991B1B",
+                          fontWeight: 700,
+                          fontSize: "0.78rem",
+                          cursor: "pointer"
+                        }}
+                      >
+                        🗑️
+                      </button>
+                    )}
                   </div>
                 </div>
               ))}

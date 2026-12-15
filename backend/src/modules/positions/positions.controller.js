@@ -40,7 +40,7 @@ class PositionsController {
 
   listPositions(req, res) {
     const tid = resolveTenant(req);
-    const positions = positionsService.listPositions(tid);
+    const positions = positionsService.listPositions(tid, req.user);
     return res.status(200).json({
       status: 'success',
       success: true,
@@ -178,7 +178,7 @@ class PositionsController {
     try {
       const role = String(req.user?.role || '').toUpperCase();
       const canReview =
-        ['ADMIN', 'SUPER_ADMIN', 'HEADMASTER', 'PRINCIPAL', 'DEVELOPER'].includes(role) ||
+        ['ADMIN', 'SUPER_ADMIN', 'HEADMASTER', 'PRINCIPAL', 'CHANCELLOR', 'DEVELOPER'].includes(role) ||
         (Array.isArray(req.user?.delegatedCapabilities) && req.user.delegatedCapabilities.includes('EXECUTIVE_DELEGATION'));
       if (!canReview) {
         return next(new AppError('Only the Headmaster / Chancellor or an authorized Executive Deputy can endorse or review position reports.', 403));

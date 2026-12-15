@@ -34,7 +34,7 @@ export default function StudentDefaultersCompliancePanel({ onFeedback = null, mo
       try { return JSON.parse(localStorage.getItem("gbs_user") || "{}")?.role || ""; } catch { return ""; }
     })()
   ).toUpperCase();
-  const isHeadmaster = ["HEADMASTER", "ADMIN", "SUPER_ADMIN", "PRINCIPAL", "DEVELOPER"].includes(resolvedRole);
+  const isHeadmaster = ["HEADMASTER", "ADMIN", "SUPER_ADMIN", "PRINCIPAL", "CHANCELLOR", "DEVELOPER"].includes(resolvedRole);
 
   const fetchAll = useCallback(async () => {
     setLoading(true);

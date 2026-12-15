@@ -330,24 +330,76 @@ function getCatalog() {
   };
 }
 
-function listPositions(tenantId) {
+const VALID_WORK_LOG_ENTRY_TYPES = new Set([
+  'OFFICIAL_REPORT',
+  'DEPARTMENT_DIRECTIVE',
+  'ACADEMIC_ACTION',
+  'ESCALATION'
+]);
+
+const VALID_WORK_LOG_PRIORITIES = new Set(['LOW', 'NORMAL', 'HIGH', 'URGENT']);
+
+const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+const EXECUTIVE_HEAD_ROLES = new Set([
+  'ADMIN',
+  'SUPER_ADMIN',
+  'HEADMASTER',
+  'PRINCIPAL',
+  'CHANCELLOR',
+  'DEVELOPER'
+]);
+
+function recordPositionAudit(tid, actorUser, action, details) {
+  try {
+    const numericUid = Number.isInteger(Number(actorUser?.id)) && Number(actorUser.id) > 0 ? Number(actorUser.id) : null;
+    prisma.auditLog.create({
+      data: {
+        tenantId: tid,
+        userId: numericUid,
+        module: 'INSTITUTIONAL_POSITIONS',
+        action,
+        details: String(details || '').slice(0, 500)
+      }
+    }).catch(() => { });
+  } catch { }
+}
+
+function listPositions(tenantId, callerUser = null) {
   const tid = normalizeTenantId(tenantId);
   const store = readPersistentStore();
   const allPositions = Array.isArray(store.institutionalPositions) ? store.institutionalPositions : [];
   const allAssignments = Array.isArray(store.positionAssignments) ? store.positionAssignments : [];
   const allLogs = Array.isArray(store.positionWorkLogs) ? store.positionWorkLogs : [];
 
+  const callerRole = String(callerUser?.role || '').toUpperCase();
+  const redactHolderContacts = ['STUDENT', 'PARENT', 'ALUMNI'].includes(callerRole);
+
   const tenantPositions = allPositions.filter((p) => normalizeTenantId(p.tenantId) === tid);
   const tenantAssignments = allAssignments.filter((a) => normalizeTenantId(a.tenantId) === tid && a.status !== 'REVOKED');
   const tenantLogs = allLogs.filter((l) => normalizeTenantId(l.tenantId) === tid);
 
   return tenantPositions.map((pos) => {
-    const holders = tenantAssignments.filter((a) => String(a.positionId) === String(pos.id));
-    const logsCount = tenantLogs.filter((l) => String(l.positionId) === String(pos.id)).length;
+    const rawHolders = tenantAssignments.filter((a) => String(a.positionId) === String(pos.id));
+    const holders = redactHolderContacts
+      ? rawHolders.map((h) => ({
+          id: h.id,
+          positionId: h.positionId,
+          positionTitle: h.positionTitle,
+          department: h.department,
+          userName: h.userName,
+          userBaseRole: h.userBaseRole,
+          status: h.status
+        }))
+      : rawHolders;
+    const logsCount = redactHolderContacts
+      ? 0
+      : tenantLogs.filter((l) => String(l.positionId) === String(pos.id)).length;
     return {
       ...pos,
+      createdByEmail: redactHolderContacts ? undefined : pos.createdByEmail,
       holders,
-      holderCount: holders.length,
+      holderCount: rawHolders.length,
       workLogsCount: logsCount
     };
   });
@@ -409,6 +461,8 @@ function createPosition(tenantId, creatorUser, payload = {}) {
     institutionalPositions: [newPosition, ...(curr.institutionalPositions || [])]
   }));
 
+  recordPositionAudit(tid, creatorUser, 'POSITION_CREATED', `${creatorName} created institutional position "${newPosition.title}" (${newPosition.code}) with ${newPosition.capabilities.length} capability scope(s).`);
+
   return {
     ...newPosition,
     holders: [],
@@ -431,9 +485,14 @@ function updatePosition(tenantId, positionId, payload = {}) {
   if (!nextTitle || nextTitle.length < 2) {
     throw new AppError('Position title must be at least 2 characters.', 400);
   }
-  const nextStatus = payload.status !== undefined
-    ? (['ACTIVE', 'SUSPENDED'].includes(String(payload.status).toUpperCase()) ? String(payload.status).toUpperCase() : target.status)
-    : target.status;
+  let nextStatus = target.status;
+  if (payload.status !== undefined) {
+    const cleanStatus = String(payload.status || '').trim().toUpperCase();
+    if (!['ACTIVE', 'SUSPENDED'].includes(cleanStatus)) {
+      throw new AppError(`Invalid position status '${cleanStatus}'. Allowed values: ACTIVE, SUSPENDED.`, 400);
+    }
+    nextStatus = cleanStatus;
+  }
 
   const updatedPos = {
     ...target,
@@ -601,10 +660,11 @@ async function appointHolder(tenantId, positionId, creatorUser, payload = {}) {
     const phone = String(payload.phone || '').trim();
     const baseRole = normalizeBaseRole(payload.baseRole || 'STAFF');
 
-    if (!firstName || !cleanEmail || rawPassword.length < 6) {
+    if (!firstName || !cleanEmail || !EMAIL_PATTERN.test(cleanEmail) || rawPassword.length < 6) {
       throw new AppError('First name, valid email address, and a password (at least 6 characters) are required to create and appoint a new officeholder.', 400);
     }
-    if (cleanEmail === 'gabosei48@gmail.com') {
+    const reservedDevEmail = String(process.env.DEVELOPER_EMAIL || '').trim().toLowerCase();
+    if ((reservedDevEmail && cleanEmail === reservedDevEmail) || cleanEmail.endsWith('@developer.gbs.internal')) {
       throw new AppError('Reserved system account cannot be modified.', 403);
     }
 
@@ -774,6 +834,8 @@ async function appointHolder(tenantId, positionId, creatorUser, payload = {}) {
     positionAssignments: [assignment, ...(curr.positionAssignments || [])]
   }));
 
+  recordPositionAudit(tid, creatorUser, 'POSITION_HOLDER_APPOINTED', `${appointerName} appointed ${assignment.userName} (${assignment.userEmail}) to "${pos.title}" (${pos.code}).`);
+
   return {
     assignment,
     position: pos,
@@ -896,9 +958,14 @@ function hasDelegatedCapabilityForRequest(req) {
   }
 
   // Never allow delegated position holders to delete users/tenants or create/modify/appoint/delete positions themselves
+  const isPositionManagementRoute =
+    (url.startsWith('/api/v1/positions') || url.startsWith('/api/v1/institutional-positions')) &&
+    !url.includes('/work-logs') &&
+    !url.includes('/my-office') &&
+    !url.includes('/catalog');
   if (
     (method === 'DELETE' && (url.includes('/users') || url.includes('/positions') || url.includes('/tenants'))) ||
-    ((url === '/api/v1/positions' || url === '/api/v1/institutional-positions' || url.includes('/appoint')) && method !== 'GET')
+    (isPositionManagementRoute && method !== 'GET')
   ) {
     return false;
   }
@@ -921,17 +988,20 @@ function listWorkLogs(tenantId, { positionId = null, user = null } = {}) {
   let logs = (store.positionWorkLogs || []).filter((l) => normalizeTenantId(l.tenantId) === tid);
 
   const role = String(user?.role || '').toUpperCase();
-  const isExecutive = ['ADMIN', 'SUPER_ADMIN', 'HEADMASTER', 'PRINCIPAL', 'DEVELOPER'].includes(role) ||
+  const isExecutive = EXECUTIVE_HEAD_ROLES.has(role) ||
     (Array.isArray(user?.delegatedCapabilities) && user.delegatedCapabilities.includes('EXECUTIVE_DELEGATION'));
 
-  if (positionId) {
-    logs = logs.filter((l) => String(l.positionId) === String(positionId));
-  } else if (!isExecutive && user) {
+  // ALWAYS enforce non-executive privacy scoping BEFORE applying any optional ?positionId= filter
+  if (!isExecutive && user) {
     const myPosIds = new Set((user.assignedPositions || []).map((p) => String(p.positionId)));
     const myEmail = String(user.email || '').toLowerCase();
     logs = logs.filter(
-      (l) => myPosIds.has(String(l.positionId)) || String(l.authorEmail || '').toLowerCase() === myEmail
+      (l) => myPosIds.has(String(l.positionId)) || (myEmail && String(l.authorEmail || '').toLowerCase() === myEmail)
     );
+  }
+
+  if (positionId) {
+    logs = logs.filter((l) => String(l.positionId) === String(positionId));
   }
 
   return logs.sort((a, b) => new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime());
@@ -945,8 +1015,17 @@ function createWorkLog(tenantId, user, payload = {}) {
     throw new AppError('Title and detailed report/directive summary are required.', 400);
   }
 
+  const entryType = String(payload.entryType || 'OFFICIAL_REPORT').trim().toUpperCase();
+  if (!VALID_WORK_LOG_ENTRY_TYPES.has(entryType)) {
+    throw new AppError(`Invalid entryType '${entryType}'.`, 400);
+  }
+  const priority = String(payload.priority || 'NORMAL').trim().toUpperCase();
+  if (!VALID_WORK_LOG_PRIORITIES.has(priority)) {
+    throw new AppError(`Invalid priority '${priority}'.`, 400);
+  }
+
   const role = String(user?.role || '').toUpperCase();
-  const isHeadmaster = ['ADMIN', 'SUPER_ADMIN', 'HEADMASTER', 'PRINCIPAL', 'DEVELOPER'].includes(role);
+  const isHeadmaster = EXECUTIVE_HEAD_ROLES.has(role);
   const assigned = Array.isArray(user?.assignedPositions) ? user.assignedPositions : [];
 
   let chosenPosition = null;
@@ -978,8 +1057,8 @@ function createWorkLog(tenantId, user, payload = {}) {
     positionTitle: chosenPosition?.title || 'Office of the Headmaster / Chancellor',
     positionCode: chosenPosition?.code || 'HM-EXEC',
     department: chosenPosition?.department || 'Central Administration',
-    entryType: String(payload.entryType || 'OFFICIAL_REPORT').trim().toUpperCase(), // OFFICIAL_REPORT | DEPARTMENT_DIRECTIVE | ACADEMIC_ACTION | ESCALATION
-    priority: String(payload.priority || 'NORMAL').trim().toUpperCase(), // LOW | NORMAL | HIGH | URGENT
+    entryType,
+    priority,
     title,
     summary,
     targetAudience: String(payload.targetAudience || 'Headmaster / Chancellor').trim(),

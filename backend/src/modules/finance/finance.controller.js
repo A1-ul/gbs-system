@@ -8,6 +8,10 @@ const FINANCE_FULL_READ_ROLES = new Set([
   'SUPER_ADMIN', 'ADMIN', 'HEADMASTER', 'PRINCIPAL', 'CHANCELLOR', 'ACCOUNTANT', 'DEVELOPER'
 ]);
 
+const hasFinanceFullRead = (req, role) =>
+  FINANCE_FULL_READ_ROLES.has(role) ||
+  (Array.isArray(req.user?.delegatedCapabilities) && req.user.delegatedCapabilities.includes('FINANCE_OVERSIGHT'));
+
 const resolveParentLinkedStudentIds = async (tenantId, user) => {
   const tid = parseInt(tenantId, 10) || 1;
   const pid = parseInt(user?.id, 10);
@@ -126,7 +130,7 @@ const getInvoices = async (req, res, next) => {
         results: allInvoices.length,
         data: { invoices: allInvoices }
       });
-    } else if (!FINANCE_FULL_READ_ROLES.has(role)) {
+    } else if (!hasFinanceFullRead(req, role)) {
       return res.status(403).json({
         status: 'fail',
         message: 'Access denied: You are not authorized to inspect school student billing invoices.'
@@ -148,7 +152,7 @@ const getInvoiceById = async (req, res, next) => {
   try {
     const tenantId = req.tenantId || req.user?.tenantId || 1;
     const role = String(req.user?.role || '').trim().toUpperCase();
-    if (role !== 'STUDENT' && role !== 'PARENT' && !FINANCE_FULL_READ_ROLES.has(role)) {
+    if (role !== 'STUDENT' && role !== 'PARENT' && !hasFinanceFullRead(req, role)) {
       return res.status(403).json({
         status: 'fail',
         message: 'Access denied: You are not authorized to view student billing invoices.'
@@ -250,7 +254,7 @@ const getPayments = async (req, res, next) => {
         const payerId = Number(p.paidByUserId || p.receivedById);
         return linkedIds.includes(invSid) || (Number.isInteger(ownId) && payerId === ownId);
       });
-    } else if (!FINANCE_FULL_READ_ROLES.has(role)) {
+    } else if (!hasFinanceFullRead(req, role)) {
       return res.status(403).json({
         status: 'fail',
         message: 'Access denied: You are not authorized to inspect school payment transactions.'
