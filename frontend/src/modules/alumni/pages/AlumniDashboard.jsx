@@ -113,6 +113,7 @@ export default function AlumniDashboard() {
   const [selectedLevelFilter, setSelectedLevelFilter] = useState("ALL");
   const [selectedBatchYear, setSelectedBatchYear] = useState("");
   const [submitting, setSubmitting] = useState(false);
+  const [pendingCancelReunionId, setPendingCancelReunionId] = useState(null);
 
   // Transcript Request Modal
   const [showTranscriptReqModal, setShowTranscriptReqModal] = useState(false);
@@ -175,6 +176,16 @@ export default function AlumniDashboard() {
     }
   }, []);
 
+  const handleChildFeedback = useCallback((arg1, arg2) => {
+    if (arg1 && typeof arg1 === "object") {
+      const txt = arg1.text || arg1.message || "Action completed.";
+      const tp = arg1.type === "error" ? "error" : "success";
+      showNotice(txt, tp);
+      return;
+    }
+    showNotice(String(arg1 || "Action completed."), arg2 ? "error" : "success");
+  }, [showNotice]);
+
   useEffect(() => {
     let mounted = true;
     syncTenantCurrencyFromServer()
@@ -198,12 +209,17 @@ export default function AlumniDashboard() {
 
   useEffect(() => {
     const onVoiceTab = (e) => {
-      if (e?.detail?.tab) {
-        setActiveTab(e.detail.tab === "clinic" ? "MY_HEALTH" : e.detail.tab);
+      const target = e?.detail?.tab || e?.detail?.tabId;
+      if (target) {
+        setActiveTab(target === "clinic" ? "MY_HEALTH" : target);
       }
     };
     window.addEventListener("gbs_open_dashboard_tab", onVoiceTab);
-    return () => window.removeEventListener("gbs_open_dashboard_tab", onVoiceTab);
+    window.addEventListener("gbs_guide_switch_tab", onVoiceTab);
+    return () => {
+      window.removeEventListener("gbs_open_dashboard_tab", onVoiceTab);
+      window.removeEventListener("gbs_guide_switch_tab", onVoiceTab);
+    };
   }, [setActiveTab]);
 
   useEffect(() => {
@@ -215,11 +231,13 @@ export default function AlumniDashboard() {
     window.addEventListener("gbs_school_name_updated", syncBranding);
     window.addEventListener("gbs_school_logo_updated", syncBranding);
     window.addEventListener("gbs_custom_logo_updated", syncBranding);
+    window.addEventListener("gbs_school_branding_updated", syncBranding);
     window.addEventListener("storage", syncBranding);
     return () => {
       window.removeEventListener("gbs_school_name_updated", syncBranding);
       window.removeEventListener("gbs_school_logo_updated", syncBranding);
       window.removeEventListener("gbs_custom_logo_updated", syncBranding);
+      window.removeEventListener("gbs_school_branding_updated", syncBranding);
       window.removeEventListener("storage", syncBranding);
     };
   }, [currentUserObj]);
@@ -251,6 +269,7 @@ export default function AlumniDashboard() {
       }
     }
 
+    let workspaceReunions = [];
     if (wsRes.status === "fulfilled" && wsRes.value?.data?.data) {
       const ws = wsRes.value.data.data;
       if (ws.profile) {
@@ -282,6 +301,7 @@ export default function AlumniDashboard() {
       if (Array.isArray(ws.directory)) setDirectory(ws.directory);
       if (Array.isArray(ws.transcriptRequests)) setTranscriptRequests(ws.transcriptRequests);
       if (Array.isArray(ws.connections)) setConnections(ws.connections);
+      if (Array.isArray(ws.reunions)) workspaceReunions = ws.reunions;
     } else if (!isDemoMode) {
       setLoadError("Unable to load your live institutional Alumni Registry from the server. Please retry.");
     }
@@ -291,10 +311,15 @@ export default function AlumniDashboard() {
       if (Array.isArray(g)) setEndowmentGifts(g);
     }
 
-    if (mtgRes.status === "fulfilled") {
-      const list = mtgRes.value?.data?.data?.meetings || mtgRes.value?.data?.data || [];
-      if (Array.isArray(list)) setSavedMeetings(list);
-    }
+    const meetingList =
+      mtgRes.status === "fulfilled"
+        ? (mtgRes.value?.data?.data?.meetings || mtgRes.value?.data?.data || [])
+        : [];
+    const mergedMeetings = [
+      ...workspaceReunions.map((r) => ({ ...r, source: "ALUMNI_REUNION" })),
+      ...(Array.isArray(meetingList) ? meetingList : [])
+    ];
+    setSavedMeetings(mergedMeetings);
 
     setHydrating(false);
   }, [handleAuthEvictionIf401, isDemoMode]);
@@ -459,21 +484,38 @@ export default function AlumniDashboard() {
     }
   };
 
-  // Real Meeting Schedule via /api/v1/meetings
+  // Respond to Incoming/Outgoing Peer Alumni Connection
+  const handleRespondConnection = async (connectionId, status) => {
+    if (!connectionId || !status) return;
+    setSubmitting(true);
+    try {
+      const res = await apiClient.patch(`/alumni/connections/${connectionId}`, { status });
+      showNotice(res.data?.message || `Connection updated to ${status}.`, "success");
+      hydrateAlumniWorkspace();
+    } catch (err) {
+      if (handleAuthEvictionIf401(err)) return;
+      showNotice(err?.response?.data?.message || "Could not update connection request.", "error");
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  // Real Cross-Device Alumni Reunion Scheduling via /api/v1/alumni/reunions
   const handleScheduleMeeting = async (e) => {
     e.preventDefault();
     if (!newMeeting.topic.trim() || !newMeeting.startTime) return;
     setSubmitting(true);
     try {
-      await apiClient.post("/meetings", {
+      const res = await apiClient.post("/alumni/reunions", {
         topic: newMeeting.topic.trim(),
-        meetingId: newMeeting.meetingId.trim() || undefined,
-        passcode: newMeeting.passcode.trim() || undefined,
         startTime: newMeeting.startTime,
-        duration: Number(newMeeting.duration) || 60,
+        durationMinutes: Number(newMeeting.duration) || 60,
         category: newMeeting.category
       });
-      showNotice(`Alumni session "${newMeeting.topic.trim()}" scheduled in the institutional calendar.`, "success");
+      showNotice(
+        res.data?.message || `Alumni session "${newMeeting.topic.trim()}" scheduled in the chapter calendar.`,
+        "success"
+      );
       setNewMeeting({ topic: "", meetingId: "", passcode: "", startTime: "", duration: 60, category: "BATCH_REUNION" });
       setShowScheduleMeetingModal(false);
       hydrateAlumniWorkspace();
@@ -485,9 +527,31 @@ export default function AlumniDashboard() {
     }
   };
 
-  const handleLogout = () => {
+  const handleCancelReunion = async (reunionId) => {
+    if (!reunionId) return;
+    setSubmitting(true);
+    try {
+      const res = await apiClient.delete(`/alumni/reunions/${reunionId}`);
+      showNotice(res.data?.message || "Alumni reunion session cancelled.", "success");
+      setPendingCancelReunionId(null);
+      hydrateAlumniWorkspace();
+    } catch (err) {
+      if (handleAuthEvictionIf401(err)) return;
+      showNotice(err?.response?.data?.message || "Could not cancel reunion session.", "error");
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleLogout = async () => {
+    try {
+      await apiClient.post("/auth/logout");
+    } catch { }
     clearAuthStorage();
-    navigate("/login/alumni");
+    try {
+      sessionStorage.clear();
+    } catch { }
+    navigate("/login/alumni", { replace: true });
   };
 
   // Global Top Search Filtering
@@ -510,6 +574,15 @@ export default function AlumniDashboard() {
       .filter((yr) => (yr.semesters || []).length > 0);
   }, [transcripts, selectedLevelFilter, q]);
 
+  const filteredTranscriptRequests = useMemo(() => {
+    if (!q) return transcriptRequests;
+    return transcriptRequests.filter((r) =>
+      [r.trackingCode, r.recipientInstitution, r.recipientEmail, r.deliveryChannel, r.status, r.purpose]
+        .filter(Boolean)
+        .some((v) => String(v).toLowerCase().includes(q))
+    );
+  }, [transcriptRequests, q]);
+
   const filteredDirectory = useMemo(() => {
     if (!q) return directory;
     return directory.filter((m) =>
@@ -522,7 +595,7 @@ export default function AlumniDashboard() {
   const filteredGifts = useMemo(() => {
     if (!q) return endowmentGifts;
     return endowmentGifts.filter((g) =>
-      [g.campaign, g.paymentMethod, g.status, g.notes, g.receiptNumber, g.gradClass]
+      [g.campaign, g.paymentMethod, g.fulfillmentStatus, g.status, g.notes, g.receiptRef, g.receiptNumber, g.gradClass]
         .filter(Boolean)
         .some((v) => String(v).toLowerCase().includes(q))
     );
@@ -531,7 +604,7 @@ export default function AlumniDashboard() {
   const filteredMeetings = useMemo(() => {
     if (!q) return savedMeetings;
     return savedMeetings.filter((m) =>
-      [m.topic, m.title, m.category, m.meetingId]
+      [m.topic, m.title, m.category, m.meetingId, m.roomCode, m.hostName]
         .filter(Boolean)
         .some((v) => String(v).toLowerCase().includes(q))
     );
@@ -549,8 +622,9 @@ export default function AlumniDashboard() {
   const connectedTargetIds = useMemo(() => {
     const s = new Set();
     for (const c of connections) {
-      s.add(Number(c.targetAlumniId));
-      s.add(Number(c.requesterId));
+      if (c.status === "DECLINED" || c.status === "CANCELLED") continue;
+      if (c.targetAlumniId !== undefined && c.targetAlumniId !== null) s.add(String(c.targetAlumniId));
+      if (c.requesterId !== undefined && c.requesterId !== null) s.add(String(c.requesterId));
     }
     return s;
   }, [connections]);
@@ -633,16 +707,16 @@ export default function AlumniDashboard() {
               id: tr.id || `altr_${i}`,
               icon: "📜",
               tone: "blue",
-              text: `Transcript Request: ${tr.destination || tr.purpose || "Official Sealed Copy"} (${tr.status || "SUBMITTED"})`,
-              time: tr.requestedAt ? new Date(tr.requestedAt).toLocaleDateString() : "Sealed",
+              text: `Transcript Request: ${tr.recipientInstitution || tr.destination || tr.purpose || "Official Sealed Copy"} (${tr.status || "SUBMITTED_TO_REGISTRAR"})`,
+              time: (tr.createdAt || tr.requestedAt) ? new Date(tr.createdAt || tr.requestedAt).toLocaleDateString() : "Sealed",
               targetTab: "CUMULATIVE_RECORDS"
             }))),
             ...(endowmentGifts.slice(0, 2).map((g, i) => ({
               id: g.id || `alg_${i}`,
               icon: "💝",
               tone: "green",
-              text: `Endowment Pledge: ${activeCurrency.symbol} ${Number(g.amount || 0).toLocaleString()} (${g.purpose || "Bursary Fund"})`,
-              time: g.status || "Synced",
+              text: `Endowment Pledge: ${activeCurrency.symbol} ${Number(g.pledgedAmount ?? g.amount ?? 0).toLocaleString()} (${g.campaign || g.purpose || "General Endowment"})`,
+              time: g.fulfillmentStatus || g.status || "PLEDGED",
               targetTab: "ENDOWMENT"
             }))),
             ...(transcriptRequests.length === 0 && endowmentGifts.length === 0
@@ -665,7 +739,7 @@ export default function AlumniDashboard() {
         }}
         activeTab={activeTab}
         onSelectTab={(id) => setActiveTab(id)}
-        searchValue={searchQuery}
+        searchQuery={searchQuery}
         onSearchChange={setSearchQuery}
         searchPlaceholder="Search transcripts, fellow alumni, batches, reunions, or endowment pledges..."
         notificationCount={transcriptRequests.length + connections.length}
@@ -693,11 +767,54 @@ export default function AlumniDashboard() {
             variant="GLOBAL_RECEIVER"
             userRole="ALUMNI"
             currentUser={currentUserObj}
-            onFeedback={(msg, isErr) => showNotice(msg, isErr ? "error" : "success")}
+            onFeedback={handleChildFeedback}
           />
         }
       >
         <main className="role-main" style={{ padding: 0, maxWidth: "100%" }}>
+          {q && (
+            <div
+              role="region"
+              aria-label="Global Alumni Search Results"
+              style={{
+                padding: "12px 16px",
+                borderRadius: "12px",
+                marginBottom: "14px",
+                background: "#fffbeb",
+                border: "1.5px solid #d4af37",
+                color: "#1f2937",
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "space-between",
+                gap: "12px",
+                flexWrap: "wrap"
+              }}
+            >
+              <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+                <strong style={{ color: "#4a0404" }}>🔍 Matches for &ldquo;{searchQuery.trim()}&rdquo;:</strong>
+                <button type="button" className="gbs-bp-btn-outline" style={{ padding: "4px 10px", minHeight: "30px" }} onClick={() => setActiveTab("CUMULATIVE_RECORDS")}>
+                  📜 Transcripts ({filteredTranscripts.length}) &amp; Requests ({filteredTranscriptRequests.length})
+                </button>
+                <button type="button" className="gbs-bp-btn-outline" style={{ padding: "4px 10px", minHeight: "30px" }} onClick={() => setActiveTab("DIRECTORY")}>
+                  🤝 Peers ({filteredDirectory.length})
+                </button>
+                <button type="button" className="gbs-bp-btn-outline" style={{ padding: "4px 10px", minHeight: "30px" }} onClick={() => setActiveTab("ZOOM_REUNIONS")}>
+                  🎥 Reunions ({filteredMeetings.length})
+                </button>
+                <button type="button" className="gbs-bp-btn-outline" style={{ padding: "4px 10px", minHeight: "30px" }} onClick={() => setActiveTab("ENDOWMENT")}>
+                  💝 Pledges ({filteredGifts.length})
+                </button>
+              </div>
+              <button
+                type="button"
+                className="gbs-bp-btn-outline"
+                style={{ padding: "4px 10px", minHeight: "30px" }}
+                onClick={() => setSearchQuery("")}
+              >
+                ✕ Clear Search
+              </button>
+            </div>
+          )}
           {loadError && (
             <div
               role="alert"
@@ -869,7 +986,7 @@ export default function AlumniDashboard() {
                 ))
               )}
 
-              <h3 style={{ margin: "12px 0 10px" }}>Official Sealed Transcript Requests ({transcriptRequests.length})</h3>
+              <h3 style={{ margin: "12px 0 10px" }}>Official Sealed Transcript Requests ({filteredTranscriptRequests.length})</h3>
               <div className="gbs-bp-table-wrap">
                 <table>
                   <thead>
@@ -882,14 +999,14 @@ export default function AlumniDashboard() {
                     </tr>
                   </thead>
                   <tbody>
-                    {transcriptRequests.length === 0 ? (
+                    {filteredTranscriptRequests.length === 0 ? (
                       <tr>
                         <td colSpan="5" style={{ textAlign: "center", padding: "1.25rem" }}>
-                          No official transcript requests submitted yet.
+                          {q ? `No transcript requests match "${searchQuery}".` : "No official transcript requests submitted yet."}
                         </td>
                       </tr>
                     ) : (
-                      transcriptRequests.map((r) => (
+                      filteredTranscriptRequests.map((r) => (
                         <tr key={r.id || r.trackingCode}>
                           <td><strong className="bp-mono">{r.trackingCode}</strong></td>
                           <td>
@@ -898,7 +1015,11 @@ export default function AlumniDashboard() {
                           </td>
                           <td>{r.deliveryChannel}</td>
                           <td><span className="bp-mono">{r.verificationDigest}</span></td>
-                          <td><span className="gbs-bp-badge pending">{r.status}</span></td>
+                          <td>
+                            <span className={`gbs-bp-badge ${r.status === "DISPATCHED" || r.status === "VERIFIED_SEALED" ? "approved" : r.status === "REJECTED" ? "rejected" : "pending"}`}>
+                              {r.status}
+                            </span>
+                          </td>
                         </tr>
                       ))
                     )}
@@ -1075,7 +1196,7 @@ export default function AlumniDashboard() {
                       </tr>
                     ) : (
                       filteredDirectory.map((peer) => {
-                        const alreadyConnected = connectedTargetIds.has(Number(peer.userId));
+                        const alreadyConnected = connectedTargetIds.has(String(peer.userId));
                         return (
                           <tr key={peer.userId || peer.indexNumber}>
                             <td>
@@ -1089,7 +1210,7 @@ export default function AlumniDashboard() {
                               {peer.isSelf ? (
                                 <span className="gbs-bp-badge gold">Your Profile</span>
                               ) : alreadyConnected ? (
-                                <span className="gbs-bp-badge approved">✓ Request Sent</span>
+                                <span className="gbs-bp-badge approved">✓ Connected / Pending</span>
                               ) : (
                                 <button
                                   type="button"
@@ -1119,24 +1240,70 @@ export default function AlumniDashboard() {
                       <th>To</th>
                       <th>Batch</th>
                       <th>Status</th>
+                      <th>Actions</th>
                     </tr>
                   </thead>
                   <tbody>
                     {connections.length === 0 ? (
                       <tr>
-                        <td colSpan="4" style={{ textAlign: "center", padding: "1.25rem" }}>
+                        <td colSpan="5" style={{ textAlign: "center", padding: "1.25rem" }}>
                           No chapter connection requests sent yet.
                         </td>
                       </tr>
                     ) : (
-                      connections.map((c) => (
-                        <tr key={c.id}>
-                          <td><strong>{c.requesterName}</strong></td>
-                          <td><strong>{c.targetName}</strong></td>
-                          <td>{c.targetBatch || "—"}</td>
-                          <td><span className="gbs-bp-badge pending">{c.status}</span></td>
-                        </tr>
-                      ))
+                      connections.map((c) => {
+                        const myIdStr = String(alumniProfile.userId ?? currentUserObj.id ?? "");
+                        const isIncoming = String(c.targetAlumniId) === myIdStr;
+                        const isOutgoing = String(c.requesterId) === myIdStr;
+                        return (
+                          <tr key={c.id}>
+                            <td><strong>{c.requesterName}</strong></td>
+                            <td><strong>{c.targetName}</strong></td>
+                            <td>{c.targetBatch || "—"}</td>
+                            <td>
+                              <span className={`gbs-bp-badge ${c.status === "ACCEPTED" ? "approved" : c.status === "DECLINED" || c.status === "CANCELLED" ? "rejected" : "pending"}`}>
+                                {c.status}
+                              </span>
+                            </td>
+                            <td>
+                              {c.status === "PENDING" && isIncoming ? (
+                                <div style={{ display: "flex", gap: "6px", flexWrap: "wrap" }}>
+                                  <button
+                                    type="button"
+                                    className="gbs-bp-btn-primary"
+                                    style={{ padding: "4px 10px", minHeight: "30px" }}
+                                    disabled={submitting}
+                                    onClick={() => handleRespondConnection(c.id, "ACCEPTED")}
+                                  >
+                                    ✓ Accept
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="gbs-bp-btn-outline"
+                                    style={{ padding: "4px 10px", minHeight: "30px" }}
+                                    disabled={submitting}
+                                    onClick={() => handleRespondConnection(c.id, "DECLINED")}
+                                  >
+                                    Decline
+                                  </button>
+                                </div>
+                              ) : c.status === "PENDING" && isOutgoing ? (
+                                <button
+                                  type="button"
+                                  className="gbs-bp-btn-outline"
+                                  style={{ padding: "4px 10px", minHeight: "30px" }}
+                                  disabled={submitting}
+                                  onClick={() => handleRespondConnection(c.id, "CANCELLED")}
+                                >
+                                  Withdraw
+                                </button>
+                              ) : (
+                                <span style={{ color: "#64748b", fontSize: "0.86rem" }}>—</span>
+                              )}
+                            </td>
+                          </tr>
+                        );
+                      })
                     )}
                   </tbody>
                 </table>
@@ -1166,7 +1333,7 @@ export default function AlumniDashboard() {
                   variant="FULL_STUDIO"
                   userRole="ALUMNI"
                   currentUser={currentUserObj}
-                  onFeedback={(msg, isErr) => showNotice(msg, isErr ? "error" : "success")}
+                  onFeedback={handleChildFeedback}
                 />
               </div>
 
@@ -1179,24 +1346,66 @@ export default function AlumniDashboard() {
                       <th>Category</th>
                       <th>Start Time</th>
                       <th>Meeting Code</th>
+                      <th>Host / Actions</th>
                     </tr>
                   </thead>
                   <tbody>
                     {filteredMeetings.length === 0 ? (
                       <tr>
-                        <td colSpan="4" style={{ textAlign: "center", padding: "1.25rem" }}>
-                          No upcoming alumni reunion meetings scheduled yet.
+                        <td colSpan="5" style={{ textAlign: "center", padding: "1.25rem" }}>
+                          {q ? `No reunion sessions match "${searchQuery}".` : "No upcoming alumni reunion meetings scheduled yet."}
                         </td>
                       </tr>
                     ) : (
-                      filteredMeetings.map((m, idx) => (
-                        <tr key={m.id || idx}>
-                          <td><strong>{m.topic || m.title}</strong></td>
-                          <td>{m.category || "REUNION"}</td>
-                          <td>{m.startTime ? new Date(m.startTime).toLocaleString() : "TBD"}</td>
-                          <td><span className="bp-mono">{m.meetingId || m.roomCode || "In-App Studio"}</span></td>
-                        </tr>
-                      ))
+                      filteredMeetings.map((m, idx) => {
+                        const myIdStr = String(alumniProfile.userId ?? currentUserObj.id ?? "");
+                        const canCancel = m.source === "ALUMNI_REUNION" && String(m.hostUserId) === myIdStr;
+                        return (
+                          <tr key={m.id || idx}>
+                            <td><strong>{m.topic || m.title}</strong></td>
+                            <td>{m.category || m.meetingType || "BATCH_REUNION"}</td>
+                            <td>{m.startTime ? new Date(m.startTime).toLocaleString() : "TBD"}</td>
+                            <td><span className="bp-mono">{m.roomCode || m.meetingId || "In-App Studio"}</span></td>
+                            <td>
+                              <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+                                <span>{m.hostName || (m.host ? `${m.host.firstName || ""} ${m.host.lastName || ""}`.trim() : "Alumni Host")}</span>
+                                {canCancel && (
+                                  pendingCancelReunionId === m.id ? (
+                                    <>
+                                      <button
+                                        type="button"
+                                        className="gbs-bp-btn-primary"
+                                        style={{ padding: "4px 8px", minHeight: "28px" }}
+                                        disabled={submitting}
+                                        onClick={() => handleCancelReunion(m.id)}
+                                      >
+                                        Confirm Cancel
+                                      </button>
+                                      <button
+                                        type="button"
+                                        className="gbs-bp-btn-outline"
+                                        style={{ padding: "4px 8px", minHeight: "28px" }}
+                                        onClick={() => setPendingCancelReunionId(null)}
+                                      >
+                                        Keep
+                                      </button>
+                                    </>
+                                  ) : (
+                                    <button
+                                      type="button"
+                                      className="gbs-bp-btn-outline"
+                                      style={{ padding: "4px 8px", minHeight: "28px" }}
+                                      onClick={() => setPendingCancelReunionId(m.id)}
+                                    >
+                                      Cancel
+                                    </button>
+                                  )
+                                )}
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      })
                     )}
                   </tbody>
                 </table>
@@ -1241,23 +1450,36 @@ export default function AlumniDashboard() {
                         </td>
                       </tr>
                     ) : (
-                      filteredGifts.map((g, idx) => (
-                        <tr key={g.id || idx}>
-                          <td>
-                            <strong>{g.campaign || "General Endowment"}</strong>
-                            {g.notes && <div style={{ fontSize: "0.86rem" }}>{g.notes}</div>}
-                          </td>
-                          <td><strong>{activeCurrency.symbol} {Number(g.pledgedAmount ?? g.amount ?? 0).toLocaleString()}</strong></td>
-                          <td>{activeCurrency.symbol} {Number(g.redeemedAmount ?? 0).toLocaleString()}</td>
-                          <td>{g.paymentMethod || "Mobile Money"}</td>
-                          <td>
-                            <span className={`gbs-bp-badge ${String(g.status || "").toUpperCase().includes("PAID") || String(g.status || "").toUpperCase().includes("FULFILLED") ? "approved" : "pending"}`}>
-                              {g.status || "PLEDGED"}
-                            </span>
-                          </td>
-                          <td>{g.createdAt ? new Date(g.createdAt).toLocaleDateString() : "Recorded"}</td>
-                        </tr>
-                      ))
+                      filteredGifts.map((g, idx) => {
+                        const giftStatus = String(g.fulfillmentStatus || g.status || "PLEDGED").toUpperCase();
+                        const badgeCls =
+                          giftStatus.includes("PAID") || giftStatus === "FULFILLED"
+                            ? "approved"
+                            : giftStatus === "CANCELLED"
+                              ? "rejected"
+                              : "pending";
+                        return (
+                          <tr key={g.id || idx}>
+                            <td>
+                              <strong>{g.campaign || "General Endowment"}</strong>
+                              {g.receiptRef && <div className="bp-mono" style={{ fontSize: "0.82rem", color: "#4a0404" }}>{g.receiptRef}</div>}
+                              {g.notes && <div style={{ fontSize: "0.86rem" }}>{g.notes}</div>}
+                            </td>
+                            <td><strong>{activeCurrency.symbol} {Number(g.pledgedAmount ?? g.amount ?? 0).toLocaleString()}</strong></td>
+                            <td>{activeCurrency.symbol} {Number(g.redeemedAmount ?? 0).toLocaleString()}</td>
+                            <td>{g.paymentMethod || "Mobile Money"}</td>
+                            <td>
+                              <span className={`gbs-bp-badge ${badgeCls}`}>
+                                {giftStatus}
+                              </span>
+                              <div style={{ fontSize: "0.78rem", marginTop: "4px", color: g.bursarVerified ? "#15803d" : "#92400e", fontWeight: 600 }}>
+                                {g.bursarVerified ? "✓ Bursar Verified" : "⏳ Pending Bursar Verification"}
+                              </div>
+                            </td>
+                            <td>{g.createdAt ? new Date(g.createdAt).toLocaleDateString() : "Recorded"}</td>
+                          </tr>
+                        );
+                      })
                     )}
                   </tbody>
                 </table>
@@ -1356,7 +1578,9 @@ export default function AlumniDashboard() {
             <SchoolClinicHubPanel
               mode="SELF"
               currentUser={currentUserObj}
-              onFeedback={(msg, isErr) => showNotice(msg, isErr ? "error" : "success")}
+              searchQuery={searchQuery}
+              onUnauthorized={handleAuthEvictionIf401}
+              onFeedback={handleChildFeedback}
             />
           )}
         </main>

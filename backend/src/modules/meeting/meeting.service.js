@@ -181,19 +181,27 @@ async function createMeeting(tenantIdOrPayload, hostUserOrPayload, optionalPaylo
   return meeting;
 }
 
+const ALUMNI_PUBLIC_MEETING_TYPES = ['ALUMNI_REUNION', 'ALUMNI', 'TOWNHALL', 'PUBLIC', 'HOMECOMING'];
+
 /**
  * List meetings with filtering and stats
  */
-async function getMeetings(tenantId, query = {}) {
+async function getMeetings(tenantId, query = {}, user = null) {
   const tid = parseInt(tenantId, 10);
   const { classId, subjectId, platform, status, meetingType } = query;
+  const callerRole = String(user?.role || '').trim().toUpperCase();
 
   const where = { tenantId: tid };
-  if (classId) where.classId = parseInt(classId, 10);
-  if (subjectId) where.subjectId = parseInt(subjectId, 10);
+  if (callerRole === 'ALUMNI') {
+    // Privacy shield: graduates never receive private classroom passcodes or internal staff meetings
+    where.meetingType = { in: ALUMNI_PUBLIC_MEETING_TYPES };
+  } else {
+    if (classId) where.classId = parseInt(classId, 10);
+    if (subjectId) where.subjectId = parseInt(subjectId, 10);
+    if (meetingType) where.meetingType = meetingType.toUpperCase();
+  }
   if (platform) where.platform = platform.toUpperCase();
   if (status) where.status = status.toUpperCase();
-  if (meetingType) where.meetingType = meetingType.toUpperCase();
 
   const meetings = await prisma.onlineMeeting.findMany({
     where,
@@ -212,9 +220,13 @@ async function getMeetings(tenantId, query = {}) {
 /**
  * Get single meeting by ID
  */
-async function getMeetingById(tenantId, meetingId) {
+async function getMeetingById(tenantId, meetingId, user = null) {
   const tid = parseInt(tenantId, 10);
-  const mid = parseInt(meetingId, 10);
+  const mid = /^\d+$/.test(String(meetingId || '').trim()) ? parseInt(meetingId, 10) : NaN;
+  if (Number.isNaN(mid) || mid <= 0) {
+    throw new AppError('Valid numeric meeting ID is required.', 400);
+  }
+  const callerRole = String(user?.role || '').trim().toUpperCase();
 
   const meeting = await prisma.onlineMeeting.findFirst({
     where: { id: mid, tenantId: tid },
@@ -233,6 +245,10 @@ async function getMeetingById(tenantId, meetingId) {
 
   if (!meeting) {
     throw new AppError(`Online meeting ID ${meetingId} not found in this organization.`, 404);
+  }
+
+  if (callerRole === 'ALUMNI' && !ALUMNI_PUBLIC_MEETING_TYPES.includes(String(meeting.meetingType || '').toUpperCase())) {
+    throw new AppError('Access to private institutional or classroom meetings is forbidden for alumni accounts.', 403);
   }
 
   return meeting;
@@ -351,8 +367,19 @@ async function deleteMeeting(tenantId, meetingId, user) {
  */
 async function joinMeeting(tenantId, meetingId, user, meta = {}) {
   const tid = parseInt(tenantId, 10);
-  const mid = parseInt(meetingId, 10);
-  const uid = parseInt(user.id, 10);
+  const mid = /^\d+$/.test(String(meetingId || '').trim()) ? parseInt(meetingId, 10) : NaN;
+  if (Number.isNaN(mid) || mid <= 0) {
+    throw new AppError('Valid numeric meeting ID is required.', 400);
+  }
+  const callerRole = String(user?.role || '').trim().toUpperCase();
+  let uid = /^\d+$/.test(String(user?.id || '').trim()) ? parseInt(user.id, 10) : NaN;
+  if (Number.isNaN(uid) && user?.email) {
+    const dbUser = await prisma.user.findFirst({
+      where: { tenantId: tid, email: { equals: String(user.email).trim(), mode: 'insensitive' }, isDeleted: false },
+      select: { id: true }
+    });
+    if (dbUser?.id) uid = dbUser.id;
+  }
 
   const meeting = await prisma.onlineMeeting.findFirst({
     where: { id: mid, tenantId: tid },
@@ -363,8 +390,15 @@ async function joinMeeting(tenantId, meetingId, user, meta = {}) {
     throw new AppError(`Meeting ID ${meetingId} not found in this organization.`, 404);
   }
 
+  if (callerRole === 'ALUMNI' && !ALUMNI_PUBLIC_MEETING_TYPES.includes(String(meeting.meetingType || '').toUpperCase())) {
+    throw new AppError('Alumni accounts may not join private classroom or internal staff meetings.', 403);
+  }
+
   if (meeting.status === 'CANCELLED') {
     throw new AppError('This meeting has been cancelled.', 400);
+  }
+  if (Number.isNaN(uid) || uid <= 0) {
+    throw new AppError('A registered campus user account is required to record live meeting attendance.', 400);
   }
 
   const result = await prisma.$transaction(async (tx) => {

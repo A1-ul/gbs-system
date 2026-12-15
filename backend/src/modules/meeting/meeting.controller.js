@@ -26,7 +26,7 @@ async function createMeeting(req, res, next) {
 
 async function getMeetings(req, res, next) {
   try {
-    const meetings = await service.getMeetings(req.tenantId, req.query);
+    const meetings = await service.getMeetings(req.tenantId, req.query, req.user);
     res.status(200).json({
       status: 'success',
       results: meetings.length,
@@ -39,7 +39,7 @@ async function getMeetings(req, res, next) {
 
 async function getMeetingById(req, res, next) {
   try {
-    const meeting = await service.getMeetingById(req.tenantId, req.params.id);
+    const meeting = await service.getMeetingById(req.tenantId, req.params.id, req.user);
     res.status(200).json({
       status: 'success',
       data: { meeting }

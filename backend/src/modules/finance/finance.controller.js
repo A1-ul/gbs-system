@@ -659,7 +659,9 @@ const createAlumniGift = async (req, res, next) => {
       donorName,
       gradClass: String(body.gradClass || (body.graduationYear ? `Class of ${body.graduationYear}` : 'Alumni Cohort')).trim(),
       contact: String(body.contact || '').trim(),
-      email: String(body.email || req.user?.email || '').trim().toLowerCase(),
+      email: actorRole === 'ALUMNI'
+        ? String(req.user?.email || body.email || '').trim().toLowerCase()
+        : String(body.email || req.user?.email || '').trim().toLowerCase(),
       campaign: String(body.campaign || body.purpose || 'General Campus Endowment').trim(),
       currency: resolvedCurrency,
       pledgedAmount: Math.round(pledgedAmount * 100) / 100,
