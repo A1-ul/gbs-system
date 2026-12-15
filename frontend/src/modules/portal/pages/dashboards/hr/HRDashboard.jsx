@@ -73,12 +73,18 @@ export default function HRDashboard() {
     }).catch(() => { });
     const onCur = () => setActiveCurrency(getActiveCurrency());
     const onVoiceTab = (e) => { if (e?.detail?.tab) setActiveTab(e.detail.tab); };
+    const onGuideSwitchTab = (e) => {
+      const target = e?.detail?.tab || e?.detail?.tabId;
+      if (target) setActiveTab(target);
+    };
     window.addEventListener("gbs_currency_changed", onCur);
     window.addEventListener("gbs_open_dashboard_tab", onVoiceTab);
+    window.addEventListener("gbs_guide_switch_tab", onGuideSwitchTab);
     return () => {
       mounted = false;
       window.removeEventListener("gbs_currency_changed", onCur);
       window.removeEventListener("gbs_open_dashboard_tab", onVoiceTab);
+      window.removeEventListener("gbs_guide_switch_tab", onGuideSwitchTab);
     };
   }, [setActiveTab]);
 
@@ -92,6 +98,15 @@ export default function HRDashboard() {
     setTimeout(() => setNotification(null), 5000);
   };
 
+  const handleChildFeedback = (titleLabel) => (msgOrObj, isErr = false) => {
+    if (!msgOrObj) return;
+    if (typeof msgOrObj === "object") {
+      showToast(msgOrObj.type === "error" || isErr ? "error" : "success", titleLabel, msgOrObj.message || msgOrObj.text || "");
+      return;
+    }
+    showToast(isErr ? "error" : "success", titleLabel, String(msgOrObj));
+  };
+
   // Dynamic School Name & Crest
   const [schoolName, setSchoolName] = useState(() => getActiveSchoolName());
   const [customSchoolLogo, setCustomSchoolLogo] = useState(() => getActiveSchoolLogo());
@@ -102,11 +117,13 @@ export default function HRDashboard() {
       setCustomSchoolLogo(getActiveSchoolLogo());
     };
     syncBranding();
+    window.addEventListener("gbs_school_branding_updated", syncBranding);
     window.addEventListener("gbs_school_name_updated", syncBranding);
     window.addEventListener("gbs_school_logo_updated", syncBranding);
     window.addEventListener("gbs_custom_logo_updated", syncBranding);
     window.addEventListener("storage", syncBranding);
     return () => {
+      window.removeEventListener("gbs_school_branding_updated", syncBranding);
       window.removeEventListener("gbs_school_name_updated", syncBranding);
       window.removeEventListener("gbs_school_logo_updated", syncBranding);
       window.removeEventListener("gbs_custom_logo_updated", syncBranding);
@@ -145,6 +162,7 @@ export default function HRDashboard() {
   const [newGradeForm, setNewGradeForm] = useState({ gradeCode: "", name: "", minSalary: "", maxSalary: "" });
   const [newPositionForm, setNewPositionForm] = useState({ title: "", department: "Academic Directorate", schoolTier: "ALL", responsibilities: "" });
   const [assignPosForm, setAssignPosForm] = useState({ staffId: "", positionTitle: "", schoolTier: "ALL", department: "Academics" });
+  const [confirmDeletePosId, setConfirmDeletePosId] = useState(null);
 
   const handleAuthError = (err) => {
     if (err?.response?.status === 401) {
@@ -550,6 +568,7 @@ export default function HRDashboard() {
     setSubmitting(true);
     try {
       await apiClient.delete(`/hr/positions/${encodeURIComponent(posId)}`);
+      setConfirmDeletePosId(null);
       await hydrateHrData();
       showToast("success", "Position Removed", "HR position deleted from directory.");
     } catch (err) {
@@ -558,6 +577,15 @@ export default function HRDashboard() {
     } finally {
       setSubmitting(false);
     }
+  };
+
+  const handleLogout = async () => {
+    try {
+      await apiClient.post("/auth/logout");
+    } catch { }
+    clearAuthStorage();
+    sessionStorage.clear();
+    navigate("/login/hr");
   };
 
   const totalMonthlyPayroll = employees.reduce((acc, e) => acc + (parseFloat(e.salary) || 0), 0);
@@ -678,15 +706,15 @@ export default function HRDashboard() {
               id: lv.id || `hlv_${i}`,
               icon: "🏖️",
               tone: String(lv.status || "").toUpperCase() === "APPROVED" ? "green" : "gold",
-              text: `Leave (${lv.status || "PENDING"}): ${lv.staffName || lv.employeeName || "Staff Member"} — ${lv.leaveType || "Leave"}`,
-              time: lv.startDate ? new Date(lv.startDate).toLocaleDateString() : "Filed",
+              text: `Leave (${lv.status || "PENDING"}): ${lv.employeeName || lv.staffName || "Staff Member"} — ${lv.type || lv.leaveType || "ANNUAL"}`,
+              time: (lv.from || lv.startDate) ? new Date(lv.from || lv.startDate).toLocaleDateString() : "Filed",
               targetTab: "leaves"
             }))),
             ...(employees.slice(0, 2).map((emp, i) => ({
               id: emp.id || `hemp_${i}`,
               icon: "👤",
               tone: "blue",
-              text: `Staff Member: ${emp.fullName || `${emp.firstName || ""} ${emp.lastName || ""}`.trim() || emp.email} (${emp.role || "STAFF"})`,
+              text: `Staff Member: ${emp.name || emp.fullName || `${emp.firstName || ""} ${emp.lastName || ""}`.trim() || emp.email} (${emp.role || "STAFF"})`,
               time: emp.status || "ACTIVE",
               targetTab: "staff_roster"
             }))),
@@ -711,17 +739,14 @@ export default function HRDashboard() {
         activeTab={activeTab}
         onSelectTab={(id) => setActiveTab(id)}
         searchPlaceholder="Search staff, departments, leave requests, clock-ins, salary tiers..."
-        searchValue={staffSearch}
+        searchQuery={staffSearch}
         onSearchChange={setStaffSearch}
         notificationCount={pendingAuditsCount + pendingLeavesCount}
         onNotificationsClick={() => setActiveTab("leaves")}
         onMessagesClick={() => setActiveTab("calls")}
         onOpenOperatingGuide={() => setShowHRGuideModal(true)}
         onOpenIdCard={() => setShowMyIdCardModal(true)}
-        onLogout={() => {
-          clearAuthStorage();
-          navigate("/login/hr");
-        }}
+        onLogout={handleLogout}
         testId="hr-blueprint-dashboard"
         extraTopActions={
           <button
@@ -739,7 +764,7 @@ export default function HRDashboard() {
               variant="GLOBAL_RECEIVER"
               userRole="HR"
               currentUser={currentUser}
-              onFeedback={(msg, isErr) => showToast(isErr ? "error" : "success", "Live Conference", msg)}
+              onFeedback={handleChildFeedback("Live Conference")}
             />
             {loadError && (
               <div
@@ -802,12 +827,85 @@ export default function HRDashboard() {
           </div>
         }
       >
+        {/* Global HR Search Quick-Jump Panel */}
+        {qNormalized && (() => {
+          const matchedPositions = hrPositions.filter((p) =>
+            `${p.title || ""} ${p.department || ""} ${p.schoolTier || ""}`.toLowerCase().includes(qNormalized)
+          );
+          const matchedAssignments = staffAssignments.filter((a) =>
+            `${a.staffName || ""} ${a.positionTitle || ""} ${a.department || ""}`.toLowerCase().includes(qNormalized)
+          );
+          const matchedGrades = salaryGrades.filter((g) =>
+            `${g.gradeCode || ""} ${g.name || ""}`.toLowerCase().includes(qNormalized)
+          );
+          const buckets = [
+            { id: "staff_roster", label: "Staff Directory", count: filteredEmployees.length },
+            { id: "staff_roster", label: "Positions & Roles", count: matchedPositions.length + matchedAssignments.length, key: "pos" },
+            { id: "leaves", label: "Leave Requests", count: filteredLeaves.length },
+            { id: "hr_audits", label: "HR Audits", count: filteredAuditRequests.length },
+            { id: "hr_audits", label: "Clock-Ins", count: filteredAttendance.length, key: "att" },
+            { id: "payroll_structure", label: "Salary Grades", count: matchedGrades.length }
+          ];
+          const totalHits = buckets.reduce((sum, b) => sum + b.count, 0);
+          return (
+            <div
+              data-testid="hr-global-search-panel"
+              style={{
+                background: "#FFFFFF",
+                border: `2px solid ${GOLD}`,
+                borderLeft: `5px solid ${MAROON}`,
+                borderRadius: "12px",
+                padding: "12px 16px",
+                marginBottom: "14px",
+                display: "flex",
+                flexDirection: "column",
+                gap: "8px",
+                boxShadow: "0 6px 18px rgba(74, 4, 4, 0.08)"
+              }}
+            >
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "8px" }}>
+                <span style={{ color: INK, fontSize: "0.84rem", fontWeight: 800 }}>
+                  🔎 Global HR Search for &ldquo;{staffSearch}&rdquo; — <strong style={{ color: MAROON }}>{totalHits}</strong> match(es)
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setStaffSearch("")}
+                  style={{ background: "#F8FAFC", border: "1px solid #CBD5E1", color: INK, borderRadius: "6px", padding: "3px 10px", fontSize: "0.75rem", cursor: "pointer", fontWeight: 700 }}
+                >
+                  ✕ Clear Search
+                </button>
+              </div>
+              <div style={{ display: "flex", flexWrap: "wrap", gap: "6px" }}>
+                {buckets.map((b) => (
+                  <button
+                    key={b.key || b.id}
+                    type="button"
+                    onClick={() => setActiveTab(b.id)}
+                    style={{
+                      background: activeTab === b.id ? MAROON : b.count > 0 ? "#FEF3C7" : "#F8FAFC",
+                      border: `1px solid ${activeTab === b.id ? GOLD : b.count > 0 ? GOLD : "#CBD5E1"}`,
+                      color: activeTab === b.id ? "#FFFFFF" : b.count > 0 ? MAROON : MUTED,
+                      borderRadius: "8px",
+                      padding: "4px 10px",
+                      fontSize: "0.75rem",
+                      fontWeight: 800,
+                      cursor: "pointer"
+                    }}
+                  >
+                    {b.label} ({b.count})
+                  </button>
+                ))}
+              </div>
+            </div>
+          );
+        })()}
+
         {/* Daily HR Officer Workplace Clock-In Widget */}
         <div className="gbs-overview-only">
           <StaffAttendanceClockWidget
             roleOverride="HR"
             currentUser={currentUser}
-            onFeedback={(msg, isErr) => showToast(isErr ? "error" : "success", "STAFF CLOCK-IN DESK", msg)}
+            onFeedback={handleChildFeedback("STAFF CLOCK-IN DESK")}
           />
         </div>
 
@@ -1020,13 +1118,33 @@ export default function HRDashboard() {
                           <span style={{ display: "block", fontSize: "0.72rem", color: MUTED }}>{pos.department} • {pos.tierLabel || pos.schoolTier}</span>
                         </div>
                         {pos.source !== "INSTITUTIONAL_POSITIONS" && (
-                          <button
-                            type="button"
-                            onClick={() => handleDeleteHrPosition(pos.id)}
-                            style={{ background: "#FEF2F2", color: "#B91C1C", border: "1px solid #FECACA", borderRadius: "6px", padding: "3px 8px", fontSize: "0.72rem", fontWeight: 800, cursor: "pointer" }}
-                          >
-                            Remove
-                          </button>
+                          confirmDeletePosId === pos.id ? (
+                            <div style={{ display: "flex", gap: "4px" }}>
+                              <button
+                                type="button"
+                                disabled={submitting}
+                                onClick={() => handleDeleteHrPosition(pos.id)}
+                                style={{ background: "#B91C1C", color: "#FFFFFF", border: "none", borderRadius: "6px", padding: "3px 8px", fontSize: "0.72rem", fontWeight: 800, cursor: "pointer" }}
+                              >
+                                Confirm
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setConfirmDeletePosId(null)}
+                                style={{ background: "#F8FAFC", color: INK, border: "1px solid #CBD5E1", borderRadius: "6px", padding: "3px 8px", fontSize: "0.72rem", fontWeight: 700, cursor: "pointer" }}
+                              >
+                                Cancel
+                              </button>
+                            </div>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeletePosId(pos.id)}
+                              style={{ background: "#FEF2F2", color: "#B91C1C", border: "1px solid #FECACA", borderRadius: "6px", padding: "3px 8px", fontSize: "0.72rem", fontWeight: 800, cursor: "pointer" }}
+                            >
+                              Remove
+                            </button>
+                          )
                         )}
                       </div>
                     ))
@@ -1485,7 +1603,7 @@ export default function HRDashboard() {
               variant="FULL_STUDIO"
               userRole="HR"
               currentUser={currentUser}
-              onFeedback={(msg, isErr) => showToast(isErr ? "error" : "success", "LIVE VIDEO & VOICE CALLS", msg)}
+              onFeedback={handleChildFeedback("LIVE VIDEO & VOICE CALLS")}
             />
           </div>
         )}
@@ -1494,7 +1612,9 @@ export default function HRDashboard() {
           <SchoolClinicHubPanel
             mode="HR"
             currentUser={currentUser}
-            onFeedback={(msg) => showToast("success", "SCHOOL CLINIC", msg)}
+            searchQuery={staffSearch}
+            onUnauthorized={handleAuthError}
+            onFeedback={handleChildFeedback("SCHOOL CLINIC")}
           />
         )}
       </GBSDashboardBlueprintShell>
@@ -1648,9 +1768,10 @@ export default function HRDashboard() {
                 </button>
                 <button
                   type="submit"
-                  style={{ background: MAROON, border: `1.5px solid ${GOLD}`, color: "#FFFFFF", padding: "9px 18px", borderRadius: "8px", cursor: "pointer", fontWeight: 900 }}
+                  disabled={submitting}
+                  style={{ background: MAROON, border: `1.5px solid ${GOLD}`, color: "#FFFFFF", padding: "9px 18px", borderRadius: "8px", cursor: submitting ? "wait" : "pointer", fontWeight: 900 }}
                 >
-                  ✅ Confirm &amp; Activate
+                  {submitting ? "⏳ Registering..." : "✅ Confirm & Activate"}
                 </button>
               </div>
             </form>

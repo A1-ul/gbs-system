@@ -292,11 +292,11 @@ export default function AppRouter() {
           <Route path="/migration/data-import" element={<DataMigrationDashboard />} />
 
           {/* Loan Management Subsystem Routes */}
-          <Route path="/loans/apply" element={<LoanApplicationForm />} />
-          <Route path="/loans/dashboard" element={<LoanDashboard />} />
+          <Route path="/loans/apply" element={<ProtectedPortalRoute loginPath="/login/staff" allowedRoles={["HR", "ACCOUNTANT", "ADMIN", "SUPER_ADMIN", "HEADMASTER", "PRINCIPAL", "CHANCELLOR", "TEACHER", "STAFF", "SECRETARY", "CLINIC_DOCTOR", "CLINIC_NURSE", "DEVELOPER"]}><LoanApplicationForm /></ProtectedPortalRoute>} />
+          <Route path="/loans/dashboard" element={<ProtectedPortalRoute loginPath="/login/staff" allowedRoles={["HR", "ACCOUNTANT", "ADMIN", "SUPER_ADMIN", "HEADMASTER", "PRINCIPAL", "CHANCELLOR", "TEACHER", "STAFF", "SECRETARY", "CLINIC_DOCTOR", "CLINIC_NURSE", "DEVELOPER"]}><LoanDashboard /></ProtectedPortalRoute>} />
 
           {/* HR Employee Salary Grouping Subsystem Routes */}
-          <Route path="/hr/salary-grouping" element={<HRSalaryGroupingDashboard />} />
+          <Route path="/hr/salary-grouping" element={<ProtectedPortalRoute loginPath="/login/hr" allowedRoles={["HR", "ACCOUNTANT", "ADMIN", "SUPER_ADMIN", "HEADMASTER", "PRINCIPAL", "CHANCELLOR", "DEVELOPER"]}><HRSalaryGroupingDashboard /></ProtectedPortalRoute>} />
 
           {/* Enterprise Multi-Tenant Architecture & Provisioning */}
           <Route path="/admin/tenants" element={<TenantManagementPage />} />
@@ -384,10 +384,10 @@ export default function AppRouter() {
           <Route path="/procurement" element={<InventoryManagementPage />} />
           <Route path="/admin/inventory" element={<InventoryManagementPage />} />
 
-          <Route path="/hr" element={<HRStaffManagementPage />} />
-          <Route path="/hr/staff" element={<HRStaffManagementPage />} />
-          <Route path="/hr/management" element={<HRStaffManagementPage />} />
-          <Route path="/admin/hr" element={<HRStaffManagementPage />} />
+          <Route path="/hr" element={<ProtectedPortalRoute loginPath="/login/hr" allowedRoles={["HR", "ADMIN", "SUPER_ADMIN", "HEADMASTER", "PRINCIPAL", "CHANCELLOR", "DEVELOPER"]}><HRStaffManagementPage /></ProtectedPortalRoute>} />
+          <Route path="/hr/staff" element={<ProtectedPortalRoute loginPath="/login/hr" allowedRoles={["HR", "ADMIN", "SUPER_ADMIN", "HEADMASTER", "PRINCIPAL", "CHANCELLOR", "DEVELOPER"]}><HRStaffManagementPage /></ProtectedPortalRoute>} />
+          <Route path="/hr/management" element={<ProtectedPortalRoute loginPath="/login/hr" allowedRoles={["HR", "ADMIN", "SUPER_ADMIN", "HEADMASTER", "PRINCIPAL", "CHANCELLOR", "DEVELOPER"]}><HRStaffManagementPage /></ProtectedPortalRoute>} />
+          <Route path="/admin/hr" element={<ProtectedPortalRoute loginPath="/login/hr" allowedRoles={["HR", "ADMIN", "SUPER_ADMIN", "HEADMASTER", "PRINCIPAL", "CHANCELLOR", "DEVELOPER"]}><HRStaffManagementPage /></ProtectedPortalRoute>} />
 
           <Route path="/exam-scanner" element={<ExamScannerDashboard />} />
           <Route path="/admin/exam-scanner" element={<ExamScannerDashboard />} />

@@ -66,10 +66,6 @@ export default function HRStaffManagementPage() {
 
   const [driverProfiles, setDriverProfiles] = useState(() => {
     if (!isDemoMode) return [];
-    try {
-      const stored = localStorage.getItem('gbs_driver_profiles');
-      if (stored) return JSON.parse(stored);
-    } catch { }
     return [
       {
         id: 1,
@@ -87,14 +83,55 @@ export default function HRStaffManagementPage() {
     ];
   });
 
+  const handleAuth401 = (err) => {
+    if (err?.response?.status === 401) {
+      clearAuthStorage();
+      sessionStorage.clear();
+      navigate('/login/hr');
+      return true;
+    }
+    return false;
+  };
+
   const showToast = (message, type = 'success') => {
     setFeedback({ message, type });
     setTimeout(() => setFeedback(null), 5000);
   };
 
-  const handleLogout = () => {
+  const handleLogout = async () => {
+    try {
+      await apiClient.post('/auth/logout');
+    } catch { }
     clearAuthStorage();
+    sessionStorage.clear();
     navigate('/login/hr');
+  };
+
+  const fetchDriversFromTransport = async () => {
+    try {
+      const res = await apiClient.get('/transport/vehicles');
+      const vehicles = res.data?.data?.vehicles || res.data?.data?.records || res.data?.data || [];
+      if (Array.isArray(vehicles) && (vehicles.length > 0 || !isDemoMode)) {
+        const mapped = vehicles
+          .filter((v) => v.driverName || v.driver_name)
+          .map((v) => ({
+            id: v.id,
+            fullName: v.driverName || v.driver_name || 'School Driver',
+            licenseNumber: v.registrationNumber || v.registration_number || 'VERIFIED-FLEET',
+            phone: v.driverPhone || v.driver_phone || 'On File',
+            residentialAddress: 'Campus Fleet Registry',
+            yearsExperience: 5,
+            assignedVehicleModel: v.model || 'School Bus',
+            assignedRoute: v.routeName || v.route_name || `Route #${v.assignedRouteId || v.assigned_route_id || 1}`,
+            medicalClearanceDate: v.updatedAt ? String(v.updatedAt).split('T')[0] : 'Verified',
+            emergencyContact: 'On File',
+            status: v.status || 'ACTIVE_CERTIFIED'
+          }));
+        setDriverProfiles(mapped);
+      }
+    } catch (err) {
+      handleAuth401(err);
+    }
   };
 
   const handleCreateDriverProfile = async (e) => {
@@ -105,13 +142,12 @@ export default function HRStaffManagementPage() {
     }
 
     try {
-      // Register into transport fleet in PostgreSQL
       await apiClient.post('/transport/vehicles', {
-        registrationNumber: `GBS-${Math.floor(100 + Math.random() * 900)}-26`,
+        registrationNumber: driverForm.licenseNumber.trim() || `GBS-${Math.floor(100 + Math.random() * 900)}-26`,
         model: driverForm.assignedVehicleModel,
         capacity: 32,
-        driverName: driverForm.fullName,
-        driverPhone: driverForm.phone,
+        driverName: driverForm.fullName.trim(),
+        driverPhone: driverForm.phone.trim(),
         assignedRouteId: 1
       });
 
@@ -122,11 +158,9 @@ export default function HRStaffManagementPage() {
         createdAt: new Date().toISOString()
       };
 
-      const updated = [newProfile, ...driverProfiles];
-      setDriverProfiles(updated);
-      localStorage.setItem('gbs_driver_profiles', JSON.stringify(updated));
-
-      showToast(`Driver profile for ${driverForm.fullName} saved successfully!`, 'success');
+      setDriverProfiles((prev) => [newProfile, ...prev]);
+      fetchDriversFromTransport();
+      showToast(`Driver profile for ${driverForm.fullName} saved to institutional transport fleet!`, 'success');
 
       setDriverForm({
         fullName: '',
@@ -141,6 +175,7 @@ export default function HRStaffManagementPage() {
         photoUrl: '/images/admin_login_bg.jpg'
       });
     } catch (err) {
+      if (handleAuth401(err)) return;
       showToast(err.response?.data?.message || 'Failed to create driver profile in database', 'error');
     }
   };
@@ -196,6 +231,7 @@ export default function HRStaffManagementPage() {
     fetchStats();
     fetchStaff();
     fetchLeaves();
+    fetchDriversFromTransport();
     return () => { mounted = false; };
   }, []);
 
@@ -217,6 +253,7 @@ export default function HRStaffManagementPage() {
         showToast(res.data?.message || 'Submission failed', 'error');
       }
     } catch (err) {
+      if (handleAuth401(err)) return;
       showToast(err.response?.data?.message || 'Error submitting leave application', 'error');
     }
   };
@@ -232,6 +269,7 @@ export default function HRStaffManagementPage() {
         showToast(res.data?.message || 'Failed to update leave', 'error');
       }
     } catch (err) {
+      if (handleAuth401(err)) return;
       showToast(err.response?.data?.message || 'Error updating status', 'error');
     }
   };
@@ -244,7 +282,8 @@ export default function HRStaffManagementPage() {
         setCalcResult(res.data.data);
       }
     } catch (err) {
-      showToast('Error calculating salary band progression', 'error');
+      if (handleAuth401(err)) return;
+      showToast(err.response?.data?.message || 'Error calculating salary band progression', 'error');
     }
   };
 
@@ -262,7 +301,15 @@ export default function HRStaffManagementPage() {
           <button className="btn-secondary" onClick={() => navigate(-1)}>
             ← Return / Back
           </button>
-          <button className="btn-secondary" onClick={() => navigate('/portal/admin/dashboard')}>
+          <button className="btn-secondary" onClick={() => {
+            try {
+              const u = JSON.parse(localStorage.getItem('gbs_user') || '{}');
+              const r = String(u?.role || '').toUpperCase();
+              navigate(r === 'HR' ? '/portal/hr/dashboard' : '/portal/admin/dashboard');
+            } catch {
+              navigate('/portal/hr/dashboard');
+            }
+          }}>
             🏠 Cockpit
           </button>
           <button className="btn-secondary" onClick={handleLogout} style={{ borderColor: '#ef4444', color: '#f87171' }}>
@@ -408,7 +455,7 @@ export default function HRStaffManagementPage() {
                         </span>
                       </td>
                       <td>🎓 {emp.qualification}</td>
-                      <td>{emp.grade} (Step {emp.step})</td>
+                      <td>{emp.step ? `${emp.grade} (Step ${emp.step})` : emp.grade}</td>
                       <td>
                         <span style={{ fontSize: '0.82rem', color: '#fbbf24', fontWeight: 600 }}>{emp.serviceBand}</span>
                       </td>
@@ -738,7 +785,7 @@ export default function HRStaffManagementPage() {
                         type="tel"
                         className="form-control"
                         required
-                        placeholder="e.g. +233-24-111-2233"
+                        placeholder="Enter mobile contact number"
                         value={driverForm.phone}
                         onChange={(e) => setDriverForm({ ...driverForm, phone: e.target.value })}
                       />
@@ -798,7 +845,7 @@ export default function HRStaffManagementPage() {
                       <input
                         type="text"
                         className="form-control"
-                        placeholder="e.g. +233-20-111-4455 (Abigail Mensah - Spouse)"
+                        placeholder="Enter emergency contact phone & relation"
                         value={driverForm.emergencyContact}
                         onChange={(e) => setDriverForm({ ...driverForm, emergencyContact: e.target.value })}
                       />

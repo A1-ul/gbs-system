@@ -1,25 +1,56 @@
-import React, { useState } from "react";
+import React, { useState, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
 import apiClient from "../../../api/client/apiClient";
+import { getActiveCurrency, syncTenantCurrencyFromServer } from "../../../utils/currencyEngine";
+import { clearAuthStorage } from "../../../utils/tokenStorage";
 import WindowControlsBar from "../../../components/common/WindowControlsBar";
 import TopCenterSystemBanner from "../../../components/common/TopCenterSystemBanner";
 import "./LoanManagement.css";
 
 export default function LoanDashboard() {
   const navigate = useNavigate();
-  const savedApp = (() => {
-    try {
-      return JSON.parse(localStorage.getItem("gbs_latest_loan_application") || "null");
-    } catch {
-      return null;
-    }
-  })();
+  const [activeCurrency, setActiveCurrency] = useState(() => getActiveCurrency());
+  const currencySymbol = activeCurrency?.symbol || "GH₵";
+  const [applications, setApplications] = useState([]);
 
-  const [principalInput, setPrincipalInput] = useState(() => Number(savedApp?.principal) || 10000);
-  const [termInput, setTermInput] = useState(() => Number(savedApp?.termMonths) || 6);
+  const [principalInput, setPrincipalInput] = useState(10000);
+  const [termInput, setTermInput] = useState(6);
   const [schedule, setSchedule] = useState(null);
   const [loadingSchedule, setLoadingSchedule] = useState(false);
   const [scheduleError, setScheduleError] = useState(null);
+
+  const handleAuth401 = (err) => {
+    if (err?.response?.status === 401) {
+      clearAuthStorage();
+      sessionStorage.clear();
+      navigate("/login/staff");
+      return true;
+    }
+    return false;
+  };
+
+  useEffect(() => {
+    let mounted = true;
+    syncTenantCurrencyFromServer().then((c) => {
+      if (mounted && c) {
+        setActiveCurrency({ ...c, code: c.currencyCode || c.code || "GHS", symbol: c.currencySymbol || c.symbol || "GH₵" });
+      }
+    }).catch(() => {});
+    apiClient.get("/loans").then((res) => {
+      if (!mounted) return;
+      const list = res.data?.data?.applications || [];
+      setApplications(list);
+      if (list[0]) {
+        if (list[0].amountRequested) setPrincipalInput(Number(list[0].amountRequested));
+        if (list[0].termMonths) setTermInput(Number(list[0].termMonths));
+      }
+    }).catch((err) => {
+      handleAuth401(err);
+    });
+    return () => { mounted = false; };
+  }, []);
+
+  const latestApp = applications[0] || null;
 
   const handleGenerateSchedule = async () => {
     setScheduleError(null);
@@ -32,7 +63,7 @@ export default function LoanDashboard() {
     setLoadingSchedule(true);
     try {
       const res = await apiClient.post("/loans/repayment-schedule", {
-        loanAccountId: 9941,
+        loanAccountId: latestApp?.applicationId || undefined,
         principal,
         termMonths
       });
@@ -40,6 +71,7 @@ export default function LoanDashboard() {
       if (!Array.isArray(rows)) throw new Error("No schedule returned by backend engine.");
       setSchedule(rows);
     } catch (err) {
+      if (handleAuth401(err)) return;
       setScheduleError(
         err?.response?.data?.error ||
         err?.response?.data?.message ||
@@ -109,15 +141,15 @@ export default function LoanDashboard() {
           <div className="stat-card blue">
             <span className="stat-icon">💰</span>
             <div>
-              <span className="val">${Number(principalInput || 0).toLocaleString()}</span>
-              <span className="lbl">Configured Principal</span>
+              <span className="val">{currencySymbol}{Number(principalInput || 0).toLocaleString()}</span>
+              <span className="lbl">Configured Principal ({activeCurrency.code})</span>
             </div>
           </div>
           <div className="stat-card green">
             <span className="stat-icon">⭐</span>
             <div>
-              <span className="val">{savedApp?.creditScore ?? "Pending Eval"}</span>
-              <span className="lbl">Latest Credit Score</span>
+              <span className="val">{latestApp?.creditEvaluation?.creditScore ?? "Pending Eval"}</span>
+              <span className="lbl">Latest Credit Score ({applications.length} Filed)</span>
             </div>
           </div>
           <div className="stat-card purple">
@@ -134,7 +166,7 @@ export default function LoanDashboard() {
             <h3>INSTALLMENT REPAYMENT SCHEDULE</h3>
             <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", alignItems: "center" }}>
               <label style={{ fontSize: "0.78rem", color: "#cbd5e1" }}>
-                Principal ($)
+                Principal ({currencySymbol})
                 <input
                   type="number"
                   min="100"
@@ -167,9 +199,9 @@ export default function LoanDashboard() {
                 <tr>
                   <th>#</th>
                   <th>Due Date</th>
-                  <th>Principal ($)</th>
-                  <th>Interest ($)</th>
-                  <th>Total Due ($)</th>
+                  <th>Principal ({currencySymbol})</th>
+                  <th>Interest ({currencySymbol})</th>
+                  <th>Total Due ({currencySymbol})</th>
                   <th>Status</th>
                 </tr>
               </thead>
@@ -178,9 +210,9 @@ export default function LoanDashboard() {
                   <tr key={item.installmentNumber}>
                     <td>{item.installmentNumber}</td>
                     <td>{String(item.dueDate).substring(0, 10)}</td>
-                    <td>${item.principalAmount}</td>
-                    <td>${item.interestAmount}</td>
-                    <td><strong>${item.totalInstallment}</strong></td>
+                    <td>{currencySymbol}{item.principalAmount}</td>
+                    <td>{currencySymbol}{item.interestAmount}</td>
+                    <td><strong>{currencySymbol}{item.totalInstallment}</strong></td>
                     <td><span className="badge-pending">{item.status}</span></td>
                   </tr>
                 ))}

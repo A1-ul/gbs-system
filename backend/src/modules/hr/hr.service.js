@@ -358,8 +358,15 @@ async function getLeaveRequests(tenantId = 1, actorUser = null) {
     const callerRole = String(actorUser?.role || '').trim().toUpperCase();
     const canViewAllLeaves = !actorUser || HR_ADMIN_ROLE_SET.has(callerRole);
     if (!canViewAllLeaves) {
-      const uid = Number(actorUser?.id);
+      let uid = Number(actorUser?.id);
       const uEmail = String(actorUser?.email || '').trim().toLowerCase();
+      if ((!Number.isInteger(uid) || uid <= 0) && uEmail) {
+        const dbSelf = await prisma.user.findFirst({
+          where: { tenantId: tid, email: { equals: uEmail, mode: 'insensitive' }, isDeleted: false },
+          select: { id: true }
+        }).catch(() => null);
+        if (dbSelf) uid = dbSelf.id;
+      }
       merged = merged.filter((lv) => {
         if (Number.isInteger(uid) && uid > 0 && Number(lv.staff_id ?? lv.staffId) === uid) return true;
         if (uEmail && String(lv.staff_email || lv.staffEmail || '').trim().toLowerCase() === uEmail) return true;
@@ -437,7 +444,14 @@ async function createLeaveRequest(payload = {}, tenantId = 1, actorUser = null) 
         resolvedStaffRole = String(payload.staffRole || 'STAFF').trim().toUpperCase();
       }
     } else if (actorUser) {
-      sid = Number.isInteger(Number(actorUser.id)) ? Number(actorUser.id) : null;
+      sid = Number.isInteger(Number(actorUser.id)) && Number(actorUser.id) > 0 ? Number(actorUser.id) : null;
+      if (!sid && actorUser.email) {
+        const dbSelf = await prisma.user.findFirst({
+          where: { tenantId: tid, email: { equals: String(actorUser.email).trim(), mode: 'insensitive' }, isDeleted: false },
+          select: { id: true }
+        }).catch(() => null);
+        if (dbSelf) sid = dbSelf.id;
+      }
     }
 
     let created = null;
@@ -487,9 +501,9 @@ async function updateLeaveStatus(requestId, payload = {}, tenantId = 1, actorUse
     let status = String(payload.status || '').trim().toUpperCase();
     if (status === 'DECLINED') status = 'REJECTED';
     const rejectionReason = payload.rejectionReason ? String(payload.rejectionReason).trim() : null;
-    const reviewedBy = payload.reviewedBy || (Number.isInteger(Number(actorUser?.id)) ? Number(actorUser.id) : null);
+    const reviewedBy = Number.isInteger(Number(actorUser?.id)) && Number(actorUser.id) > 0 ? Number(actorUser.id) : null;
     const reviewedByName = `${actorUser?.firstName || ''} ${actorUser?.lastName || ''}`.trim() || actorUser?.email || 'HR Officer';
-    const reviewedByLabel = payload.reviewedBy ? String(payload.reviewedBy).trim() : (reviewedByName || (reviewedBy ? String(reviewedBy) : 'HR Officer'));
+    const reviewedByLabel = reviewedByName;
 
     const valid = ['PENDING', 'APPROVED', 'REJECTED'];
     if (!valid.includes(status)) {
@@ -535,6 +549,16 @@ async function updateLeaveStatus(requestId, payload = {}, tenantId = 1, actorUse
       return failure('Leave request not found for this institution.', 404);
     }
 
+    await prisma.auditLog.create({
+      data: {
+        tenantId: tid,
+        userId: reviewedBy,
+        module: 'HR',
+        action: 'LEAVE_STATUS_UPDATED',
+        details: `Leave request #${requestId} updated to ${status} by ${reviewedByLabel}${rejectionReason ? ` (${rejectionReason})` : ''}`
+      }
+    }).catch(() => {});
+
     return success(updatedRow, `Leave request status updated to ${status}`);
   } catch (error) {
     if (logger.error) logger.error('HR_UPDATE_LEAVE_STATUS_ERROR', { error: error.message });
@@ -553,30 +577,37 @@ async function getStats(tenantId = 1) {
       activeRecords.reduce((sum, r) => sum + (parseFloat(r.baseSalary ?? r.salary ?? 0) || 0), 0).toFixed(2)
     );
 
-    let leaveStats = [];
+    let pgRows = [];
     try {
-      leaveStats = await prisma.$queryRawUnsafe(`
-        SELECT 
-          COUNT(CASE WHEN status = 'APPROVED' AND start_date <= CURRENT_DATE AND end_date >= CURRENT_DATE THEN 1 END)::int as on_leave_now,
-          COUNT(CASE WHEN status = 'PENDING' THEN 1 END)::int as pending_leaves,
-          COUNT(CASE WHEN status = 'APPROVED' THEN 1 END)::int as approved_leaves
+      pgRows = await prisma.$queryRawUnsafe(`
+        SELECT id, status, start_date, end_date
         FROM staff_leave_requests
         WHERE tenant_id = $1;
       `, tid);
     } catch (_) {
-      leaveStats = [];
+      pgRows = [];
     }
 
     const storeRows = readTenantLeavesFromStore(tid);
-    const pendingStore = storeRows.filter((r) => r.status === 'PENDING').length;
-    const approvedStore = storeRows.filter((r) => r.status === 'APPROVED').length;
+    const seenIds = new Set((pgRows || []).map((r) => String(r.id)));
+    const allLeaves = [...(pgRows || []), ...storeRows.filter((r) => !seenIds.has(String(r.id)))];
+    const todayStr = new Date().toISOString().split('T')[0];
+
+    const onLeaveCount = allLeaves.filter((lv) => {
+      if (String(lv.status || '').toUpperCase() !== 'APPROVED') return false;
+      const s = lv.start_date ? new Date(lv.start_date).toISOString().split('T')[0] : '';
+      const e = lv.end_date ? new Date(lv.end_date).toISOString().split('T')[0] : '';
+      return Boolean(s && e && s <= todayStr && e >= todayStr);
+    }).length;
+    const pendingLeaveRequests = allLeaves.filter((lv) => String(lv.status || '').toUpperCase() === 'PENDING').length;
+    const approvedLeavesTotal = allLeaves.filter((lv) => String(lv.status || '').toUpperCase() === 'APPROVED').length;
 
     return success({
       totalStaff: staffCount,
       totalRegisteredStaff: records.length,
-      onLeaveCount: leaveStats[0]?.on_leave_now || 0,
-      pendingLeaveRequests: (leaveStats[0]?.pending_leaves || 0) + pendingStore,
-      approvedLeavesTotal: (leaveStats[0]?.approved_leaves || 0) + approvedStore,
+      onLeaveCount,
+      pendingLeaveRequests,
+      approvedLeavesTotal,
       monthlyPayrollObligation: realPayrollSum
     });
   } catch (error) {
@@ -715,9 +746,11 @@ async function deletePosition(positionId, tenantId = 1) {
   }
 }
 
-async function getStaffAssignments(tenantId = 1) {
+async function getStaffAssignments(tenantId = 1, actorUser = null) {
   try {
     const tid = parseInt(tenantId, 10) || 1;
+    const callerRole = String(actorUser?.role || '').trim().toUpperCase();
+    const canViewContact = !actorUser || HR_FINANCE_ROLE_SET.has(callerRole);
     const store = readPersistentStore();
 
     // Unify Headmaster/Chancellor appointed officeholders into HR Staff Assignments directory
@@ -728,23 +761,27 @@ async function getStaffAssignments(tenantId = 1) {
         tenantId: tid,
         staffId: a.userId,
         staffName: a.userName,
-        staffEmail: a.userEmail,
+        ...(canViewContact ? { staffEmail: a.userEmail } : {}),
         staffRole: a.userBaseRole,
         positionId: a.positionId,
         positionTitle: a.positionTitle,
         schoolTier: 'ALL',
         department: a.department,
         assignedDate: String(a.appointedAt || '').split('T')[0],
-        notes: a.appointmentNotes || '',
+        notes: canViewContact ? (a.appointmentNotes || '') : '',
         source: 'INSTITUTIONAL_POSITIONS'
       }));
 
     const byTenant = store.hrAssignments?.[String(tid)];
-    const legacyList = Array.isArray(byTenant) ? byTenant : [];
-    const seen = new Set(institutionalAssignments.map((a) => `${String(a.staffEmail || '').toLowerCase()}::${String(a.positionTitle || '').toLowerCase()}`));
+    const legacyList = (Array.isArray(byTenant) ? byTenant : []).map((a) => {
+      if (canViewContact) return a;
+      const { staffEmail: _e, notes: _n, ...safe } = a;
+      return safe;
+    });
+    const seen = new Set(institutionalAssignments.map((a) => `${String(a.staffName || '').toLowerCase()}::${String(a.positionTitle || '').toLowerCase()}`));
     const merged = [
       ...institutionalAssignments,
-      ...legacyList.filter((a) => !seen.has(`${String(a.staffEmail || '').toLowerCase()}::${String(a.positionTitle || '').toLowerCase()}`))
+      ...legacyList.filter((a) => !seen.has(`${String(a.staffName || '').toLowerCase()}::${String(a.positionTitle || '').toLowerCase()}`))
     ];
     return success({ count: merged.length, assignments: merged });
   } catch (error) {
@@ -752,9 +789,11 @@ async function getStaffAssignments(tenantId = 1) {
   }
 }
 
-async function assignStaffPosition(payload = {}, tenantId = 1) {
+async function assignStaffPosition(payload = {}, tenantId = 1, actorUser = null) {
   try {
     const tid = parseInt(tenantId, 10) || 1;
+    const callerRole = String(actorUser?.role || '').trim().toUpperCase();
+    const isExecutive = ['DEVELOPER', 'ADMIN', 'SUPER_ADMIN', 'HEADMASTER', 'PRINCIPAL', 'CHANCELLOR'].includes(callerRole);
     const { staffId, staffName, staffEmail, positionTitle, schoolTier = 'ALL', department = 'Academics', notes = '' } = payload;
     const cleanTitle = String(positionTitle || '').trim();
     if (!cleanTitle) {
@@ -765,17 +804,23 @@ async function assignStaffPosition(payload = {}, tenantId = 1) {
     let resolvedName = String(staffName || '').trim();
     let resolvedEmail = String(staffEmail || '').trim();
 
-    if (staffId !== undefined && staffId !== null && /^\d+$/.test(String(staffId))) {
+    if (staffId !== undefined && staffId !== null && String(staffId).trim() !== '') {
+      if (!/^\d+$/.test(String(staffId).trim())) {
+        return failure('staffId must be a valid positive numeric user ID.', 400);
+      }
       const uid = parseInt(staffId, 10);
       const userRec = await prisma.user.findFirst({
         where: { id: uid, isDeleted: false },
-        select: { id: true, tenantId: true, firstName: true, lastName: true, email: true }
+        select: { id: true, tenantId: true, firstName: true, lastName: true, email: true, role: true }
       }).catch(() => null);
       if (!userRec) {
         return failure('Staff member not found.', 404);
       }
       if (Number(userRec.tenantId) !== tid) {
         return failure('Forbidden: Cannot assign position to a staff member from another institution.', 403);
+      }
+      if (!isExecutive && ['ADMIN', 'SUPER_ADMIN', 'DEVELOPER'].includes(String(userRec.role || '').toUpperCase())) {
+        return failure('Forbidden: HR cannot assign governance positions to executive administrator accounts.', 403);
       }
       resolvedId = userRec.id;
       if (!resolvedName) resolvedName = `${userRec.firstName || ''} ${userRec.lastName || ''}`.trim() || userRec.email;

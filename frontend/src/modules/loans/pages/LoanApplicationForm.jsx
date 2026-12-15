@@ -1,23 +1,47 @@
-import React, { useState } from "react";
+import React, { useState, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
 import apiClient from "../../../api/client/apiClient";
+import { getActiveCurrency, syncTenantCurrencyFromServer } from "../../../utils/currencyEngine";
+import { clearAuthStorage } from "../../../utils/tokenStorage";
 import WindowControlsBar from "../../../components/common/WindowControlsBar";
 import TopCenterSystemBanner from "../../../components/common/TopCenterSystemBanner";
 import "./LoanManagement.css";
 
 export default function LoanApplicationForm() {
   const navigate = useNavigate();
+  const [activeCurrency, setActiveCurrency] = useState(() => getActiveCurrency());
+  const currencySymbol = activeCurrency?.symbol || "GH₵";
   const [loanType, setLoanType] = useState("PERSONAL");
   const [amountRequested, setAmountRequested] = useState(10000);
   const [termMonths, setTermMonths] = useState(12);
   const [monthlyIncome, setMonthlyIncome] = useState(5000);
   const [monthlyDebt, setMonthlyDebt] = useState(1000);
-  const [purpose, setPurpose] = useState("Business Expansion");
+  const [purpose, setPurpose] = useState("Staff Personal Facility");
 
   const [creditEvaluation, setCreditEvaluation] = useState(null);
   const [applicationResult, setApplicationResult] = useState(null);
   const [errorMessage, setErrorMessage] = useState(null);
   const [loading, setLoading] = useState(false);
+
+  useEffect(() => {
+    let mounted = true;
+    syncTenantCurrencyFromServer().then((c) => {
+      if (mounted && c) {
+        setActiveCurrency({ ...c, code: c.currencyCode || c.code || "GHS", symbol: c.currencySymbol || c.symbol || "GH₵" });
+      }
+    }).catch(() => {});
+    return () => { mounted = false; };
+  }, []);
+
+  const handleAuth401 = (err) => {
+    if (err?.response?.status === 401) {
+      clearAuthStorage();
+      sessionStorage.clear();
+      navigate("/login/staff");
+      return true;
+    }
+    return false;
+  };
 
   const handleEvaluateCredit = async () => {
     setErrorMessage(null);
@@ -36,6 +60,7 @@ export default function LoanApplicationForm() {
       if (!evaluation) throw new Error("Credit scoring engine did not return an evaluation.");
       setCreditEvaluation(evaluation);
     } catch (err) {
+      if (handleAuth401(err)) return;
       setErrorMessage(
         err?.response?.data?.error ||
         err?.response?.data?.message ||
@@ -62,7 +87,6 @@ export default function LoanApplicationForm() {
 
     try {
       const res = await apiClient.post("/loans/apply", {
-        borrowerId: 101,
         loanType,
         amountRequested: amount,
         termMonths: term,
@@ -74,17 +98,8 @@ export default function LoanApplicationForm() {
       if (res.data?.creditEvaluation) {
         setCreditEvaluation(res.data.creditEvaluation);
       }
-      try {
-        localStorage.setItem("gbs_latest_loan_application", JSON.stringify({
-          applicationId: res.data?.applicationId,
-          principal: amount,
-          termMonths: term,
-          creditScore: res.data?.creditEvaluation?.creditScore ?? creditEvaluation?.creditScore ?? null,
-          status: res.data?.status,
-          estimatedMonthlyInstallment: res.data?.estimatedMonthlyInstallment
-        }));
-      } catch { }
     } catch (err) {
+      if (handleAuth401(err)) return;
       setErrorMessage(
         err?.response?.data?.error ||
         err?.response?.data?.message ||
@@ -131,7 +146,7 @@ export default function LoanApplicationForm() {
               </div>
 
               <div className="form-group">
-                <label>Amount Requested ($)</label>
+                <label>Amount Requested ({activeCurrency.code} {currencySymbol})</label>
                 <input
                   type="number"
                   required
@@ -153,7 +168,7 @@ export default function LoanApplicationForm() {
 
             <div className="form-row">
               <div className="form-group">
-                <label>Monthly Gross Income ($)</label>
+                <label>Monthly Gross Income ({currencySymbol})</label>
                 <input
                   type="number"
                   required
@@ -163,7 +178,7 @@ export default function LoanApplicationForm() {
               </div>
 
               <div className="form-group">
-                <label>Existing Monthly Debt ($)</label>
+                <label>Existing Monthly Debt ({currencySymbol})</label>
                 <input
                   type="number"
                   required
@@ -197,7 +212,7 @@ export default function LoanApplicationForm() {
           <div className="result-card">
             <h3>APPLICATION STATUS: {applicationResult.status} ✅</h3>
             <p><strong>Application Reference:</strong> {applicationResult.applicationId}</p>
-            <p><strong>Estimated Monthly Repayment:</strong> ${applicationResult.estimatedMonthlyInstallment}</p>
+            <p><strong>Estimated Monthly Repayment:</strong> {currencySymbol}{Number(applicationResult.estimatedMonthlyInstallment || 0).toLocaleString()}</p>
           </div>
         )}
       </main>

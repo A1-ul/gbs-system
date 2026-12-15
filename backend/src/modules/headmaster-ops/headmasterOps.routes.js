@@ -398,20 +398,38 @@ router.post('/hr-audits/reports', restrictTo(...HR_AUDIT_ROLES), (req, res, next
   if (!title) {
     return next(new AppError('HR audit report title or requestId is required.', 400));
   }
+  const {
+    certifiedBy: _cb,
+    certifiedAt: _ca,
+    headmasterRemarks: _hr,
+    status: _st,
+    tenantId: _tid,
+    ...safeBody
+  } = body;
   const now = new Date().toISOString();
+  const reportId = body.id ? String(body.id).trim() : `HR-AUD-REP-${Date.now().toString().slice(-6)}`;
   const report = {
-    ...body,
-    id: body.id || `HR-AUD-REP-${Date.now().toString().slice(-6)}`,
+    ...safeBody,
+    id: reportId,
     tenantId: req.tenantId,
     title,
-    submittedBy: String(body.submittedBy || resolveActorName(req.user)).trim(),
-    submittedAt: body.submittedAt || now,
+    submittedBy: resolveActorName(req.user),
+    submittedAt: now,
     status: 'SUBMITTED_AWAITING_CERTIFICATION',
+    certifiedBy: null,
+    certifiedAt: null,
+    headmasterRemarks: '',
     createdAt: now,
     updatedAt: now
   };
+  let overwriteBlocked = false;
   mutateTenantBucket(req.tenantId, (bucket) => {
-    bucket.hrAuditReports = [report, ...bucket.hrAuditReports.filter((r) => String(r.id) !== String(report.id))];
+    const existing = bucket.hrAuditReports.find((r) => String(r.id) === String(reportId));
+    if (existing && String(existing.status || '').toUpperCase() === 'CERTIFIED_BY_HEADMASTER') {
+      overwriteBlocked = true;
+      return;
+    }
+    bucket.hrAuditReports = [report, ...bucket.hrAuditReports.filter((r) => String(r.id) !== String(reportId))];
     if (body.requestId) {
       bucket.hrAuditRequests = bucket.hrAuditRequests.map((r) =>
         String(r.id) === String(body.requestId)
@@ -420,6 +438,9 @@ router.post('/hr-audits/reports', restrictTo(...HR_AUDIT_ROLES), (req, res, next
       );
     }
   });
+  if (overwriteBlocked) {
+    return next(new AppError('Conflict: Cannot overwrite an HR audit report already certified by the Headmaster.', 409));
+  }
   emitTenantEvent(req, 'headmaster:hr_audit_updated', { action: 'SUBMITTED', report });
   return res.status(201).json({
     status: 'success',

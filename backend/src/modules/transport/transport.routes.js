@@ -9,7 +9,7 @@ const { tenantStatusGuard, tenantIsolationGuard } = require('../../middleware/te
 
 const TRANSPORT_MANAGER_ROLES = [
   'ADMIN', 'SUPER_ADMIN', 'HEADMASTER', 'PRINCIPAL', 'CHANCELLOR',
-  'STAFF', 'SECRETARY', 'DEVELOPER'
+  'HR', 'STAFF', 'SECRETARY', 'DEVELOPER'
 ];
 
 router.get('/status', controller.getStatus);

@@ -118,7 +118,7 @@ async function deletePosition(req, res, next) {
 async function getStaffAssignments(req, res, next) {
   try {
     const tenantId = extractTenantId(req);
-    const result = await hrService.getStaffAssignments(tenantId);
+    const result = await hrService.getStaffAssignments(tenantId, req.user);
     return res.status(result.success ? 200 : (result.statusCode || 500)).json(result);
   } catch (error) {
     return next(error);
@@ -128,7 +128,7 @@ async function getStaffAssignments(req, res, next) {
 async function assignStaffPosition(req, res, next) {
   try {
     const tenantId = extractTenantId(req);
-    const result = await hrService.assignStaffPosition(req.body, tenantId);
+    const result = await hrService.assignStaffPosition(req.body, tenantId, req.user);
     return res.status(result.success ? 200 : (result.statusCode || 400)).json(result);
   } catch (error) {
     return next(error);
