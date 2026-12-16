@@ -49,27 +49,18 @@ const tenantIsolationGuard = (req, res, next) => {
   }
 
   const userRole = String(req.user.role || '').trim().toUpperCase();
-  const isHeadmasterAdmin = ['DEVELOPER', 'SUPER_ADMIN', 'ADMIN', 'HEADMASTER', 'PRINCIPAL'].includes(userRole);
+  const isDeveloper = userRole === 'DEVELOPER';
 
-  // Demo Headmaster/Admin walkthroughs explore tenant 1 freely without false isolation locks
-  if (isHeadmasterAdmin && isDemoSandboxRequest(req)) {
-    req.tenantId = normalizeTenantNumeric(req.query?.tenantId) || 1;
-    return next();
-  }
-
-  // Developer, Headmaster/Admin, and Super Admin may access institutional management endpoints
-  if (isHeadmasterAdmin) {
-    const qTid = normalizeTenantNumeric(req.query?.tenantId);
+  // ONLY the System Developer (platform landlord) may cross-inspect or target another institution's tenantId
+  if (isDeveloper) {
+    const qTid = normalizeTenantNumeric(req.params?.tenantId || req.query?.tenantId || req.body?.tenantId);
     req.tenantId = typeof qTid === 'number' ? qTid : (normalizeTenantNumeric(req.user.tenantId) || 1);
     return next();
   }
 
-  const userTenantId = normalizeTenantNumeric(req.user.tenantId);
-  if (!userTenantId) {
-    return next(new AppError('User is not associated with an authorized tenant.', 403));
-  }
+  const userTenantId = normalizeTenantNumeric(req.user.tenantId) || 1;
 
-  // Check if client attempted to tamper with tenantId in params, query, or body
+  // Check if ANY institutional user (including ADMIN/SUPER_ADMIN/HEADMASTER/CHANCELLOR) attempted to tamper with tenantId
   const requestedTenantId = normalizeTenantNumeric(
     req.params.tenantId || req.query.tenantId || req.body?.tenantId
   );

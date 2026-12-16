@@ -3,7 +3,44 @@
 const service = require("./ai.service");
 const systemMemoryAssistant = require("./systemMemoryAssistant.service");
 const centralIntelligenceEngine = require("./centralIntelligenceEngine.service");
+const { AppError } = require("../../middleware/error.middleware");
+const prisma = require("../../core/database/prisma.client");
 const logger = require("../../utils/logger") || console;
+
+function resolveScopedTenantId(req) {
+    const isDev = String(req.user?.role || "").toUpperCase() === "DEVELOPER";
+    const authTid = parseInt(req.tenantId || req.user?.tenantId || 1, 10) || 1;
+    const reqTidRaw = req.query?.tenantId ?? req.body?.tenantId ?? req.headers?.["x-tenant-id"];
+    if (!isDev && reqTidRaw !== undefined && reqTidRaw !== null && String(reqTidRaw).trim() !== "") {
+        const parsed = parseInt(reqTidRaw, 10);
+        if (!Number.isInteger(parsed) || parsed <= 0) {
+            throw new AppError("Invalid tenantId.", 400);
+        }
+        if (parsed !== authTid) {
+            throw new AppError("Cross-tenant AI analytics access is strictly forbidden.", 403);
+        }
+    }
+    if (isDev && reqTidRaw !== undefined && reqTidRaw !== null && String(reqTidRaw).trim() !== "") {
+        return parseInt(reqTidRaw, 10) || authTid;
+    }
+    return authTid;
+}
+
+async function resolveStudentSelfNumericId(req, tenantId) {
+    const rawId = Number(req.user?.id);
+    if (Number.isInteger(rawId) && rawId > 0) return rawId;
+    const email = String(req.user?.email || "").trim().toLowerCase();
+    if (!email) return null;
+    try {
+        const dbU = await prisma.user.findFirst({
+            where: { tenantId: parseInt(tenantId, 10) || 1, email },
+            select: { id: true }
+        });
+        return dbU?.id || null;
+    } catch {
+        return null;
+    }
+}
 
 /**
  * AI Controller (Blueprint Box 9 & 10)
@@ -25,9 +62,9 @@ async function getStatus(req, res, next) {
 
 async function diagnoseStudent(req, res, next) {
     try {
-        const tenantId = req.user?.tenantId || req.headers["x-tenant-id"] || 1;
+        const tenantId = resolveScopedTenantId(req);
         const studentId = req.params.studentId || req.body.studentId;
-        const evaluatedById = req.user?.id || null;
+        const evaluatedById = String(req.user?.role || "").toUpperCase() === "DEVELOPER" ? null : (req.user?.id || null);
 
         if (!studentId) {
             return res.status(400).json({
@@ -50,7 +87,7 @@ async function diagnoseStudent(req, res, next) {
 
 async function diagnoseCohort(req, res, next) {
     try {
-        const tenantId = req.user?.tenantId || req.headers["x-tenant-id"] || 1;
+        const tenantId = resolveScopedTenantId(req);
         const classId = req.query.classId || req.params.classId || null;
 
         const cohortData = await service.diagnoseCohort(tenantId, classId);
@@ -66,9 +103,23 @@ async function diagnoseCohort(req, res, next) {
 
 async function generateStudyPlan(req, res, next) {
     try {
-        const tenantId = req.user?.tenantId || req.headers["x-tenant-id"] || 1;
-        const studentId = req.body.studentId || req.params.studentId;
-        const generatedById = req.user?.id || null;
+        const tenantId = resolveScopedTenantId(req);
+        const roleUpper = String(req.user?.role || "").toUpperCase();
+        let studentId = req.body.studentId || req.params.studentId;
+        const generatedById = roleUpper === "DEVELOPER" ? null : (req.user?.id || null);
+
+        if (roleUpper === "STUDENT") {
+            const selfId = await resolveStudentSelfNumericId(req, tenantId);
+            if (studentId !== undefined && studentId !== null && String(studentId).trim() !== "") {
+                if (!/^\d+$/.test(String(studentId).trim())) {
+                    return res.status(400).json({ success: false, message: "studentId must be a valid positive integer." });
+                }
+                if (selfId && Number(studentId) !== selfId) {
+                    return res.status(403).json({ success: false, message: "Students may only generate study plans for their own account." });
+                }
+            }
+            studentId = selfId || studentId;
+        }
 
         if (!studentId) {
             return res.status(400).json({
@@ -91,8 +142,22 @@ async function generateStudyPlan(req, res, next) {
 
 async function getStudyPlans(req, res, next) {
     try {
-        const tenantId = req.user?.tenantId || req.headers["x-tenant-id"] || 1;
-        const studentId = req.params.studentId || req.query.studentId || null;
+        const tenantId = resolveScopedTenantId(req);
+        const roleUpper = String(req.user?.role || "").toUpperCase();
+        let studentId = req.params.studentId || req.query.studentId || null;
+
+        if (roleUpper === "STUDENT") {
+            const selfId = await resolveStudentSelfNumericId(req, tenantId);
+            if (studentId !== null && String(studentId).trim() !== "") {
+                if (!/^\d+$/.test(String(studentId).trim())) {
+                    return res.status(400).json({ success: false, message: "studentId must be a valid positive integer." });
+                }
+                if (selfId && Number(studentId) !== selfId) {
+                    return res.status(403).json({ success: false, message: "Students may only view their own AI study plans." });
+                }
+            }
+            studentId = selfId || -1;
+        }
 
         const plans = await service.getStudyPlans(tenantId, studentId);
         return res.status(200).json({
@@ -108,8 +173,8 @@ async function getStudyPlans(req, res, next) {
 
 async function createIntervention(req, res, next) {
     try {
-        const tenantId = req.user?.tenantId || req.headers["x-tenant-id"] || 1;
-        const createdById = req.user?.id || null;
+        const tenantId = resolveScopedTenantId(req);
+        const createdById = String(req.user?.role || "").toUpperCase() === "DEVELOPER" ? null : (req.user?.id || null);
 
         if (!req.body.studentId) {
             return res.status(400).json({
@@ -132,7 +197,7 @@ async function createIntervention(req, res, next) {
 
 async function getInterventions(req, res, next) {
     try {
-        const tenantId = req.user?.tenantId || req.headers["x-tenant-id"] || 1;
+        const tenantId = resolveScopedTenantId(req);
         const filters = {
             status: req.query.status,
             severity: req.query.severity,
@@ -153,10 +218,10 @@ async function getInterventions(req, res, next) {
 
 async function updateInterventionStatus(req, res, next) {
     try {
-        const tenantId = req.user?.tenantId || req.headers["x-tenant-id"] || 1;
+        const tenantId = resolveScopedTenantId(req);
         const { id } = req.params;
         const { status, actionNotes } = req.body;
-        const updatedById = req.user?.id || null;
+        const updatedById = String(req.user?.role || "").toUpperCase() === "DEVELOPER" ? null : (req.user?.id || null);
 
         if (!status) {
             return res.status(400).json({
@@ -179,9 +244,9 @@ async function updateInterventionStatus(req, res, next) {
 
 async function runSystemDiagnostics(req, res, next) {
     try {
-        const tenantId = req.user?.tenantId || req.headers["x-tenant-id"] || null;
-        const scanType = req.body.scanType || "FULL_ARCHITECTURE";
-        const executedById = req.user?.id || null;
+        const tenantId = req.body?.tenantId ? parseInt(req.body.tenantId, 10) || null : null;
+        const scanType = req.body?.scanType || "FULL_ARCHITECTURE";
+        const executedById = String(req.user?.role || "").toUpperCase() === "DEVELOPER" ? null : (req.user?.id || null);
 
         const scan = await service.runSystemDiagnostics(tenantId, scanType, executedById);
         return res.status(201).json({
@@ -212,7 +277,7 @@ async function getSystemDiagnosticsHistory(req, res, next) {
 
 async function getTelemetry(req, res, next) {
     try {
-        const tenantId = req.user?.tenantId || req.headers["x-tenant-id"] || 1;
+        const tenantId = resolveScopedTenantId(req);
         const telemetry = await service.getTelemetry(tenantId);
         return res.status(200).json({
             success: true,

@@ -466,18 +466,20 @@ export default function SignUpPage({ defaultRole }) {
     }
 
     try {
-      let res = null;
-      try {
-        res = await registerInstitution(instForm);
-      } catch (apiErr) {
-        console.warn("Backend registration endpoint fallback:", apiErr?.message);
+      const res = await registerInstitution(instForm);
+      if (res?.status && res.status !== "success") {
+        throw new Error(res?.message || "Institution registration was rejected by the server.");
       }
 
+      const regData = res?.data || {};
       const timestamp = Date.now().toString().slice(-4);
-      const appRef = `GBS-APP-2026-${timestamp}`;
+      const appRef = regData.appRef || `GBS-APP-2026-${timestamp}`;
+      const computedTenantCode = regData.tenantCode || `GBS-${instForm.institutionName.replace(/[^A-Za-z0-9]/g, "").slice(0, 8).toUpperCase()}-${timestamp}`;
+      // Never persist plaintext passwords in browser localStorage
       const appRecord = {
-        id: `APP-INS-${Date.now()}`,
+        id: regData.id || `APP-INS-${Date.now()}`,
         appRef,
+        tenantCode: computedTenantCode,
         institutionName: instForm.institutionName,
         institutionType: instForm.institutionType,
         totalStudentsEnrolled: instForm.totalStudentsEnrolled || "500",
@@ -491,7 +493,6 @@ export default function SignUpPage({ defaultRole }) {
         headmasterName: instForm.adminName,
         headmasterEmail: instForm.adminEmail,
         headmasterPhone: instForm.adminPhone,
-        password: instForm.password,
         momoTxnId: instForm.momoTxnId.trim(),
         paymentAmount: instForm.paymentAmount || "2500",
         senderPhone: instForm.senderPhone || instForm.adminPhone,
@@ -503,9 +504,7 @@ export default function SignUpPage({ defaultRole }) {
         submittedAt: new Date().toISOString()
       };
 
-      // Save into Developer's incoming onboarding queue (pending approval - cannot log in until Developer approves)
-      const computedTenantCode = `GBS-${instForm.institutionName.replace(/[^A-Za-z0-9]/g, "").slice(0, 8).toUpperCase()}-${timestamp}`;
-      appRecord.tenantCode = computedTenantCode;
+      // Cache non-sensitive summary for instant UI state (server DB holds authoritative hashed credentials)
       try {
         const existingApps = JSON.parse(localStorage.getItem("gbs_incoming_onboarding_applications") || "[]");
         localStorage.setItem("gbs_incoming_onboarding_applications", JSON.stringify([appRecord, ...existingApps]));
@@ -518,7 +517,6 @@ export default function SignUpPage({ defaultRole }) {
           id: `usr_hm_${Date.now()}`,
           email: cleanAdminEmail,
           username: cleanAdminEmail.split("@")[0] || "headmaster",
-          password: instForm.password,
           role: "ADMIN",
           firstName: instForm.adminName || instForm.repFullName || "Headmaster",
           lastName: "",
@@ -526,7 +524,7 @@ export default function SignUpPage({ defaultRole }) {
           isActive: false,
           status: "PENDING_DEVELOPER_APPROVAL",
           verificationStatus: "PENDING_DEVELOPER_APPROVAL",
-          tenantId: `TEN-2026-${timestamp}`,
+          tenantId: regData.tenantUid || `TEN-2026-${timestamp}`,
           tenantCode: computedTenantCode,
           tenantName: instForm.institutionName,
           facePhoto: appRecord.facePhoto
@@ -541,18 +539,18 @@ export default function SignUpPage({ defaultRole }) {
         type: "INSTITUTION",
         data: {
           appRef,
-          tenantUid: `TEN-2026-${timestamp}`,
-          tenantCode: `GBS-${instForm.institutionName.replace(/[^A-Za-z0-9]/g, "").slice(0, 8).toUpperCase()}-${timestamp}`,
-          institutionId: `INS-2026-${timestamp}`,
-          subscriptionId: `SUB-2026-${timestamp}`,
-          status: "PENDING_DEVELOPER_APPROVAL",
+          tenantUid: regData.tenantUid || `TEN-2026-${timestamp}`,
+          tenantCode: computedTenantCode,
+          institutionId: regData.institutionId || `INS-2026-${timestamp}`,
+          subscriptionId: regData.subscriptionId || `SUB-2026-${timestamp}`,
+          status: regData.status || "PENDING_DEVELOPER_APPROVAL",
           institutionType: instForm.institutionType,
           totalStudentsEnrolled: instForm.totalStudentsEnrolled || "500",
           onboardingFee: instForm.paymentAmount || "2500",
           momoTxnId: instForm.momoTxnId,
           paymentRecipient: "0554594193 - GABRIELKUBI OSEI-APPIAH"
         },
-        message: `Your institution onboarding application (${appRef}) has been received and forwarded to Developer Gabriel Kubi Osei-Appiah for biometric verification and final approval. You can track this application in the GBS System using code ${appRef}.`
+        message: res?.message || `Your institution onboarding application (${appRef}) has been received and forwarded to the Developer Control Center for verification and final approval. You can track this application using code ${appRef}.`
       });
     } catch (err) {
       setError(
@@ -632,7 +630,7 @@ export default function SignUpPage({ defaultRole }) {
             firstName: memberForm.firstName.trim(),
             lastName: memberForm.lastName ? memberForm.lastName.trim() : "",
             email: cleanEmail,
-            phone: memberForm.phone || memberForm.whatsappPhone || "+233-24-000-0000",
+            phone: memberForm.phone || memberForm.whatsappPhone || "",
             role: activeTrack,
             department: memberForm.department || (activeTrack === "HR" ? "Human Resources Directorate" : activeTrack),
             highestQualification: memberForm.highestQualification || "Submitted via Registration Portal",
@@ -1600,7 +1598,7 @@ export default function SignUpPage({ defaultRole }) {
                       id="hm-phone"
                       type="text"
                       required
-                      placeholder="+233 24 555 0192"
+                      placeholder="Enter mobile number"
                       value={hmReplacementForm.phone}
                       onChange={(e) => setHmReplacementForm({ ...hmReplacementForm, phone: e.target.value })}
                     />

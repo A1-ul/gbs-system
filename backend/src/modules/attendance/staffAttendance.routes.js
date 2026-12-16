@@ -11,6 +11,22 @@ router.use(protect);
 router.use(tenantStatusGuard);
 router.use(tenantIsolationGuard);
 
+router.use((req, res, next) => {
+  const isDev = String(req.user?.role || '').toUpperCase() === 'DEVELOPER';
+  const authTid = parseInt(req.tenantId || req.user?.tenantId || 1, 10) || 1;
+  const reqTidRaw = req.query?.tenantId ?? req.body?.tenantId;
+  if (!isDev && reqTidRaw !== undefined && reqTidRaw !== null && String(reqTidRaw).trim() !== '') {
+    const parsed = parseInt(reqTidRaw, 10);
+    if (!Number.isInteger(parsed) || parsed <= 0) {
+      return res.status(400).json({ status: 'fail', message: 'Invalid tenantId parameter.' });
+    }
+    if (parsed !== authTid) {
+      return res.status(403).json({ status: 'fail', message: 'Cross-tenant staff attendance access is forbidden.' });
+    }
+  }
+  return next();
+});
+
 const ALL_STAFF_ACCESS = ['ADMIN', 'SUPER_ADMIN', 'HEADMASTER', 'PRINCIPAL', 'CHANCELLOR', 'TEACHER', 'SECRETARY', 'STAFF', 'HR', 'ACCOUNTANT', 'CLINIC_DOCTOR', 'CLINIC_NURSE', 'DOCTOR', 'NURSE', 'CLINIC', 'DEVELOPER'];
 const EXECUTIVE_VIEW_ACCESS = ['ADMIN', 'SUPER_ADMIN', 'HEADMASTER', 'PRINCIPAL', 'CHANCELLOR', 'HR', 'DEVELOPER'];
 

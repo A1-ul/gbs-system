@@ -181,10 +181,14 @@ const getMe = async (req, res, next) => {
 };
 
 const logout = async (req, res) => {
-  res.cookie('jwt', '', {
+  const cookieOpts = {
     httpOnly: true,
+    secure: process.env.NODE_ENV === 'production',
+    sameSite: 'strict',
     expires: new Date(0)
-  });
+  };
+  res.cookie('jwt', '', cookieOpts);
+  res.cookie('refreshToken', '', cookieOpts);
   res.status(200).json({
     status: 'success',
     message: 'Successfully logged out.'

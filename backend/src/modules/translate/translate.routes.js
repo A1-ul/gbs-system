@@ -548,10 +548,7 @@ router.post('/send-message', protect, tenantStatusGuard, async (req, res) => {
     } catch { }
 
     try {
-      if (typeof socketServer.getIO === 'function') {
-        const io = socketServer.getIO();
-        if (io) io.emit('gbs_translated_message', record);
-      }
+      socketServer.emitToTenant(effectiveTenantId, 'gbs_translated_message', record);
     } catch { }
 
     return res.status(201).json({
@@ -575,16 +572,29 @@ router.get('/messages', protect, tenantStatusGuard, (req, res) => {
     const all = (Array.isArray(store.translatedMessages) ? store.translatedMessages : []).filter(
       (m) => isDev || String(m.tenantId || '1') === authTid
     );
+    const callerRoleUpper = String(req.user?.role || '').trim().toUpperCase();
+    const callerEmailLower = String(req.user?.email || '').trim().toLowerCase();
+    const isLeadership = ['DEVELOPER', 'ADMIN', 'SUPER_ADMIN', 'HEADMASTER', 'PRINCIPAL', 'CHANCELLOR'].includes(callerRoleUpper);
     const roleFilter = String(req.query?.receiverRole || req.query?.role || '').trim().toUpperCase();
     const limit = Math.min(200, Math.max(1, parseInt(req.query?.limit, 10) || 100));
 
-    const filtered = roleFilter && !['ALL', 'DEVELOPER', 'ADMIN', 'SUPER_ADMIN', 'HEADMASTER'].includes(roleFilter)
-      ? all.filter((m) => {
+    let scoped = all;
+    if (!isLeadership) {
+      scoped = all.filter((m) => {
+        const rRole = String(m.receiverRole || '').toUpperCase();
+        const sRole = String(m.senderRole || '').toUpperCase();
+        const sEmail = String(m.senderEmail || '').trim().toLowerCase();
+        return rRole === callerRoleUpper || rRole === 'ALL' || (callerEmailLower && sEmail === callerEmailLower) || (!callerEmailLower && sRole === callerRoleUpper);
+      });
+    }
+
+    const filtered = roleFilter && !['ALL', 'DEVELOPER', 'ADMIN', 'SUPER_ADMIN', 'HEADMASTER', 'PRINCIPAL', 'CHANCELLOR'].includes(roleFilter)
+      ? scoped.filter((m) => {
         const rRole = String(m.receiverRole || '').toUpperCase();
         const sRole = String(m.senderRole || '').toUpperCase();
         return rRole === roleFilter || rRole === 'ALL' || sRole === roleFilter;
       })
-      : all;
+      : scoped;
 
     const sliced = filtered.slice(0, limit);
     const unreadCount = sliced.filter((m) => !m.read).length;

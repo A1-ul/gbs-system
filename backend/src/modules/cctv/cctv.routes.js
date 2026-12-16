@@ -5,8 +5,8 @@ const { protect } = require('../../middleware/auth.middleware');
 const { tenantStatusGuard, tenantIsolationGuard } = require('../../middleware/tenant.middleware');
 const { restrictTo } = require('../../middleware/rbac.middleware');
 
-const CCTV_VIEW_ROLES = ['ADMIN', 'SUPER_ADMIN', 'HEADMASTER', 'PRINCIPAL', 'STAFF', 'HR', 'SECRETARY', 'DEVELOPER'];
-const CCTV_MANAGE_ROLES = ['ADMIN', 'SUPER_ADMIN', 'HEADMASTER', 'PRINCIPAL', 'STAFF', 'DEVELOPER'];
+const CCTV_VIEW_ROLES = ['ADMIN', 'SUPER_ADMIN', 'HEADMASTER', 'PRINCIPAL', 'CHANCELLOR', 'STAFF', 'HR', 'SECRETARY', 'DEVELOPER'];
+const CCTV_MANAGE_ROLES = ['ADMIN', 'SUPER_ADMIN', 'HEADMASTER', 'PRINCIPAL', 'CHANCELLOR', 'STAFF', 'DEVELOPER'];
 
 router.use(protect, tenantStatusGuard, tenantIsolationGuard);
 

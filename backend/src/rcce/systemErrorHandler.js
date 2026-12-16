@@ -66,7 +66,7 @@ function rcceCentralErrorHandler(err, req, res, next) {
       : rawMessage;
   }
   // 3. Permission & Access Rejections (403)
-  else if (derivedStatus === 403 || lowerMsg.includes('forbidden') || lowerMsg.includes('permission') || lowerMsg.includes('unauthorized')) {
+  else if (derivedStatus === 403 || (!derivedStatus && (lowerMsg.includes('forbidden') || lowerMsg.includes('permission') || lowerMsg.includes('unauthorized')))) {
     derivedStatus = derivedStatus || 403;
     code = code || (lowerMsg.includes('cross-tenant') ? 'TENANT_CROSS_ACCESS_FORBIDDEN' : 'AUTH_FORBIDDEN');
     const isDescriptiveAuthMsg =
@@ -100,13 +100,13 @@ function rcceCentralErrorHandler(err, req, res, next) {
     userFacingMessage = 'The uploaded request payload exceeds the maximum allowed size.';
   }
   // 6. Record / Route Not Found (404)
-  else if (derivedStatus === 404 || lowerMsg.includes('not found') || lowerMsg.includes('does not exist')) {
+  else if (derivedStatus === 404 || (!derivedStatus && (lowerMsg.includes('not found') || lowerMsg.includes('does not exist')))) {
     derivedStatus = derivedStatus || 404;
     code = code || 'RECORD_NOT_FOUND';
     userFacingMessage = rawMessage.length < 160 ? rawMessage : 'No matching record was found.';
   }
   // 7. Unique Constraint / Duplicate Submissions (409)
-  else if (derivedStatus === 409 || lowerMsg.includes('already exists') || lowerMsg.includes('duplicate')) {
+  else if (derivedStatus === 409 || (!derivedStatus && (lowerMsg.includes('already exists') || lowerMsg.includes('duplicate')))) {
     derivedStatus = derivedStatus || 409;
     code = code || 'RECORD_ALREADY_EXISTS';
     userFacingMessage = rawMessage.length < 160 ? rawMessage : 'A record with this information already exists in the system.';
@@ -128,7 +128,7 @@ function rcceCentralErrorHandler(err, req, res, next) {
   } else if (derivedStatus === 502) {
     code = code || 'BAD_GATEWAY';
     userFacingMessage = rawMessage || 'An upstream integration returned an invalid response.';
-  } else if (derivedStatus === 503 || lowerMsg.includes('maintenance')) {
+  } else if (derivedStatus === 503 || (!derivedStatus && (lowerMsg.includes('maintenance mode') || lowerMsg.includes('system maintenance')))) {
     derivedStatus = 503;
     code = code || 'SYSTEM_MAINTENANCE_ACTIVE';
     userFacingMessage = rawMessage || 'The service is temporarily unavailable. Please check back shortly.';

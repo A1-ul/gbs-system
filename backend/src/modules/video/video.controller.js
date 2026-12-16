@@ -185,6 +185,7 @@ async function streamCallEvents(req, res, next) {
   try {
     const callId = req.params.callId;
     const { session } = liveCallService.resolveCallLocation(req, callId);
+    liveCallService.assertCallSessionAccess(session, req.user);
     const callerId = String(req.user?.id || req.user?.email || '');
     const callerEmail = String(req.user?.email || '').trim().toLowerCase() || null;
     const callerPeerKey = callerEmail || callerId;

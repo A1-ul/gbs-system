@@ -11,6 +11,7 @@ const STAFF_ROLES = new Set([
   'SUPER_ADMIN',
   'HEADMASTER',
   'PRINCIPAL',
+  'CHANCELLOR',
   'TEACHER',
   'SECRETARY',
   'STAFF',
@@ -19,14 +20,18 @@ const STAFF_ROLES = new Set([
   'CLINIC_DOCTOR',
   'CLINIC_NURSE',
   'MEDICAL_DOCTOR',
-  'NURSE'
+  'DOCTOR',
+  'NURSE',
+  'CLINIC'
 ]);
 
 const ROLE_TO_DEPARTMENT = {
   CLINIC_DOCTOR: 'School Clinic (Medical)',
   MEDICAL_DOCTOR: 'School Clinic (Medical)',
+  DOCTOR: 'School Clinic (Medical)',
   CLINIC_NURSE: 'School Clinic (Medical)',
   NURSE: 'School Clinic (Medical)',
+  CLINIC: 'School Clinic (Medical)',
   TEACHER: 'Academic Faculty',
   SECRETARY: 'Front Office & Secretariat',
   ACCOUNTANT: 'Finance & Bursary',
@@ -34,7 +39,9 @@ const ROLE_TO_DEPARTMENT = {
   STAFF: 'Campus Operations',
   ADMIN: 'Headmaster Administration',
   SUPER_ADMIN: 'Headmaster Administration',
-  HEADMASTER: 'Headmaster Administration'
+  HEADMASTER: 'Headmaster Administration',
+  PRINCIPAL: 'Headmaster Administration',
+  CHANCELLOR: 'Chancellor Administration'
 };
 
 const DEFAULT_SETTINGS = Object.freeze({
@@ -505,31 +512,28 @@ function ensureTenantStaffLogs(req) {
   return [];
 }
 
-function resolveIdentity(req, payload = {}) {
+function resolveIdentity(req, payload = {}, { allowSupervisorOverride = true } = {}) {
   const callerRole = String(req.user?.role || 'STAFF').toUpperCase();
-  const isSupervisor = ['ADMIN', 'SUPER_ADMIN', 'HEADMASTER', 'PRINCIPAL', 'HR', 'DEVELOPER'].includes(callerRole);
+  const isSupervisor = ['ADMIN', 'SUPER_ADMIN', 'HEADMASTER', 'PRINCIPAL', 'CHANCELLOR', 'HR', 'DEVELOPER'].includes(callerRole);
+  const canOverrideIdentity = Boolean(allowSupervisorOverride && isSupervisor);
 
-  // Clinic staff (Doctors / Nurses) or HR/Headmaster can specify explicit staffRole / designation
-  const requestedRole = String(payload.staffRole || callerRole).trim().toUpperCase();
+  const requestedRole = String((canOverrideIdentity && payload.staffRole) ? payload.staffRole : callerRole).trim().toUpperCase();
   const effectiveRole = STAFF_ROLES.has(requestedRole) ? requestedRole : callerRole;
-  const staffName = (isSupervisor || payload.isClinicStaff) && payload.staffName
+  const staffName = canOverrideIdentity && payload.staffName
     ? String(payload.staffName).trim()
     : `${req.user?.firstName || ''} ${req.user?.lastName || ''}`.trim() || req.user?.name || req.user?.email || 'Institutional Staff';
-  const staffEmail = (isSupervisor || payload.isClinicStaff) && payload.staffEmail
+  const staffEmail = canOverrideIdentity && payload.staffEmail
     ? String(payload.staffEmail).trim().toLowerCase()
     : String(req.user?.email || '').trim().toLowerCase();
   const staffId = String(
-    ((isSupervisor || payload.isClinicStaff) && payload.staffId)
+    (canOverrideIdentity && payload.staffId)
       ? payload.staffId
       : (req.user?.id || staffEmail || staffName)
   ).trim();
 
   const isClinicStaff =
-    Boolean(payload.isClinicStaff) ||
-    ['CLINIC_DOCTOR', 'CLINIC_NURSE', 'MEDICAL_DOCTOR', 'NURSE'].includes(effectiveRole) ||
-    String(payload.department || '').toLowerCase().includes('clinic') ||
-    String(payload.designation || '').toLowerCase().includes('doctor') ||
-    String(payload.designation || '').toLowerCase().includes('nurse');
+    ['CLINIC_DOCTOR', 'CLINIC_NURSE', 'MEDICAL_DOCTOR', 'DOCTOR', 'NURSE', 'CLINIC'].includes(effectiveRole) ||
+    (canOverrideIdentity && Boolean(payload.isClinicStaff));
 
   const department = String(
     payload.department ||
@@ -552,6 +556,22 @@ async function updateAttendanceSettings(req) {
   const tid = String(parseInt(req.tenantId || req.user?.tenantId || 1, 10) || 1);
   const payload = req.body || {};
   const current = getTenantSettings(tid);
+  const HHMM_RE = /^([01]?\d|2[0-3]):[0-5]\d$/;
+  if (payload.reportingTime !== undefined && !HHMM_RE.test(String(payload.reportingTime).trim())) {
+    throw new AppError('reportingTime must use 24-hour HH:MM format (00:00 to 23:59).', 400);
+  }
+  if (payload.closingTime !== undefined && !HHMM_RE.test(String(payload.closingTime).trim())) {
+    throw new AppError('closingTime must use 24-hour HH:MM format (00:00 to 23:59).', 400);
+  }
+  if (payload.lateCutoffTime !== undefined && !HHMM_RE.test(String(payload.lateCutoffTime).trim())) {
+    throw new AppError('lateCutoffTime must use 24-hour HH:MM format (00:00 to 23:59).', 400);
+  }
+  if (payload.autoClockOutDelayMinutes !== undefined) {
+    const delayVal = Number(payload.autoClockOutDelayMinutes);
+    if (!Number.isFinite(delayVal) || delayVal < 15 || delayVal > 720) {
+      throw new AppError('autoClockOutDelayMinutes must be between 15 and 720 minutes.', 400);
+    }
+  }
   const reportingTime = parseHHMM(payload.reportingTime || current.reportingTime, current.reportingTime);
   const closingTime = parseHHMM(payload.closingTime || current.closingTime, current.closingTime);
   let lateCutoffTime = parseHHMM(payload.lateCutoffTime || current.lateCutoffTime, current.lateCutoffTime);
@@ -735,7 +755,9 @@ async function clockInStaff(req) {
   }
 
   const now = payload.clockInAt ? new Date(payload.clockInAt) : new Date();
-  const isExecutiveSelf = ['ADMIN', 'SUPER_ADMIN', 'HEADMASTER', 'PRINCIPAL', 'DEVELOPER'].includes(id.staffRole);
+  const callerRoleUpper = String(req.user?.role || '').toUpperCase();
+  const isExecutiveSelf = ['ADMIN', 'SUPER_ADMIN', 'HEADMASTER', 'PRINCIPAL', 'CHANCELLOR', 'DEVELOPER'].includes(id.staffRole);
+  const isSupervisorCaller = ['ADMIN', 'SUPER_ADMIN', 'HEADMASTER', 'PRINCIPAL', 'CHANCELLOR', 'HR', 'DEVELOPER'].includes(callerRoleUpper);
 
   // Extract & validate workplace location, GPS coordinates, and live camera photo proof
   const rawLat = payload.latitude !== undefined && payload.latitude !== null && payload.latitude !== '' ? Number(payload.latitude) : null;
@@ -776,7 +798,7 @@ async function clockInStaff(req) {
       throw new AppError('Workplace proof photo is too large. Please capture a standard camera image.', 400);
     }
     clockInPhotoDataUrl = rawPhoto;
-  } else if (settings.requirePhotoProof !== false && !isExecutiveSelf && payload.allowWithoutPhoto !== true) {
+  } else if (settings.requirePhotoProof !== false && !isExecutiveSelf && !(payload.allowWithoutPhoto === true && isSupervisorCaller)) {
     throw new AppError(
       'Please take a live workplace picture on the system as evidence of your exact workplace location before clocking in.',
       400
@@ -1062,7 +1084,7 @@ async function clockOutStaff(req) {
 async function getMyStaffAttendanceStatus(req) {
   const tid = String(parseInt(req.tenantId || req.user?.tenantId || 1, 10) || 1);
   await runAutoClockOutSweep(tid);
-  const id = resolveIdentity(req, req.query || {});
+  const id = resolveIdentity(req, req.query || {}, { allowSupervisorOverride: false });
   const settings = getTenantSettings(tid);
   const institutionName = getTenantInstitutionName(req, tid);
   const logs = ensureTenantStaffLogs(req);

@@ -19,7 +19,29 @@ class OfflineSyncEngine {
     if (typeof window !== "undefined") {
       window.addEventListener("online", () => this.handleConnectivityChange(true));
       window.addEventListener("offline", () => this.handleConnectivityChange(false));
+      window.addEventListener("gbs_auth_session_cleared", () => this.clearQueueForSignOut());
     }
+  }
+
+  _getCurrentOwnerKey() {
+    try {
+      const devToken = localStorage.getItem("gbs_dev_token");
+      const rawUser = localStorage.getItem("gbs_user");
+      const parsed = rawUser ? JSON.parse(rawUser) : null;
+      if (parsed && (parsed.email || parsed.id)) {
+        const tid = parsed.tenantId || parsed.tenant?.id || localStorage.getItem("gbs_tenant_id") || "1";
+        return `${tid}:${String(parsed.email || parsed.id).trim().toLowerCase()}`;
+      }
+      if (devToken) return "DEV:LANDLORD";
+    } catch { }
+    return "ANON";
+  }
+
+  clearQueueForSignOut() {
+    try {
+      localStorage.removeItem(this.queueKey);
+      this.notifyListeners();
+    } catch { }
   }
 
   handleConnectivityChange(isOnline) {
@@ -102,6 +124,7 @@ class OfflineSyncEngine {
     const queue = this.getQueue();
     const mutation = {
       id: `MUT-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+      ownerKey: this._getCurrentOwnerKey(),
       endpoint,
       method: String(method || "POST").toUpperCase(),
       payload,
@@ -133,9 +156,15 @@ class OfflineSyncEngine {
     let droppedCount = 0;
     const remainingQueue = [];
     const authToken = this._getAuthToken();
+    const currentOwnerKey = this._getCurrentOwnerKey();
 
     try {
       for (const item of queue) {
+        // Strictly prevent cross-user or cross-tenant replay if another user signed in on the same device
+        if (item.ownerKey && currentOwnerKey !== "ANON" && item.ownerKey !== currentOwnerKey) {
+          remainingQueue.push(item);
+          continue;
+        }
         const nextAttempts = Number(item.attempts || 0) + 1;
         try {
           const headers = {
@@ -154,7 +183,10 @@ class OfflineSyncEngine {
 
           if (response.ok || response.status === 409) {
             syncedCount++;
-          } else if (response.status === 400 || response.status === 404 || response.status === 422) {
+          } else if (response.status === 401) {
+            // Preserve item without incrementing retry counter until session is renewed
+            remainingQueue.push(item);
+          } else if (response.status === 400 || response.status === 403 || response.status === 404 || response.status === 422) {
             droppedCount++;
             this._recordRejected(item, response.status, response.statusText || "Request rejected by server");
           } else if (nextAttempts < this.maxRetryAttempts) {

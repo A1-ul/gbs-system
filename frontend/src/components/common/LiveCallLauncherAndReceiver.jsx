@@ -49,7 +49,7 @@ export default function LiveCallLauncherAndReceiver({
 
   const roleUpper = String(userRole || resolvedUser.role || "").toUpperCase();
   const isDeveloper = roleUpper === "DEVELOPER";
-  const isHeadmaster = ["ADMIN", "SUPER_ADMIN", "HEADMASTER", "PRINCIPAL"].includes(roleUpper);
+  const isHeadmaster = ["ADMIN", "SUPER_ADMIN", "HEADMASTER", "PRINCIPAL", "CHANCELLOR"].includes(roleUpper);
   const isTeacher = roleUpper === "TEACHER";
   const isStudent = roleUpper === "STUDENT";
   const isParent = roleUpper === "PARENT";
@@ -57,7 +57,7 @@ export default function LiveCallLauncherAndReceiver({
   const isAccountant = roleUpper === "ACCOUNTANT";
   const isHR = roleUpper === "HR";
   const isStaff = roleUpper === "STAFF";
-  const isClinic = roleUpper === "CLINIC_DOCTOR" || roleUpper === "CLINIC_NURSE";
+  const isClinic = ["CLINIC_DOCTOR", "CLINIC_NURSE", "DOCTOR", "NURSE", "CLINIC", "MEDICAL_DOCTOR"].includes(roleUpper);
   const isAlumni = roleUpper === "ALUMNI";
   const isCampusStaff = isSecretary || isAccountant || isHR || isStaff || isClinic;
 

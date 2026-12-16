@@ -1,11 +1,21 @@
 const cctvService = require('./cctv.service');
+const { AppError } = require('../../middleware/error.middleware');
 
 function resolveTenant(req) {
   const isDev = String(req.user?.role || '').toUpperCase() === 'DEVELOPER';
-  if (isDev && (req.query?.tenantId || req.body?.tenantId)) {
-    return parseInt(req.query?.tenantId || req.body?.tenantId, 10) || 1;
+  const authTid = parseInt(req.tenantId || req.user?.tenantId || 1, 10) || 1;
+  const reqTidRaw = req.query?.tenantId ?? req.body?.tenantId;
+  if (reqTidRaw !== undefined && reqTidRaw !== null && String(reqTidRaw).trim() !== '') {
+    const parsedReq = parseInt(reqTidRaw, 10);
+    if (!Number.isInteger(parsedReq) || parsedReq <= 0) {
+      throw new AppError('Invalid tenantId parameter.', 400);
+    }
+    if (!isDev && parsedReq !== authTid) {
+      throw new AppError('Cross-tenant CCTV surveillance access is strictly forbidden.', 403);
+    }
+    return isDev ? parsedReq : authTid;
   }
-  return parseInt(req.tenantId || req.user?.tenantId || 1, 10) || 1;
+  return authTid;
 }
 
 class CCTVController {
@@ -25,7 +35,6 @@ class CCTVController {
       const stream = await cctvService.getStreamById(req.params.id, tenantId);
       res.status(200).json({ success: true, data: stream });
     } catch (err) {
-      if (!err.statusCode) err.statusCode = 404;
       next(err);
     }
   }
@@ -36,7 +45,6 @@ class CCTVController {
       const stream = await cctvService.createStream(tenantId, req.body);
       res.status(201).json({ success: true, message: 'CCTV stream registered.', data: stream });
     } catch (err) {
-      if (!err.statusCode) err.statusCode = 400;
       next(err);
     }
   }
@@ -47,7 +55,6 @@ class CCTVController {
       const stream = await cctvService.updateStreamStatus(req.params.id, tenantId, req.body.status);
       res.status(200).json({ success: true, message: 'Camera status updated.', data: stream });
     } catch (err) {
-      if (!err.statusCode) err.statusCode = 400;
       next(err);
     }
   }
@@ -72,7 +79,6 @@ class CCTVController {
       const event = await cctvService.recordGateEvent(tenantId, req.body);
       res.status(201).json({ success: true, message: 'Gate security event recorded.', data: event });
     } catch (err) {
-      if (!err.statusCode) err.statusCode = 400;
       next(err);
     }
   }
@@ -83,7 +89,6 @@ class CCTVController {
       const event = await cctvService.toggleFlagEvent(req.params.id, tenantId);
       res.status(200).json({ success: true, message: 'Flag status toggled.', data: event });
     } catch (err) {
-      if (!err.statusCode) err.statusCode = 400;
       next(err);
     }
   }
@@ -134,9 +139,10 @@ class CCTVController {
       const mimeType = record.mimeType || 'video/webm';
       const range = req.headers.range;
 
+      const safeDispositionName = String(record.fileName || 'recording.webm').replace(/[^A-Za-z0-9._-]/g, '_');
       res.setHeader('Accept-Ranges', 'bytes');
       res.setHeader('Cache-Control', 'private, max-age=3600');
-      res.setHeader('Content-Disposition', `inline; filename="${record.fileName}"`);
+      res.setHeader('Content-Disposition', `inline; filename="${safeDispositionName}"`);
 
       if (range) {
         const parts = range.replace(/bytes=/, '').split('-');

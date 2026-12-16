@@ -413,6 +413,7 @@ function buildOfficialIdCardPayload(targetUser = {}, tenantInfo = {}, savedPhoto
     SUPER_ADMIN: 'Executive Headmaster / Director',
     HEADMASTER: 'Headmaster / Principal',
     PRINCIPAL: 'Principal',
+    CHANCELLOR: 'Chancellor / Vice-Chancellor',
     TEACHER: 'Academic Faculty / Teacher',
     LECTURER: 'Faculty Lecturer',
     SECRETARY: 'School Secretary',
@@ -461,7 +462,7 @@ function buildOfficialIdCardPayload(targetUser = {}, tenantInfo = {}, savedPhoto
     positionTitle: roleLabels[roleUpper] || roleUpper,
     departmentOrClass,
     email: targetUser.email || '',
-    phone: targetUser.phone || targetUser.phoneNumber || 'Registered on File',
+    phone: targetUser.phone || targetUser.phoneNumber || targetUser.registrationProfile?.phone || targetUser.registrationProfile?.whatsappPhone || 'Registered on File',
     bloodGroup: targetUser.bloodGroup || null,
     tenantId: tid,
     schoolName,
@@ -500,7 +501,7 @@ const getOfficialIdCard = async (req, res, next) => {
     let targetUser = req.user;
 
     if (requestedTargetId && requestedTargetId !== 'me') {
-      const canInspectOthers = ['ADMIN', 'SUPER_ADMIN', 'HEADMASTER', 'PRINCIPAL', 'HR'].includes(requesterRole);
+      const canInspectOthers = ['ADMIN', 'SUPER_ADMIN', 'HEADMASTER', 'PRINCIPAL', 'CHANCELLOR', 'HR'].includes(requesterRole);
       if (!canInspectOthers) {
         return res.status(403).json({
           success: false,
@@ -508,9 +509,15 @@ const getOfficialIdCard = async (req, res, next) => {
           message: 'You can only view your own Official Institutional ID Card.'
         });
       }
+      if (!/^\d+$/.test(requestedTargetId)) {
+        return res.status(400).json({ success: false, status: 'fail', message: 'Member ID must be a positive integer.' });
+      }
       const numericId = Number(requestedTargetId);
-      const found = Number.isInteger(numericId) && numericId > 0
-        ? await prismaClient.user.findFirst({ where: { id: numericId, tenantId: tid }, include: { tenant: true } }).catch(() => null)
+      const found = numericId > 0
+        ? await prismaClient.user.findFirst({
+            where: { id: numericId, tenantId: tid },
+            include: { tenant: true, registrationProfile: { select: { phone: true, whatsappPhone: true } } }
+          }).catch(() => null)
         : null;
       if (!found) {
         return res.status(404).json({ success: false, status: 'fail', message: 'Member account not found in your school.' });

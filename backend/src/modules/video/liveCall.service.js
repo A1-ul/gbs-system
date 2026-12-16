@@ -43,7 +43,7 @@ function isDeveloperUser(user = {}) {
 }
 
 function isHeadmasterRole(role = '') {
-  return ['ADMIN', 'SUPER_ADMIN', 'HEADMASTER', 'PRINCIPAL'].includes(String(role || '').trim().toUpperCase());
+  return ['ADMIN', 'SUPER_ADMIN', 'HEADMASTER', 'PRINCIPAL', 'CHANCELLOR'].includes(String(role || '').trim().toUpperCase());
 }
 
 function parseTid(req) {
@@ -52,7 +52,8 @@ function parseTid(req) {
 
 function formatCallerName(user = {}) {
   if (isDeveloperUser(user)) {
-    return `${user.firstName || 'Gabriel'} ${user.lastName || 'Osei-Appiah Kubi'}`.trim() + ' (System Developer)';
+    const custom = `${user.firstName || ''} ${user.lastName || ''}`.trim();
+    return custom ? `${custom} (System Developer)` : 'System Developer';
   }
   return (
     `${user.firstName || ''} ${user.lastName || ''}`.trim() ||
@@ -91,15 +92,15 @@ function touchPresence(user = {}, tid = 1) {
   }
 }
 
-function getPresenceInfo(tid, email, userId) {
+function getPresenceInfo(tid, email, userId, { isHeadmasterLookup = false } = {}) {
   const now = Date.now();
   const eKey = email ? `email:${String(email).trim().toLowerCase()}` : null;
   const uKey = userId ? `id:${parseInt(tid, 10) || 1}:${String(userId)}` : null;
-  const hmKey = `hm_tenant:${parseInt(tid, 10) || 1}`;
+  const hmKey = isHeadmasterLookup ? `hm_tenant:${parseInt(tid, 10) || 1}` : null;
   const hit =
     (eKey && onlinePresenceMap.get(eKey)) ||
     (uKey && onlinePresenceMap.get(uKey)) ||
-    onlinePresenceMap.get(hmKey) ||
+    (hmKey && onlinePresenceMap.get(hmKey)) ||
     null;
   if (!hit) return { isOnline: false, lastSeenAt: null };
   const fresh = now - hit.lastSeenAt <= ONLINE_TTL_MS;
@@ -232,7 +233,7 @@ async function getCallDirectory(req) {
       const targetTid = parseInt(entry.tenantId, 10) || 1;
       const key = email || `tenant:${targetTid}`;
       if (hmMap.has(key)) return;
-      const presence = getPresenceInfo(targetTid, email, entry.userId);
+      const presence = getPresenceInfo(targetTid, email, entry.userId, { isHeadmasterLookup: true });
       hmMap.set(key, {
         userId: String(entry.userId || email || `hm_tenant_${targetTid}`),
         name: String(entry.name || 'Institution Headmaster').trim(),
@@ -255,7 +256,7 @@ async function getCallDirectory(req) {
             isActive: true,
             isLocked: false,
             isDeleted: false,
-            role: { in: ['ADMIN', 'SUPER_ADMIN', 'HEADMASTER', 'PRINCIPAL'] }
+            role: { in: ['ADMIN', 'SUPER_ADMIN'] }
           },
           select: {
             id: true,
@@ -400,11 +401,18 @@ async function getCallDirectory(req) {
     }
   }
 
+  const callerRoleUpper = String(req.user?.role || '').trim().toUpperCase();
+  const stripPrivatePhones = ['STUDENT', 'PARENT', 'ALUMNI'].includes(callerRoleUpper);
   const callerEmail = String(req.user?.email || '').trim().toLowerCase();
   const callerId = String(req.user?.id || '');
-  const contacts = Array.from(combined.values()).filter(
-    (c) => c.userId !== callerId && (!callerEmail || c.email !== callerEmail)
-  );
+  const contacts = Array.from(combined.values())
+    .filter((c) => {
+      if (c.userId === callerId || (callerEmail && c.email === callerEmail)) return false;
+      // Alumni must never access minor students' or parents' contact directory entries
+      if (callerRoleUpper === 'ALUMNI' && (c.role === 'STUDENT' || c.role === 'PARENT')) return false;
+      return true;
+    })
+    .map((c) => (stripPrivatePhones ? { ...c, phone: '' } : c));
 
   return {
     contacts,
@@ -430,6 +438,7 @@ function formatRolePosition(role = '') {
     ADMIN: 'Headmaster / Principal',
     HEADMASTER: 'Headmaster / Principal',
     PRINCIPAL: 'Principal / Headmaster',
+    CHANCELLOR: 'Chancellor / Vice-Chancellor',
     TEACHER: 'Teacher / Lecturer',
     LECTURER: 'Lecturer / Teacher',
     SECRETARY: 'School Secretary',
@@ -450,10 +459,59 @@ function formatRolePosition(role = '') {
 
 const DIRECT_RING_TIMEOUT_MS = 45000;
 
+function isCallParticipant(call, user = {}) {
+  const uid = String(user.id || '');
+  const uemail = String(user.email || '').trim().toLowerCase();
+  const pKey = resolvePeerKey(user);
+  if (call.initiatorEmail && uemail && String(call.initiatorEmail).toLowerCase() === uemail) return true;
+  if (!call.initiatorEmail && uid && String(call.initiatorUserId) === uid) return true;
+  return (call.participants || []).some(
+    (p) =>
+      (p.peerKey && p.peerKey === pKey) ||
+      (uemail && p.email && String(p.email).toLowerCase() === uemail) ||
+      (!uemail && uid && String(p.userId) === uid)
+  );
+}
+
+function assertCallInitiatePermission(callScope, user = {}) {
+  const urole = String(user.role || '').trim().toUpperCase();
+  if (urole === 'DEVELOPER') return;
+  if (callScope === 'DEVELOPER_HEADMASTERS_CONFERENCE') {
+    throw new AppError('Only the System Developer may initiate a Developer & Headmasters Executive Conference.', 403);
+  }
+  const isLeader = isHeadmasterRole(urole);
+  const isStaffOrTeacher = ['TEACHER', 'SECRETARY', 'STAFF', 'HR', 'ACCOUNTANT', 'CLINIC_DOCTOR', 'CLINIC_NURSE', 'DOCTOR', 'NURSE', 'CLINIC'].includes(urole);
+  if (callScope === 'ALL_CAMPUS_CONFERENCE' || callScope === 'FACULTY_CONFERENCE' || callScope === 'STAFF_CONFERENCE') {
+    if (!isLeader && !isStaffOrTeacher) {
+      throw new AppError(`Your role (${urole || 'USER'}) is not authorized to initiate a ${callScope.replace(/_/g, ' ').toLowerCase()}.`, 403);
+    }
+  }
+  if (callScope === 'CLASS_CONFERENCE' && !isLeader && urole !== 'TEACHER') {
+    throw new AppError('Only Teachers and School Leadership may initiate a Live Online Class conference.', 403);
+  }
+  if (callScope === 'PARENT_CONFERENCE' && !isLeader && !isStaffOrTeacher && urole !== 'PARENT') {
+    throw new AppError('Your role is not authorized to initiate a Parent-Teacher conference.', 403);
+  }
+}
+
+function assertCallSessionAccess(session, user = {}) {
+  if (!session) throw new AppError('Live call session not found.', 404);
+  const urole = String(user.role || '').trim().toUpperCase();
+  if (urole === 'DEVELOPER') return;
+  if (isCallParticipant(session, user) || doesCallTargetUser(session, user)) return;
+  if (String(session.callScope || '').toUpperCase() === 'DIRECT') {
+    throw new AppError('Access denied: You are not a participant in this private call.', 403);
+  }
+  if (!canUserSeeActiveConference(session, user)) {
+    throw new AppError('Access denied: Your role is not authorized to access this live conference room.', 403);
+  }
+}
+
 async function initiateCall(req) {
   const callerIsDev = isDeveloperUser(req.user);
   const body = req.body || {};
   const callScope = String(body.callScope || body.callType || 'DIRECT').toUpperCase();
+  assertCallInitiatePermission(callScope, req.user);
   const mediaMode = String(body.mediaMode || 'VIDEO').toUpperCase() === 'VOICE' ? 'VOICE' : 'VIDEO';
 
   // For Developer calling a Headmaster of a specific school, store in that target institution's tenant bucket
@@ -629,12 +687,15 @@ async function joinOrCreateRoom(req) {
   });
 
   if (existingRoom) {
+    assertCallSessionAccess(existingRoom, req.user);
     const joined = await answerOrJoinCall({
       ...req,
       params: { ...(req.params || {}), callId: existingRoom.id }
     });
     return { session: joined, created: false };
   }
+
+  assertCallInitiatePermission(callScope, req.user);
 
   const createdSession = await initiateCall({
     ...req,
@@ -721,7 +782,7 @@ function canUserSeeActiveConference(call, user = {}) {
     return scope === 'PARENT_CONFERENCE' || scope === 'CLASS_CONFERENCE';
   }
   if (urole === 'ALUMNI') {
-    return scope === 'ALUMNI_CONFERENCE' || scope === 'ALL_CAMPUS_CONFERENCE' || scope === 'PARENT_CONFERENCE';
+    return scope === 'ALUMNI_CONFERENCE' || scope === 'ALL_CAMPUS_CONFERENCE';
   }
   if (urole === 'TEACHER') {
     return ['FACULTY_CONFERENCE', 'STAFF_CONFERENCE', 'CLASS_CONFERENCE', 'STUDENT_CONFERENCE', 'PARENT_CONFERENCE', 'ALUMNI_CONFERENCE'].includes(scope);
@@ -882,7 +943,11 @@ async function getMissedCalls(req) {
 
 async function acknowledgeMissedCall(req) {
   const callId = req.params.callId;
-  const { tid } = resolveCallLocation(req, callId);
+  const { tid, session } = resolveCallLocation(req, callId);
+  const urole = String(req.user?.role || '').toUpperCase();
+  if (urole !== 'DEVELOPER' && !isHeadmasterRole(urole) && !doesCallTargetUser(session, req.user) && !isCallParticipant(session, req.user)) {
+    throw new AppError('Access denied: You can only acknowledge missed calls addressed to your account.', 403);
+  }
   const action = String(req.body?.action || 'DISMISSED').toUpperCase();
   const nowIso = new Date().toISOString();
   let updatedSession = null;
@@ -908,7 +973,8 @@ async function acknowledgeMissedCall(req) {
 
 async function answerOrJoinCall(req) {
   const callId = req.params.callId;
-  const { tid } = resolveCallLocation(req, callId);
+  const { tid, session: resolvedSession } = resolveCallLocation(req, callId);
+  assertCallSessionAccess(resolvedSession, req.user);
   touchPresence(req.user, tid);
   const userId = String(req.user?.id || req.user?.email || `member-${Date.now()}`);
   const userEmail = String(req.user?.email || '').trim().toLowerCase() || null;
@@ -1018,7 +1084,11 @@ async function leaveCall(req) {
 
 async function declineCall(req) {
   const callId = req.params.callId;
-  const { tid } = resolveCallLocation(req, callId);
+  const { tid, session } = resolveCallLocation(req, callId);
+  const urole = String(req.user?.role || '').toUpperCase();
+  if (urole !== 'DEVELOPER' && !isHeadmasterRole(urole) && !doesCallTargetUser(session, req.user) && !isCallParticipant(session, req.user)) {
+    throw new AppError('Access denied: Only the recipient or host may decline this call.', 403);
+  }
   let updatedSession = null;
 
   saveTenantCallStore(tid, (list) =>
@@ -1049,7 +1119,16 @@ async function declineCall(req) {
 
 async function endCall(req) {
   const callId = req.params.callId;
-  const { tid } = resolveCallLocation(req, callId);
+  const { tid, session } = resolveCallLocation(req, callId);
+  const urole = String(req.user?.role || '').toUpperCase();
+  const isHostOrDirectTarget =
+    urole === 'DEVELOPER' ||
+    isHeadmasterRole(urole) ||
+    isCallParticipant(session, req.user) ||
+    (String(session.callScope || '').toUpperCase() === 'DIRECT' && doesCallTargetUser(session, req.user));
+  if (!isHostOrDirectTarget) {
+    throw new AppError('Access denied: Only the host, call participant, or School Leadership may end this session.', 403);
+  }
   let updatedSession = null;
   const nowIso = new Date().toISOString();
 
@@ -1090,7 +1169,8 @@ async function endCall(req) {
 
 async function postSignalOrChat(req) {
   const callId = req.params.callId;
-  const { tid } = resolveCallLocation(req, callId);
+  const { tid, session } = resolveCallLocation(req, callId);
+  assertCallSessionAccess(session, req.user);
   const senderId = String(req.user?.id || req.user?.email || 'peer');
   const senderName = formatCallerName(req.user);
   const body = req.body || {};
@@ -1217,6 +1297,7 @@ async function postSignalOrChat(req) {
 
 async function getCallState(req) {
   const { session: call } = resolveCallLocation(req, req.params.callId);
+  assertCallSessionAccess(call, req.user);
   const sinceIso = req.query?.since ? String(req.query.since) : null;
   const callerId = String(req.user?.id || req.user?.email || '');
   const callerEmail = String(req.user?.email || '').trim().toLowerCase() || null;
@@ -1388,5 +1469,6 @@ module.exports = {
   getCallState,
   updatePresence,
   resolveCallLocation,
+  assertCallSessionAccess,
   callEventBus
 };

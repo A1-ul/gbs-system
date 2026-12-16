@@ -267,7 +267,7 @@ export default function AppRouter() {
           <Route path="/reset-password" element={<ResetPassword />} />
 
           {/* Master Blueprint Section 3: Dedicated Role-Based Interactive Workspaces (with Dedicated Module Page Routes) */}
-          <Route path="/portal/admin/dashboard/:moduleId?" element={<ProtectedPortalRoute loginPath="/login/admin" allowedRoles={["ADMIN", "SUPER_ADMIN"]}><AdminDashboard /></ProtectedPortalRoute>} />
+          <Route path="/portal/admin/dashboard/:moduleId?" element={<ProtectedPortalRoute loginPath="/login/admin" allowedRoles={["ADMIN", "SUPER_ADMIN", "HEADMASTER", "PRINCIPAL", "CHANCELLOR"]}><AdminDashboard /></ProtectedPortalRoute>} />
           <Route path="/portal/super_admin/dashboard/:moduleId?" element={<Navigate to="/portal/admin/dashboard" replace />} />
           <Route path="/portal/teacher/dashboard/:moduleId?" element={<ProtectedPortalRoute loginPath="/login/teacher" allowedRoles={["TEACHER"]}><TeacherDashboard /></ProtectedPortalRoute>} />
           <Route path="/portal/student/dashboard/:moduleId?" element={<ProtectedPortalRoute loginPath="/login/student" allowedRoles={["STUDENT"]}><StudentDashboard /></ProtectedPortalRoute>} />
@@ -298,8 +298,8 @@ export default function AppRouter() {
 
           {/* Specialized Enterprise Subsystem Pages */}
           <Route path="/security/voice-verify" element={<VoiceAuthModal />} />
-          <Route path="/location/live-tracking" element={<LiveTrackingDashboard />} />
-          <Route path="/ai/exam-scanner" element={<ExamScannerDashboard />} />
+          <Route path="/location/live-tracking" element={<ProtectedPortalRoute loginPath="/login" allowedRoles={["ADMIN", "SUPER_ADMIN", "HEADMASTER", "PRINCIPAL", "CHANCELLOR", "STAFF", "TEACHER", "PARENT", "DEVELOPER"]}><LiveTrackingDashboard /></ProtectedPortalRoute>} />
+          <Route path="/ai/exam-scanner" element={<ProtectedPortalRoute loginPath="/login/teacher" allowedRoles={["TEACHER", "ADMIN", "SUPER_ADMIN", "HEADMASTER", "PRINCIPAL", "CHANCELLOR", "DEVELOPER"]}><ExamScannerDashboard /></ProtectedPortalRoute>} />
           <Route path="/migration/data-import" element={<ProtectedPortalRoute loginPath="/login/admin" allowedRoles={["ADMIN", "SUPER_ADMIN", "HEADMASTER", "PRINCIPAL", "CHANCELLOR", "DEVELOPER"]}><DataMigrationDashboard /></ProtectedPortalRoute>} />
 
           {/* Loan Management Subsystem Routes */}
@@ -314,56 +314,56 @@ export default function AppRouter() {
           <Route path="/tenants" element={<DeveloperOnlyRoute><TenantManagementPage /></DeveloperOnlyRoute>} />
 
           {/* Phase 2: Academic Domain Core (Classes & Subjects) */}
-          <Route path="/academic" element={<AcademicManagementPage />} />
-          <Route path="/academic/classes" element={<AcademicManagementPage />} />
-          <Route path="/academic/subjects" element={<AcademicManagementPage />} />
+          <Route path="/academic" element={<ProtectedPortalRoute loginPath="/login/teacher" allowedRoles={["ADMIN", "SUPER_ADMIN", "HEADMASTER", "PRINCIPAL", "CHANCELLOR", "TEACHER", "SECRETARY", "DEVELOPER"]}><AcademicManagementPage /></ProtectedPortalRoute>} />
+          <Route path="/academic/classes" element={<ProtectedPortalRoute loginPath="/login/teacher" allowedRoles={["ADMIN", "SUPER_ADMIN", "HEADMASTER", "PRINCIPAL", "CHANCELLOR", "TEACHER", "SECRETARY", "DEVELOPER"]}><AcademicManagementPage /></ProtectedPortalRoute>} />
+          <Route path="/academic/subjects" element={<ProtectedPortalRoute loginPath="/login/teacher" allowedRoles={["ADMIN", "SUPER_ADMIN", "HEADMASTER", "PRINCIPAL", "CHANCELLOR", "TEACHER", "SECRETARY", "DEVELOPER"]}><AcademicManagementPage /></ProtectedPortalRoute>} />
 
           {/* Phase 2: Timetable Scheduling & Conflict Detection Engine */}
-          <Route path="/timetable" element={<TimetableDashboard />} />
-          <Route path="/timetable/schedule" element={<TimetableDashboard />} />
+          <Route path="/timetable" element={<ProtectedPortalRoute loginPath="/login"><TimetableDashboard /></ProtectedPortalRoute>} />
+          <Route path="/timetable/schedule" element={<ProtectedPortalRoute loginPath="/login"><TimetableDashboard /></ProtectedPortalRoute>} />
 
           {/* Phase 2: Attendance Tracking & Student Assignments Engine */}
-          <Route path="/attendance" element={<AttendanceDashboard />} />
-          <Route path="/attendance/tracking" element={<AttendanceDashboard />} />
-          <Route path="/attendance/mark" element={<AttendanceDashboard />} />
-          <Route path="/assignments" element={<AssignmentDashboard />} />
-          <Route path="/assignments/manage" element={<AssignmentDashboard />} />
-          <Route path="/assignments/submissions" element={<AssignmentDashboard />} />
+          <Route path="/attendance" element={<ProtectedPortalRoute loginPath="/login/teacher" allowedRoles={["ADMIN", "SUPER_ADMIN", "HEADMASTER", "PRINCIPAL", "CHANCELLOR", "TEACHER", "SECRETARY", "STUDENT", "PARENT", "DEVELOPER"]}><AttendanceDashboard /></ProtectedPortalRoute>} />
+          <Route path="/attendance/tracking" element={<ProtectedPortalRoute loginPath="/login/teacher" allowedRoles={["ADMIN", "SUPER_ADMIN", "HEADMASTER", "PRINCIPAL", "CHANCELLOR", "TEACHER", "SECRETARY", "STUDENT", "PARENT", "DEVELOPER"]}><AttendanceDashboard /></ProtectedPortalRoute>} />
+          <Route path="/attendance/mark" element={<ProtectedPortalRoute loginPath="/login/teacher" allowedRoles={["ADMIN", "SUPER_ADMIN", "HEADMASTER", "PRINCIPAL", "CHANCELLOR", "TEACHER", "DEVELOPER"]}><AttendanceDashboard /></ProtectedPortalRoute>} />
+          <Route path="/assignments" element={<ProtectedPortalRoute loginPath="/login/teacher" allowedRoles={["ADMIN", "SUPER_ADMIN", "HEADMASTER", "PRINCIPAL", "CHANCELLOR", "TEACHER", "STUDENT", "PARENT", "DEVELOPER"]}><AssignmentDashboard /></ProtectedPortalRoute>} />
+          <Route path="/assignments/manage" element={<ProtectedPortalRoute loginPath="/login/teacher" allowedRoles={["ADMIN", "SUPER_ADMIN", "HEADMASTER", "PRINCIPAL", "CHANCELLOR", "TEACHER", "DEVELOPER"]}><AssignmentDashboard /></ProtectedPortalRoute>} />
+          <Route path="/assignments/submissions" element={<ProtectedPortalRoute loginPath="/login/teacher" allowedRoles={["ADMIN", "SUPER_ADMIN", "HEADMASTER", "PRINCIPAL", "CHANCELLOR", "TEACHER", "STUDENT", "DEVELOPER"]}><AssignmentDashboard /></ProtectedPortalRoute>} />
 
           {/* Phase 2: Online Learning, Virtual Meetings & Parent Portal Subsystem */}
-          <Route path="/online-learning" element={<OnlineLearningDashboard />} />
-          <Route path="/meetings" element={<OnlineLearningDashboard />} />
-          <Route path="/parent-portal" element={<ParentPortalDashboard />} />
-          <Route path="/parents" element={<ParentPortalDashboard />} />
-          <Route path="/emergency-locator" element={<EmergencyLocatorPage />} />
-          <Route path="/admin/emergency-locator" element={<EmergencyLocatorPage />} />
+          <Route path="/online-learning" element={<ProtectedPortalRoute loginPath="/login"><OnlineLearningDashboard /></ProtectedPortalRoute>} />
+          <Route path="/meetings" element={<ProtectedPortalRoute loginPath="/login"><OnlineLearningDashboard /></ProtectedPortalRoute>} />
+          <Route path="/parent-portal" element={<ProtectedPortalRoute loginPath="/login/parent" allowedRoles={["PARENT", "ADMIN", "SUPER_ADMIN", "HEADMASTER", "PRINCIPAL", "CHANCELLOR", "DEVELOPER"]}><ParentPortalDashboard /></ProtectedPortalRoute>} />
+          <Route path="/parents" element={<ProtectedPortalRoute loginPath="/login/parent" allowedRoles={["PARENT", "ADMIN", "SUPER_ADMIN", "HEADMASTER", "PRINCIPAL", "CHANCELLOR", "DEVELOPER"]}><ParentPortalDashboard /></ProtectedPortalRoute>} />
+          <Route path="/emergency-locator" element={<ProtectedPortalRoute loginPath="/login" allowedRoles={["ADMIN", "SUPER_ADMIN", "HEADMASTER", "PRINCIPAL", "CHANCELLOR", "STAFF", "TEACHER", "PARENT", "CLINIC_DOCTOR", "CLINIC_NURSE", "DEVELOPER"]}><EmergencyLocatorPage /></ProtectedPortalRoute>} />
+          <Route path="/admin/emergency-locator" element={<ProtectedPortalRoute loginPath="/login/admin" allowedRoles={["ADMIN", "SUPER_ADMIN", "HEADMASTER", "PRINCIPAL", "CHANCELLOR", "STAFF", "DEVELOPER"]}><EmergencyLocatorPage /></ProtectedPortalRoute>} />
           <Route path="/educational-news" element={<GlobalEducationalNewsPage />} />
           <Route path="/news" element={<GlobalEducationalNewsPage />} />
           <Route path="/global-news" element={<GlobalEducationalNewsPage />} />
 
           {/* Phase 3: Admission Workflow Engine (Master Blueprint Box 6) */}
-          <Route path="/admissions" element={<AdmissionWorkflowDashboard />} />
-          <Route path="/admin/admissions" element={<AdmissionWorkflowDashboard />} />
-          <Route path="/admissions/pipeline" element={<AdmissionWorkflowDashboard />} />
+          <Route path="/admissions" element={<ProtectedPortalRoute loginPath="/login/admin" allowedRoles={["ADMIN", "SUPER_ADMIN", "HEADMASTER", "PRINCIPAL", "CHANCELLOR", "SECRETARY", "STAFF", "ACCOUNTANT", "DEVELOPER"]}><AdmissionWorkflowDashboard /></ProtectedPortalRoute>} />
+          <Route path="/admin/admissions" element={<ProtectedPortalRoute loginPath="/login/admin" allowedRoles={["ADMIN", "SUPER_ADMIN", "HEADMASTER", "PRINCIPAL", "CHANCELLOR", "SECRETARY", "STAFF", "DEVELOPER"]}><AdmissionWorkflowDashboard /></ProtectedPortalRoute>} />
+          <Route path="/admissions/pipeline" element={<ProtectedPortalRoute loginPath="/login/admin" allowedRoles={["ADMIN", "SUPER_ADMIN", "HEADMASTER", "PRINCIPAL", "CHANCELLOR", "SECRETARY", "STAFF", "DEVELOPER"]}><AdmissionWorkflowDashboard /></ProtectedPortalRoute>} />
 
           {/* Phase 3: Workflow & Automation Engine / Notification Services (Master Blueprint Box 7 & 12) */}
-          <Route path="/workflows" element={<WorkflowDashboard />} />
-          <Route path="/workflow" element={<WorkflowDashboard />} />
-          <Route path="/admin/workflows" element={<WorkflowDashboard />} />
-          <Route path="/notifications" element={<WorkflowDashboard />} />
+          <Route path="/workflows" element={<ProtectedPortalRoute loginPath="/login/admin" allowedRoles={["ADMIN", "SUPER_ADMIN", "HEADMASTER", "PRINCIPAL", "CHANCELLOR", "SECRETARY", "HR", "DEVELOPER"]}><WorkflowDashboard /></ProtectedPortalRoute>} />
+          <Route path="/workflow" element={<ProtectedPortalRoute loginPath="/login/admin" allowedRoles={["ADMIN", "SUPER_ADMIN", "HEADMASTER", "PRINCIPAL", "CHANCELLOR", "SECRETARY", "HR", "DEVELOPER"]}><WorkflowDashboard /></ProtectedPortalRoute>} />
+          <Route path="/admin/workflows" element={<ProtectedPortalRoute loginPath="/login/admin" allowedRoles={["ADMIN", "SUPER_ADMIN", "HEADMASTER", "PRINCIPAL", "CHANCELLOR", "SECRETARY", "HR", "DEVELOPER"]}><WorkflowDashboard /></ProtectedPortalRoute>} />
+          <Route path="/notifications" element={<ProtectedPortalRoute loginPath="/login"><WorkflowDashboard /></ProtectedPortalRoute>} />
 
           {/* Phase 3: Report & Document Generation Engine (Master Blueprint Box 11) */}
-          <Route path="/reports" element={<ReportingDashboardPage />} />
-          <Route path="/reporting" element={<ReportingDashboardPage />} />
-          <Route path="/admin/reports" element={<ReportingDashboardPage />} />
-          <Route path="/documents" element={<ReportingDashboardPage />} />
+          <Route path="/reports" element={<ProtectedPortalRoute loginPath="/login/admin" allowedRoles={["ADMIN", "SUPER_ADMIN", "HEADMASTER", "PRINCIPAL", "CHANCELLOR", "ACCOUNTANT", "HR", "TEACHER", "SECRETARY", "DEVELOPER"]}><ReportingDashboardPage /></ProtectedPortalRoute>} />
+          <Route path="/reporting" element={<ProtectedPortalRoute loginPath="/login/admin" allowedRoles={["ADMIN", "SUPER_ADMIN", "HEADMASTER", "PRINCIPAL", "CHANCELLOR", "ACCOUNTANT", "HR", "TEACHER", "SECRETARY", "DEVELOPER"]}><ReportingDashboardPage /></ProtectedPortalRoute>} />
+          <Route path="/admin/reports" element={<ProtectedPortalRoute loginPath="/login/admin" allowedRoles={["ADMIN", "SUPER_ADMIN", "HEADMASTER", "PRINCIPAL", "CHANCELLOR", "ACCOUNTANT", "HR", "DEVELOPER"]}><ReportingDashboardPage /></ProtectedPortalRoute>} />
+          <Route path="/documents" element={<ProtectedPortalRoute loginPath="/login/admin" allowedRoles={["ADMIN", "SUPER_ADMIN", "HEADMASTER", "PRINCIPAL", "CHANCELLOR", "ACCOUNTANT", "HR", "TEACHER", "SECRETARY", "DEVELOPER"]}><ReportingDashboardPage /></ProtectedPortalRoute>} />
 
           {/* Phase 3: AI Recommendations & Learning Diagnostics Engine (Master Blueprint Box 9 & 10) */}
-          <Route path="/ai" element={<AIDiagnosticsDashboard />} />
-          <Route path="/ai-diagnostics" element={<AIDiagnosticsDashboard />} />
-          <Route path="/ai-recommendations" element={<AIDiagnosticsDashboard />} />
-          <Route path="/developer-assistant" element={<AIDiagnosticsDashboard />} />
-          <Route path="/admin/ai" element={<AIDiagnosticsDashboard />} />
+          <Route path="/ai" element={<ProtectedPortalRoute loginPath="/login/teacher" allowedRoles={["ADMIN", "SUPER_ADMIN", "HEADMASTER", "PRINCIPAL", "CHANCELLOR", "TEACHER", "STUDENT", "DEVELOPER"]}><AIDiagnosticsDashboard /></ProtectedPortalRoute>} />
+          <Route path="/ai-diagnostics" element={<ProtectedPortalRoute loginPath="/login/teacher" allowedRoles={["ADMIN", "SUPER_ADMIN", "HEADMASTER", "PRINCIPAL", "CHANCELLOR", "TEACHER", "STUDENT", "DEVELOPER"]}><AIDiagnosticsDashboard /></ProtectedPortalRoute>} />
+          <Route path="/ai-recommendations" element={<ProtectedPortalRoute loginPath="/login/teacher" allowedRoles={["ADMIN", "SUPER_ADMIN", "HEADMASTER", "PRINCIPAL", "CHANCELLOR", "TEACHER", "STUDENT", "DEVELOPER"]}><AIDiagnosticsDashboard /></ProtectedPortalRoute>} />
+          <Route path="/developer-assistant" element={<DeveloperOnlyRoute><AIDiagnosticsDashboard /></DeveloperOnlyRoute>} />
+          <Route path="/admin/ai" element={<ProtectedPortalRoute loginPath="/login/admin" allowedRoles={["ADMIN", "SUPER_ADMIN", "HEADMASTER", "PRINCIPAL", "CHANCELLOR", "TEACHER", "DEVELOPER"]}><AIDiagnosticsDashboard /></ProtectedPortalRoute>} />
 
           {/* Phase 4: Enterprise Finance & Fee Management Engine (Master Blueprint Box 14 & 15) */}
           <Route path="/finance" element={<ProtectedPortalRoute loginPath="/login/accountant" allowedRoles={["ACCOUNTANT", "ADMIN", "SUPER_ADMIN", "HEADMASTER", "PRINCIPAL", "CHANCELLOR", "DEVELOPER"]}><FinanceDashboardPage /></ProtectedPortalRoute>} />
@@ -374,11 +374,11 @@ export default function AppRouter() {
           <Route path="/payment-callback" element={<PaymentCallbackPage />} />
 
           {/* Phase 4: Communication, Messaging & Live Real-Time Chat Engine (Master Blueprint Box 13) */}
-          <Route path="/communication" element={<CommunicationDashboardPage />} />
-          <Route path="/chat" element={<CommunicationDashboardPage />} />
-          <Route path="/messages" element={<CommunicationDashboardPage />} />
-          <Route path="/announcements" element={<CommunicationDashboardPage />} />
-          <Route path="/admin/communication" element={<CommunicationDashboardPage />} />
+          <Route path="/communication" element={<ProtectedPortalRoute loginPath="/login"><CommunicationDashboardPage /></ProtectedPortalRoute>} />
+          <Route path="/chat" element={<ProtectedPortalRoute loginPath="/login"><CommunicationDashboardPage /></ProtectedPortalRoute>} />
+          <Route path="/messages" element={<ProtectedPortalRoute loginPath="/login"><CommunicationDashboardPage /></ProtectedPortalRoute>} />
+          <Route path="/announcements" element={<ProtectedPortalRoute loginPath="/login"><CommunicationDashboardPage /></ProtectedPortalRoute>} />
+          <Route path="/admin/communication" element={<ProtectedPortalRoute loginPath="/login/admin" allowedRoles={["ADMIN", "SUPER_ADMIN", "HEADMASTER", "PRINCIPAL", "CHANCELLOR", "SECRETARY", "HR", "DEVELOPER"]}><CommunicationDashboardPage /></ProtectedPortalRoute>} />
 
           {/* Enterprise Recommended Modules: Library, Transport, Inventory & HR */}
           <Route path="/library" element={<ProtectedPortalRoute loginPath="/login/student" allowedRoles={["STUDENT", "TEACHER", "STAFF", "SECRETARY", "HR", "ACCOUNTANT", "PARENT", "ALUMNI", "DOCTOR", "NURSE", "ADMIN", "SUPER_ADMIN", "HEADMASTER", "PRINCIPAL", "CHANCELLOR", "DEVELOPER"]}><LibraryManagementPage /></ProtectedPortalRoute>} />
@@ -400,21 +400,21 @@ export default function AppRouter() {
           <Route path="/hr/management" element={<ProtectedPortalRoute loginPath="/login/hr" allowedRoles={["HR", "ADMIN", "SUPER_ADMIN", "HEADMASTER", "PRINCIPAL", "CHANCELLOR", "DEVELOPER"]}><HRStaffManagementPage /></ProtectedPortalRoute>} />
           <Route path="/admin/hr" element={<ProtectedPortalRoute loginPath="/login/hr" allowedRoles={["HR", "ADMIN", "SUPER_ADMIN", "HEADMASTER", "PRINCIPAL", "CHANCELLOR", "DEVELOPER"]}><HRStaffManagementPage /></ProtectedPortalRoute>} />
 
-          <Route path="/exam-scanner" element={<ExamScannerDashboard />} />
-          <Route path="/admin/exam-scanner" element={<ExamScannerDashboard />} />
+          <Route path="/exam-scanner" element={<ProtectedPortalRoute loginPath="/login/teacher" allowedRoles={["TEACHER", "ADMIN", "SUPER_ADMIN", "HEADMASTER", "PRINCIPAL", "CHANCELLOR", "DEVELOPER"]}><ExamScannerDashboard /></ProtectedPortalRoute>} />
+          <Route path="/admin/exam-scanner" element={<ProtectedPortalRoute loginPath="/login/admin" allowedRoles={["TEACHER", "ADMIN", "SUPER_ADMIN", "HEADMASTER", "PRINCIPAL", "CHANCELLOR", "DEVELOPER"]}><ExamScannerDashboard /></ProtectedPortalRoute>} />
 
           {/* Procedure 3: Facility, Digital Twin, CCTV & Migration Hubs */}
           <Route path="/facility" element={<ProtectedPortalRoute loginPath="/login/staff" allowedRoles={["STAFF", "HR", "ADMIN", "SUPER_ADMIN", "HEADMASTER", "PRINCIPAL", "CHANCELLOR", "DEVELOPER"]}><FacilityManagementPage /></ProtectedPortalRoute>} />
           <Route path="/admin/facility" element={<ProtectedPortalRoute loginPath="/login/admin" allowedRoles={["STAFF", "HR", "ADMIN", "SUPER_ADMIN", "HEADMASTER", "PRINCIPAL", "CHANCELLOR", "DEVELOPER"]}><FacilityManagementPage /></ProtectedPortalRoute>} />
           <Route path="/maintenance" element={<ProtectedPortalRoute loginPath="/login/staff" allowedRoles={["STAFF", "HR", "ADMIN", "SUPER_ADMIN", "HEADMASTER", "PRINCIPAL", "CHANCELLOR", "DEVELOPER"]}><FacilityManagementPage /></ProtectedPortalRoute>} />
 
-          <Route path="/digital-twin" element={<DigitalTwinCampusPage />} />
-          <Route path="/campus/digital-twin" element={<DigitalTwinCampusPage />} />
-          <Route path="/admin/digital-twin" element={<DigitalTwinCampusPage />} />
+          <Route path="/digital-twin" element={<ProtectedPortalRoute loginPath="/login/admin" allowedRoles={["ADMIN", "SUPER_ADMIN", "HEADMASTER", "PRINCIPAL", "CHANCELLOR", "STAFF", "TEACHER", "DEVELOPER"]}><DigitalTwinCampusPage /></ProtectedPortalRoute>} />
+          <Route path="/campus/digital-twin" element={<ProtectedPortalRoute loginPath="/login/admin" allowedRoles={["ADMIN", "SUPER_ADMIN", "HEADMASTER", "PRINCIPAL", "CHANCELLOR", "STAFF", "TEACHER", "DEVELOPER"]}><DigitalTwinCampusPage /></ProtectedPortalRoute>} />
+          <Route path="/admin/digital-twin" element={<ProtectedPortalRoute loginPath="/login/admin" allowedRoles={["ADMIN", "SUPER_ADMIN", "HEADMASTER", "PRINCIPAL", "CHANCELLOR", "STAFF", "DEVELOPER"]}><DigitalTwinCampusPage /></ProtectedPortalRoute>} />
 
-          <Route path="/cctv" element={<CCTVSecurityHubPage />} />
-          <Route path="/admin/cctv" element={<CCTVSecurityHubPage />} />
-          <Route path="/security/cctv" element={<CCTVSecurityHubPage />} />
+          <Route path="/cctv" element={<ProtectedPortalRoute loginPath="/login/admin" allowedRoles={["ADMIN", "SUPER_ADMIN", "HEADMASTER", "PRINCIPAL", "CHANCELLOR", "STAFF", "HR", "SECRETARY", "DEVELOPER"]}><CCTVSecurityHubPage /></ProtectedPortalRoute>} />
+          <Route path="/admin/cctv" element={<ProtectedPortalRoute loginPath="/login/admin" allowedRoles={["ADMIN", "SUPER_ADMIN", "HEADMASTER", "PRINCIPAL", "CHANCELLOR", "STAFF", "HR", "SECRETARY", "DEVELOPER"]}><CCTVSecurityHubPage /></ProtectedPortalRoute>} />
+          <Route path="/security/cctv" element={<ProtectedPortalRoute loginPath="/login/admin" allowedRoles={["ADMIN", "SUPER_ADMIN", "HEADMASTER", "PRINCIPAL", "CHANCELLOR", "STAFF", "HR", "SECRETARY", "DEVELOPER"]}><CCTVSecurityHubPage /></ProtectedPortalRoute>} />
 
           <Route path="/migration" element={<ProtectedPortalRoute loginPath="/login/admin" allowedRoles={["ADMIN", "SUPER_ADMIN", "HEADMASTER", "PRINCIPAL", "CHANCELLOR", "DEVELOPER"]}><DataMigrationDashboard /></ProtectedPortalRoute>} />
           <Route path="/admin/migration" element={<ProtectedPortalRoute loginPath="/login/admin" allowedRoles={["ADMIN", "SUPER_ADMIN", "HEADMASTER", "PRINCIPAL", "CHANCELLOR", "DEVELOPER"]}><DataMigrationDashboard /></ProtectedPortalRoute>} />
@@ -428,8 +428,8 @@ export default function AppRouter() {
           <Route path="/admin/dr-failover" element={<ProtectedPortalRoute loginPath="/developer-control-center/login" allowedRoles={["ADMIN", "SUPER_ADMIN", "HEADMASTER", "PRINCIPAL", "CHANCELLOR", "DEVELOPER"]}><ShardingDrManagementPage /></ProtectedPortalRoute>} />
 
           {/* Universal Detail Routed View (Universal Page Navigation for all dashboards) */}
-          <Route path="/details/:category/:id" element={<UniversalDetailPage />} />
-          <Route path="/details/:category" element={<UniversalDetailPage />} />
+          <Route path="/details/:category/:id" element={<ProtectedPortalRoute loginPath="/login"><UniversalDetailPage /></ProtectedPortalRoute>} />
+          <Route path="/details/:category" element={<ProtectedPortalRoute loginPath="/login"><UniversalDetailPage /></ProtectedPortalRoute>} />
 
           {/* Fallback */}
           <Route path="*" element={<Navigate to="/login" replace />} />

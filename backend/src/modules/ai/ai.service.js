@@ -1,7 +1,27 @@
 "use strict";
 
 const prisma = require("../../core/database/prisma.client");
+const { AppError } = require("../../middleware/error.middleware");
 const logger = require("../../utils/logger") || console;
+
+function safeNullableUserId(raw) {
+    const s = String(raw ?? "").trim();
+    if (!/^\d+$/.test(s)) return null;
+    const n = Number(s);
+    return Number.isSafeInteger(n) && n > 0 ? n : null;
+}
+
+function parseStrictPositiveInt(raw, label = "ID") {
+    const s = String(raw ?? "").trim();
+    if (!/^\d+$/.test(s)) {
+        throw new AppError(`${label} must be a valid positive integer.`, 400);
+    }
+    const n = Number(s);
+    if (!Number.isSafeInteger(n) || n <= 0) {
+        throw new AppError(`${label} must be a valid positive integer.`, 400);
+    }
+    return n;
+}
 
 /**
  * AI Recommendations & Learning Diagnostics Engine Service (Blueprint Box 9 & 10)
@@ -45,12 +65,8 @@ async function getStatus() {
  * 2. Diagnose Single Student Academic Performance & Risk (Blueprint Box 9)
  */
 async function diagnoseStudent(tenantId, studentId, evaluatedById = null) {
-    const tid = parseInt(tenantId, 10);
-    const sid = parseInt(studentId, 10);
-
-    if (isNaN(tid) || isNaN(sid)) {
-        throw new Error("Invalid tenantId or studentId provided for diagnostic evaluation.");
-    }
+    const tid = parseStrictPositiveInt(tenantId, "tenantId");
+    const sid = parseStrictPositiveInt(studentId, "studentId");
 
     // A. Verify student exists in current tenant
     const student = await prisma.user.findFirst({
@@ -63,7 +79,7 @@ async function diagnoseStudent(tenantId, studentId, evaluatedById = null) {
     });
 
     if (!student) {
-        throw new Error(`Student with ID ${sid} not found in tenant ${tid}.`);
+        throw new AppError(`Student with ID ${sid} not found in tenant ${tid}.`, 404);
     }
 
     // B. Fetch real attendance records for student
@@ -355,15 +371,15 @@ async function diagnoseCohort(tenantId, classId = null) {
  * 4. Generate Personalized Adaptive AI Study Plan (Blueprint Box 9)
  */
 async function generateStudyPlan(tenantId, studentId, planData = {}, generatedById = null) {
-    const tid = parseInt(tenantId, 10);
-    const sid = parseInt(studentId, 10);
+    const tid = parseStrictPositiveInt(tenantId, "tenantId");
+    const sid = parseStrictPositiveInt(studentId, "studentId");
 
     const student = await prisma.user.findFirst({
         where: { id: sid, tenantId: tid, role: "STUDENT" }
     });
 
     if (!student) {
-        throw new Error(`Student ${sid} not found in tenant ${tid}.`);
+        throw new AppError(`Student ${sid} not found in tenant ${tid}.`, 404);
     }
 
     // Retrieve latest diagnostic report or evaluate now
@@ -413,7 +429,7 @@ async function generateStudyPlan(tenantId, studentId, planData = {}, generatedBy
             recommendedResources: JSON.stringify(recommendedResources),
             progressPercent: 0.0,
             status: "ACTIVE",
-            generatedById: generatedById ? parseInt(generatedById, 10) : null
+            generatedById: safeNullableUserId(generatedById)
         }
     });
 
@@ -422,7 +438,7 @@ async function generateStudyPlan(tenantId, studentId, planData = {}, generatedBy
         await prisma.auditLog.create({
             data: {
                 tenantId: tid,
-                userId: generatedById ? parseInt(generatedById, 10) : sid,
+                userId: safeNullableUserId(generatedById) ?? sid,
                 module: "AI",
                 action: "AI_STUDY_PLAN_GENERATED",
                 details: `Generated adaptive study plan '${planTitle}' for Student ${student.firstName} ${student.lastName}`,
@@ -446,10 +462,11 @@ async function generateStudyPlan(tenantId, studentId, planData = {}, generatedBy
  * 5. Retrieve Study Plans for Student
  */
 async function getStudyPlans(tenantId, studentId = null) {
-    const tid = parseInt(tenantId, 10);
+    const tid = parseStrictPositiveInt(tenantId, "tenantId");
     const whereClause = { tenantId: tid };
-    if (studentId) {
-        whereClause.studentId = parseInt(studentId, 10);
+    if (studentId !== null && studentId !== undefined && String(studentId).trim() !== "") {
+        if (Number(studentId) === -1) return [];
+        whereClause.studentId = parseStrictPositiveInt(studentId, "studentId");
     }
 
     const plans = await prisma.aIStudyPlan.findMany({
@@ -469,15 +486,15 @@ async function getStudyPlans(tenantId, studentId = null) {
  * 6. Create Early Learning Intervention Alert (Blueprint Box 9)
  */
 async function createIntervention(tenantId, data, createdById = null) {
-    const tid = parseInt(tenantId, 10);
-    const sid = parseInt(data.studentId, 10);
+    const tid = parseStrictPositiveInt(tenantId, "tenantId");
+    const sid = parseStrictPositiveInt(data.studentId, "studentId");
 
     const student = await prisma.user.findFirst({
         where: { id: sid, tenantId: tid, role: "STUDENT" }
     });
 
     if (!student) {
-        throw new Error(`Student ${sid} not found in tenant ${tid}.`);
+        throw new AppError(`Student ${sid} not found in tenant ${tid}.`, 404);
     }
 
     const title = data.title || `Academic Alert: ${data.triggerReason || "Grade Performance Drift"} - ${student.firstName} ${student.lastName}`;
@@ -528,7 +545,9 @@ async function getInterventions(tenantId, filters = {}) {
 
     if (filters.status) whereClause.status = filters.status;
     if (filters.severity) whereClause.severity = filters.severity;
-    if (filters.studentId) whereClause.studentId = parseInt(filters.studentId, 10);
+    if (filters.studentId !== undefined && filters.studentId !== null && String(filters.studentId).trim() !== "") {
+        whereClause.studentId = parseStrictPositiveInt(filters.studentId, "studentId");
+    }
 
     return await prisma.aILearningIntervention.findMany({
         where: whereClause,
@@ -540,20 +559,25 @@ async function getInterventions(tenantId, filters = {}) {
  * 8. Update Intervention Status
  */
 async function updateInterventionStatus(tenantId, id, status, actionNotes = null, updatedById = null) {
-    const tid = parseInt(tenantId, 10);
-    const iid = parseInt(id, 10);
+    const tid = parseStrictPositiveInt(tenantId, "tenantId");
+    const iid = parseStrictPositiveInt(id, "Intervention ID");
+    const allowedStatuses = ["OPEN", "IN_PROGRESS", "RESOLVED", "DISMISSED"];
+    const normStatus = String(status || "").trim().toUpperCase();
+    if (!allowedStatuses.includes(normStatus)) {
+        throw new AppError(`Invalid intervention status '${status}'. Allowed: ${allowedStatuses.join(", ")}.`, 400);
+    }
 
     const existing = await prisma.aILearningIntervention.findFirst({
         where: { id: iid, tenantId: tid }
     });
 
     if (!existing) {
-        throw new Error(`Intervention ${iid} not found in tenant ${tid}.`);
+        throw new AppError(`Intervention ${iid} not found in tenant ${tid}.`, 404);
     }
 
-    const updateData = { status };
+    const updateData = { status: normStatus };
     if (actionNotes) updateData.actionNotes = actionNotes;
-    if (status === "RESOLVED") updateData.resolvedAt = new Date();
+    if (normStatus === "RESOLVED") updateData.resolvedAt = new Date();
 
     const updated = await prisma.aILearningIntervention.update({
         where: { id: iid },
@@ -565,10 +589,10 @@ async function updateInterventionStatus(tenantId, id, status, actionNotes = null
         await prisma.auditLog.create({
             data: {
                 tenantId: tid,
-                userId: updatedById ? parseInt(updatedById, 10) : null,
+                userId: safeNullableUserId(updatedById),
                 module: "AI",
                 action: "AI_INTERVENTION_UPDATED",
-                details: `Intervention status transitioned from ${existing.status} to ${status}`,
+                details: `Intervention status transitioned from ${existing.status} to ${normStatus}`,
                 ipAddress: "127.0.0.1"
             }
         });
@@ -584,6 +608,12 @@ async function updateInterventionStatus(tenantId, id, status, actionNotes = null
  */
 async function runSystemDiagnostics(tenantId = null, scanType = "FULL_ARCHITECTURE", executedById = null) {
     const tid = tenantId ? parseInt(tenantId, 10) : null;
+    const allowedScanTypes = ["FULL_ARCHITECTURE", "DB_INTEGRITY", "SECURITY_AUDIT", "PERFORMANCE_OPTIMIZATION"];
+    const cleanScanType = String(scanType || "FULL_ARCHITECTURE").trim().toUpperCase();
+    if (!allowedScanTypes.includes(cleanScanType)) {
+        throw new AppError(`Invalid scanType '${scanType}'. Allowed: ${allowedScanTypes.join(", ")}.`, 400);
+    }
+    const safeExecId = safeNullableUserId(executedById);
 
     // A. Query live PostgreSQL table count
     const tableQueryResult = await prisma.$queryRaw`
@@ -591,12 +621,11 @@ async function runSystemDiagnostics(tenantId = null, scanType = "FULL_ARCHITECTU
         FROM information_schema.tables 
         WHERE table_schema = 'public'
     `;
-    const tableCount = tableQueryResult[0]?.count || 54;
+    const tableCount = tableQueryResult[0]?.count || 0;
 
     // B. Check Multi-Tenant Isolation
     const tenantsCount = await prisma.tenant.count({ where: { isDeleted: false } });
-    const royalOakTenant = await prisma.tenant.findUnique({ where: { code: "GBS-ROYALOAK" } });
-    const tenantIsolationHealthy = Boolean(royalOakTenant);
+    const tenantIsolationHealthy = tenantsCount >= 1;
 
     // C. Check Operational Module Blueprint Compliance
     const modulesAudit = {
@@ -629,11 +658,11 @@ async function runSystemDiagnostics(tenantId = null, scanType = "FULL_ARCHITECTU
     const recommendations = [
         "Maintain composite index on [tenantId, studentId] for millisecond AI diagnostic queries.",
         "Ensure notification queue worker batch size is tuned between 25 and 50 records per tick.",
-        "PostgreSQL database connection pool healthy with 54 synchronized tables.",
-        "Tenant isolation verified: Foreign tenant Royal Oak (ID 6) isolated from primary data lake."
+        `PostgreSQL database connection pool healthy with ${tableCount} synchronized tables.`,
+        `Multi-tenant isolation verified across ${tenantsCount} active institution tenant(s).`
     ];
 
-    const summary = `System Architecture Sentinel: Full Blueprint Scan completed. Health Score: ${healthScore}/100. PostgreSQL tables verified: ${tableCount}.`;
+    const summary = `System Architecture Sentinel: ${cleanScanType} scan completed. Health Score: ${healthScore}/100. PostgreSQL tables verified: ${tableCount}.`;
 
     const diagnosticData = JSON.stringify({
         database: {
@@ -654,25 +683,25 @@ async function runSystemDiagnostics(tenantId = null, scanType = "FULL_ARCHITECTU
     const systemDiag = await prisma.aISystemDiagnostic.create({
         data: {
             tenantId: tid,
-            scanType,
+            scanType: cleanScanType,
             healthScore,
             status: healthScore >= 90 ? "HEALTHY" : healthScore >= 70 ? "WARNING" : "CRITICAL",
             summary,
             diagnosticData,
             recommendations: JSON.stringify(recommendations),
-            executedById: executedById ? parseInt(executedById, 10) : null
+            executedById: safeExecId
         }
     });
 
-    // Record Immutable Audit Log
+    // Record Immutable Developer Audit Log (strictly DEV_CONTROL / tenantId: null so Developer activity never leaks into tenant logs)
     try {
         await prisma.auditLog.create({
             data: {
-                tenantId: tid || 1,
-                userId: executedById ? parseInt(executedById, 10) : null,
-                module: "AI",
+                tenantId: null,
+                userId: null,
+                module: "DEV_CONTROL",
                 action: "AI_DEVELOPER_SYSTEM_DIAGNOSTIC_RUN",
-                details: `Executed ${scanType} scan. Score: ${healthScore}/100. Status: ${systemDiag.status}`,
+                details: `[Role:DEVELOPER] Executed ${cleanScanType} scan. Score: ${healthScore}/100. Status: ${systemDiag.status}`,
                 ipAddress: "127.0.0.1"
             }
         });

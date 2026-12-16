@@ -5,7 +5,7 @@
 ================================================================================
 */
 
-const CACHE_NAME = "gbs-cache-v2026.42";
+const CACHE_NAME = "gbs-cache-v2026.43";
 const OFFLINE_URL = "/offline.html";
 
 const PRECACHE_ASSETS = [
@@ -122,8 +122,10 @@ self.addEventListener("fetch", (event) => {
           if (isDocument) {
             const cachedRoot = (await caches.match("/")) || (await caches.match("/index.html"));
             if (cachedRoot) return cachedRoot;
-            return caches.match(OFFLINE_URL);
+            const offlinePage = await caches.match(OFFLINE_URL);
+            if (offlinePage) return offlinePage;
           }
+          return new Response("", { status: 503, statusText: "Offline" });
         });
       })
   );

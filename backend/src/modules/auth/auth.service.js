@@ -769,12 +769,17 @@ const login = async ({ email, username, identifier, password, portalRole }) => {
   }
 
   if (portalRole) {
-    const pRole = portalRole.toUpperCase();
-    const isMasterUser = user.role === 'DEVELOPER' ||
-      user.role === 'ADMIN' ||
-      user.role === 'SUPER_ADMIN' ||
+    const pRole = String(portalRole).trim().toUpperCase();
+    const uRole = String(user.role || '').trim().toUpperCase();
+    const LEADERSHIP_ROLES = new Set(['ADMIN', 'SUPER_ADMIN', 'HEADMASTER', 'PRINCIPAL', 'CHANCELLOR']);
+    const CLINIC_ROLES = new Set(['CLINIC_DOCTOR', 'CLINIC_NURSE', 'DOCTOR', 'NURSE', 'CLINIC', 'MEDICAL_DOCTOR']);
+    const isMasterUser =
+      uRole === 'DEVELOPER' ||
+      LEADERSHIP_ROLES.has(uRole) ||
       (user.email && user.email.toLowerCase() === 'gabosei48@gmail.com');
     const isPositionLogin = pRole === 'POSITION' || pRole === 'INSTITUTIONAL_POSITION';
+    const isClinicPortalMatch = CLINIC_ROLES.has(pRole) && CLINIC_ROLES.has(uRole);
+    const isLeadershipPortalMatch = LEADERSHIP_ROLES.has(pRole) && LEADERSHIP_ROLES.has(uRole);
     if (isPositionLogin) {
       if (!isMasterUser && userPositionContext.assignedPositions.length === 0) {
         throw new AppError(
@@ -782,7 +787,7 @@ const login = async ({ email, username, identifier, password, portalRole }) => {
           403
         );
       }
-    } else if (!isMasterUser && user.role !== pRole) {
+    } else if (!isMasterUser && uRole !== pRole && !isClinicPortalMatch && !isLeadershipPortalMatch) {
       throw new AppError(`Access denied. User does not have ${portalRole} authorization.`, 403);
     }
   }
@@ -1266,7 +1271,7 @@ const registerInstitution = async (data) => {
       repFullName: regData.repFullName,
       repPosition: regData.repPosition,
       repEmail: regData.repEmail,
-      repPhone: String(regData.repPhone || officialPhone || adminPhone || '+233000000000'),
+      repPhone: String(regData.repPhone || officialPhone || adminPhone || ''),
       adminName: regData.adminName,
       adminEmail: regData.adminEmail,
       adminPhone: regData.adminPhone || '',
@@ -1470,9 +1475,20 @@ const register = async (data) => {
   if (!email || !password) {
     throw new AppError('Email and password are required.', 400);
   }
+  const cleanEmailCheck = String(email).trim().toLowerCase();
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmailCheck)) {
+    throw new AppError('Please provide a valid email address.', 400);
+  }
+  if (String(password).trim().length < 6) {
+    throw new AppError('Password must be at least 6 characters long.', 400);
+  }
+  const requestedRoleUpper = String(role || '').trim().toUpperCase();
+  if (['DEVELOPER', 'SUPER_ADMIN'].includes(requestedRoleUpper)) {
+    throw new AppError(`Public registration is not permitted for privileged role '${requestedRoleUpper}'.`, 403);
+  }
 
   const allowedRoles = ['TEACHER', 'SECRETARY', 'STUDENT', 'PARENT', 'ACCOUNTANT', 'STAFF', 'ADMIN', 'HR', 'ALUMNI', 'CLINIC_DOCTOR', 'CLINIC_NURSE'];
-  const userRole = (role && allowedRoles.includes(role.toUpperCase())) ? role.toUpperCase() : 'STUDENT';
+  const userRole = (requestedRoleUpper && allowedRoles.includes(requestedRoleUpper)) ? requestedRoleUpper : 'STUDENT';
   const isPreApproved = Boolean(data.approvedByHeadmaster === true || data.approvedByDeveloper === true || data.isApproved === true);
   const initialVerificationStatus = isPreApproved
     ? 'VERIFIED'
@@ -1773,11 +1789,11 @@ const register = async (data) => {
         try {
           const { recordTenantStudentAddition } = require('../../utils/tenantStudentGrowthTracker');
           recordTenantStudentAddition({
-            tenantId: result.tenant.id,
-            tenantCode: result.tenant.code,
-            studentId: result.user.id,
+            tenantId: finalDynamicRecord.tenantId,
+            tenantCode: finalDynamicRecord.tenantCode,
+            studentId: finalDynamicRecord.id,
             studentName: `${finalFirstName} ${finalLastName || ''}`.trim(),
-            studentEmail: result.user.email,
+            studentEmail: finalDynamicRecord.email,
             source: 'STUDENT_REGISTRATION'
           });
         } catch { }
@@ -1896,11 +1912,11 @@ const register = async (data) => {
         try {
           const { recordTenantStudentAddition } = require('../../utils/tenantStudentGrowthTracker');
           recordTenantStudentAddition({
-            tenantId: result.tenant.id,
-            tenantCode: result.tenant.code,
-            studentId: result.user.id,
+            tenantId: finalDynamicRecord.tenantId,
+            tenantCode: finalDynamicRecord.tenantCode,
+            studentId: finalDynamicRecord.id,
             studentName: `${finalFirstName} ${finalLastName || ''}`.trim(),
-            studentEmail: result.user.email,
+            studentEmail: finalDynamicRecord.email,
             source: 'STUDENT_REGISTRATION'
           });
         } catch { }
@@ -2194,17 +2210,20 @@ const forgotPassword = async ({ email, phone, fullName, tenantCode }) => {
   const matchedTenantCode = String(matched.tenantCode || matched.tenant?.code || 'GBS-MAIN').trim().toUpperCase();
 
   let carrierDispatched = false;
-  try {
-    const smsService = require('../sms/sms.service');
-    const smsRes = await smsService.sendSMSMessage({
-      recipientPhone: cleanPhone || matchedPhone || '+233000000000',
-      recipientName: matchedFullName || 'Account Holder',
-      content: `Your GBS password recovery code is ${resetCode}. Valid for 15 minutes.`,
-      tenantId: matched.tenantId || 1,
-      type: 'PASSWORD_RESET_OTP'
-    });
-    carrierDispatched = smsRes?.deliveryMode === 'CARRIER_SMS_SENT';
-  } catch { }
+  const dispatchPhone = cleanPhone || matchedPhone || '';
+  if (dispatchPhone) {
+    try {
+      const smsService = require('../sms/sms.service');
+      const smsRes = await smsService.sendSMSMessage({
+        recipientPhone: dispatchPhone,
+        recipientName: matchedFullName || 'Account Holder',
+        content: `Your GBS password recovery code is ${resetCode}. Valid for 15 minutes.`,
+        tenantId: matched.tenantId || 1,
+        type: 'PASSWORD_RESET_OTP'
+      });
+      carrierDispatched = smsRes?.deliveryMode === 'CARRIER_SMS_SENT';
+    } catch { }
+  }
 
   writePersistentStore((curr) => ({
     ...curr,
@@ -2261,19 +2280,30 @@ const resetPassword = async ({ email, otp, resetCode, token, phone, fullName, te
     throw new AppError('No active password reset request found or code expired. Please request a new reset first.', 400);
   }
 
-  const otpValid = Boolean(code && String(record.resetCode) === code);
-  const inputNameClean = String(fullName || '').trim().toLowerCase();
+  const otpValid = Boolean(code && /^\d{6}$/.test(code) && String(record.resetCode) === code);
+  const inputNameClean = String(fullName || '').trim().toLowerCase().replace(/\s+/g, ' ');
   const inputPhoneDigits = String(phone || '').replace(/\D/g, '');
   const storedPhoneDigits = String(record.phone || '').replace(/\D/g, '');
-  const storedNameClean = String(record.fullName || '').trim().toLowerCase();
+  const storedNameClean = String(record.fullName || '').trim().toLowerCase().replace(/\s+/g, ' ');
   const inputCodeUpper = String(tenantCode || '').trim().toUpperCase();
-
-  const nameMatches = Boolean(inputNameClean && storedNameClean && (storedNameClean === inputNameClean || storedNameClean.includes(inputNameClean)));
-  const phoneOrTenantMatches = Boolean(
-    (inputPhoneDigits && storedPhoneDigits && (storedPhoneDigits === inputPhoneDigits || storedPhoneDigits.endsWith(inputPhoneDigits.slice(-8)))) ||
-    (inputCodeUpper && record.tenantCode && record.tenantCode === inputCodeUpper)
+  const isBuiltinTarget = BUILTIN_SYSTEM_USERS.some(
+    (b) => String(b.email || '').trim().toLowerCase() === cleanEmail
   );
-  const identityVerified = !record.carrierDispatched && nameMatches && phoneOrTenantMatches;
+
+  // Strict identity verification: exact full name match (never 1-char substring), plus exact registered phone when on file.
+  // Built-in master accounts strictly require the 6-digit OTP so public school codes/names can never reset them.
+  const nameMatches = Boolean(inputNameClean.length >= 4 && storedNameClean && storedNameClean === inputNameClean);
+  const phoneMatches = Boolean(
+    inputPhoneDigits.length >= 8 &&
+    storedPhoneDigits.length >= 8 &&
+    (storedPhoneDigits === inputPhoneDigits || storedPhoneDigits.endsWith(inputPhoneDigits.slice(-8)))
+  );
+  const tenantCodeMatches = Boolean(inputCodeUpper && record.tenantCode && record.tenantCode === inputCodeUpper);
+  const identityVerified =
+    !record.carrierDispatched &&
+    !isBuiltinTarget &&
+    nameMatches &&
+    (storedPhoneDigits.length >= 8 ? phoneMatches : tenantCodeMatches);
 
   if (!otpValid && !identityVerified) {
     throw new AppError('Invalid verification code or account identity details. Enter your 6-digit reset code or exact registered full name and phone/institution code.', 400);

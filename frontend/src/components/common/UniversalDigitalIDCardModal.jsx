@@ -208,9 +208,19 @@ export default function UniversalDigitalIDCardModal({
         }
       } catch (err) {
         if (!cancelled) {
-          setIdCard(buildLocalFallbackCard(currentUserRef.current));
-          if (err?.response?.status === 403) {
-            setFeedback({ type: "error", text: err?.response?.data?.message || "ID card access restricted." });
+          const status = err?.response?.status;
+          if (status === 401 && typeof window !== "undefined") {
+            window.dispatchEvent(new Event("gbs_auth_session_expired"));
+          }
+          if (!targetUserId && !err?.response) {
+            // Genuine offline network fallback for self ID card only
+            setIdCard(buildLocalFallbackCard(currentUserRef.current));
+          } else if (status === 403 || status === 404 || status === 400 || status === 401) {
+            if (targetUserId) setIdCard(null);
+            else setIdCard(buildLocalFallbackCard(currentUserRef.current));
+            setFeedback({ type: "error", text: err?.response?.data?.message || "ID card access restricted or unavailable." });
+          } else {
+            setIdCard(buildLocalFallbackCard(currentUserRef.current));
           }
         }
       } finally {

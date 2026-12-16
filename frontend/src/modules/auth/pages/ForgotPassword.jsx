@@ -111,7 +111,7 @@ function ForgotPassword() {
               </label>
               <input
                 type="text"
-                placeholder="e.g. +233 24 555 0192"
+                placeholder="Enter registered mobile number"
                 value={phone}
                 onChange={(e) => setPhone(e.target.value)}
                 style={{ width: "100%", padding: "10px 12px", borderRadius: "8px", background: "#050f23", border: "1px solid rgba(212,175,55,0.4)", color: "#ffffff", boxSizing: "border-box" }}
@@ -124,7 +124,7 @@ function ForgotPassword() {
               </label>
               <input
                 type="text"
-                placeholder="e.g. Sarah Jenkins"
+                placeholder="Enter registered full name"
                 value={fullName}
                 onChange={(e) => setFullName(e.target.value)}
                 style={{ width: "100%", padding: "10px 12px", borderRadius: "8px", background: "#050f23", border: "1px solid rgba(212,175,55,0.4)", color: "#ffffff", boxSizing: "border-box" }}

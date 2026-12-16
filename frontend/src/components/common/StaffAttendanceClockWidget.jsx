@@ -52,7 +52,7 @@ export default function StaffAttendanceClockWidget({
     storedUser.email ||
     "Institutional Staff";
   const defaultRole = String(roleOverride || storedUser.role || "STAFF").toUpperCase();
-  const isAdminSupervisor = ["ADMIN", "SUPER_ADMIN", "HEADMASTER", "PRINCIPAL"].includes(defaultRole);
+  const isAdminSupervisor = ["ADMIN", "SUPER_ADMIN", "HEADMASTER", "PRINCIPAL", "CHANCELLOR"].includes(defaultRole);
 
   const [statusData, setStatusData] = useState(null);
   const [loading, setLoading] = useState(false);

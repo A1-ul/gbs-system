@@ -7,8 +7,8 @@ const { protect } = require("../../middleware/auth.middleware");
 const { tenantStatusGuard } = require("../../middleware/tenant.middleware");
 const { restrictTo } = require("../../middleware/rbac.middleware");
 
-const PUSH_DISPATCH_ROLES = ["ADMIN", "SUPER_ADMIN", "HEADMASTER", "PRINCIPAL", "TEACHER", "SECRETARY", "ACCOUNTANT", "HR", "DEVELOPER"];
-const PUSH_AUDIT_ROLES = ["ADMIN", "SUPER_ADMIN", "HEADMASTER", "PRINCIPAL", "DEVELOPER"];
+const PUSH_DISPATCH_ROLES = ["ADMIN", "SUPER_ADMIN", "HEADMASTER", "PRINCIPAL", "CHANCELLOR", "TEACHER", "SECRETARY", "ACCOUNTANT", "HR", "DEVELOPER"];
+const PUSH_AUDIT_ROLES = ["ADMIN", "SUPER_ADMIN", "HEADMASTER", "PRINCIPAL", "CHANCELLOR", "DEVELOPER"];
 
 router.get("/status", (req, res) => controller.getStatus(req, res));
 router.get("/", (req, res) => controller.getStatus(req, res));

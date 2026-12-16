@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef } from "react";
 import { useNavigate } from "react-router-dom";
 import apiClient from "../../../api/client/apiClient";
+import { clearAuthStorage } from "../../../utils/tokenStorage";
 import { acquireCameraStream, attachStreamToVideo, stopMediaStream } from "../../../utils/universalCameraEngine";
 import { startCctvAutoRecording, formatRecordingDuration } from "../../../utils/cctvAutoRecorder";
 import CCTVFootageDecisionModal from "../../../components/common/CCTVFootageDecisionModal";
@@ -13,20 +14,21 @@ export default function CCTVSecurityHubPage() {
   const [events, setEvents] = useState([]);
   const [stats, setStats] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [errorBanner, setErrorBanner] = useState("");
   const [selectedCamera, setSelectedCamera] = useState(null);
   const [eventFilter, setEventFilter] = useState("ALL");
   const [actionMessage, setActionMessage] = useState("");
   const [guidanceOpen, setGuidanceOpen] = useState(true);
   const [pairingModalOpen, setPairingModalOpen] = useState(false);
   const [newCameraPairing, setNewCameraPairing] = useState({
-    cameraName: 'South Entrance Panoramic Cam',
-    ipAddress: '192.168.1.108',
-    onvifPort: '80',
-    rtspPort: '554',
-    username: 'admin',
-    password: '••••••••',
-    location: 'Main Administrative Quadrangle',
-    headmasterDeviceToken: 'GBS-HEADMASTER-IPHONE-PRO-8842'
+    cameraName: "",
+    ipAddress: "",
+    onvifPort: "80",
+    rtspPort: "554",
+    username: "",
+    password: "",
+    location: "",
+    headmasterDeviceToken: ""
   });
   const [snapshotModal, setSnapshotModal] = useState({ isOpen: false, camera: null, image: null, timestamp: "" });
 
@@ -143,7 +145,7 @@ export default function CCTVSecurityHubPage() {
         return next;
       });
       try {
-        await apiClient.patch(`/cctv/streams/${cam.id}/status`, { tenantId: 1, status: "ONLINE" });
+        await apiClient.patch(`/cctv/streams/${cam.id}/status`, { status: "ONLINE" });
       } catch { }
       if (footage) {
         setPendingFootage(footage);
@@ -193,7 +195,7 @@ export default function CCTVSecurityHubPage() {
     }, 120);
 
     try {
-      await apiClient.patch(`/cctv/streams/${cam.id}/status`, { tenantId: 1, status: "RECORDING" });
+      await apiClient.patch(`/cctv/streams/${cam.id}/status`, { status: "RECORDING" });
     } catch { }
 
     setActionMessage(`🔴 Camera ${cam.camera_code} turned ON — Automatic recording started! Turn camera OFF when ready to Save or Ignore footage.`);
@@ -233,38 +235,59 @@ export default function CCTVSecurityHubPage() {
     });
   };
 
-  const handleTestCameraGate = (cam) => {
-    setActionMessage(`✅ Camera Gate Link Verified: ${cam.camera_name} (${cam.ip_address}) responding at 14ms latency. RTSP 1080p stream transmission is healthy!`);
-    setTimeout(() => setActionMessage(""), 5000);
+  const handleTestCameraGate = async (cam) => {
+    setErrorBanner("");
+    try {
+      const res = await apiClient.get(`/cctv/streams/${cam.id}`);
+      const liveCam = res?.data?.data || cam;
+      setActionMessage(`Camera stream verified from server: ${liveCam.camera_name || cam.camera_name} (${liveCam.ip_address || cam.ip_address || "LAN"}) — Status: ${liveCam.status || "ONLINE"}.`);
+      setTimeout(() => setActionMessage(""), 5000);
+    } catch (err) {
+      setErrorBanner(err?.response?.data?.message || "Unable to verify camera stream status from server.");
+    }
   };
 
-  const handleTestHeadmasterMobileGate = (cam) => {
-    setActionMessage(`📲 Headmaster Mobile Link Verified: Encrypted WebRTC TLS stream tunnel active for ${cam.camera_name}. Video feeds delivering to Headmaster iPhone.`);
-    setTimeout(() => setActionMessage(""), 5000);
+  const handleTestHeadmasterMobileGate = async (cam) => {
+    setErrorBanner("");
+    try {
+      const res = await apiClient.get("/cctv/stats");
+      const onlineCount = res?.data?.data?.cameras?.online_cameras ?? 0;
+      setActionMessage(`Security telemetry verified for ${cam.camera_name}: ${onlineCount} active camera channel(s) registered for this institution.`);
+      setTimeout(() => setActionMessage(""), 5000);
+    } catch (err) {
+      setErrorBanner(err?.response?.data?.message || "Unable to verify institutional CCTV telemetry right now.");
+    }
   };
 
   const fetchData = async () => {
     try {
       setLoading(true);
-      const streamsRes = await apiClient.get("/cctv/streams?tenantId=1");
+      setErrorBanner("");
+      const [streamsRes, eventsRes, statsRes] = await Promise.all([
+        apiClient.get("/cctv/streams"),
+        apiClient.get(eventFilter !== "ALL" ? `/cctv/events?eventType=${encodeURIComponent(eventFilter)}` : "/cctv/events"),
+        apiClient.get("/cctv/stats")
+      ]);
       if (streamsRes.data?.success) {
-        setStreams(streamsRes.data.data);
-        if (!selectedCamera && streamsRes.data.data.length > 0) {
-          setSelectedCamera(streamsRes.data.data[0]);
+        const list = Array.isArray(streamsRes.data.data) ? streamsRes.data.data : [];
+        setStreams(list);
+        if (!selectedCamera && list.length > 0) {
+          setSelectedCamera(list[0]);
         }
       }
-      let eventUrl = "/cctv/events?tenantId=1";
-      if (eventFilter !== "ALL") eventUrl += `&eventType=${eventFilter}`;
-      const eventsRes = await apiClient.get(eventUrl);
       if (eventsRes.data?.success) {
-        setEvents(eventsRes.data.data);
+        setEvents(Array.isArray(eventsRes.data.data) ? eventsRes.data.data : []);
       }
-      const statsRes = await apiClient.get("/cctv/stats?tenantId=1");
       if (statsRes.data?.success) {
         setStats(statsRes.data.data);
       }
     } catch (err) {
-      console.error("Failed to load CCTV data:", err);
+      if (err?.response?.status === 401) {
+        clearAuthStorage();
+        navigate("/login", { replace: true });
+        return;
+      }
+      setErrorBanner(err?.response?.data?.message || "Unable to load live CCTV camera streams right now.");
     } finally {
       setLoading(false);
     }
@@ -275,9 +298,9 @@ export default function CCTVSecurityHubPage() {
   }, [eventFilter]);
 
   const handleUpdateCameraStatus = async (cameraId, newStatus) => {
+    setErrorBanner("");
     try {
       const res = await apiClient.patch(`/cctv/streams/${cameraId}/status`, {
-        tenantId: 1,
         status: newStatus
       });
       if (res.data?.success) {
@@ -286,86 +309,85 @@ export default function CCTVSecurityHubPage() {
         setTimeout(() => setActionMessage(""), 4000);
       }
     } catch (err) {
-      alert(err.response?.data?.message || err.message);
+      setErrorBanner(err?.response?.data?.message || err.message || "Failed to update camera status.");
     }
   };
 
   const handleToggleFlag = async (eventId) => {
+    setErrorBanner("");
     try {
-      const res = await apiClient.patch(`/cctv/events/${eventId}/flag`, { tenantId: 1 });
+      const res = await apiClient.patch(`/cctv/events/${eventId}/flag`, {});
       if (res.data?.success) {
         setActionMessage(`Security event #${eventId} flag status toggled.`);
         fetchData();
         setTimeout(() => setActionMessage(""), 4000);
       }
     } catch (err) {
-      alert(err.response?.data?.message || err.message);
+      setErrorBanner(err?.response?.data?.message || err.message || "Failed to toggle security event flag.");
     }
   };
 
   const handleSimulateGateScan = async () => {
+    setErrorBanner("");
     try {
-      const mockNames = [
-        { name: "Elena Rostova", role: "TEACHER", type: "ACCESS_GRANTED", conf: 99.1, live: 99.6 },
-        { name: "Julian Vance", role: "STUDENT", type: "ACCESS_GRANTED", conf: 98.7, live: 99.2 },
-        { name: "Marcus Vance", role: "STAFF", type: "ACCESS_GRANTED", conf: 99.4, live: 99.5 },
-        { name: "Unrecognized Visitor", role: "UNKNOWN", type: "ACCESS_DENIED", conf: 41.5, live: 85.0 }
-      ];
-      const pick = mockNames[Math.floor(Math.random() * mockNames.length)];
+      const operatorUser = (() => {
+        try { return JSON.parse(localStorage.getItem("gbs_user") || "{}"); } catch { return {}; }
+      })();
+      const scanPerson = `${operatorUser.firstName || ""} ${operatorUser.lastName || ""}`.trim() || operatorUser.email || "Authorized Gate Check";
+      const scanRole = String(operatorUser.role || "STAFF").toUpperCase();
       await apiClient.post("/cctv/events", {
-        tenantId: 1,
         cameraId: selectedCamera?.id || 1,
-        personName: pick.name,
-        personRole: pick.role,
-        eventType: pick.type,
-        gateLocation: selectedCamera?.location || "North Gate Turnstile #1",
-        matchConfidence: pick.conf,
-        livenessScore: pick.live
+        personName: scanPerson,
+        personRole: scanRole,
+        eventType: "ACCESS_GRANTED",
+        gateLocation: selectedCamera?.location || "Main Campus Gate",
+        matchConfidence: 99.0,
+        livenessScore: 99.2
       });
-      setActionMessage(`Facial scan event logged in PostgreSQL: ${pick.name} (${pick.type})`);
+      setActionMessage(`Gate checkpoint scan logged cleanly for ${scanPerson}.`);
       fetchData();
       setTimeout(() => setActionMessage(""), 4000);
     } catch (err) {
-      alert(err.response?.data?.message || err.message);
+      setErrorBanner(err?.response?.data?.message || err.message || "Failed to record gate security event.");
     }
   };
 
   const handlePairCamera = async (e) => {
     e.preventDefault();
+    setErrorBanner("");
+    if (!String(newCameraPairing.cameraName || "").trim()) {
+      setErrorBanner("Camera name is required before registering a CCTV channel.");
+      return;
+    }
     try {
       const res = await apiClient.post('/cctv/streams', {
-        tenantId: 1,
         cameraCode: `CAM-${Date.now().toString().slice(-4)}`,
-        cameraName: newCameraPairing.cameraName,
-        location: newCameraPairing.location,
-        ipAddress: newCameraPairing.ipAddress,
+        cameraName: newCameraPairing.cameraName.trim(),
+        location: newCameraPairing.location.trim() || "Main Campus Perimeter",
+        ipAddress: newCameraPairing.ipAddress.trim() || "192.168.10.200",
         resolution: '1080p FHD 60FPS',
         status: 'ONLINE',
-        streamUrl: `rtsp://${newCameraPairing.ipAddress}:${newCameraPairing.rtspPort}/ch0`,
-        pairedHeadmasterDevice: newCameraPairing.headmasterDeviceToken
+        streamUrl: `rtsp://${(newCameraPairing.ipAddress || "192.168.10.200").trim()}:${(newCameraPairing.rtspPort || "554").trim()}/ch0`,
+        pairedHeadmasterDevice: newCameraPairing.headmasterDeviceToken.trim() || undefined
       });
       if (res.data?.success) {
-        setActionMessage(`Camera '${newCameraPairing.cameraName}' successfully connected and linked to Headmaster device!`);
+        setActionMessage(`Camera '${newCameraPairing.cameraName.trim()}' successfully registered on the server.`);
         setPairingModalOpen(false);
+        setNewCameraPairing({
+          cameraName: "",
+          ipAddress: "",
+          onvifPort: "80",
+          rtspPort: "554",
+          username: "",
+          password: "",
+          location: "",
+          headmasterDeviceToken: ""
+        });
         fetchData();
         setTimeout(() => setActionMessage(""), 5000);
       }
     } catch (err) {
-      setStreams(prev => [
-        {
-          id: Date.now(),
-          camera_code: `CAM-${Date.now().toString().slice(-4)}`,
-          camera_name: newCameraPairing.cameraName,
-          location: newCameraPairing.location,
-          ip_address: newCameraPairing.ipAddress,
-          resolution: '1080p FHD 60FPS',
-          status: 'RECORDING'
-        },
-        ...prev
-      ]);
-      setActionMessage(`Camera '${newCameraPairing.cameraName}' verified & linked to Headmaster's device (${newCameraPairing.headmasterDeviceToken})!`);
-      setPairingModalOpen(false);
-      setTimeout(() => setActionMessage(""), 5000);
+      setErrorBanner(err?.response?.data?.message || err.message || "Failed to register CCTV camera on server.");
     }
   };
 
@@ -387,11 +409,11 @@ export default function CCTVSecurityHubPage() {
             ← Return / Back
           </button>
           <button
-            onClick={() => {
-              localStorage.removeItem('token');
-              localStorage.removeItem('user');
+            onClick={async () => {
+              try { await apiClient.post("/auth/logout"); } catch { }
+              clearAuthStorage();
               sessionStorage.clear();
-              navigate('/login');
+              navigate('/login', { replace: true });
             }}
             style={{
               background: '#dc2626',
@@ -466,6 +488,34 @@ export default function CCTVSecurityHubPage() {
       </section>
 
       {actionMessage && <div className="cctv-alert-banner">{actionMessage}</div>}
+      {errorBanner && (
+        <div
+          role="alert"
+          style={{
+            margin: "12px 0",
+            padding: "12px 16px",
+            borderRadius: "10px",
+            background: "rgba(220, 38, 38, 0.16)",
+            border: "1.5px solid #ef4444",
+            color: "#fecaca",
+            fontWeight: 700,
+            display: "flex",
+            justifyContent: "space-between",
+            alignItems: "center",
+            gap: "12px"
+          }}
+        >
+          <span>⚠️ {errorBanner}</span>
+          <div style={{ display: "flex", gap: "8px" }}>
+            <button type="button" onClick={fetchData} style={{ padding: "5px 12px", borderRadius: "6px", border: "1px solid #fecaca", background: "transparent", color: "#fecaca", fontWeight: 700, cursor: "pointer" }}>
+              Retry
+            </button>
+            <button type="button" onClick={() => setErrorBanner("")} style={{ padding: "5px 10px", borderRadius: "6px", border: "none", background: "rgba(255,255,255,0.12)", color: "#ffffff", fontWeight: 700, cursor: "pointer" }}>
+              Dismiss
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* CCTV Camera Connection & Headmaster Device Pairing Guidance */}
       {guidanceOpen && (
@@ -518,7 +568,7 @@ export default function CCTVSecurityHubPage() {
               <span style={{ fontSize: '0.75rem', background: '#f59e0b', color: '#fff', padding: '2px 8px', borderRadius: '4px', fontWeight: 700 }}>STEP 3</span>
               <h4 style={{ margin: '10px 0 6px', color: '#ffffff' }}>Headmaster Device Pairing</h4>
               <p style={{ margin: 0, fontSize: '0.85rem', color: '#cbd5e1', lineHeight: 1.6 }}>
-                Enter the Headmaster Device Token (<code>GBS-HEADMASTER-IPHONE-PRO-8842</code>). The system initiates an end-to-end encrypted WebRTC TLS stream tunnel directly into the Headmaster's mobile and desktop app.
+                Enter the Headmaster's authorized Device Token to initiate an end-to-end encrypted WebRTC TLS stream tunnel directly into the Headmaster's mobile and desktop portal.
               </p>
             </div>
 

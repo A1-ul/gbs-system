@@ -404,17 +404,29 @@ export default function TenantOnboardingFirstPage() {
       submittedAt: new Date().toISOString()
     };
 
-    // If offline, save into offline queue
+    // Strip plaintext passwords before persisting any local UI metadata
+    const { password: _omitPw, confirmPassword: _omitConfirmPw, ...safeLocalPayload } = submissionPayload;
+    let resolvedServerTenantCode = tenantCode;
+    let resolvedAppRef = appRef;
+
+    // If offline, save into offline queue; when online, enforce honest server submission (never mask HTTP 4xx/5xx rejections as success!)
     if (!isOnline) {
       try {
         const queued = JSON.parse(localStorage.getItem("gbs_offline_onboarding_queue") || "[]");
-        localStorage.setItem("gbs_offline_onboarding_queue", JSON.stringify([submissionPayload, ...queued]));
+        localStorage.setItem("gbs_offline_onboarding_queue", JSON.stringify([safeLocalPayload, ...queued]));
       } catch { }
     } else {
       try {
-        await registerInstitution(submissionPayload);
+        const apiRes = await registerInstitution(submissionPayload);
+        if (apiRes?.status && apiRes.status !== "success") {
+          throw new Error(apiRes?.message || "Institution registration was rejected by the server.");
+        }
+        if (apiRes?.data?.tenantCode) resolvedServerTenantCode = apiRes.data.tenantCode;
+        if (apiRes?.data?.appRef) resolvedAppRef = apiRes.data.appRef;
       } catch (apiErr) {
-        console.warn("Backend registration endpoint fallback notice:", apiErr?.message);
+        setLoading(false);
+        setError(apiErr?.response?.data?.message || apiErr?.message || "Failed to register institution on server. Please check your details and try again.");
+        return;
       }
     }
 
@@ -446,13 +458,14 @@ export default function TenantOnboardingFirstPage() {
       // Store tenant-scoped exact school name
       const exactSchoolName = String(form.institutionName || "").trim();
       if (exactSchoolName) {
-        localStorage.setItem(`gbs_school_name_${String(tenantCode).toLowerCase()}`, exactSchoolName);
+        localStorage.setItem(`gbs_school_name_${String(resolvedServerTenantCode).toLowerCase()}`, exactSchoolName);
       }
 
+      const safeStoredApp = { ...safeLocalPayload, tenantCode: resolvedServerTenantCode, appRef: resolvedAppRef };
       const existing = JSON.parse(localStorage.getItem("gbs_incoming_onboarding_applications") || "[]");
-      const updated = [submissionPayload, ...existing.filter((a) => String(a.institutionName || "").trim().toLowerCase() !== normName)];
+      const updated = [safeStoredApp, ...existing.filter((a) => String(a.institutionName || "").trim().toLowerCase() !== normName)];
       localStorage.setItem("gbs_incoming_onboarding_applications", JSON.stringify(updated));
-      window.dispatchEvent(new CustomEvent("gbs_new_onboarding_application", { detail: submissionPayload }));
+      window.dispatchEvent(new CustomEvent("gbs_new_onboarding_application", { detail: safeStoredApp }));
       window.dispatchEvent(new Event("storage"));
     } catch { }
 
@@ -474,8 +487,8 @@ export default function TenantOnboardingFirstPage() {
 
     setLoading(false);
     setSuccessData({
-      appRef,
-      tenantCode,
+      appRef: resolvedAppRef,
+      tenantCode: resolvedServerTenantCode,
       institutionName: form.institutionName,
       headmasterName: form.adminName,
       plan: form.subscriptionPlan,
@@ -490,7 +503,7 @@ export default function TenantOnboardingFirstPage() {
         <div className="gbs-top-header-left">
           <div className="gbs-header-brand-badge">
             <span className="gbs-live-pulse-dot"></span>
-            <span>GBS COMPANY — INTELLIGENCE TALKS TO WISDOM</span>
+            <span>GBS SCHOOL MANAGEMENT SYSTEM — INTELLIGENCE TALKS TO WISDOM</span>
           </div>
           <span style={{ fontSize: "0.75rem", color: "#94a3b8" }}>Cloud Cluster Active</span>
           <button

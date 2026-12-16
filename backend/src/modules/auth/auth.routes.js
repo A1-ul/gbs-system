@@ -29,11 +29,19 @@ const demoResetLimiter = rateLimit({
   message: { status: 'error', message: 'Too many demo reset requests. Please wait a moment and try again.' }
 });
 
+const registerRateLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 60,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { status: 'error', message: 'Too many registration requests from this network. Please wait a few minutes and try again.' }
+});
+
 router.post('/login', loginRateLimiter, authController.login);
-router.post('/register', authController.register);
-router.post('/signup', authController.register);
-router.post('/register-institution', authController.registerInstitution);
-router.post('/signup-institution', authController.registerInstitution);
+router.post('/register', registerRateLimiter, authController.register);
+router.post('/signup', registerRateLimiter, authController.register);
+router.post('/register-institution', registerRateLimiter, authController.registerInstitution);
+router.post('/signup-institution', registerRateLimiter, authController.registerInstitution);
 router.get('/institutions', authController.getInstitutions);
 router.get('/public-institutions', authController.getInstitutions);
 router.post('/logout', authController.logout);

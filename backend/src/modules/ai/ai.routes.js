@@ -23,25 +23,27 @@ router.use(tenantIsolationGuard);
 // 2. Telemetry
 router.get("/telemetry", controller.getTelemetry);
 
+const ACADEMIC_AI_STAFF_ROLES = ["SUPER_ADMIN", "ADMIN", "HEADMASTER", "PRINCIPAL", "CHANCELLOR", "TEACHER", "DEVELOPER"];
+
 // 3. Academic Diagnostics (Blueprint Box 9)
-router.post("/diagnostics/student/:studentId", restrictTo("SUPER_ADMIN", "ADMIN", "TEACHER", "DEVELOPER"), controller.diagnoseStudent);
-router.post("/diagnose", restrictTo("SUPER_ADMIN", "ADMIN", "TEACHER", "DEVELOPER"), controller.diagnoseStudent);
-router.get("/diagnostics/cohort", restrictTo("SUPER_ADMIN", "ADMIN", "TEACHER", "DEVELOPER"), controller.diagnoseCohort);
+router.post("/diagnostics/student/:studentId", restrictTo(...ACADEMIC_AI_STAFF_ROLES), controller.diagnoseStudent);
+router.post("/diagnose", restrictTo(...ACADEMIC_AI_STAFF_ROLES), controller.diagnoseStudent);
+router.get("/diagnostics/cohort", restrictTo(...ACADEMIC_AI_STAFF_ROLES), controller.diagnoseCohort);
 
 // 4. Adaptive AI Study Plans (Blueprint Box 9)
-router.post("/study-plans", restrictTo("SUPER_ADMIN", "ADMIN", "TEACHER", "DEVELOPER", "STUDENT"), controller.generateStudyPlan);
-router.get("/study-plans", controller.getStudyPlans);
-router.get("/study-plans/:studentId", controller.getStudyPlans);
+router.post("/study-plans", restrictTo(...ACADEMIC_AI_STAFF_ROLES, "STUDENT"), controller.generateStudyPlan);
+router.get("/study-plans", restrictTo(...ACADEMIC_AI_STAFF_ROLES, "STUDENT"), controller.getStudyPlans);
+router.get("/study-plans/:studentId", restrictTo(...ACADEMIC_AI_STAFF_ROLES, "STUDENT"), controller.getStudyPlans);
 
 // 5. Early Learning Interventions (Blueprint Box 9)
-router.post("/interventions", restrictTo("SUPER_ADMIN", "ADMIN", "TEACHER", "DEVELOPER"), controller.createIntervention);
-router.get("/interventions", restrictTo("SUPER_ADMIN", "ADMIN", "TEACHER", "DEVELOPER"), controller.getInterventions);
-router.patch("/interventions/:id", restrictTo("SUPER_ADMIN", "ADMIN", "TEACHER", "DEVELOPER"), controller.updateInterventionStatus);
+router.post("/interventions", restrictTo(...ACADEMIC_AI_STAFF_ROLES), controller.createIntervention);
+router.get("/interventions", restrictTo(...ACADEMIC_AI_STAFF_ROLES), controller.getInterventions);
+router.patch("/interventions/:id", restrictTo(...ACADEMIC_AI_STAFF_ROLES), controller.updateInterventionStatus);
 
 // 6. AI Developer Assistant, Architecture Sentinel & Hey GBS Telemetry Monitor
 router.post("/confirm-action", controller.confirmVoiceAction);
 router.get("/voice-monitor", restrictTo("DEVELOPER"), controller.getVoiceMonitor);
-router.post("/developer/diagnostics", restrictTo("SUPER_ADMIN", "ADMIN", "DEVELOPER"), controller.runSystemDiagnostics);
-router.get("/developer/diagnostics", restrictTo("SUPER_ADMIN", "ADMIN", "DEVELOPER"), controller.getSystemDiagnosticsHistory);
+router.post("/developer/diagnostics", restrictTo("DEVELOPER"), controller.runSystemDiagnostics);
+router.get("/developer/diagnostics", restrictTo("DEVELOPER"), controller.getSystemDiagnosticsHistory);
 
 module.exports = router;

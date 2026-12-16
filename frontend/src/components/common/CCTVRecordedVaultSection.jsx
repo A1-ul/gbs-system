@@ -15,15 +15,22 @@ export default function CCTVRecordedVaultSection({
 }) {
   const [recordings, setRecordings] = useState([]);
   const [loading, setLoading] = useState(false);
+  const [loadError, setLoadError] = useState("");
+  const [confirmDeleteId, setConfirmDeleteId] = useState(null);
   const [activePlayback, setActivePlayback] = useState(null); // { record, blobUrl, loading }
 
   const fetchRecordings = useCallback(async () => {
     setLoading(true);
+    setLoadError("");
     try {
       const res = await apiClient.get("/cctv/recordings");
       const list = Array.isArray(res?.data?.data) ? res.data.data : [];
       setRecordings(list);
-    } catch {
+    } catch (err) {
+      if (err?.response?.status === 401 && typeof window !== "undefined") {
+        window.dispatchEvent(new Event("gbs_auth_session_expired"));
+      }
+      setLoadError(err?.response?.data?.message || "Unable to load saved CCTV recordings from server.");
       setRecordings([]);
     } finally {
       setLoading(false);
@@ -82,11 +89,13 @@ export default function CCTVRecordedVaultSection({
   const handleDeleteRecording = async (rec) => {
     try {
       await apiClient.delete(`/cctv/recordings/${rec.id}`);
+      setConfirmDeleteId(null);
       setRecordings((prev) => prev.filter((item) => item.id !== rec.id));
       if (typeof onFeedback === "function") {
         onFeedback(`Saved CCTV footage "${rec.title}" removed from vault.`, false);
       }
     } catch (err) {
+      setConfirmDeleteId(null);
       if (typeof onFeedback === "function") {
         onFeedback(err?.response?.data?.message || "Could not delete CCTV recording.", true);
       }
@@ -131,6 +140,15 @@ export default function CCTVRecordedVaultSection({
           🔄 Refresh Vault
         </button>
       </div>
+
+      {loadError && (
+        <div style={{ marginBottom: "12px", padding: "10px 12px", background: "#FEF2F2", border: "1px solid #FCA5A5", color: "#991B1B", borderRadius: "8px", fontSize: "0.82rem", fontWeight: 700, display: "flex", justifyContent: "space-between", alignItems: "center", gap: "8px" }}>
+          <span>⚠️ {loadError}</span>
+          <button type="button" onClick={fetchRecordings} style={{ padding: "4px 10px", borderRadius: "6px", border: "1px solid #991B1B", background: "#FFFFFF", color: "#991B1B", fontWeight: 800, cursor: "pointer", fontSize: "0.75rem" }}>
+            Retry
+          </button>
+        </div>
+      )}
 
       {loading ? (
         <div style={{ padding: "1.25rem", textAlign: "center", color: "#475569", fontSize: "0.86rem" }}>
@@ -209,22 +227,59 @@ export default function CCTVRecordedVaultSection({
                   ⬇️ Save File
                 </button>
                 {canDelete && (
-                  <button
-                    type="button"
-                    onClick={() => handleDeleteRecording(rec)}
-                    style={{
-                      padding: "7px 10px",
-                      borderRadius: "7px",
-                      border: "1.5px solid #DC2626",
-                      background: "#FEF2F2",
-                      color: "#991B1B",
-                      fontWeight: 800,
-                      fontSize: "0.78rem",
-                      cursor: "pointer"
-                    }}
-                  >
-                    🗑️
-                  </button>
+                  confirmDeleteId === rec.id ? (
+                    <span style={{ display: "inline-flex", gap: "4px" }}>
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteRecording(rec)}
+                        style={{
+                          padding: "7px 10px",
+                          borderRadius: "7px",
+                          border: "none",
+                          background: "#DC2626",
+                          color: "#FFFFFF",
+                          fontWeight: 800,
+                          fontSize: "0.75rem",
+                          cursor: "pointer"
+                        }}
+                      >
+                        Confirm
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmDeleteId(null)}
+                        style={{
+                          padding: "7px 8px",
+                          borderRadius: "7px",
+                          border: "1px solid #64748B",
+                          background: "#FFFFFF",
+                          color: "#334155",
+                          fontWeight: 700,
+                          fontSize: "0.75rem",
+                          cursor: "pointer"
+                        }}
+                      >
+                        Cancel
+                      </button>
+                    </span>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setConfirmDeleteId(rec.id)}
+                      style={{
+                        padding: "7px 10px",
+                        borderRadius: "7px",
+                        border: "1.5px solid #DC2626",
+                        background: "#FEF2F2",
+                        color: "#991B1B",
+                        fontWeight: 800,
+                        fontSize: "0.78rem",
+                        cursor: "pointer"
+                      }}
+                    >
+                      🗑️
+                    </button>
+                  )
                 )}
               </div>
             </div>

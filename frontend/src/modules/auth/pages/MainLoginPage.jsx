@@ -341,6 +341,8 @@ export default function MainLoginPage() {
             ADMIN: "/portal/admin/dashboard",
             SUPER_ADMIN: "/portal/admin/dashboard",
             HEADMASTER: "/portal/admin/dashboard",
+            PRINCIPAL: "/portal/admin/dashboard",
+            CHANCELLOR: "/portal/admin/dashboard",
             TEACHER: "/portal/teacher/dashboard",
             SECRETARY: "/portal/secretary/dashboard",
             STUDENT: "/portal/student/dashboard",
@@ -430,9 +432,9 @@ export default function MainLoginPage() {
 
       if (rawRole === "DEVELOPER") {
         navigate("/developer-control-center/dashboard");
-      } else if (selectedRole === "POSITION" && (hasAssignedPositions || rawRole === "ADMIN" || rawRole === "SUPER_ADMIN")) {
+      } else if (selectedRole === "POSITION" && (hasAssignedPositions || ["ADMIN", "SUPER_ADMIN", "HEADMASTER", "PRINCIPAL", "CHANCELLOR"].includes(rawRole))) {
         navigate("/portal/position/dashboard");
-      } else if (rawRole === "SUPER_ADMIN" || rawRole === "ADMIN") {
+      } else if (["SUPER_ADMIN", "ADMIN", "HEADMASTER", "PRINCIPAL", "CHANCELLOR"].includes(rawRole)) {
         navigate("/portal/admin/dashboard");
       } else if (["CLINIC_DOCTOR", "CLINIC_NURSE", "DOCTOR", "NURSE", "CLINIC"].includes(rawRole)) {
         navigate("/portal/clinic/dashboard");
@@ -526,7 +528,7 @@ export default function MainLoginPage() {
       targetGradeLevel: parseInt(admissionForm.targetGradeLevel, 10) || 1,
       targetClassTier: admissionForm.targetClassTier,
       previousSchool: admissionForm.previousSchool || "N/A",
-      previousGpa: admissionForm.previousGpa || "3.80",
+      previousGpa: admissionForm.previousGpa || "",
       guardianName: admissionForm.guardianName.trim(),
       guardianPhone: admissionForm.guardianPhone.trim(),
       guardianEmail:

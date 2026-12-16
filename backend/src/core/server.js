@@ -271,7 +271,7 @@ app.get('/api/v1/app-version', (req, res) => {
     status: 'success',
     data: {
       bundleHash,
-      swVersion: 'gbs-cache-v2026.42',
+      swVersion: 'gbs-cache-v2026.43',
       autoUpdateEnabled: true,
       checkedAt: new Date().toISOString()
     }
@@ -395,20 +395,23 @@ app.get('/api/v1/network-info', (req, res) => {
   const activePort = Number(envConfig.port || process.env.PORT || 5001);
   const proto = String(req.headers['x-forwarded-proto'] || req.protocol || 'http').split(',')[0].trim();
   const hostHeader = req.get('host') || `localhost:${activePort}`;
+  const isProdOrHttps = process.env.NODE_ENV === 'production' || proto === 'https';
   res.status(200).json({
     status: 'success',
     data: {
       protocol: proto,
       host: hostHeader,
-      backendPort: activePort,
-      frontendDevPort: 3000,
-      lanUrls: lanAddresses.map((a) => ({
-        interface: a.interface,
-        ip: a.ip,
-        frontendUrl: `http://${a.ip}:3000`,
-        backendUrl: `http://${a.ip}:${activePort}`,
-      })),
-      recommendedMobileUrl: lanAddresses[0] && proto !== 'https'
+      backendPort: isProdOrHttps ? undefined : activePort,
+      frontendDevPort: isProdOrHttps ? undefined : 3000,
+      lanUrls: isProdOrHttps
+        ? []
+        : lanAddresses.map((a) => ({
+            interface: a.interface,
+            ip: a.ip,
+            frontendUrl: `http://${a.ip}:3000`,
+            backendUrl: `http://${a.ip}:${activePort}`,
+          })),
+      recommendedMobileUrl: !isProdOrHttps && lanAddresses[0]
         ? `http://${lanAddresses[0].ip}:3000`
         : `${proto}://${hostHeader}`,
     },

@@ -28,8 +28,32 @@ function resolveExtensionFromMime(mimeType = 'video/webm') {
   return 'webm';
 }
 
+const VALID_CAMERA_STATUSES = ['ONLINE', 'RECORDING', 'MAINTENANCE', 'OFFLINE'];
+const VALID_GATE_EVENT_TYPES = ['ACCESS_GRANTED', 'ACCESS_DENIED', 'INTRUSION_ALERT', 'TAILGATING_ALERT', 'VISITOR_SCAN'];
+const ALLOWED_VIDEO_MIMES = new Set(['video/webm', 'video/mp4', 'video/ogg', 'video/quicktime', 'video/x-matroska']);
+
+function parsePositiveInt(raw, label = 'ID') {
+  const s = String(raw ?? '').trim();
+  if (!/^\d+$/.test(s)) {
+    throw new AppError(`${label} must be a valid positive integer.`, 400);
+  }
+  const n = Number(s);
+  if (!Number.isSafeInteger(n) || n <= 0) {
+    throw new AppError(`${label} must be a valid positive integer.`, 400);
+  }
+  return n;
+}
+
+async function assertCctvDatabaseOnline() {
+  const online = typeof prisma.isPostgresOnline === 'function' ? await prisma.isPostgresOnline() : true;
+  if (!online) {
+    throw new AppError('CCTV live camera telemetry requires an active PostgreSQL database connection.', 503);
+  }
+}
+
 class CCTVService {
   async getStreams(tenantId = 1) {
+    await assertCctvDatabaseOnline();
     const streams = await prisma.$queryRawUnsafe(`
       SELECT * FROM cctv_streams
       WHERE tenant_id = $1
@@ -39,24 +63,33 @@ class CCTVService {
   }
 
   async getStreamById(id, tenantId = 1) {
+    const streamId = parsePositiveInt(id, 'Camera stream ID');
+    await assertCctvDatabaseOnline();
     const streams = await prisma.$queryRawUnsafe(`
       SELECT * FROM cctv_streams
       WHERE id = $1 AND tenant_id = $2
-    `, parseInt(id), tenantId);
+    `, streamId, tenantId);
     if (!streams || streams.length === 0) {
-      throw new Error(`CCTV camera stream ID ${id} not found.`);
+      throw new AppError(`CCTV camera stream ID ${streamId} not found.`, 404);
     }
     return streams[0];
   }
 
   async createStream(tenantId = 1, data = {}) {
-    const cameraCode = data.cameraCode || `CAM-SEC-${Math.floor(100 + Math.random() * 900)}`;
-    const cameraName = data.cameraName || 'Perimeter Security Camera';
-    const location = data.location || 'Main Campus Gate';
-    const streamUrl = data.streamUrl || `rtsp://stream.gbs-system.edu/live/${cameraCode.toLowerCase()}`;
-    const resolution = data.resolution || '1080p 60FPS';
-    const status = (data.status || 'ONLINE').toUpperCase();
-    const ipAddress = data.ipAddress || '192.168.10.200';
+    const status = String(data.status || 'ONLINE').trim().toUpperCase();
+    if (!VALID_CAMERA_STATUSES.includes(status)) {
+      throw new AppError(`Invalid camera status: ${data.status}. Allowed: ${VALID_CAMERA_STATUSES.join(', ')}`, 400);
+    }
+    if (data.cameraName !== undefined && String(data.cameraName).trim().length < 2) {
+      throw new AppError('Camera name must be at least 2 characters.', 400);
+    }
+    await assertCctvDatabaseOnline();
+    const cameraCode = String(data.cameraCode || `CAM-SEC-${Math.floor(100 + Math.random() * 900)}`).trim();
+    const cameraName = String(data.cameraName || 'Perimeter Security Camera').trim();
+    const location = String(data.location || 'Main Campus Gate').trim();
+    const streamUrl = String(data.streamUrl || `rtsp://stream.gbs-system.edu/live/${cameraCode.toLowerCase()}`).trim();
+    const resolution = String(data.resolution || '1080p 60FPS').trim();
+    const ipAddress = String(data.ipAddress || '192.168.10.200').trim();
 
     const result = await prisma.$queryRawUnsafe(`
       INSERT INTO cctv_streams (
@@ -69,27 +102,29 @@ class CCTVService {
     return result[0];
   }
 
-  async updateStreamStatus(id, tenantId = 1, status = 'ONLINE') {
-    const valid = ['ONLINE', 'RECORDING', 'MAINTENANCE', 'OFFLINE'];
-    const s = status.toUpperCase();
-    if (!valid.includes(s)) {
-      throw new Error(`Invalid camera status: ${status}. Allowed: ${valid.join(', ')}`);
+  async updateStreamStatus(id, tenantId = 1, status = '') {
+    const streamId = parsePositiveInt(id, 'Camera stream ID');
+    const s = String(status || '').trim().toUpperCase();
+    if (!VALID_CAMERA_STATUSES.includes(s)) {
+      throw new AppError(`Invalid camera status: ${status || '(empty)'}. Allowed: ${VALID_CAMERA_STATUSES.join(', ')}`, 400);
     }
+    await assertCctvDatabaseOnline();
 
     const updated = await prisma.$queryRawUnsafe(`
       UPDATE cctv_streams
       SET status = $1
       WHERE id = $2 AND tenant_id = $3
       RETURNING *
-    `, s, parseInt(id), tenantId);
+    `, s, streamId, tenantId);
 
     if (!updated || updated.length === 0) {
-      throw new Error(`CCTV camera ID ${id} not found.`);
+      throw new AppError(`CCTV camera ID ${streamId} not found.`, 404);
     }
     return updated[0];
   }
 
   async getGateEvents(tenantId = 1, filters = {}) {
+    await assertCctvDatabaseOnline();
     let query = `
       SELECT e.*, c.camera_name, c.camera_code
       FROM security_gate_events e
@@ -101,7 +136,7 @@ class CCTVService {
 
     if (filters.eventType) {
       query += ` AND e.event_type = $${pIdx}`;
-      params.push(filters.eventType.toUpperCase());
+      params.push(String(filters.eventType).toUpperCase());
       pIdx++;
     }
     if (filters.isFlagged !== undefined) {
@@ -116,14 +151,27 @@ class CCTVService {
   }
 
   async recordGateEvent(tenantId = 1, data = {}) {
+    const eventType = String(data.eventType || 'ACCESS_GRANTED').trim().toUpperCase();
+    if (!VALID_GATE_EVENT_TYPES.includes(eventType)) {
+      throw new AppError(`Invalid gate eventType: ${eventType}. Allowed: ${VALID_GATE_EVENT_TYPES.join(', ')}`, 400);
+    }
+    const cameraId = data.cameraId !== undefined && data.cameraId !== null && String(data.cameraId).trim() !== ''
+      ? parsePositiveInt(data.cameraId, 'cameraId')
+      : 1;
+    const matchConfidence = data.matchConfidence !== undefined ? Number(data.matchConfidence) : 98.5;
+    const livenessScore = data.livenessScore !== undefined ? Number(data.livenessScore) : 99.0;
+    if (!Number.isFinite(matchConfidence) || matchConfidence < 0 || matchConfidence > 100) {
+      throw new AppError('matchConfidence must be a number between 0 and 100.', 400);
+    }
+    if (!Number.isFinite(livenessScore) || livenessScore < 0 || livenessScore > 100) {
+      throw new AppError('livenessScore must be a number between 0 and 100.', 400);
+    }
+    await assertCctvDatabaseOnline();
+
     const eventId = `SGE-${new Date().getFullYear()}-${Math.floor(1000 + Math.random() * 9000)}`;
-    const cameraId = data.cameraId ? parseInt(data.cameraId) : 1;
-    const personName = data.personName || 'Visitor Scan';
-    const personRole = (data.personRole || 'STUDENT').toUpperCase();
-    const eventType = (data.eventType || 'ACCESS_GRANTED').toUpperCase();
-    const gateLocation = data.gateLocation || 'North Gate Turnstile #1';
-    const matchConfidence = parseFloat(data.matchConfidence) || 98.5;
-    const livenessScore = parseFloat(data.livenessScore) || 99.0;
+    const personName = String(data.personName || 'Visitor Scan').trim();
+    const personRole = String(data.personRole || 'STUDENT').trim().toUpperCase();
+    const gateLocation = String(data.gateLocation || 'Main Campus Gate').trim();
     const isFlagged = eventType === 'INTRUSION_ALERT' || eventType === 'ACCESS_DENIED' || data.isFlagged === true;
 
     const result = await prisma.$queryRawUnsafe(`
@@ -153,20 +201,23 @@ class CCTVService {
   }
 
   async toggleFlagEvent(id, tenantId = 1) {
+    const eventRowId = parsePositiveInt(id, 'Security event ID');
+    await assertCctvDatabaseOnline();
     const result = await prisma.$queryRawUnsafe(`
       UPDATE security_gate_events
       SET is_flagged = NOT is_flagged
       WHERE id = $1 AND tenant_id = $2
       RETURNING *
-    `, parseInt(id), tenantId);
+    `, eventRowId, tenantId);
 
     if (!result || result.length === 0) {
-      throw new Error(`Security event ID ${id} not found.`);
+      throw new AppError(`Security event ID ${eventRowId} not found.`, 404);
     }
     return result[0];
   }
 
   async getStats(tenantId = 1) {
+    await assertCctvDatabaseOnline();
     const camStats = await prisma.$queryRawUnsafe(`
       SELECT 
         COUNT(*)::int AS total_cameras,
@@ -215,12 +266,15 @@ class CCTVService {
       throw new AppError('Recorded video footage payload is required to save CCTV footage.', 400);
     }
 
-    let mimeType = String(data.mimeType || 'video/webm').split(';')[0].trim() || 'video/webm';
+    let mimeType = String(data.mimeType || 'video/webm').split(';')[0].trim().toLowerCase() || 'video/webm';
     let base64Body = rawMedia;
     const dataUrlMatch = rawMedia.match(/^data:([^;]+)(?:;[^,]+)*;base64,(.+)$/i);
     if (dataUrlMatch) {
-      mimeType = String(dataUrlMatch[1] || mimeType).trim();
+      mimeType = String(dataUrlMatch[1] || mimeType).trim().toLowerCase();
       base64Body = dataUrlMatch[2];
+    }
+    if (!ALLOWED_VIDEO_MIMES.has(mimeType)) {
+      throw new AppError(`Unsupported CCTV video media type '${mimeType}'. Allowed: video/webm, video/mp4, video/ogg, video/quicktime.`, 400);
     }
 
     const buffer = Buffer.from(base64Body, 'base64');
