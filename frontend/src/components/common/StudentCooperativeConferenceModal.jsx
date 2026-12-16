@@ -640,8 +640,8 @@ export default function StudentCooperativeConferenceModal({ isOpen, onClose, ini
                     {/* Remote Peer 1 */}
                     <div className="coop-video-box peer-box">
                       <img
-                        src="https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=500&h=400&fit=crop"
-                        alt="Kwame Mensah"
+                        src="/assets/real/student_library_study.jpg"
+                        alt="Cooperative Study Peer 1"
                         className="coop-peer-photo"
                       />
                       <div className="coop-video-label">
@@ -652,8 +652,8 @@ export default function StudentCooperativeConferenceModal({ isOpen, onClose, ini
                     {/* Remote Peer 2 */}
                     <div className="coop-video-box peer-box">
                       <img
-                        src="https://images.unsplash.com/photo-1517841905240-472988babdf9?w=500&h=400&fit=crop"
-                        alt="Amina Yusuf"
+                        src="/assets/real/alumni_convocation.jpg"
+                        alt="Cooperative Study Peer 2"
                         className="coop-peer-photo"
                       />
                       <div className="coop-video-label">
@@ -664,8 +664,8 @@ export default function StudentCooperativeConferenceModal({ isOpen, onClose, ini
                     {/* Remote Peer 3 */}
                     <div className="coop-video-box peer-box">
                       <img
-                        src="https://images.unsplash.com/photo-1539571696357-5a69c17a67c6?w=500&h=400&fit=crop"
-                        alt="Alex Osei"
+                        src="/assets/real/teacher_classroom.jpg"
+                        alt="Cooperative Study Peer 3"
                         className="coop-peer-photo"
                       />
                       <div className="coop-video-label">

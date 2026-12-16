@@ -345,7 +345,7 @@ export default function LibraryManagementPage() {
       <section
         className="library-hero-section"
         style={{
-          backgroundImage: `linear-gradient(rgba(11, 17, 32, 0.88), rgba(11, 17, 32, 0.95)), url('https://images.unsplash.com/photo-1521587760476-6c12a4b040da?auto=format&fit=crop&w=1600&q=80')`
+          backgroundImage: `linear-gradient(rgba(11, 17, 32, 0.88), rgba(11, 17, 32, 0.95)), url('/assets/real/student_library_study.jpg')`
         }}
       >
         <div className="library-hero-content">

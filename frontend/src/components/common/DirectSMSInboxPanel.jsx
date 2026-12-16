@@ -116,7 +116,7 @@ export default function DirectSMSInboxPanel({
           type="text"
           value={lookupPhone}
           onChange={(e) => setLookupPhone(e.target.value)}
-          placeholder="Filter by recipient number (e.g. 0543294615 or +233...)"
+          placeholder="Filter by recipient mobile number..."
           className="gbs-sms-input"
           style={{ flex: 1, minWidth: "210px" }}
         />

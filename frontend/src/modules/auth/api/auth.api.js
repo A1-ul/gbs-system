@@ -177,8 +177,11 @@ function attemptLocalResilientLogin(payload = {}) {
     if (lErr.message && lErr.message.startsWith("Access Denied:")) throw lErr;
   }
 
-  // 0b. Check if system or tenant is LOCKED / SUSPENDED (except Developer root)
-  if (rawIdentifier !== "gabosei48@gmail.com" && rawIdentifier !== "developer") {
+  // 0b. Check if system or tenant is LOCKED / SUSPENDED (except Developer portal role)
+  const isDeveloperLoginRequest =
+    String(payload?.portalRole || payload?.role || "").toUpperCase() === "DEVELOPER" ||
+    rawIdentifier === "developer";
+  if (!isDeveloperLoginRequest) {
     const sysLocked = localStorage.getItem("gbs_system_locked") === "true";
     const tenantStatus = String(localStorage.getItem("gbs_tenant_status") || "").toUpperCase();
     const lockedTenants = (() => {
@@ -502,7 +505,10 @@ export const login = async (payload) => {
   }
 
   // Strict Lock / Suspension Check before login (except Developer)
-  if (rawIdentifier !== "gabosei48@gmail.com" && rawIdentifier !== "developer") {
+  const isDeveloperPortalReq =
+    String(payload?.portalRole || payload?.role || "").toUpperCase() === "DEVELOPER" ||
+    rawIdentifier === "developer";
+  if (!isDeveloperPortalReq) {
     const sysLocked = localStorage.getItem("gbs_system_locked") === "true";
     const tenantStatus = String(localStorage.getItem("gbs_tenant_status") || "").toUpperCase();
     const lockedTenants = (() => {
